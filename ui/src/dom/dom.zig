@@ -232,6 +232,7 @@ pub const MutationObserver = struct {
 pub const GeometryProvider = struct {
     context: *anyopaque,
     bounding_rect: *const fn (context: *anyopaque, node: *const Node) Rect,
+    element_from_point: ?*const fn (*anyopaque, usize, usize) ?*Node = null,
 };
 
 const ElementPool = pool.IntrusiveSlabPool(ElementNode, 32, 2048, elementPoolNext, elementPoolSetNext);
@@ -309,6 +310,7 @@ pub const Document = struct {
     tab_size: usize,
     measure_width: *const fn (u21) u2,
     observer: ?MutationObserver = null,
+    window_document: bool = false,
     geometry_provider: ?GeometryProvider = null,
     /// Array-backed class stylesheet. Class IDs are indices into this table;
     /// `clear()` keeps it (like a webpage's stylesheets), `deinit` frees it.
@@ -667,6 +669,18 @@ pub const Document = struct {
     /// fallback. Use `focusedElement` when "nothing focused" must be distinct.
     pub fn activeElement(self: *const Document) ?*Node {
         return event.activeElement(self);
+    }
+
+    /// Hit tests a viewport cell against the current layout.
+    pub fn elementFromPoint(self: *const Document, col: usize, row: usize) ?*Node {
+        const geometry = self.geometry_provider orelse return null;
+        const hit = geometry.element_from_point orelse return null;
+        return hit(geometry.context, col, row);
+    }
+
+    pub fn defaultView(self: *Document) ?*@import("../window.zig").Window {
+        if (!self.window_document) return null;
+        return @alignCast(@fieldParentPtr("doc", self));
     }
 
     /// The focused element, or null when focus is on the document root/body.

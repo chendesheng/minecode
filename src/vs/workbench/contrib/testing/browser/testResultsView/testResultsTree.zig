@@ -15,7 +15,7 @@ const Result = @import("../../common/testResult.zig").LiveTestResult;
 const Results = @import("../../common/testResultService.zig").TestResultService;
 const subject = @import("testResultsSubject.zig");
 const Row = @import("../../../../../base/browser/ui/list/list.zig").Row;
-const dom_view_surface = @import("../../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const Allocator = std.mem.Allocator;
 
 const row_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
@@ -106,7 +106,7 @@ pub const OutputPeekTree = struct {
     elements: std.StringHashMapUnmanaged(*Element) = .empty,
     /// Retained body surface for the virtualized row body. Rows are `ui` nodes
     /// inside a `ScrollView`; the grid is only the blit target.
-    dom_body: ?dom_view_surface.BodySurface = null,
+    body: ViewBody = .{},
     scroll_view: ui.ScrollView = undefined,
 
     pub fn init(a: Allocator, results: *Results) !OutputPeekTree {
@@ -116,7 +116,7 @@ pub const OutputPeekTree = struct {
     }
 
     pub fn deinit(self: *OutputPeekTree) void {
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.tree.deinit();
         var iterator = self.elements.valueIterator();
         while (iterator.next()) |entry| self.destroy(entry.*);
@@ -226,11 +226,6 @@ pub const OutputPeekTree = struct {
     /// no cells are painted through this path.
     fn renderCellRow(_: *anyopaque, _: *const Row, _: *const Tree.Model.Node) void {}
 
-    fn bodySurface(self: *OutputPeekTree) *dom_view_surface.BodySurface {
-        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes and
     /// blits the surface into `grid`. Selection, hover, focus, scrolling and
     /// hit testing stay in the shared tree/list.
@@ -243,9 +238,8 @@ pub const OutputPeekTree = struct {
         view.prepareRender(rect);
         const list_view = &view.widget.view;
         const total = self.tree.count();
-        const body = self.bodySurface();
-        const doc = try body.begin(width, height, row_background) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, row_background);
+        const doc = root.document;
 
         const scroll_top = ui.cell.snap(list_view.scroll_top);
         try self.scroll_view.init(doc, root, .{
@@ -313,7 +307,7 @@ pub const OutputPeekTree = struct {
             }
         }
 
-        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
+        try self.body.paint(grid);
     }
 
     /// Builds one tree row: indent guides, twistie, result glyph and label.
@@ -495,6 +489,10 @@ test "View: test results tree paints DOM rows, selection and hover" {
     try run.addTests("ctrl", items.array.items);
     try run.updateState("task", "ctrl", .passed, null);
 
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var tree = try OutputPeekTree.init(allocator, &results);
     defer tree.deinit();
     try tree.refresh();
@@ -503,6 +501,7 @@ test "View: test results tree paints DOM rows, selection and hover" {
 
     var grid = try ui.CellGrid.init(allocator, 30, 6);
     defer grid.deinit();
+    try tree.body.mount(parent);
     try tree.renderDom(&grid, ui.Rect.fromFloats(0, 0, 30, 6));
 
     const task_row = try grid.rowText(allocator, 0);
@@ -518,7 +517,7 @@ test "View: test results tree paints DOM rows, selection and hover" {
 
     // The row template is DOM under the scroll view: indent, twistie, glyph,
     // label, with a clickable label span.
-    const content = treeContent(tree.dom_body.?.document().?);
+    const content = treeContent(tree.body.element.?);
     try std.testing.expectEqual(@as(usize, 2), contentChildren(content));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(content).style().pointer.?);
 
@@ -532,12 +531,12 @@ test "View: test results tree paints DOM rows, selection and hover" {
     const hovered_row = try grid.rowText(allocator, 1);
     defer allocator.free(hovered_row);
     try std.testing.expectEqualStrings(" │   ✓ test", std.mem.trimEnd(u8, hovered_row, " "));
-    try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(treeContent(tree.dom_body.?.document().?)).style().pointer.?);
+    try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(treeContent(tree.body.element.?)).style().pointer.?);
 }
 
 /// `root -> scroll view root -> viewport -> content`.
-fn treeContent(doc: *ui.Document) *ui.Node {
-    return doc.root.?.first_child.?.first_child.?.first_child.?;
+fn treeContent(root: *ui.Node) *ui.Node {
+    return root.first_child.?.first_child.?.first_child.?;
 }
 
 fn firstRowLabel(content: *ui.Node) *ui.Node {

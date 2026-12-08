@@ -246,7 +246,7 @@ fn textWidth(text: []const u8) usize {
 
 test "terminal tabs: rows render as DOM spans with hover, focus and action accents" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 20, .rows = 3 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 20, .rows = 3 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

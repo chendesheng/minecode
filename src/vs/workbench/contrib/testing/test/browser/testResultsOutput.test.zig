@@ -7,7 +7,6 @@ const std = @import("std");
 const ui = @import("ui");
 const subject = @import("../../browser/testResultsView/testResultsSubject.zig");
 const output = @import("../../browser/testResultsView/testResultsOutput.zig");
-const domViewSurface = @import("../../../../../base/browser/ui/domViewSurface.zig");
 const Result = @import("../../common/testResult.zig").LiveTestResult;
 const a = std.testing.allocator;
 
@@ -38,11 +37,13 @@ test "Testing output does not paint terminal marker sequences as text" {
     var grid = try ui.CellGrid.init(a, 50, 8);
     defer grid.deinit();
     var scroll: usize = 0;
-    var body = domViewSurface.BodySurface.init(a);
-    defer body.deinit();
-    const doc = (try body.begin(48, 8, background)).?;
-    try output.renderDom(doc, ui.Rect.fromFloats(0, 0, 48, 8), "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
-    try body.finish(&grid, 0, 0, 48, 8);
+    var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 8 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    try parent.setStyle(.{ .background = background });
+    try output.renderDom(parent, ui.Rect.fromFloats(0, 0, 48, 8), "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
+    try ui_window.paintElementInto(parent, &grid);
     const first = try grid.rowText(a, 1);
     defer a.free(first);
     const second = try grid.rowText(a, 2);
@@ -52,12 +53,14 @@ test "Testing output does not paint terminal marker sequences as text" {
 }
 
 test "Testing output builds absolute title and line spans and focuses the title" {
-    var body = domViewSurface.BodySurface.init(a);
-    defer body.deinit();
-    const doc = (try body.begin(20, 4, background)).?;
+    var ui_window = try ui.Window.init(a, .{ .cols = 20, .rows = 4 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    try parent.setStyle(.{ .background = background });
     var scroll: usize = 0;
-    try output.renderDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour\n", &scroll, true);
-    const root = doc.root.?;
+    try output.renderDom(parent, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour\n", &scroll, true);
+    const root = parent;
 
     var count: usize = 0;
     var title_span: ?*ui.Node = null;
@@ -96,6 +99,6 @@ test "Testing output builds absolute title and line spans and focuses the title"
     try std.testing.expectEqual(ui.Color{ .r = 210, .g = 210, .b = 210 }, line_paint.color.?);
 
     // The body surface hit-tests the span rather than the background root.
-    const hit = (try body.surface.?.elementFromPoint(0, 0)) orelse return error.MissingHit;
+    const hit = (try ui_window.elementFromPoint(0, 0)) orelse return error.MissingHit;
     try std.testing.expectEqual(title_span.?, hit);
 }

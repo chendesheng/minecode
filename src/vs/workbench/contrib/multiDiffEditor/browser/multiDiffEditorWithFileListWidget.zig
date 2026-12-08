@@ -145,6 +145,7 @@ pub const MultiDiffEditorWithFileListWidget = struct {
         const visibility_changed = self.isFileListVisible() != visible;
         self.is_file_list_visible_observable.set(visible, null, null);
         self.current_list_width = if (visible) std.math.clamp(self.preferred_width, MIN_FILE_LIST_WIDTH, width - MIN_DIFF_EDITOR_WIDTH - sash_width) else 0;
+        if (!visible) if (self.file_list) |list| if (list.dom_body.element) |element| element.remove();
         if (!visible and self.focused_target == .files) self.focusDiff() catch {};
         try self.widget.layout(self.diffWidth(), height);
         if (visibility_changed) try self.changed.fire({});

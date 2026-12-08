@@ -249,8 +249,10 @@ pub const StatusbarItem = struct {
             _ = try label.appendChild(gap_node);
         }
 
-        const rendered_text = try self.renderLabelText(doc.arena.allocator(), self.entry.text);
-        const text_node = try doc.createText(try prepareText(doc, rendered_text, inner_budget));
+        var scratch = std.heap.ArenaAllocator.init(doc.allocator);
+        defer scratch.deinit();
+        const rendered_text = try self.renderLabelText(scratch.allocator(), self.entry.text);
+        const text_node = try doc.createText(try prepareText(doc, scratch.allocator(), rendered_text, inner_budget));
         _ = try label.appendChild(text_node);
         _ = try container.appendChild(label);
 
@@ -371,8 +373,7 @@ fn labelPadding(options: ItemOptions) struct { left: f32, right: f32 } {
     };
 }
 
-fn prepareText(doc: *ui.Document, text: []const u8, budget: usize) ![]const u8 {
-    const allocator = doc.arena.allocator();
+fn prepareText(doc: *ui.Document, allocator: Allocator, text: []const u8, budget: usize) ![]const u8 {
     var sanitized: std.ArrayList(u8) = .empty;
     errdefer sanitized.deinit(allocator);
 

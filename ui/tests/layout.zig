@@ -2500,7 +2500,7 @@ test "layout: flex item translation preserves nested text fragments and percent-
 
 test "layout: absolute inline boxes keep multiple styled text runs on one line" {
     const testing = std.testing;
-    var surface = try ui.Surface.init(testing.allocator, .{ .cols = 20, .rows = 1 });
+    var surface = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 1 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -2537,7 +2537,7 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
 }
 
 test "layout: fractional flex columns paint shared snapped edges without gaps" {
-    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 100, .rows = 1 });
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 100, .rows = 1 });
     defer surface.deinit();
     const doc = surface.document();
     const row = try doc.createElement(.div);

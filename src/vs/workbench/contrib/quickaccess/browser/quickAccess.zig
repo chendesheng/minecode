@@ -154,6 +154,8 @@ pub const Host = struct {
     context: *anyopaque,
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
+    active_container: ?*const fn (*anyopaque) ?*ui.Node = null,
+    return_focus: ?*const fn (*anyopaque) void = null,
     cancel_popups: *const fn (context: *anyopaque) void,
     /// `files.exclude` + `search.exclude`, owned by the caller.
     get_excludes: ?*const fn (context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry = null,
@@ -515,18 +517,13 @@ pub const QuickAccessService = struct {
         return self.visiblePicker() != null;
     }
 
-    pub fn render(self: *QuickAccessService, grid: *ui.CellGrid) !void {
+    pub fn render(self: *QuickAccessService, parent: *ui.Node) !void {
         const picker = self.visiblePicker() orelse {
             self.animation.schedule(null);
             return;
         };
         const now = time_compat.milliTimestamp(if (self.animation.queue) |queue| queue.io else self.io);
-        // The quick pick owns a retained `ui.Surface` sized to its overlay
-        // rect and composites only the painted rect into the frame. The TUI
-        // window keeps its overlay document private to `src/tui`, so the
-        // widget-surface fallback is used here instead of `renderDom` on the
-        // window overlay.
-        _ = try self.widget.renderAt(picker, grid, now);
+        _ = try self.widget.render(parent, picker, now);
         const limit = std.math.maxInt(i32);
         const delay = self.widget.animationTimeout(picker, now, limit);
         self.animation.schedule(if (delay < limit) now + delay else null);
@@ -537,16 +534,31 @@ pub const QuickAccessService = struct {
     }
 
     fn presenterInputShow(context: *anyopaque, picker: *QuickPick) anyerror!void {
-        _ = picker;
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
+        try self.showWidget(picker);
+    }
+
+    fn showWidget(self: *QuickAccessService, picker: *QuickPick) !void {
         self.widget.resetInteraction();
         self.host.cancel_popups(self.host.context);
+        if (self.host.active_container) |getContainer| {
+            if (getContainer(self.host.context)) |parent| {
+                _ = try self.widget.render(parent, picker, time_compat.milliTimestamp(self.io));
+            }
+        }
         try self.on_show.fire({});
+    }
+
+    fn didHide(self: *QuickAccessService) void {
+        if (self.widget.controller.hide()) {
+            if (self.host.return_focus) |focus| focus(self.host.context);
+        }
+        self.on_hide.fire({}) catch {};
     }
 
     fn presenterInputHide(context: *anyopaque) void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        if (!self.isOpen()) self.on_hide.fire({}) catch {};
+        if (!self.isOpen()) self.didHide();
     }
 
     // File source callbacks -------------------------------------------------
@@ -708,17 +720,14 @@ pub const QuickAccessService = struct {
     }
 
     fn presenterShow(context: *anyopaque, picker: *QuickPick) anyerror!void {
-        _ = picker;
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        self.widget.resetInteraction();
-        self.host.cancel_popups(self.host.context);
-        try self.on_show.fire({});
+        try self.showWidget(picker);
     }
 
     fn presenterHide(context: *anyopaque) void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
         self.endFileSession();
-        if (!self.isOpen()) self.on_hide.fire({}) catch {};
+        if (!self.isOpen()) self.didHide();
     }
 };
 

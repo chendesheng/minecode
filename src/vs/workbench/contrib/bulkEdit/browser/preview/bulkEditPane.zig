@@ -6,7 +6,7 @@ const std = @import("std");
 const ui = @import("ui");
 const preview = @import("bulkEditPreview.zig");
 const tree = @import("bulkEditTree.zig");
-const domViewSurface = @import("../../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const bulk = @import("../../../../../editor/browser/services/bulkEditService.zig");
 const models = @import("../../../../../editor/common/services/modelService.zig");
 const resolver = @import("../../../../../editor/common/services/resolverService.zig");
@@ -59,7 +59,7 @@ pub const BulkEditPane = struct {
     /// The pane chrome (background, status/message and action row) is a DOM
     /// subtree. The tree body renders and blits its own surface first; this
     /// chrome is painted afterwards into the remaining rows.
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ViewBody = .{},
 
     const Session = struct {
         owner: *BulkEditPane,
@@ -104,7 +104,7 @@ pub const BulkEditPane = struct {
     }
     pub fn deinit(self: *BulkEditPane) void {
         self.finish(false, true);
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         for ([_]?contextkey.IContextKey{ self.context_enabled, self.context_categories, self.context_checked, self.context_grouping }) |key| if (key) |value| value.dispose();
     }
     pub fn bindContextKeys(self: *BulkEditPane, service: contextkey.IContextKeyService) !void {
@@ -262,15 +262,11 @@ pub const BulkEditPane = struct {
         };
         const session = self.session orelse return;
         if (session.tree_view) |view| {
+            view.body.mount(self.body.element orelse return) catch return;
             view.render(grid, ui.Rect.fromFloats(rect.floatX(), rect.floatY(), rect.floatW(), @max(0, rect.floatH() - 1)), focused, palette) catch |err| {
                 std.log.scoped(.bulk_edit).err("bulk edit tree render failed: {s}", .{@errorName(err)});
             };
         }
-    }
-
-    fn bodySurface(self: *BulkEditPane) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
     }
 
     fn renderDomChrome(
@@ -284,8 +280,8 @@ pub const BulkEditPane = struct {
         bg: ui.Color,
         palette: ?*const ThemeColors,
     ) !void {
-        const doc = (try self.bodySurface().begin(width, height, bg)) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(x, y, width, height, bg);
+        const doc = root.document;
         if (self.session) |session| {
             if (session.tree_view == null) try appendTextSpan(doc, root, 0, 1, width -| 1, self.status, .{ .color = fg });
             const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
@@ -295,7 +291,7 @@ pub const BulkEditPane = struct {
         } else {
             try appendTextSpan(doc, root, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
         }
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 
     fn showContextMenu(self: *BulkEditPane, anchor: context_menus.Anchor) !void {

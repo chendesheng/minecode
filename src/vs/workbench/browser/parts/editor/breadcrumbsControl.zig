@@ -691,6 +691,7 @@ pub const BreadcrumbsControlCollection = struct {
         focus_breadcrumbs: *const fn (*anyopaque) void,
         layout_changed: *const fn (*anyopaque) void,
         editor_resolver: ?IEditorResolverService = null,
+        context_view: ?@import("../../../../platform/contextview/browser/contextView.zig").IContextViewService = null,
         context_menu: ?context_menus.IContextMenuService = null,
         reopen_editor_with: ?*const fn (*anyopaque, GroupIdentifier, ?usize, []const u8) anyerror!void = null,
         open_editor_to_side: ?*const fn (*anyopaque, GroupIdentifier, []const u8, []const u8) anyerror!void = null,
@@ -869,6 +870,7 @@ pub const BreadcrumbsControlCollection = struct {
     /// The control selects the upstream file or outline tree. Dispose the old
     /// tree before reclaiming the arena that owns its data-source elements.
     fn showPicker(self: *BreadcrumbsControlCollection, pane: *GroupPane, selection: Selection, anchor: Anchor) !void {
+        self.closePicker();
         if (self.picker) |picker| picker.deinit();
         self.picker = null;
         _ = self.picker_arena.reset(.retain_capacity);
@@ -880,11 +882,13 @@ pub const BreadcrumbsControlCollection = struct {
             .open_file = openFile,
             .file_icon_theme = pickerFileIconTheme,
             .request_render = pickerRequestRender,
+            .did_hide = pickerDidHide,
         }, .{
             .context = self,
             .arena = arena,
             .reveal = revealOutline,
             .request_render = pickerRequestRender,
+            .did_hide = pickerDidHide,
         });
         self.picker = picker;
         picker.setThemeColors(self.theme);
@@ -901,7 +905,25 @@ pub const BreadcrumbsControlCollection = struct {
             },
             .outline => |outline| try picker.showOutline(outline.outline, if (outline.placeholder) null else outline.element, anchor, anchor_y),
         }
+        if (self.host.context_view) |service| {
+            try service.showContextView(.{ .context = self, .render = renderPicker, .on_hide = hidePicker });
+        }
         self.host.request_render(self.host.context);
+    }
+
+    fn renderPicker(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
+        if (self.picker) |picker| try picker.renderDom(parent, self.part.cell_borders);
+    }
+
+    fn hidePicker(context: *anyopaque) void {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
+        self.closePicker();
+    }
+
+    fn pickerDidHide(context: *anyopaque) void {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
+        if (self.host.context_view) |service| service.hideContextView();
     }
 
     fn openFile(context: *anyopaque, path: []const u8) anyerror!void {

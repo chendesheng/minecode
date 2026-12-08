@@ -256,7 +256,7 @@ record the omitted selectors here.
 
 Layout geometry is owned by the derived box tree, not style declarations or DOM
 node payloads. Measure a laid-out node through `Node.boundingRect()` after
-`Surface.ensureLayout()`, or query a caller-owned layout tree directly.
+`Window.ensureLayout()`, or query a caller-owned layout tree directly.
 Authored cell lengths, percentages, edge/gap declarations, translations and
 flex factors use compact `f32` fields. The cascade converts padding, borders,
 margins, gaps and translations to signed Q25.6 `LayoutUnit`; cell/percentage

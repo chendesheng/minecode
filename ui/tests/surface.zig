@@ -4,8 +4,8 @@ const cell = ui.cell;
 const dom = ui.dom;
 const paint = ui.paint;
 const style = ui.style;
-const Pointer = ui.surface.Pointer;
-const Surface = ui.surface.Surface;
+const Pointer = ui.Pointer;
+const Surface = ui.Window;
 
 test "Surface: resize replaces the frame and re-solves layout" {
     const allocator = std.testing.allocator;

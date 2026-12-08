@@ -111,7 +111,7 @@ pub fn main(init: std.process.Init) !void {
 
 const Gallery = struct {
     allocator: Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     /// Owner-thread WorkerIo for scene image loads (`Example.provide_io`) and its
     /// wake pipe, so a download never blocks the gallery loop.
     worker_io: *ui.WorkerIo,

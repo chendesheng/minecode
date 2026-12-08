@@ -603,7 +603,7 @@ test "activityBar: hit testing and cycling use the ported model" {
 
 test "activityBar: draws the active entry from the model" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 3, .rows = 4 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 3, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -651,7 +651,7 @@ test "activityBar: overflow row lists hidden entries" {
     try std.testing.expect(overflowVisible(&part, rect));
     try std.testing.expectEqual(@as(usize, 3), visibleCapacity(rect));
 
-    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 3, .rows = 4 });
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 3, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

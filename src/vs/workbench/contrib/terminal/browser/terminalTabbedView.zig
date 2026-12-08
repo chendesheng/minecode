@@ -28,12 +28,8 @@ pub const TerminalTabbedView = struct {
     // tab list state, terminal labels or theme did not change. `dom_blits`
     // records the rectangles the tree painted so the frame compositor never
     // has to blit (and thus overpaint) the terminal emulator's cells.
-    dom_surface: ?ui.Surface = null,
+    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     dom_signature: ?u64 = null,
-    dom_root: ?*ui.Node = null,
-    dom_allocator: ?std.mem.Allocator = null,
-    dom_blits: [16]ui.Rect = undefined,
-    dom_blit_count: usize = 0,
 
     pub fn setListFocused(self: *TerminalTabbedView, focused: bool) void {
         if (self.tab_list.focused == focused) return;
@@ -67,11 +63,8 @@ pub const TerminalTabbedView = struct {
 
     pub fn deinit(self: *TerminalTabbedView, allocator: std.mem.Allocator) void {
         if (self.width_storage_path) |path| allocator.free(path);
-        if (self.dom_surface) |*surface| surface.deinit();
-        self.dom_surface = null;
-        self.dom_root = null;
+        self.body.deinit();
         self.dom_signature = null;
-        self.dom_blit_count = 0;
     }
 
     pub fn shouldShowTabs(config: Config, instances: usize, groups: usize) bool {
@@ -335,7 +328,7 @@ pub const TerminalTabbedView = struct {
     /// toolbar action strip and every divider are built once as retained DOM
     /// nodes and blitted into the frame at their own rectangles, after the
     /// emulator cells so a chrome blit never overpaints them.
-    pub fn render(self: *TerminalTabbedView, grid: *ui.CellGrid, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors) !void {
+    pub fn render(self: *TerminalTabbedView, parent: *ui.Node, grid: *ui.CellGrid, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors) !void {
         const l = self.layoutForService(rect, service);
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
@@ -349,6 +342,7 @@ pub const TerminalTabbedView = struct {
                 }
             }
         }
+        try self.body.mount(parent);
         try self.renderChromeDom(grid, service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
     }
 
@@ -371,29 +365,11 @@ pub const TerminalTabbedView = struct {
         const active_title = if (service.active()) |instance| instance.displayTitle() else null;
         const signature = self.chromeSignature(service, rect, l, chrome_toolbar, active_title, palette);
 
-        const allocator = self.dom_allocator orelse grid.allocator;
-        if (self.dom_surface == null or self.dom_surface.?.doc.cols != width or self.dom_surface.?.doc.rows != height) {
-            if (self.dom_surface) |*surface| surface.deinit();
-            self.dom_surface = try ui.Surface.init(allocator, .{ .cols = width, .rows = height });
-            self.dom_allocator = allocator;
-            self.dom_root = null;
-            self.dom_signature = null;
-        }
-        if (self.dom_signature != signature) {
-            const doc = self.dom_surface.?.document();
-            doc.clear();
-            self.dom_blit_count = 0;
-            const root = try doc.createElement(.div);
-            try root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(width) },
-                .height = .{ .cells = @floatFromInt(height) },
-            });
-            doc.setRoot(root);
-            self.dom_root = root;
-
+        const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, null);
+        root.setPointerEvents(false);
+        if (self.dom_signature != signature or root.first_child == null) {
+            root.clearChildren();
+            const doc = root.document;
             const origin_x = rect.x.snap();
             const origin_y = rect.y.snap();
             if (l.sash_x) |sash| {
@@ -402,12 +378,10 @@ pub const TerminalTabbedView = struct {
                 const tabs_width = l.tabs.w.snap();
                 const tabs_height = l.tabs.h.snap();
                 try tabs.renderDom(doc, root, service, &self.tab_list, tabs_left, tabs_top, tabs_width, tabs_height, palette);
-                self.pushBlit(l.tabs);
                 try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette);
-                self.pushBlit(ui.Rect.fromFloats(@floatFromInt(sash), l.tabs.floatY(), 1, l.tabs.floatH()));
             }
             if (chrome_toolbar) |t| {
-                try self.appendToolbarDom(doc, root, t, active_title, rect, palette);
+                try appendToolbarDom(doc, root, t, active_title, rect, palette);
             }
             if (service.active() != null) {
                 const group = service.group.groupRange(service.group.active);
@@ -417,39 +391,16 @@ pub const TerminalTabbedView = struct {
                     if (pane.floatX() <= previous.floatX() + previous.floatW()) continue;
                     const divider_x = pane.x.snap() - 1;
                     try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette);
-                    self.pushBlit(ui.Rect.fromFloats(@floatFromInt(divider_x), pane.floatY(), 1, pane.floatH()));
                 }
             }
-            try self.dom_surface.?.paintFrame();
             self.dom_signature = signature;
         }
-        const surface = &self.dom_surface.?;
-        const origin_x = rect.x.snap();
-        const origin_y = rect.y.snap();
-        for (self.dom_blits[0..self.dom_blit_count]) |blit| {
-            // The chrome surface is panel-sized, so each blit copies the cells
-            // from its own source rectangle instead of the top-left corner.
-            try grid.blitSub(
-                surface.grid(),
-                ui.cell.snap(blit.x),
-                ui.cell.snap(blit.y),
-                ui.cell.snap(blit.x) -| origin_x,
-                ui.cell.snap(blit.y) -| origin_y,
-                ui.cell.snap(blit.w),
-                ui.cell.snap(blit.h),
-            );
-        }
-    }
-
-    fn pushBlit(self: *TerminalTabbedView, rect: ui.Rect) void {
-        if (self.dom_blit_count >= self.dom_blits.len) return;
-        self.dom_blits[self.dom_blit_count] = rect;
-        self.dom_blit_count += 1;
+        try self.body.paint(grid);
     }
 
     /// The active terminal name is the flexible child of its picker. Each
     /// action keeps its full cell box, including the dropdown and its padding.
-    fn appendToolbarDom(self: *TerminalTabbedView, doc: *ui.Document, root: *ui.Node, t: Toolbar, title: ?[]const u8, rect: ui.Rect, palette: ?*const ThemeColors) !void {
+    fn appendToolbarDom(doc: *ui.Document, root: *ui.Node, t: Toolbar, title: ?[]const u8, rect: ui.Rect, palette: ?*const ThemeColors) !void {
         const row = try doc.createElement(.div);
         try row.setStyle(.{
             .position = .absolute,
@@ -480,7 +431,6 @@ pub const TerminalTabbedView = struct {
             try appendToolbarIcon(doc, row, tabs.splitIcon(palette), action_width);
             try appendToolbarIcon(doc, row, tabs.killIcon(palette), action_width);
         }
-        self.pushBlit(ui.Rect.fromFloats(@floatFromInt(t.left), rect.floatY(), @floatFromInt(t.right - t.left), 1));
     }
 
     fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize) !void {

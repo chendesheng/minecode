@@ -323,7 +323,7 @@ pub const InputBox = struct {
     /// uses the whole width for text.
     pub fn build(self: *InputBox, doc: *Document, width: usize) !*Node {
         const text_width = self.textWidth(width);
-        const root = try doc.createElement(.div);
+        const root = try doc.createElement(.input);
         root.asElement().focusable = self.enabled;
         self.releaseNode();
         self.node = root.retain();
@@ -342,6 +342,23 @@ pub const InputBox = struct {
             .wheel = onMouse,
         });
 
+        try self.renderContents(root, text_width);
+        return root;
+    }
+
+    /// Repaints the existing input element while preserving document focus.
+    pub fn render(self: *InputBox, width: usize) !void {
+        const root = self.currentNode() orelse return;
+        const text_width = self.textWidth(width);
+        root.asElement().focusable = self.enabled;
+        try root.setStyle(self.rootStyle(text_width));
+        root.clearChildren();
+        try self.renderContents(root, text_width);
+    }
+
+    fn renderContents(self: *InputBox, root: *Node, text_width: usize) !void {
+        const doc = root.document;
+        defer self.updateTextCursor(root);
         defer if (self.flash.active()) self.paintFlash();
         if (self.focused != self.last_focused) {
             self.follow_caret = true;
@@ -357,8 +374,7 @@ pub const InputBox = struct {
             self.scroll_x.offset = 0;
             self.last_cursor = self.cursor;
             self.last_width = text_width;
-            self.updateTextCursor(root);
-            return root;
+            return;
         }
 
         if (!self.focused or !self.enabled) {
@@ -368,7 +384,7 @@ pub const InputBox = struct {
             self.last_cursor = self.cursor;
             self.last_width = text_width;
             try self.appendValue(doc, root, self.value.items, self.baseStyle());
-            return root;
+            return;
         }
 
         self.clampState();
@@ -393,7 +409,7 @@ pub const InputBox = struct {
             const visible_end = @min(self.selectionEnd(), len);
             if (visible_end <= visible_start) {
                 try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
-                return root;
+                return;
             }
             if (visible_start > start) {
                 try self.appendValue(doc, root, self.value.items[start..visible_start], self.baseStyle());
@@ -402,16 +418,16 @@ pub const InputBox = struct {
             if (visible_end < len) {
                 try self.appendValue(doc, root, self.value.items[visible_end..], self.baseStyle());
             }
-            return root;
+            return;
         }
 
         try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
-        self.updateTextCursor(root);
-        return root;
+        return;
     }
 
     fn updateTextCursor(self: *const InputBox, node: *Node) void {
-        if (self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
+        const active = node.document.focusedElement();
+        if (active == node and self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
             const column = self.measureValue(node.document, self.value.items[self.view_start..self.cursor]);
             if (column < self.last_width) {
                 node.document.text_cursor = .{ .owner = node, .column = column };

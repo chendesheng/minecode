@@ -24,6 +24,7 @@
 //   scrollbar are one cell tall.
 // - Multiline messages, input validation/history, multi-selection, tree
 //   filtering and automatic reveal are unported.
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -272,9 +273,12 @@ pub const SCMViewPane = struct {
     arena: std.heap.ArenaAllocator,
     /// The terminal projection of `SCMInputWidget` for the active repository.
     input_box: ui.InputBox,
-    input_surface: ?ui.Surface = null,
-    list_surface: ?ui.Surface = null,
-    header_surface: ?ui.Surface = null,
+    input_area: ?*ui.Node = null,
+    input_editor: ?*ui.Node = null,
+    input_holder: ?*ui.Node = null,
+    action_button: ?*ui.Node = null,
+    list_body: ViewBody = .{},
+    header_body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
     input_focused: bool = false,
     input_rows: usize = 0,
@@ -305,9 +309,12 @@ pub const SCMViewPane = struct {
         self.list_focus.deinit();
         self.rows.deinit();
         self.input_box.deinit();
-        if (self.input_surface) |*surface| surface.deinit();
-        if (self.list_surface) |*surface| surface.deinit();
-        if (self.header_surface) |*surface| surface.deinit();
+        if (self.input_area) |area| {
+            area.remove();
+            area.release();
+        }
+        self.list_body.deinit();
+        self.header_body.deinit();
         self.arena.deinit();
         freeMapKeys(&self.collapsed_repositories, self.allocator);
         freeMapKeys(&self.collapsed_groups, self.allocator);
@@ -986,11 +993,21 @@ pub const SCMViewPane = struct {
     pub fn setPaneFocused(self: *SCMViewPane, focused: bool) void {
         self.pane_focused = focused;
         self.list_focus.setFocused(focused and !self.input_focused);
+        if (self.input_box.currentNode()) |input| {
+            if (focused and self.input_focused) {
+                _ = input.focus();
+            } else input.blur();
+        }
     }
 
     fn setInputFocused(self: *SCMViewPane, focused: bool) void {
         self.input_focused = focused;
         self.list_focus.setFocused(self.pane_focused and !focused);
+        if (self.input_box.currentNode()) |input| {
+            if (focused) {
+                _ = input.focus();
+            } else input.blur();
+        }
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
@@ -1338,10 +1355,11 @@ pub const SCMViewPane = struct {
         const over_input = self.inputVisible() and local.y == 0 and
             local.x >= css.gutter and local.x < width -| css.right_inset;
 
+        var mouse = event.*;
         switch (local.kind) {
             .move => {
                 self.hovered_input_action = action;
-                if (over_input) _ = self.input_box.handleMouse(local);
+                if (over_input) _ = self.input_box.handleMouse(&mouse);
             },
             .down, .click => {
                 if (local.button != .left) return false;
@@ -1360,7 +1378,7 @@ pub const SCMViewPane = struct {
                     const enabled = if (self.activeInput()) |input| input.enabled() else false;
                     self.setInputFocused(over_input and enabled);
                     self.input_box.focused = self.input_focused;
-                    if (self.input_focused) _ = self.input_box.handleMouse(local);
+                    if (self.input_focused) _ = self.input_box.handleMouse(&mouse);
                 }
             },
             else => {},
@@ -1527,7 +1545,9 @@ pub const SCMViewPane = struct {
 
         const visible_input_rows = @min(list_height, self.input_rows -| self.scroll);
         if (visible_input_rows > 0) {
-            try self.renderInput(grid, x, list_top, list_width, self.scroll, visible_input_rows, palette, options);
+            try self.renderInput(grid, list_width, self.scroll, visible_input_rows, palette, focused, options);
+        } else if (self.input_area) |area| {
+            try area.setStyle(.{ .display = .none });
         }
         try self.renderDomRows(
             grid,
@@ -1558,15 +1578,6 @@ pub const SCMViewPane = struct {
         return .{ .depth = depth, .first = parent + 1, .end = end };
     }
 
-    fn ensureListSurface(self: *SCMViewPane, width: usize, height: usize) !*ui.Surface {
-        if (self.list_surface) |*surface| {
-            try surface.resize(width, height);
-            return surface;
-        }
-        self.list_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-        return &self.list_surface.?;
-    }
-
     /// Publishes the virtualized SCM row window as DOM rows inside a
     /// `ScrollView`. The input/action rows keep their own surface; the list
     /// body starts below the visible input rows, while the scrollbar is
@@ -1583,25 +1594,8 @@ pub const SCMViewPane = struct {
     ) !void {
         const rows = @min(height, 2);
         if (rows == 0) return;
-        const surface = if (self.header_surface) |*value| blk: {
-            if (value.doc.cols != width or value.doc.rows != rows) try value.resize(width, rows);
-            break :blk value;
-        } else blk: {
-            self.header_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = rows });
-            break :blk &self.header_surface.?;
-        };
-        const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(rows) },
-            .background = palette.background,
-        });
-        doc.setRoot(root);
+        const root = try self.header_body.update(x, y, width, rows, palette.background);
+        const doc = root.document;
         const title = try doc.createElement(.span);
         try title.setStyle(.{
             .position = .absolute,
@@ -1634,46 +1628,57 @@ pub const SCMViewPane = struct {
             _ = try divider.appendChild(divider_text);
             _ = try root.appendChild(divider);
         }
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, y, width, rows);
+        try self.header_body.paint(grid);
+    }
+
+    pub fn mountInput(self: *SCMViewPane, parent: *ui.Node) !void {
+        try self.header_body.mount(parent);
+        try self.list_body.mount(parent);
+        if (self.input_area) |area| {
+            if (area.parent != parent) _ = try parent.appendChild(area);
+            return;
+        }
+        const doc = parent.document;
+        _ = try doc.registerSheet(css.sheet);
+        const root = try doc.createElement(.div);
+        errdefer root.remove();
+        const editor = try doc.createElement(.div);
+        try editor.addClass(css.Class.scm_editor);
+        _ = try root.appendChild(editor);
+        const holder = try doc.createElement(.div);
+        _ = try editor.appendChild(holder);
+        _ = try parent.appendChild(root);
+        self.input_area = root.retain();
+        self.input_editor = editor;
+        self.input_holder = holder;
     }
 
     /// The input and Git action button use the same horizontal inset.
     fn renderInput(
         self: *SCMViewPane,
         grid: *ui.CellGrid,
-        x: usize,
-        y: usize,
         width: usize,
         first_row: usize,
         rows: usize,
         palette: Colors,
+        focused: bool,
         options: RenderOptions,
     ) !void {
         const control_width = width -| (css.gutter + css.right_inset);
         if (control_width == 0) return;
-        if (self.input_surface == null) {
-            self.input_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = rows });
-            _ = try self.input_surface.?.document().registerSheet(css.sheet);
-        }
-        const surface = &self.input_surface.?;
-        try surface.resize(width, rows);
-        surface.setCellBorders(options.cell_borders);
-        surface.border_capabilities = options.border_capabilities;
-        const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
+        const root = self.input_area orelse return;
+        const doc = root.document;
         try root.setStyle(.{
             .position = .absolute,
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
+            .top = .{ .cells = @floatFromInt(self.header_rows) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(rows) },
             .overflow = .hidden,
             .background = palette.background,
         });
 
         if (first_row == 0 and self.inputVisible()) {
-            const editor = try doc.createElement(.div);
-            try editor.addClass(css.Class.scm_editor);
+            const editor = self.input_editor.?;
             try editor.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = css.gutter },
@@ -1687,8 +1692,7 @@ pub const SCMViewPane = struct {
             self.input_box.placeholder_color = palette.input_placeholder;
             self.input_box.selection_background = palette.active_selection;
             self.input_box.selection_foreground = palette.selection_foreground;
-            self.input_box.focused = self.input_focused;
-            const holder = try doc.createElement(.div);
+            const holder = self.input_holder.?;
             try holder.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
@@ -1696,12 +1700,17 @@ pub const SCMViewPane = struct {
                 .width = .{ .cells = @floatFromInt(control_width -| 2) },
                 .height = .{ .cells = 1 },
             });
-            const node = try self.input_box.build(doc, control_width -| 2);
-            _ = try holder.appendChild(node);
-            _ = try editor.appendChild(holder);
-            _ = try root.appendChild(editor);
-        }
+            if (self.input_box.currentNode() == null) {
+                const node = try self.input_box.build(doc, control_width -| 2);
+                _ = try holder.appendChild(node);
+                if (focused and self.input_focused) _ = node.focus();
+            } else try self.input_box.render(control_width -| 2);
+        } else try self.input_editor.?.setStyle(.{ .display = .none });
 
+        if (self.action_button) |button| {
+            button.remove();
+            self.action_button = null;
+        }
         const button_row = self.actionButtonRow();
         if (self.showActionButton() and button_row >= first_row and button_row - first_row < rows) {
             const branch_action = self.activeBranchAction();
@@ -1731,6 +1740,7 @@ pub const SCMViewPane = struct {
                 .border_color = background,
             });
             _ = try root.appendChild(split);
+            self.action_button = split;
             const primary = try doc.createElement(.span);
             try primary.addClass(css.Class.primary_button);
             try primary.setStyle(.{
@@ -1755,9 +1765,7 @@ pub const SCMViewPane = struct {
                 _ = try split.appendChild(dropdown);
             }
         }
-        doc.setRoot(root);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, y, width, rows);
+        if (doc.defaultView()) |window| try window.paintElementInto(root, grid);
     }
 
     fn renderDomRows(
@@ -1775,19 +1783,8 @@ pub const SCMViewPane = struct {
         const body_rows = list_height -| visible_input_rows;
         const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
         if (body_rows > 0 and list_width > 0) {
-            const surface = try self.ensureListSurface(list_width, body_rows);
-            const doc = surface.document();
-            doc.clear();
-            const root = try doc.createElement(.div);
-            try root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(list_width) },
-                .height = .{ .cells = @floatFromInt(body_rows) },
-                .background = palette.background,
-            });
-            doc.setRoot(root);
+            const root = try self.list_body.update(x, list_top + visible_input_rows, list_width, body_rows, palette.background);
+            const doc = root.document;
             try self.list_scroll_view.init(doc, root, .{
                 .top = -@as(f64, @floatFromInt(visible_input_rows)),
                 .width = list_width,
@@ -1813,6 +1810,7 @@ pub const SCMViewPane = struct {
                     .overflow = .hidden,
                 });
                 const template = try renderer.render_template(renderer.context, row_node);
+                defer doc.allocator.destroy(@as(*ScmDomTemplate, @ptrCast(@alignCast(template))));
                 try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
                     .selected = self.selection != null and self.selection.? == row_index,
                     .focused = focused and self.list_focused,
@@ -1822,8 +1820,7 @@ pub const SCMViewPane = struct {
                 });
                 _ = try self.list_scroll_view.contentNode().appendChild(row_node);
             }
-            try surface.paintFrame();
-            try grid.blit(surface.grid(), x, list_top + visible_input_rows, list_width, body_rows);
+            try self.list_body.paint(grid);
         }
 
         ui.ScrollView.paintBar(grid, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(list_top), @floatFromInt(width), @floatFromInt(list_height)), total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
@@ -1995,7 +1992,8 @@ pub const SCMViewPane = struct {
 
     fn renderScmTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
         const doc = container.document;
-        const template = try doc.arena.allocator().create(ScmDomTemplate);
+        const template = try doc.allocator.create(ScmDomTemplate);
+        errdefer doc.allocator.destroy(template);
         const surface = try doc.createElement(.div);
         try surface.setStyle(scmRowSurfaceStyle(.{ .r = 0, .g = 0, .b = 0 }));
         _ = try container.appendChild(surface);
@@ -2579,6 +2577,7 @@ const TestProvider = struct {
 
 const Fixture = struct {
     allocator: Allocator,
+    window: ui.Window,
     service: scm_service_mod.SCMService = undefined,
     provider: TestProvider = undefined,
     host: TestHost = .{},
@@ -2587,6 +2586,9 @@ const Fixture = struct {
 
     fn init(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
         self.allocator = allocator;
+        self.window = try ui.Window.init(allocator, .{ .cols = 120, .rows = 40 });
+        errdefer self.window.deinit();
+        self.window.document().setRoot(try self.window.document().createElement(.div));
         self.host = .{};
         self.service = scm_service_mod.SCMService.init(allocator);
         errdefer self.service.deinit();
@@ -2607,11 +2609,13 @@ const Fixture = struct {
             .commit = TestHost.commit,
             .status = TestHost.status,
         });
+        try self.view.mountInput(self.window.document().root.?);
         self.view.setConfig(config);
     }
 
     fn deinit(self: *Fixture) void {
         self.view.deinit();
+        self.window.deinit();
         self.service.deinit();
         self.provider.deinit();
         self.* = undefined;
@@ -2679,6 +2683,10 @@ test "scmView: hover reveals ancestor guides and resource actions" {
 
 test "scmView: welcome text without providers" {
     const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var service = scm_service_mod.SCMService.init(allocator);
     defer service.deinit();
     var interface = service.interface();
@@ -2692,6 +2700,7 @@ test "scmView: welcome text without providers" {
         .status = TestHost.status,
     });
     defer view.deinit();
+    try view.mountInput(parent);
     view.refresh();
     try testing.expectEqual(@as(usize, 1), view.rows.items.len);
     try testing.expectEqual(RowKind.welcome, view.rows.items[0].kind);

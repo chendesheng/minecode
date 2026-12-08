@@ -192,7 +192,7 @@ provider decision and compatible-query fallback.
   `ui.css.Sheet`; register it in
   `src/vs/editor/browser/editorCss.zig`. Do not add a CSS parser or generator.
 - The renderer is a double-buffered cell grid with an ANSI frame diff; see
-  `docs/terminal-ui.md`. Library tests read `Surface.grid()`, not ANSI strings.
+  `docs/terminal-ui.md`. Library tests read `Window.grid()`, not ANSI strings.
 - Layout runs on the derived box tree in `ui/src/layout/box.zig`, never on DOM nodes:
   viewport root, principal element boxes, anonymous inline/flex-item boxes and
   text boxes. `ui/src/layout/layout.zig` solves that tree;
@@ -227,7 +227,7 @@ provider decision and compatible-query fallback.
   retained line window and retained chrome parts (gutter, scrollbar, widgets,
   status) and drives the `ui` Surface and box tree. Do not rebuild the whole
   document per frame; `Document.clear` is only for document creation or reset.
-  A viewport change must resize the `ui.Surface` in place and discard only the
+  A viewport change must resize the `ui.Window` in place and discard only the
   line window, not the retained chrome. The read-only `--preview` variant is
   the `runPreview` path in `src/tui/app.zig`.
 - Widgets and view contributions ported from `src/vs/editor/contrib/...` build

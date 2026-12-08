@@ -11,7 +11,7 @@ const Modifiers = event_mod.Modifiers;
 const MouseEvent = event_mod.MouseEvent;
 const InputBox = ui.inputbox.InputBox;
 
-const Surface = ui.surface.Surface;
+const Surface = ui.Window;
 
 fn keyEvent(key: Key, mods: Modifiers) KeyEvent {
     return .{ .key = key, .mods = mods };
@@ -20,6 +20,7 @@ fn keyEvent(key: Key, mods: Modifiers) KeyEvent {
 fn renderRow(surface: *Surface, input: *InputBox, allocator: Allocator, width: usize) ![]u8 {
     const root = try input.build(surface.document(), width);
     surface.document().setRoot(root);
+    if (input.focused) _ = root.focus();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try surface.render(&out.writer, .{});
@@ -273,8 +274,7 @@ test "InputBox: the caret is a bar at the insertion point" {
     try std.testing.expectEqual(ui.screen.TextCursor{ .row = 0, .col = 2 }, surface.grid().text_cursor.?);
     var left = keyEvent(.left, .{});
     try std.testing.expect(input.handleKey(&left));
-    const root = try input.build(surface.document(), 10);
-    surface.document().setRoot(root);
+    try input.render(10);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try surface.render(&out.writer, .{});
@@ -399,6 +399,7 @@ test "InputBox: dense style stays one row with a focus background" {
 
     const root = try input.build(surface.document(), 6);
     surface.document().setRoot(root);
+    try std.testing.expect(root.focus());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try surface.render(&out.writer, .{});

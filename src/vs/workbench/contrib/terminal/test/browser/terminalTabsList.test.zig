@@ -90,6 +90,10 @@ fn launchFakeTerminal(service: *TerminalService, allocator: Allocator) anyerror!
 fn noopHostRequest(_: *anyopaque, _: usize, _: ext_host.Request) anyerror!void {}
 
 test "terminal tabbed view paints the tab strip, toolbar and split dividers as retained DOM" {
+    var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const allocator = std.testing.allocator;
     const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
     defer service.deinit();
@@ -104,7 +108,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     const title_end: usize = 10;
     const title_right: usize = 73;
 
-    try view.render(&grid, service, rect, title_end, title_right, null);
+    try view.render(parent, &grid, service, rect, title_end, title_right, null);
     const layout = view.layoutForService(rect, service);
     const sash = layout.sash_x orelse return error.MissingSash;
     const tabs_row = ui.cell.snap(layout.tabs.y);
@@ -116,19 +120,19 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row + 1)]);
 
     // The tree is retained across unchanged frames (same root node).
-    const retained = view.dom_root.?;
-    try view.render(&grid, service, rect, title_end, title_right, null);
-    try std.testing.expectEqual(retained, view.dom_root.?);
+    const retained = view.body.element.?;
+    try view.render(parent, &grid, service, rect, title_end, title_right, null);
+    try std.testing.expectEqual(retained, view.body.element.?);
 
     // Hover repaints the hovered, not-active tab row with the list hover
     // color; the active row keeps the active-selection background.
     view.tab_list.hovered = 0;
-    try view.render(&grid, service, rect, title_end, title_right, null);
+    try view.render(parent, &grid, service, rect, title_end, title_right, null);
     const hover_bg = ui.cell.packColor(ui.Color{ .r = 41, .g = 45, .b = 46 });
     const active_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 55, .b = 60 });
     try std.testing.expectEqual(hover_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row)]);
     try std.testing.expectEqual(active_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row + 1)]);
-    try std.testing.expectEqual(ui.Pointer.pointer, view.dom_root.?.first_child.?.first_child.?.computedStyle().pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, view.body.element.?.first_child.?.first_child.?.computedStyle().pointer);
     view.tab_list.hovered = null;
 
     // Splitting the two instances adds a DOM pane divider inside the terminal
@@ -137,7 +141,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     const second = service.at(1).?;
     try service.group.joinInstances(&.{ first, second });
     view.tab_list.resize(6);
-    try view.render(&grid, service, rect, title_end, title_right, null);
+    try view.render(parent, &grid, service, rect, title_end, title_right, null);
     const narrow = view.layoutForService(rect, service);
     const content = narrow.terminal;
     const first_pane = service.group.paneRect(content, service.group.groupRange(service.group.active).first);
@@ -167,13 +171,22 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
 }
 
 test "narrow toolbar reserves terminal actions before panel tab text" {
+    var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const panel = @import("../../../../browser/parts/panel/panelPart.zig");
     const allocator = std.testing.allocator;
     const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
     defer service.deinit();
     _ = try service.create();
+    var window = try ui.Window.init(allocator, .{ .cols = 70, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = panel.PanelPart.init(allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "output", .name = "Output", .order = 1 });
     try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 2 });
     _ = try part.openPaneComposite("terminal");
@@ -187,7 +200,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
         try panel.renderTitle(&part, &grid, rect, true, null, &.{}, view.toolbarWidth(rect, service));
         const left = panel.titleContentEnd(&part, rect);
         const right = panel.titleActionsStart(&part, rect);
-        try view.render(&grid, service, rect, left, right, null);
+        try view.render(parent, &grid, service, rect, left, right, null);
         const expected = [_]struct { glyph: u32, hit: std.meta.Tag(@import("../../browser/terminalTabbedView.zig").Hit), width: usize }{
             .{ .glyph = '+', .hit = .new_terminal, .width = 3 },
             .{ .glyph = try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), .hit = .profiles, .width = 2 },

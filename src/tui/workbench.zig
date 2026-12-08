@@ -33,8 +33,8 @@ const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/b
 const TERMINAL_CONTAINER_ID = "terminal";
 
 /// Creates the terminal document and its window element at a stable address.
-pub fn initWindowSurface(surface: *ui.Surface, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
-    surface.* = try ui.Surface.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
+pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
+    surface.* = try ui.Window.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
     errdefer surface.deinit();
     const document = surface.document();
     document.setRoot(try document.createElement(.div));
@@ -235,7 +235,14 @@ const sash_highlight_width: u8 = 64;
 /// resulting frame. The benchmark and host integration tests use this path.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     if (workbench.pointer_shapes) try workbench.pointer_state.update(writer, workbench.pointer);
-    const editor_surface = try synchronizeEditorDom(workbench);
+    const ui_window = try synchronizeEditorDom(workbench);
+    if (workbench.quick_access.isOpen()) {
+        const widget = workbench.quick_access.widget;
+        widget.caps = if (workbench.part.cell_borders) workbench.part.cell_border_capabilities else .{};
+        widget.open_to_bottom = workbench.preferredSideBySideDirection() == .DOWN;
+        if (workbench.layout.main_container) |container| try workbench.quick_access.render(container);
+    }
+    workbench.removeHostLabels();
     workbench.frame.begin();
     if (workbench.theme_palette) |palette| {
         workbench.frame.next.fillRect(
@@ -247,9 +254,9 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
         );
     }
     paintActivityBar(workbench);
+    if (workbench.layout.getContainer(.activitybar)) |activitybar| try ui_window.paintElementInto(activitybar, &workbench.frame.next);
     if (workbench.geometry().sidebarShown()) {
         try paintSidebarContents(workbench);
-        if (workbench.focus != .sidebar) workbench.frame.next.text_cursor = null;
         renderSidebarFrame(workbench);
         if (workbench.activeSidebarViewContainer()) |container| {
             if (container.drop_activity) |drop_rect| {
@@ -259,17 +266,12 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     }
     if (workbench.layout.isVisible(.editor)) {
         renderCenteredLayoutMargins(workbench);
-        const previous_cursor = workbench.frame.next.text_cursor;
-        try paintEditorGroups(workbench, editor_surface);
-        if (workbench.focus != .editor) workbench.frame.next.text_cursor = previous_cursor;
+        try paintEditorGroups(workbench, ui_window);
         renderEditorFrame(workbench);
         if (workbench.part.maximized_group == null) renderDividers(workbench, workbench.part.root);
     }
     if (workbench.geometry().panelShown()) {
-        const previous_cursor = workbench.frame.next.text_cursor;
         try renderPanel(workbench);
-        if (workbench.focus == .editor or workbench.focus == .sidebar)
-            workbench.frame.next.text_cursor = previous_cursor;
         renderPanelFrame(workbench);
     }
     if (!workbench.geometry().sidebarShown() and workbenchSashHighlighted(workbench, .sidebar)) {
@@ -282,35 +284,34 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     }
     workbench.titlebar_part.paint(&workbench.frame.next, workbench.theme_palette);
     try paintOverlaysAndStatus(workbench);
-    // Popups live on the dedicated overlay surface and paint after the UI
-    // surface and the cell-content rects (terminal, images, border frames).
-    try workbench.overlay_surface.paintInto(&workbench.frame.next);
+    // Native drag images and select popups are siblings of the workbench.
+    // Their cells cover native pane output as well as the workbench DOM.
+    try ui_window.ensureLayout();
+    if (ui_window.document().root) |viewport| {
+        var children = ui.dom.children(viewport);
+        while (children.next()) |child| {
+            if (child != workbench.layout.main_container)
+                try ui_window.paintElementInto(child, &workbench.frame.next);
+        }
+    }
     // Image uploads/placements must reach the terminal before the frame
     // body, in the same synchronized update, so a frame never shows
     // placeholder cells without their image data.
     const image_output = workbench.images.hasPending();
     if (image_output) try writer.writeAll("\x1b[?2026h");
     try workbench.images.flush(writer);
-    const encoded = try ui.ansi.encode(
-        workbench.allocator,
-        if (workbench.frame.have_prev) &workbench.frame.prev else null,
-        &workbench.frame.next,
-        .{ .synchronized = !image_output },
-    );
-    defer workbench.allocator.free(encoded);
-    if (encoded.len > 0) try writer.writeAll(encoded);
+    try ui_window.present(writer, .{ .synchronized = !image_output });
     if (image_output) try writer.writeAll("\x1b[?2026l");
-
-    workbench.frame.swap();
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
+    if (workbench.breadcrumbs.pickerVisible()) return null;
+    if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) return workbench.accessible_view.cursorCell();
     if (workbench.frame.prev.text_cursor) |caret| return .{ .row = caret.row, .col = caret.col };
-    if (workbench.quick_access.isOpen() or workbench.breadcrumbs.pickerVisible()) return null;
-    if (workbench.accessible_view.visible()) return workbench.accessible_view.cursorCell();
+    if (workbench.quick_access.isOpen()) return null;
     if (workbench.focus == .terminal) {
         if (!workbench.terminalVisible()) return null;
         const service = workbench.terminal_service orelse return null;
@@ -388,7 +389,7 @@ fn paintActivityBar(self: *Workbench) void {
         activity_bar_mod.renderDom(
             &self.activity_bar_part,
             &self.activity_service,
-            self.editor_surface.document(),
+            self.ui_window.document(),
             self.geometry().workbenchGridLayout().activity_bar,
             self.activeActivity(),
             self.focus == .sidebar,
@@ -413,42 +414,36 @@ fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
         .{ .x = 1, .text = "/", .color = foreground },
         .{ .x = 2, .text = query, .color = foreground },
     };
-    try blitHostTextSurface(self, &self.list_search_surface, x, y, width, 1, background, &segments);
+    self.list_search_label = try paintHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
 }
 
 const HostTextSegment = struct { x: usize, text: []const u8, color: ui.Color };
 
-/// Host-level one-row/body overlays that are not inside a pane DOM surface.
-/// Keep a retained `ui.Surface` and blit its painted cells into the frame so
-/// the host compositor no longer writes these text runs directly.
-fn blitHostTextSurface(
+/// Mount the visible native label in the part that owns its rectangle.
+fn paintHostLabel(
     self: *Workbench,
-    surface: *?ui.Surface,
+    part: layout_service_mod.Parts,
     x: usize,
     y: usize,
     width: usize,
     height: usize,
     background: ui.Color,
     segments: []const HostTextSegment,
-) !void {
-    if (width == 0 or height == 0) return;
-    if (surface.*) |*value| {
-        try value.resize(width, height);
-    } else {
-        surface.* = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-    }
-    const doc = surface.*.?.document();
-    doc.clear();
+) !?*ui.Node {
+    const parent = self.layout.getContainer(part) orelse return null;
+    const bounds = (try self.layout.getPart(part)).bounds orelse return null;
+    const doc = parent.document;
     const root = try doc.createElement(.div);
+    errdefer root.remove();
     try root.setStyle(.{
         .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = 0 },
+        .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
+        .top = .{ .cells = @floatFromInt(y -| bounds.y.snap()) },
         .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = @floatFromInt(height) },
         .background = background,
     });
-    doc.setRoot(root);
+    _ = try parent.appendChild(root);
     for (segments) |segment| {
         if (segment.x >= width) continue;
         const node = try doc.createElement(.div);
@@ -465,8 +460,8 @@ fn blitHostTextSurface(
         if (segment.text.len > 0) _ = try node.appendChild(try doc.createText(segment.text));
         _ = try root.appendChild(node);
     }
-    try surface.*.?.paintFrame();
-    try self.frame.next.blit(surface.*.?.grid(), x, y, width, height);
+    try self.ui_window.paintElementInto(root, &self.frame.next);
+    return root.retain();
 }
 
 /// Draws UTF-8 text and returns the next cell column.
@@ -507,37 +502,41 @@ fn paintSidebarContents(self: *Workbench) !void {
         if (self.explorer_container) |container| {
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
+            if (self.layout.getContainer(.sidebar)) |parent| try container.create(parent);
             try container.render(&self.frame.next, content, focused, self.theme_palette);
         } else if (self.sidebar) |sidebar| {
+            try sidebar.mount(self.layout.getContainer(.sidebar).?);
             try sidebar.render(&self.frame.next, content, focused, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
             });
         } else {
-            try renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, .sidebar, content);
         }
     } else if (std.mem.eql(u8, active_id, "search")) {
         if (self.search_window.view) |view| {
-            try view.render(&self.frame.next, content, .{
+            const parent = self.layout.getContainer(.sidebar) orelse return;
+            try view.render(parent, &self.frame.next, content, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
                 .border_capabilities = self.part.cell_border_capabilities,
             });
         } else {
-            try renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, .sidebar, content);
         }
     } else if (self.activeSidebarViewContainer()) |container| {
         // Every other side-bar container (Source Control, Extensions, …)
         // renders through its registered view-pane container.
         container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
         container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
+        if (self.layout.getContainer(.sidebar)) |parent| try container.create(parent);
         try container.render(&self.frame.next, content, focused, self.theme_palette);
     } else {
-        try renderPlaceholder(self, content, focused);
+        try renderPlaceholder(self, .sidebar, content);
     }
 }
 
-fn paintEditorGroups(self: *Workbench, editor_surface: *ui.Surface) !void {
+fn paintEditorGroups(self: *Workbench, ui_window: *ui.Window) !void {
     if (self.part.maximized_group) |expanded| {
         try renderPane(self, expanded);
     } else {
@@ -545,7 +544,7 @@ fn paintEditorGroups(self: *Workbench, editor_surface: *ui.Surface) !void {
             try renderPane(self, pane);
         }
     }
-    try editor_surface.paintInto(&self.frame.next);
+    if (self.layout.getContainer(.editor)) |editor| try ui_window.paintElementInto(editor, &self.frame.next);
     try renderSearchEditorQueries(self);
 }
 
@@ -556,20 +555,20 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
             .part_focused = self.focus == .statusbar,
         });
     }
-    if (self.core.notification_controller) |controller| try controller.render(self.editor_surface.document(), &self.frame.next, self.theme_palette);
-    if (self.scm.history) |graph| try graph.renderHover(&self.frame.next, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
-    if (self.accessible_view.visible()) self.frame.next.text_cursor = null;
-    try self.accessible_view.render(&self.frame.next);
+    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, &self.frame.next, self.theme_palette);
+    if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, &self.frame.next, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
+    if (self.layout.main_container) |container| try self.accessible_view.render(container, &self.frame.next);
     if (self.quick_access.isOpen()) {
-        self.frame.next.text_cursor = null;
-        self.quick_access.widget.caps = if (self.part.cell_borders) self.part.cell_border_capabilities else .{};
-        self.quick_access.widget.open_to_bottom = self.preferredSideBySideDirection() == .DOWN;
-        try self.quick_access.render(&self.frame.next);
+        const widget = self.quick_access.widget;
+        if (widget.controller.container) |container| {
+            try self.ui_window.paintElementInto(container, &self.frame.next);
+            widget.paintProgressFallback(&self.frame.next, widget.layout);
+        }
     }
-    if (self.breadcrumbs.picker) |popup| {
-        self.frame.next.text_cursor = null;
-        popup.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
-            std.log.scoped(.workbench).err("breadcrumb picker render failed: {s}", .{@errorName(err)});
+    if (self.context_view_service.delegate) |delegate| {
+        const view = self.context_view_service.element.?;
+        try delegate.render(delegate.context, view);
+        try self.ui_window.paintElementInto(view, &self.frame.next);
     }
     // Upstream context menus and confirm dialogs are native OS surfaces, not
     // DOM; the terminal keeps them as host-composited cell widgets.
@@ -610,24 +609,32 @@ fn renderPanel(self: *Workbench) !void {
     const content = panel_part_mod.contentRect(rect);
     if (terminal_active) {
         if (self.terminal_service) |service| {
-            try self.terminal_tabbed_view.render(&self.frame.next, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
+            try self.terminal_tabbed_view.render(self.layout.getContainer(.panel).?, &self.frame.next, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
         } else {
-            try renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, .panel, content);
         }
     } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
-        if (self.output_view) |*view| view.render(&self.frame.next, content, self.focus == .output, self.theme_palette);
+        if (self.output_view) |*view| {
+            try view.body.mount(self.layout.getContainer(.panel).?);
+            view.render(&self.frame.next, content, self.focus == .output, self.theme_palette);
+        }
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
-        if (self.bulk_edit_preview) |*view| view.render(&self.frame.next, content, self.focus == .bulk_edit, self.theme_palette) else try renderPlaceholder(self, content, focused);
+        if (self.bulk_edit_preview) |*view| {
+            try view.body.mount(self.layout.getContainer(.panel).?);
+            view.render(&self.frame.next, content, self.focus == .bulk_edit, self.theme_palette);
+        } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
+            try view.body.mount(self.layout.getContainer(.panel).?);
             try view.render(&self.frame.next, content, self.focus == .problems, .{ .show_header = false });
         } else {
-            try renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, .panel, content);
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
+        if (self.layout.getContainer(.panel)) |parent| try container.create(parent);
         try container.render(&self.frame.next, content, self.focus == .panel, self.theme_palette);
     } else {
-        try renderPlaceholder(self, content, focused);
+        try renderPlaceholder(self, .panel, content);
     }
 }
 
@@ -646,15 +653,11 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
         if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
         query.form.cell_borders = self.part.cell_borders;
-        query.form.focused = self.focus == .editor and pane == self.activePane() and query.query_focused;
-        try query.form.render(width);
-        try self.frame.next.blit(
-            query.form.grid(),
-            pane.rect.x.snap(),
-            pane.rect.y.snap() + pane.chromeHeight(),
-            width,
-            @min(height, query.headerRows()),
-        );
+        query.form.setFocused(self.focus == .editor and pane == self.activePane() and query.query_focused);
+        const parent = tab.element orelse continue;
+        const origin = parent.boundingRect();
+        try query.form.render(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
+        try parent.document.defaultView().?.paintElementInto(query.form.element.?, &self.frame.next);
     }
 }
 
@@ -666,14 +669,14 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     if (width == 0 or height == 0) return;
     // The tab strip draws its active/drop borders through the cell-border
     // protocol; the surface must paint borders the same way the frame grid did.
-    self.editor_surface.setCellBorders(self.part.cell_borders);
+    self.ui_window.setCellBorders(self.part.cell_borders);
     if (pane.isEmpty()) {
         tab_bar.clearDom(pane.tabStrip());
         return;
     }
 
     const active_group = pane.group == self.service.activeGroup();
-    try tab_bar.redraw(pane.tabStrip(), self.editor_surface.document(), .{
+    try tab_bar.redraw(pane.tabStrip(), self.ui_window.document(), .{
         .configuration = self.configuration,
         .workspace = self.workspace.getWorkspace(),
         .theme_service = self.theme_service,
@@ -688,14 +691,14 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     const chrome = pane.chromeHeight();
     if (chrome > height) return;
     if (chrome > pane.titleHeight()) {
-        try self.breadcrumbs.drawDom(self.editor_surface.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
+        try self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
     }
     if (pane.activeTab()) |active| {
-        try active.paint(&self.frame, x, y + chrome, width, height -| chrome);
+        try active.paint(self.frame, x, y + chrome, width, height -| chrome);
     }
 }
 
-fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) !void {
+fn renderPlaceholder(self: *Workbench, part: layout_service_mod.Parts, rect: ui.Rect) !void {
     const x = rect.x.snap();
     const y = rect.y.snap();
     const width = rect.w.snap();
@@ -713,8 +716,8 @@ fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) !void {
     else
         "Nothing to show here";
     const segments = [_]HostTextSegment{.{ .x = 1, .text = title, .color = foreground }};
-    try blitHostTextSurface(self, &self.placeholder_surface, x, y, width, height, background, &segments);
-    _ = focused;
+    const node = try paintHostLabel(self, part, x, y, width, height, background, &segments);
+    if (part == .sidebar) self.sidebar_placeholder = node else self.panel_placeholder = node;
 }
 
 /// Badges for the side bar composite bar (activity bar top/bottom), built
@@ -1265,7 +1268,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                 // Populate the hit rectangles before handling the click;
                 // the inactive pane's row was painted by a short-lived
                 // control whose hits are gone.
-                self.breadcrumbs.drawDom(self.editor_surface.document(), pane, ui.Rect.fromFloats(pane.rect.floatX(), @floatFromInt(breadcrumb_y), pane.rect.floatW(), 1), true) catch {};
+                self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(pane.rect.floatX(), @floatFromInt(breadcrumb_y), pane.rect.floatW(), 1), true) catch {};
                 if (event.button == .left and control.hitEditorTypeAt(event.x)) {
                     _ = control.clickEditorType(event.x, true) catch {};
                     self.requestFrame();
@@ -1466,14 +1469,7 @@ fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const 
 pub fn beginMousePointer(self: *Workbench) void {
     self.pointer = .default;
     self.hovered_sash = null;
-    _ = self.editor_surface.clearHover();
-    if (self.activeTab()) |tab| {
-        if (tab.registered_pane) |pane| {
-            if (pane.input_surface) |getSurface| {
-                if (getSurface(pane.context)) |surface| _ = surface.clearHover();
-            }
-        }
-    }
+    _ = self.ui_window.clearHover();
 }
 
 /// Resolves the pointer for the editor pane under a mouse cell. The tab
@@ -2729,13 +2725,13 @@ pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash
     return hovered == .workbench and hovered.workbench == sash;
 }
 
-fn synchronizeEditorDom(self: *Workbench) !*ui.Surface {
-    const surface = self.editor_surface;
+fn synchronizeEditorDom(self: *Workbench) !*ui.Window {
+    const surface = self.ui_window;
     try surface.resize(self.cols, self.rows);
     surface.border_capabilities = self.part.cell_border_capabilities;
     const watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
     const colors = watermark.Colors.fromTheme(self.theme_palette);
     const show_tips = self.part.count() == 1 and (if (self.configuration) |config| config.getBool(watermark.settings_key, true) else true);
-    try self.part.layoutEditorArea(surface, show_tips, colors, self.watermarkShortcuts());
+    try self.part.layoutEditorArea(show_tips, colors, self.watermarkShortcuts());
     return surface;
 }

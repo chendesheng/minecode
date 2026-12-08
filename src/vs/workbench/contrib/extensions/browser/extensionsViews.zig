@@ -19,7 +19,7 @@ const list_renderer = @import("extensionsList.zig");
 const extensions_css = @import("./media/extensionsViewlet_css.zig");
 const widgets = @import("extensionsWidgets.zig");
 const ListView = @import("../../../../base/browser/ui/list/listView.zig").ListView;
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const model = @import("../common/extensions.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
 const paging = @import("../../../../base/common/paging.zig");
@@ -99,11 +99,11 @@ pub const ExtensionsListView = struct {
     host: Host,
     list: list_widget_mod.ListWidget,
     input_box: ui.InputBox,
-    input_surface: ?ui.Surface = null,
-    empty_body: ?domViewSurface.BodySurface = null,
-    list_surface: ?ui.Surface = null,
-    list_root: ?*ui.Node = null,
-    list_doc: ?*ui.Document = null,
+    search_element: ?*ui.Node = null,
+    input_holder: ?*ui.Node = null,
+    search_button: ?*ui.Node = null,
+    empty_body: ViewBody = .{},
+    list_body: ViewBody = .{},
     input_focused: bool = true,
     focused: bool = false,
     /// Filtered rows; the list elements point at these entries.
@@ -160,8 +160,7 @@ pub const ExtensionsListView = struct {
 
     pub fn deinit(self: *ExtensionsListView) void {
         self.deinitContents();
-        if (self.input_surface) |*surface| surface.deinit();
-        if (self.list_surface) |*surface| surface.deinit();
+
         self.allocator.destroy(self);
     }
 
@@ -173,10 +172,12 @@ pub const ExtensionsListView = struct {
         if (self.filter_override) |query| self.allocator.free(query);
         self.list.deinit();
         self.input_box.deinit();
-        if (self.input_surface) |*surface| surface.deinit();
-        self.input_surface = null;
-        if (self.empty_body) |*body| body.deinit();
-        self.empty_body = null;
+        if (self.search_element) |element| {
+            element.remove();
+            element.release();
+        }
+        self.empty_body.deinit();
+        self.list_body.deinit();
         self.allocator.free(self.rows);
         self.rows = &.{};
         self.selected_id.deinit(self.allocator);
@@ -575,24 +576,42 @@ pub const ExtensionsListView = struct {
             return true;
         }
         var local = event.*;
-        local.x -|= rect.x.snap();
-        local.y = 0;
         const handled = self.input_box.handleMouse(&local);
         if (handled) self.requestFrame();
         return handled;
     }
 
+    pub fn mountSearch(self: *ExtensionsListView, parent: *ui.Node) !void {
+        if (self.search_element) |element| {
+            if (element.parent != parent) _ = try parent.appendChild(element);
+            return;
+        }
+        const doc = parent.document;
+        const root = try doc.createElement(.div);
+        errdefer root.remove();
+        const holder = try doc.createElement(.div);
+        _ = try root.appendChild(holder);
+        const button = try doc.createElement(.span);
+        _ = try root.appendChild(button);
+        _ = try parent.appendChild(root);
+        self.search_element = root.retain();
+        self.input_holder = holder;
+        self.search_button = button;
+    }
+
     pub fn renderSearch(self: *ExtensionsListView, grid: *ui.CellGrid, rect: ui.Rect) !void {
         const width = rect.w.snap();
-        const x = rect.x.snap();
-        const y = rect.y.snap();
         const palette = list_renderer.colors(self.theme());
-        try self.renderInput(grid, x, y, width, palette);
+        try self.renderInput(grid, width, palette);
     }
 
     fn setInputFocused(self: *ExtensionsListView, focused: bool) void {
         self.input_focused = focused;
-        self.input_box.focused = focused and self.focused;
+        if (self.input_box.currentNode()) |input| {
+            if (focused and self.focused) {
+                _ = input.focus();
+            } else input.blur();
+        } else self.input_box.focused = focused and self.focused;
         self.list.setFocus(self.focused and !focused);
         self.requestFrame();
     }
@@ -857,17 +876,22 @@ pub const ExtensionsListView = struct {
         try self.renderDomList(grid, x, list_top, width, list_height, palette);
     }
 
-    fn emptySurface(self: *ExtensionsListView) *domViewSurface.BodySurface {
-        if (self.empty_body == null) self.empty_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.empty_body.?;
+    pub fn mountList(self: *ExtensionsListView, parent: *ui.Node) !void {
+        if (self.rows.len == 0) {
+            if (self.list_body.element) |element| element.remove();
+            try self.empty_body.mount(parent);
+        } else {
+            self.empty_body.deinit();
+            if (self.list_body.element == null) _ = try parent.document.registerSheet(extensions_css.sheet);
+            try self.list_body.mount(parent);
+        }
     }
 
     /// The no-results message is body text like a row, so it is built on the
     /// DOM body surface instead of painting the grid directly.
     fn renderEmptyMessage(self: *ExtensionsListView, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize, message: []const u8, palette: list_renderer.Colors) !void {
-        const body = self.emptySurface();
-        const doc = (try body.begin(width, height, palette.background)) orelse return;
-        const root = doc.root orelse return;
+        const root = try self.empty_body.update(x, y, width, height, palette.background);
+        const doc = root.document;
         const span = try doc.createElement(.span);
         try span.setStyle(.{
             .position = .absolute,
@@ -884,17 +908,7 @@ pub const ExtensionsListView = struct {
         try text.setStyle(.{ .color = palette.dim });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
-        try body.finish(grid, x, y, width, height);
-    }
-
-    fn ensureListSurface(self: *ExtensionsListView, width: usize, height: usize) !*ui.Surface {
-        if (self.list_surface) |*surface| {
-            try surface.resize(width, height);
-            return surface;
-        }
-        self.list_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-        _ = try self.list_surface.?.document().registerSheet(extensions_css.sheet);
-        return &self.list_surface.?;
+        try self.empty_body.paint(grid);
     }
 
     /// Renders the virtualized extension list as native DOM rows inside a
@@ -910,35 +924,11 @@ pub const ExtensionsListView = struct {
         palette: list_renderer.Colors,
     ) !void {
         self.list.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
-        const surface = try self.ensureListSurface(width, height);
-        const doc = surface.document();
-        if (self.list_root == null or self.list_doc != doc) {
-            const root = try doc.createElement(.div);
-            try root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .percent = 100 },
-                .height = .{ .percent = 100 },
-                .background = palette.background,
-            });
-            doc.setRoot(root);
-            self.list_root = root;
-            self.list_doc = doc;
-        }
-        const root = self.list_root.?;
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-            .background = palette.background,
-        });
+        const root = try self.list_body.layout(x, y, width, height, palette.background);
+        const doc = root.document;
         self.list.view.setDomRenderer(extensionDomRenderer(self));
         try self.list.view.renderDom(doc, root, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), palette.background);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, y, width, height);
+        try self.list_body.paint(grid);
     }
 
     fn ellipsize(self: *ExtensionsListView, text: []const u8, max_width: usize) ![]u8 {
@@ -984,13 +974,22 @@ pub const ExtensionsListView = struct {
             .context = view,
             .template_id = 0,
             .render_template = renderExtensionTemplate,
+            .dispose_template = disposeExtensionTemplate,
             .render_element = renderExtensionElement,
         };
     }
 
-    fn renderExtensionTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    fn disposeExtensionTemplate(context: *anyopaque, ptr: *anyopaque) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        const template: *ExtensionDomTemplate = @ptrCast(@alignCast(ptr));
+        self.allocator.destroy(template);
+    }
+
+    fn renderExtensionTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
         const doc = container.document;
-        const template = try doc.arena.allocator().create(ExtensionDomTemplate);
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        const template = try self.allocator.create(ExtensionDomTemplate);
+        errdefer self.allocator.destroy(template);
         const item = try doc.createElement(.div);
         try item.addClass(extensions_css.Class.extension_list_item);
         try item.setStyle(.{
@@ -1421,16 +1420,10 @@ pub const ExtensionsListView = struct {
         return if (self.theme()) |palette| palette.icon(value) else value.fallback;
     }
 
-    fn renderInput(self: *ExtensionsListView, grid: *ui.CellGrid, x: usize, y: usize, width: usize, palette: list_renderer.Colors) !void {
+    fn renderInput(self: *ExtensionsListView, grid: *ui.CellGrid, width: usize, palette: list_renderer.Colors) !void {
         if (width == 0) return;
-        if (self.input_surface == null) {
-            self.input_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = 1 });
-        }
-        const surface = &self.input_surface.?;
-        try surface.resize(width, 1);
-        const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
+        const root = self.search_element orelse return;
+        const doc = root.document;
         try root.setStyle(.{
             .position = .absolute,
             .width = .{ .percent = 100 },
@@ -1441,7 +1434,7 @@ pub const ExtensionsListView = struct {
         const show_suggestions = width >= 6;
         const field_width = if (show_suggestions) width - 3 else width;
         const inner = field_width -| 2;
-        const holder = try doc.createElement(.div);
+        const holder = self.input_holder.?;
         try holder.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
@@ -1453,12 +1446,13 @@ pub const ExtensionsListView = struct {
         self.input_box.placeholder_color = palette.input_placeholder;
         self.input_box.selection_background = palette.active_selection;
         self.input_box.selection_foreground = palette.selection_foreground;
-        self.input_box.focused = self.input_focused and self.focused;
-        const node = try self.input_box.build(doc, inner);
-        _ = try holder.appendChild(node);
-        _ = try root.appendChild(holder);
+        if (self.input_box.currentNode() == null) {
+            const node = try self.input_box.build(doc, inner);
+            _ = try holder.appendChild(node);
+            if (self.input_focused and self.focused) _ = node.focus();
+        } else try self.input_box.render(inner);
+        const button = self.search_button.?;
         if (show_suggestions) {
-            const button = try doc.createElement(.span);
             try button.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(width - 3) },
@@ -1471,14 +1465,9 @@ pub const ExtensionsListView = struct {
             const suggestion_icon = icon_presentation.codicon(codicons.Codicon.listFilter, "≡");
             var suggestion_buf: [8]u8 = undefined;
             const suggestion_text = std.fmt.bufPrint(&suggestion_buf, " {s} ", .{self.iconText(suggestion_icon)}) catch " ≡ ";
-            const text = try doc.createText(suggestion_text);
-            try text.setStyle(.{ .color = palette.input_foreground, .background = palette.input_background });
-            _ = try button.appendChild(text);
-            _ = try root.appendChild(button);
-        }
-        doc.setRoot(root);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, y, width, 1);
+            try button.setTextContent(suggestion_text);
+        } else try button.setStyle(.{ .display = .none });
+        if (doc.defaultView()) |window| try window.paintElementInto(root, grid);
     }
 
     fn delegateHeight(_: *anyopaque, _: list_mod.Element) f64 {

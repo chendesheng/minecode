@@ -1,0 +1,60 @@
+// Port of src/vs/platform/contextview/browser/contextViewService.ts and the
+// absolute-positioned ContextView from base/browser/ui/contextview/contextview.ts.
+// Delegates lay out anchored content in terminal cells in the active container.
+const ui = @import("ui");
+const api = @import("contextView.zig");
+
+pub const ContextViewService = struct {
+    host: *anyopaque,
+    active_container: *const fn (*anyopaque) ?*ui.Node,
+    element: ?*ui.Node = null,
+    delegate: ?api.Delegate = null,
+
+    pub fn interface(self: *@This()) api.IContextViewService {
+        return .{ .context = self, .show = show, .hide = hide };
+    }
+
+    fn show(context: *anyopaque, delegate: api.Delegate) !void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        const parent = self.active_container(self.host) orelse return error.MissingContainer;
+        hide(self);
+        const view = self.element orelse blk: {
+            const view = try parent.document.createElement(.div);
+            _ = try parent.appendChild(view);
+            self.element = view.retain();
+            break :blk view;
+        };
+        if (view.parent != parent) _ = try parent.appendChild(view);
+        view.clearChildren();
+        try view.setStyle(.{
+            .position = .absolute,
+            .z_index = 2575,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+        });
+        view.asElement().pointer_events = false;
+        self.delegate = delegate;
+        errdefer hide(self);
+        try delegate.render(delegate.context, view);
+    }
+
+    fn hide(context: *anyopaque) void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        const delegate = self.delegate orelse return;
+        self.delegate = null;
+        // The visible view already owns its inline style allocation.
+        self.element.?.setStyle(.{ .display = .none }) catch unreachable;
+        delegate.on_hide(delegate.context);
+    }
+
+    pub fn deinit(self: *@This()) void {
+        hide(self);
+        if (self.element) |view| {
+            view.remove();
+            view.release();
+        }
+        self.element = null;
+    }
+};

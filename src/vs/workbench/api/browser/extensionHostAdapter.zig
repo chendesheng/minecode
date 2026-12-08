@@ -8799,8 +8799,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // semantic foreground in the rendered terminal cell grid.
             try editor.setCursorPosition(fields);
             const watermark = @import("../../browser/parts/editor/editorGroupWatermark.zig");
-            const surface = workbench.editor_surface;
-            try workbench.part.layoutEditorArea(surface, false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+            const surface = workbench.ui_window;
+            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
             try workbench.activeTab().?.view.paint();
             try surface.paintFrame();
             const grid = surface.grid();
@@ -8994,7 +8994,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 try paintRepositoryEditor(workbench);
             }
-            workbench.editor_surface.box_tree.markFullRebuild();
+            workbench.ui_window.box_tree.markFullRebuild();
             try paintRepositoryEditor(workbench);
 
             // Neither navigation nor the provider requests may write to disk.
@@ -9005,10 +9005,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         fn paintRepositoryEditor(workbench: *terminal_window_type) !void {
             const watermark = @import("../../browser/parts/editor/editorGroupWatermark.zig");
-            const surface = workbench.editor_surface;
+            const surface = workbench.ui_window;
             const tab = workbench.activeTab().?;
             try tab.view.refresh();
-            try workbench.part.layoutEditorArea(surface, false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
             try tab.view.paint();
             try surface.paintFrame();
         }
@@ -10313,6 +10313,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
             var grid = try ui.CellGrid.init(a, 90, 12);
             defer grid.deinit();
+            try content.body.mount(window.ui_window.document().root.?);
             try content.render(&grid, ui.Rect.fromFloats(0, 0, 90, 12));
             const row = try grid.rowText(a, 1);
             defer a.free(row);
@@ -10593,6 +10594,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
             var grid = try ui.CellGrid.init(a, 28, 8);
             defer grid.deinit();
+            try pane.mount.?(pane.context, window.ui_window.document().root.?);
             try pane.render_body(pane.context, &grid, ui.Rect.fromFloats(0, 0, 28, 8), true);
             const row = try grid.rowText(a, 2);
             defer a.free(row);
@@ -10682,6 +10684,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
             var grid = try ui.CellGrid.init(a, 32, 8);
             defer grid.deinit();
+            try container.create(window.ui_window.document().root.?);
             try container.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, null);
             const row = try grid.rowText(a, 0);
             defer a.free(row);

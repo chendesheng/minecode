@@ -11,7 +11,7 @@ const State = struct {
 };
 
 fn step(state: *State, _: usize) !void {
-    var surface = try ui.Surface.init(state.allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(state.allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fixtures.fullScreenRoot(doc);

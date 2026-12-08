@@ -3,10 +3,8 @@
 // `notificationsViewer.ts`.
 //
 // Terminal adaptation: rows occupy cells and actions/explicit links have hit
-// regions rather than browser DOM targets. The rows themselves are retained
-// DOM nodes: the list owns a one-shot "widget document" per render pass
-// (`beginFrame`/`endFrame`), builds absolutely positioned row/text boxes in it,
-// and composites only the rectangles it painted into the frame grid. Message
+// regions. The center and toasts mount under the workbench container, and
+// paint their rows in window coordinates over native terminal content. Message
 // text uses the UI library inline layout, matching the upstream notification
 // offset helper and message renderer; link hit regions come from the resulting
 // text fragments. ARIA labels and browser pixel measurements are not used.
@@ -24,13 +22,8 @@ pub const NotificationsList = struct {
     hits: std.ArrayList(Hit) = .empty,
     keyboard_hit: ?usize = null,
     focused_before_frame: ?Hit = null,
-    /// Widget document for the current render pass. It is sized to the
-    /// notification column and the frame height, so rows can be built at their
-    /// absolute frame coordinates minus the column origin.
-    surface: ?ui.Surface = null,
     frame_origin_x: usize = 0,
     frame_origin_y: usize = 0,
-    frame_rects: std.ArrayList(ui.Rect) = .empty,
     dom_root: ?*ui.Node = null,
     links: std.ArrayList(LinkHit) = .empty,
 
@@ -53,11 +46,8 @@ pub const NotificationsList = struct {
     }
     pub fn deinit(self: *NotificationsList) void {
         self.hits.deinit(self.allocator);
-        self.frame_rects.deinit(self.allocator);
         self.links.deinit(self.allocator);
-        if (self.surface) |*surface| surface.deinit();
-        self.surface = null;
-        self.dom_root = null;
+        self.unmount();
     }
     pub fn clear(self: *NotificationsList) void {
         self.focused_before_frame = if (self.keyboard_hit) |index|
@@ -114,47 +104,50 @@ pub const NotificationsList = struct {
         return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
     }
 
-    /// Opens a render pass: clears the widget document, installs the frame
-    /// root and starts recording the rectangles that end up painted.
-    pub fn beginFrame(self: *NotificationsList, origin_x: usize, origin_y: usize, width: usize, height: usize) !void {
-        if (width == 0 or height == 0) return;
-        if (self.surface) |*surface| {
-            try surface.resize(width, height);
-        } else {
-            self.surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
+    pub fn unmount(self: *NotificationsList) void {
+        if (self.dom_root) |root| {
+            root.remove();
+            root.release();
+            self.dom_root = null;
         }
-        self.frame_origin_x = origin_x;
-        self.frame_origin_y = origin_y;
-        self.frame_rects.clearRetainingCapacity();
-        self.links.clearRetainingCapacity();
-        const doc = self.surface.?.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(height) },
-        });
-        doc.setRoot(root);
-        self.dom_root = root;
     }
 
-    /// Paints the widget document and composites only the painted rectangles,
-    /// so the notification list never clears the editor cells below it.
+    pub fn beginFrame(self: *NotificationsList, parent: *ui.Node, origin_x: usize, origin_y: usize, width: usize, height: usize) !void {
+        self.frame_origin_x = origin_x;
+        self.frame_origin_y = origin_y;
+        self.links.clearRetainingCapacity();
+        const root = self.dom_root orelse create: {
+            const node = try parent.document.createElement(.div);
+            node.setPointerEvents(false);
+            self.dom_root = node.retain();
+            break :create node;
+        };
+        if (root.parent != parent) _ = try parent.appendChild(root);
+        root.clearChildren();
+        const origin = parent.boundingRect();
+        try root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(origin_x -| origin.x.snap()) },
+            .top = .{ .cells = @floatFromInt(origin_y -| origin.y.snap()) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .z_index = 2545,
+        });
+    }
+
     pub fn endFrame(self: *NotificationsList, grid: *ui.CellGrid) !void {
-        const surface = if (self.surface) |*value| value else return;
-        try surface.paintFrame();
+        const root = self.dom_root orelse return;
+        const window = root.document.defaultView().?;
+        try window.paintElementInto(root, grid);
         // Use the actual inline fragments, not character counts or the
         // bounding rectangle of a multiline link. Keep the original keyboard
         // hit ordering relative to the row toolbar and buttons.
         var inserted: usize = 0;
         for (self.links.items) |link| {
-            const text_box = surface.box_tree.find(link.node) orelse continue;
+            const text_box = window.box_tree.find(link.node) orelse continue;
             for (text_box.text_fragments) |fragment| {
-                const x = fragment.x.toFloat() + @as(f64, @floatFromInt(self.frame_origin_x));
-                const y = fragment.y.toFloat() + @as(f64, @floatFromInt(self.frame_origin_y));
+                const x = fragment.x.toFloat();
+                const y = fragment.y.toFloat();
                 const right = @min(x + fragment.width.toFloat(), link.clip.floatRight());
                 if (y < link.clip.floatY() or y >= link.clip.floatBottom() or right <= x) continue;
                 try self.hits.insert(self.allocator, link.insertion_index + inserted, .{
@@ -176,31 +169,12 @@ pub const NotificationsList = struct {
                 }
             }
         }
-        for (self.frame_rects.items) |painted| {
-            // The widget surface is column-sized, so a painted rect uses its
-            // own source offsets instead of `blit`'s top-left origin.
-            try grid.blitSub(
-                surface.grid(),
-                ui.cell.snap(painted.x),
-                ui.cell.snap(painted.y),
-                ui.cell.snap(painted.x) -| self.frame_origin_x,
-                ui.cell.snap(painted.y) -| self.frame_origin_y,
-                ui.cell.snap(painted.w),
-                ui.cell.snap(painted.h),
-            );
-        }
     }
 
-    fn record(self: *NotificationsList, bounds: ui.Rect) !void {
-        try self.frame_rects.append(self.allocator, bounds);
-    }
-
-    /// Appends a filled box at `bounds` (absolute frame cells) and records it
-    /// for compositing. Returns the box node in frame-local coordinates.
     fn appendBox(self: *NotificationsList, bounds: ui.Rect, background: ui.Color, foreground: ui.Color, bold: bool) !?*ui.Node {
         if (bounds.floatW() <= 0 or bounds.floatH() <= 0) return null;
-        const surface = if (self.surface) |*value| value else return null;
-        const doc = surface.document();
+        const root = self.dom_root orelse return null;
+        const doc = root.document;
         const left = bounds.x.snap() -| self.frame_origin_x;
         const top = bounds.y.snap() -| self.frame_origin_y;
         const node = try doc.createElement(.div);
@@ -215,8 +189,7 @@ pub const NotificationsList = struct {
             .bold = bold,
             .overflow = .hidden,
         });
-        if (self.dom_root) |root| _ = try root.appendChild(node);
-        try self.record(bounds);
+        _ = try root.appendChild(node);
         return node;
     }
 
@@ -278,7 +251,7 @@ pub const NotificationsList = struct {
         const fg = color(theme, "notificationCenterHeader.foreground", .{ 204, 204, 204 });
         const bg = color(theme, "notificationCenterHeader.background", .{ 48, 48, 48 });
         const row = (try self.appendBox(bounds, bg, fg, true)) orelse return;
-        const doc = self.surface.?.document();
+        const doc = self.dom_root.?.document;
         const x = bounds.x.snap();
         const y = bounds.y.snap();
         const icons = [_]struct { icon: []const u8, action: Action }{
@@ -318,7 +291,7 @@ pub const NotificationsList = struct {
         const fg = color(theme, "notifications.foreground", .{ 204, 204, 204 });
         const bg = if (focused) color(theme, "list.focusBackground", .{ 41, 55, 69 }) else color(theme, "notifications.background", .{ 37, 37, 38 });
         const row = (try self.appendBox(bounds, bg, fg, false)) orelse return;
-        const doc = self.surface.?.document();
+        const doc = self.dom_root.?.document;
         try self.add(item, .row, bounds);
 
         const severity_color = switch (item.severity) {

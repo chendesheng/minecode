@@ -4,7 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 const dom = ui.dom;
 const cell = ui.cell;
-const Surface = ui.Surface;
+const Surface = ui.Window;
 const WorkerIo = ui.WorkerIo;
 const placeholder_codepoint = ui.image.placeholder_codepoint;
 

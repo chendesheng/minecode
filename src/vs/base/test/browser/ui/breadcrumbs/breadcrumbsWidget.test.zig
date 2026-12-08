@@ -12,14 +12,14 @@ const Item = widget_mod.Item;
 const Style = widget_mod.Style;
 
 const TestRow = struct {
-    surface: ui.Surface,
+    surface: ui.Window,
     width: usize,
 
     /// Must be called on a stable address: the document points back at the
     /// surface, so a by-value return would leave every node's document
     /// pointer dangling.
     fn init(self: *TestRow, allocator: std.mem.Allocator, width: usize) !void {
-        self.* = .{ .surface = try ui.Surface.init(allocator, .{ .cols = width, .rows = 1 }), .width = width };
+        self.* = .{ .surface = try ui.Window.init(allocator, .{ .cols = width, .rows = 1 }), .width = width };
         errdefer self.surface.deinit();
         const doc = self.surface.document();
         const root = try doc.createElement(.div);
@@ -173,7 +173,7 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
         .{ .label = "file.md" },
         .{ .label = "Long heading with more text", .kind = .symbol, .icon = .{ .text = "#" } },
     });
-    var surface = try ui.Surface.init(allocator, .{ .cols = 12, .rows = 1 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 12, .rows = 1 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

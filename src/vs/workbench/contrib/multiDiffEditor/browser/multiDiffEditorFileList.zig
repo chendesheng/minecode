@@ -19,7 +19,7 @@ const std_uri = @import("../../../../base/common/stdUri.zig");
 const ResourceTree = @import("../../../../base/common/resourceTree.zig").ResourceTree;
 const object_tree = @import("../../../../base/browser/ui/tree/compressibleObjectTree.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const event = @import("../../../../base/common/event.zig");
 const Workspace = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -125,7 +125,7 @@ pub const MultiDiffEditorFileList = struct {
     last_error: ?anyerror = null,
     last_clicked_item: ?*model.DocumentDiffItemViewModel = null,
     last_click_time: i64 = 0,
-    dom_body: ?domViewSurface.BodySurface = null,
+    dom_body: ViewBody = .{},
     dom_scroll: ui.ScrollView = undefined,
 
     pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
@@ -167,7 +167,7 @@ pub const MultiDiffEditorFileList = struct {
         self.detachListeners();
         self.list_focus.deinit();
         self.tree.deinit();
-        if (self.dom_body) |*body| body.deinit();
+        self.dom_body.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -325,17 +325,12 @@ pub const MultiDiffEditorFileList = struct {
         return self.list_focus.focused;
     }
     /// Builds the visible file/folder rows as DOM elements under a
-    /// `ScrollView`, paints that surface and blits it into the host grid.
+    /// mounted `ScrollView` and paints the body in window coordinates.
     /// The tree keeps selection, focus, hover, hit testing and scrolling.
     pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) !void {
         const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
         grid.fillLayoutRect(rect, .{ .bg = ui.cell.packColor(background) });
         try self.renderDomBody(grid, rect, background);
-    }
-
-    fn bodySurface(self: *Self) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
     }
 
     fn renderDomBody(self: *Self, grid: *ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
@@ -345,11 +340,13 @@ pub const MultiDiffEditorFileList = struct {
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
-        const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
+        try self.dom_body.mount(self.widget.impl.host.parent);
+        const root = try self.dom_body.update(x, y, width, height, background);
+        const doc = root.document;
         const view = &self.tree.view.widget.view;
         const total = self.tree.count();
         const scroll_top = ui.cell.snap(view.scroll_top);
-        try self.dom_scroll.init(doc, doc.root.?, .{
+        try self.dom_scroll.init(doc, root, .{
             .width = width,
             .height = height,
             .content_height = total,
@@ -370,10 +367,12 @@ pub const MultiDiffEditorFileList = struct {
             const node = self.tree.renderedNode(index) orelse continue;
             try self.renderDomRow(doc, self.dom_scroll.contentNode(), index, node, content_width);
         }
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.dom_body.paint(grid);
     }
 
     fn renderDomRow(self: *Self, doc: *ui.Document, parent: *ui.Node, index: usize, node: *const Tree.Node, width: usize) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
         const actual = node.element orelse return;
         if (actual.elements.len == 0) return;
         const element = actual.elements[actual.elements.len - 1];
@@ -415,13 +414,13 @@ pub const MultiDiffEditorFileList = struct {
                 const status_x = right -| 1;
                 if (x < status_x -| css.status_gap) {
                     const available = status_x - css.status_gap - x;
-                    const label = try clipText(doc.arena.allocator(), file.name, available, true);
+                    const label = try clipText(scratch.allocator(), file.name, available, true);
                     try appendTextSpan(doc, row, x, available, label.text, .{ .color = fg, .strikethrough = file.status == .deleted });
                     x += label.width;
                     if (self.mode == .list and file.description.len != 0 and x + 1 < status_x) {
                         x += 1;
                         const description_available = status_x -| x;
-                        const description = try clipText(doc.arena.allocator(), file.description, description_available, true);
+                        const description = try clipText(scratch.allocator(), file.description, description_available, true);
                         try appendTextSpan(doc, row, x, description_available, description.text, .{ .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }) });
                     }
                 }
@@ -445,7 +444,7 @@ pub const MultiDiffEditorFileList = struct {
                     }
                     if (part.* == .folder) {
                         const available = right -| x;
-                        const clipped = try clipText(doc.arena.allocator(), part.folder.name, available, true);
+                        const clipped = try clipText(scratch.allocator(), part.folder.name, available, true);
                         try appendTextSpan(doc, row, x, available, clipped.text, .{ .color = fg });
                         x += clipped.width;
                     }

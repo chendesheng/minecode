@@ -1,12 +1,12 @@
 // Port of `src/vs/editor/browser/widget/multiDiffEditor/diffEditorItemTemplate.ts`.
-// A pooled header DOM surface and clipped body frame replace absolutely
-// positioned browser elements. The pooled template owns one reusable diff
+// Each pooled template mounts a sticky header and a clipped editor body. The pooled template owns one reusable diff
 // widget and its two code editor widgets; only their model-bound Views and
 // feature registrations attach/detach with the item-owned models.
 const std = @import("std");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const model = @import("multiDiffEditorViewModel.zig");
@@ -87,6 +87,7 @@ pub const DiffEditorItemTemplate = struct {
         context_menu_service: ?context_menu.IContextMenuService = null,
     };
     pub const Host = struct {
+        parent: *ui.Node,
         context: *anyopaque,
         install_contributions: ?Editor.InstallContributions = null,
         view_factory: *const fn (Allocator, *Editor) anyerror!*View,
@@ -102,7 +103,8 @@ pub const DiffEditorItemTemplate = struct {
     host: Host,
     queue: *dispatch.Queue,
     virtualized_template: vm.VirtualizedItemTemplate(model.DocumentDiffItemViewModel, Binding),
-    header: ui.Surface,
+    header: ViewBody = .{},
+    body: ViewBody = .{},
     editor: *Widget,
     root: *ui.Node = undefined,
     row: *ui.Node = undefined,
@@ -112,12 +114,6 @@ pub const DiffEditorItemTemplate = struct {
     status: *ui.Node = undefined,
     actions: *ui.Node = undefined,
     pending_action: ?ItemAction = null,
-    body_frame: ?ui.Frame = null,
-    /// Retained DOM surface for the binary-file placeholder body. The
-    /// placeholder used to be drawn into the header document with
-    /// `ui.paint.drawText`; it is now a small DOM subtree painted into the
-    /// item's body frame.
-    binary_surface: ?ui.Surface = null,
 
     pub const Binding = struct {
         item: *model.DocumentDiffItemViewModel,
@@ -178,12 +174,14 @@ pub const DiffEditorItemTemplate = struct {
             const config = self.template.config;
             const body_width = @max(width -| config.variant.horizontalInsets.left -| config.variant.horizontalInsets.right, 1);
             const body_height = @max(range.length() -| config.outerHeight(), 1);
-            try self.template.header.resize(@max(width, 1), config.variant.headerHeight);
+            try self.template.header.mount(self.template.host.parent);
+            const top = @as(f32, @floatFromInt(self.headerRange().start)) - @as(f32, @floatFromInt(viewport.start));
+            try self.template.header.element.?.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = top }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = @floatFromInt(config.variant.headerHeight) }, .overflow = .hidden, .z_index = 1 });
             try self.template.updateHeader(self.item);
             try self.template.root.setClasses([_]css.Class{.header});
             if (offset > 0 or self.headerRange().start > range.start) try self.template.root.addClass(css.Class.shadow);
             if (self.item.collapsed()) try self.template.root.addClass(css.Class.collapsed);
-            if (self.template.header.doc.focusedElement() == self.template.root) try self.template.root.addClass(css.Class.header_focused);
+            if (self.template.root.document.focusedElement() == self.template.root) try self.template.root.addClass(css.Class.header_focused);
             if (self.editor) |editor| {
                 self.setting_data = true;
                 editor.layout(body_width, body_height);
@@ -327,7 +325,7 @@ pub const DiffEditorItemTemplate = struct {
             const menu = self.toolbar_menu orelse return;
             const allocator = self.template.allocator;
             // Preserve the action bar's focus across a menu rebuild.
-            const focused = self.template.header.doc.focusedElement();
+            const focused = self.template.root.document.focusedElement();
             const previous_index = for (self.toolbar_buttons) |button| {
                 if (focused == button.node) break @as(?usize, button.index);
             } else null;
@@ -526,6 +524,8 @@ pub const DiffEditorItemTemplate = struct {
         }
         pub fn hide(self: *Binding) void {
             self.hidden = true;
+            if (self.template.header.element) |header| header.remove();
+            if (self.template.body.element) |body| body.remove();
         }
         /// Port of the transient symbol-highlight decoration used by
         /// multiDiffEditorWidgetImpl.reveal. The binding owns the model
@@ -562,7 +562,8 @@ pub const DiffEditorItemTemplate = struct {
                 editor.setDiffModel(null) catch {};
                 self.editor = null;
             }
-            self.template.header.doc.blur();
+            self.blurHeader();
+            self.hide();
             self.template.pending_action = null;
             self.template.allocator.destroy(self);
         }
@@ -586,6 +587,7 @@ pub const DiffEditorItemTemplate = struct {
         pub fn paint(self: *Binding, frame: *ui.Frame, x: usize, y: usize) !void {
             if (self.hidden or self.width == 0) return;
             const template = self.template;
+            if (template.body.element) |element| if (self.item.collapsed() or self.bodyRange().endExclusive <= self.rendered_viewport.start or self.bodyRange().start >= self.rendered_viewport.endExclusive) element.remove();
             if (!self.item.collapsed()) {
                 const body = self.bodyRange();
                 const visible_start = @max(body.start, self.rendered_viewport.start);
@@ -594,15 +596,18 @@ pub const DiffEditorItemTemplate = struct {
                     const insets = template.config.variant.horizontalInsets;
                     const body_width = self.width -| insets.left -| insets.right;
                     if (body_width > 0) {
-                        try template.ensureBodyFrame(body_width, body.length());
-                        const target = &template.body_frame.?;
-                        target.begin();
+                        try template.body.mount(template.host.parent);
+                        const element = template.body.element.?;
+                        const top = @as(f32, @floatFromInt(body.start)) - @as(f32, @floatFromInt(self.rendered_viewport.start));
+                        try element.setStyle(.{ .position = .absolute, .top = .{ .cells = top }, .left = .{ .cells = @floatFromInt(insets.left) }, .width = .{ .cells = @floatFromInt(body_width) }, .height = .{ .cells = @floatFromInt(body.length()) }, .overflow = .hidden });
                         if (self.editor) |editor| {
-                            try editor.paint(target, 0, 0, body_width, body.length());
+                            const screen_y = (y + body.start) -| self.rendered_viewport.start;
+                            try editor.mount(element, x + insets.left, screen_y);
+                            try editor.paint(frame, x + insets.left, screen_y, body_width, body.length());
                         } else {
-                            try template.paintBinaryPlaceholder(&target.next, body_width, body.length(), self.item);
+                            try template.paintBinaryPlaceholder(element, body_width, body.length(), self.item);
+                            try template.body.paint(&frame.next);
                         }
-                        try frame.next.blitRows(&target.next, x + insets.left, y + visible_start - self.rendered_viewport.start, visible_start - body.start, body_width, visible_end - visible_start);
                     }
                 }
             }
@@ -611,15 +616,18 @@ pub const DiffEditorItemTemplate = struct {
             const start = @max(header.start, self.rendered_viewport.start);
             const end = @min(header.endExclusive, self.rendered_viewport.endExclusive);
             if (end > start) {
-                try template.header.paintFrame();
-                try frame.next.blitRows(template.header.grid(), x, y + start - self.rendered_viewport.start, start - header.start, self.width, end - start);
+                try template.header.paint(&frame.next);
             }
         }
         pub fn hasHeaderFocus(self: *const Binding) bool {
-            return self.template.header.doc.focusedElement() != null;
+            var current = self.template.root.document.focusedElement();
+            while (current) |node| : (current = node.parent) {
+                if (node == self.template.root) return true;
+            }
+            return false;
         }
         pub fn blurHeader(self: *Binding) void {
-            self.template.header.doc.blur();
+            if (self.hasHeaderFocus()) self.template.root.document.blur();
         }
         fn firstHeaderStop(self: *Binding) *ui.Node {
             return if (self.template.config.variant.headerClickToCollapse) self.template.root else self.template.collapse_button;
@@ -641,31 +649,34 @@ pub const DiffEditorItemTemplate = struct {
         };
         pub fn dispatchHeaderKey(self: *Binding, event: *ui.KeyEvent) HeaderKeyResult {
             const template = self.template;
-            const focused = template.header.doc.focusedElement() orelse return .{};
+            if (!self.hasHeaderFocus()) return .{};
+            const focused = template.root.document.focusedElement().?;
             const tab = !event.mods.ctrl and !event.mods.alt and (event.key == .tab or event.key == .backtab);
             if (tab) {
                 const backward = event.key == .backtab or event.mods.shift;
-                // A retained header is a separate terminal surface. At its
-                // tab boundary the composite moves focus to the adjacent
-                // editor/item instead of wrapping inside the subdocument.
+                // At a header boundary the composite selects the adjacent editor or item.
                 if (backward and focused == self.firstHeaderStop()) return .{ .leave = .backward };
                 if (!backward and focused == self.lastHeaderStop()) return .{ .leave = .forward };
             }
-            template.header.doc.dispatchEvent(event);
+            template.root.document.dispatchEvent(event);
             const action = template.pending_action;
             template.pending_action = null;
             return .{ .handled = event.default_prevented or tab, .action = action };
         }
-        pub fn keyboardToolbarAnchor(self: *Binding, x: usize, y: usize) context_menu.Anchor {
-            const node = self.template.header.doc.focusedElement() orelse self.template.actions;
+        pub fn keyboardToolbarAnchor(self: *Binding) context_menu.Anchor {
+            const node = self.template.root.document.focusedElement() orelse self.template.actions;
             const rect = node.boundingRect();
-            return .{ .x = x + rect.x.snap(), .y = y + (self.headerRange().start -| self.rendered_viewport.start) + rect.y.snap() };
+            return .{ .x = rect.x.snap(), .y = rect.y.snap() };
         }
         pub fn dispatchHeaderMouse(self: *Binding, event: *ui.MouseEvent, row: usize) !?ItemAction {
             const template = self.template;
             var local = event.*;
-            local.y = row;
-            if (try template.header.elementFromPoint(local.x, local.y)) |target| template.header.doc.dispatchMouse(target, &local);
+            const window = template.root.document.defaultView().?;
+            try window.ensureLayout();
+            const bounds = template.header.element.?.boundingRect();
+            local.x += bounds.x.snap();
+            local.y = bounds.y.snap() + row;
+            if (try window.elementFromPoint(local.x, local.y)) |target| template.root.document.dispatchMouse(target, &local);
             if (local.default_prevented) event.preventDefault();
             const action = template.pending_action;
             template.pending_action = null;
@@ -686,7 +697,12 @@ pub const DiffEditorItemTemplate = struct {
         }
         pub fn pointerAt(self: *Binding, x: usize, absolute_row: usize) !ui.Pointer {
             const header = self.headerRange();
-            if (header.contains(absolute_row)) return (try self.template.header.pointerAt(x, absolute_row - header.start)) orelse .default;
+            if (header.contains(absolute_row)) {
+                const window = self.template.root.document.defaultView().?;
+                try window.ensureLayout();
+                const rect = self.template.header.element.?.boundingRect();
+                return (try window.pointerAt(rect.x.snap() + x, rect.y.snap() + absolute_row - header.start)) orelse .default;
+            }
             const body = self.bodyRange();
             if (body.contains(absolute_row)) {
                 if (self.editor) |editor| return editor.pointerAt(x -| self.template.config.variant.horizontalInsets.left, absolute_row - body.start);
@@ -706,11 +722,11 @@ pub const DiffEditorItemTemplate = struct {
             .queue = queue,
             .host = host,
             .virtualized_template = try vm.VirtualizedItemTemplate(model.DocumentDiffItemViewModel, Binding).init(allocator),
-            .header = try ui.Surface.init(allocator, .{ .cols = @max(config.width, 1), .rows = config.variant.headerHeight }),
             .editor = undefined,
         };
         errdefer self.header.deinit();
         errdefer self.virtualized_template.deinit();
+        try self.header.mount(host.parent);
         try self.buildHeader();
         self.editor = try Widget.createDetached(.{ .install_contributions = host.install_contributions, .view_factory = host.view_factory, .window = queue }, allocator, io, config.width, 1, .{});
         return self;
@@ -718,46 +734,20 @@ pub const DiffEditorItemTemplate = struct {
     pub fn destroy(self: *Self) void {
         self.virtualized_template.deinit();
         self.editor.destroy();
-        if (self.body_frame) |*frame| frame.deinit();
-        if (self.binary_surface) |*surface| surface.deinit();
+        self.body.deinit();
         self.header.deinit();
         self.allocator.destroy(self);
     }
-    fn ensureBodyFrame(self: *Self, width: usize, height: usize) !void {
-        if (self.body_frame) |*frame| if (frame.next.cols == width and frame.next.rows == height) return;
-        const frame = try ui.Frame.init(self.allocator, width, height);
-        if (self.body_frame) |*old| old.deinit();
-        self.body_frame = frame;
-    }
-    /// Builds the binary placeholder as centered DOM text over the
-    /// multi-diff body background and copies its body rectangle.
-    fn paintBinaryPlaceholder(self: *Self, target: *ui.CellGrid, width: usize, height: usize, item: *model.DocumentDiffItemViewModel) !void {
+    fn paintBinaryPlaceholder(self: *Self, root: *ui.Node, width: usize, height: usize, item: *model.DocumentDiffItemViewModel) !void {
         if (width == 0 or height == 0) return;
-        if (self.binary_surface) |*surface| {
-            try surface.resize(width, height);
-        } else self.binary_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-        const surface = &self.binary_surface.?;
-        const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(height) },
-            .overflow = .hidden,
-            .background = self.color("multiDiffEditor.background", .{ 30, 30, 30 }),
-        });
+        const doc = root.document;
+        root.clearChildren();
         try root.setAttribute("class", "diff-binary-placeholder");
-        doc.setRoot(root);
         const fg = self.color("descriptionForeground", .{ 150, 150, 150 });
         try placeholderSpan(doc, root, "Binary file changed", width, height / 2, fg, "diff-binary-placeholder-label", .default);
         if (self.host.open_binary_diff != null and item.documentDiffItem.original != null and item.documentDiffItem.modified != null) {
             try placeholderSpan(doc, root, "Open Diff", width, @min(height - 1, height / 2 + 1), fg, "diff-binary-open-diff", .pointer);
         }
-        try surface.paintFrame();
-        try target.blitRows(surface.grid(), 0, 0, 0, width, height);
     }
 
     fn placeholderSpan(doc: *ui.Document, root: *ui.Node, value: []const u8, width: usize, top: usize, fg: ui.Color, class_name: []const u8, pointer: ui.Pointer) !void {
@@ -788,32 +778,33 @@ pub const DiffEditorItemTemplate = struct {
     fn colorOr(self: *const Self, id: []const u8, fallback: ui.Color) ui.Color {
         return if (self.config.theme) |theme| editor_theme.resolveColorOr(theme, id, fallback) else fallback;
     }
-    fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
+    fn headerChild(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
         const node = try parent.document.createElement(tag);
         try node.addClass(class);
         _ = try parent.appendChild(node);
         return node;
     }
     fn buildHeader(self: *Self) !void {
-        const doc = &self.header.doc;
+        const holder = self.header.element.?;
+        const doc = holder.document;
         try editor_css.register(doc);
         self.root = try doc.createElement(.div);
-        doc.setRoot(self.root);
+        _ = try holder.appendChild(self.root);
         try self.root.addClass(css.Class.header);
         self.root.asElement().focusable = self.config.variant.headerClickToCollapse;
         if (self.config.variant.headerClickToCollapse) try self.root.setAttribute("role", "button");
         try self.root.addEventListener(.{ .context = self, .key_down = headerKey, .focus = headerFocused, .blur = headerBlurred });
-        self.row = try element(self.root, .header_content, .div);
-        self.collapse_button = try element(self.row, .collapse_button, .span);
+        self.row = try headerChild(self.root, .header_content, .div);
+        self.collapse_button = try headerChild(self.row, .collapse_button, .span);
         try self.collapse_button.setAttribute("role", "button");
         try self.collapse_button.setAttribute("aria-label", "Collapse or expand file");
         self.collapse_button.asElement().focusable = true;
         try self.collapse_button.addEventListener(.{ .context = self, .mouse_down = collapseClick, .key_down = collapseKey, .focus = actionFocused, .blur = actionBlurred });
-        const file_path = try element(self.row, .file_path, .div);
-        self.primary_path = try element(file_path, .title, .span);
-        self.status = try element(file_path, .status, .span);
-        self.secondary_path = try element(file_path, .title, .span);
-        self.actions = try element(self.row, .actions, .span);
+        const file_path = try headerChild(self.row, .file_path, .div);
+        self.primary_path = try headerChild(file_path, .title, .span);
+        self.status = try headerChild(file_path, .status, .span);
+        self.secondary_path = try headerChild(file_path, .title, .span);
+        self.actions = try headerChild(self.row, .actions, .span);
         if (self.host.file_toolbar == null) {
             try self.actions.setTextContent("↗");
             try self.actions.setAttribute("role", "button");
@@ -951,6 +942,8 @@ pub const DiffEditorItemTemplate = struct {
                 .view_model = &item.diffEditorViewModel,
             });
             binding.editor = editor;
+            try self.body.mount(self.host.parent);
+            try editor.mount(self.body.element.?, 0, 0);
             editor.setScrollAnchors(.{ .context = binding, .run = Binding.runWithOriginalEditorScrollAnchor }, .{ .context = binding, .run = Binding.runWithModifiedEditorScrollAnchor });
             editor.setThemeColors(self.config.theme);
             if (self.host.configure_diff) |configure| try configure(self.host.context, editor);

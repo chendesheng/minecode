@@ -185,6 +185,7 @@ pub const FileHost = struct {
     arena: Allocator,
     open_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     file_icon_theme: *const fn (context: *anyopaque) file_icon_mod.FileIconThemeData,
+    did_hide: ?*const fn (*anyopaque) void = null,
     request_render: *const fn (context: *anyopaque) void,
 };
 
@@ -192,6 +193,7 @@ pub const OutlineHost = struct {
     context: *anyopaque,
     arena: Allocator,
     reveal: *const fn (context: *anyopaque, outline: *outline_mod.IOutline, element: *anyopaque) anyerror!void,
+    did_hide: ?*const fn (*anyopaque) void = null,
     request_render: *const fn (context: *anyopaque) void,
 };
 
@@ -217,7 +219,10 @@ const DomLayer = struct {
     const Prepared = struct { node: *ui.Node, rebuild: bool };
 
     fn deinit(self: *DomLayer) void {
-        if (self.node) |node| if (self.document != null) node.remove();
+        if (self.node) |node| {
+            node.remove();
+            node.release();
+        }
         self.node = null;
         self.document = null;
         self.visible = false;
@@ -234,29 +239,27 @@ const DomLayer = struct {
     /// Returns the layer node and whether the caller must rebuild its content.
     fn prepare(
         self: *DomLayer,
-        document: *ui.Document,
+        parent: *ui.Node,
         cols: usize,
         rows: usize,
         cell_borders: bool,
     ) !Prepared {
+        const document = parent.document;
         if (self.document != document) {
-            if (self.node) |node| if (self.document != null) node.remove();
+            if (self.node) |node| {
+                node.remove();
+                node.release();
+            }
             self.node = null;
             self.document = document;
             self.visible = false;
             self.dirty = true;
         }
         if (self.node == null) {
-            const parent = document.root orelse blk: {
-                const document_root = try document.createElement(.div);
-                try document_root.setStyle(layerStyle());
-                document.setRoot(document_root);
-                break :blk document_root;
-            };
             const node = try document.createElement(.div);
             try node.setStyle(layerStyle());
             _ = try parent.appendChild(node);
-            self.node = node;
+            self.node = node.retain();
             self.dirty = true;
         }
         const node = self.node.?;
@@ -391,6 +394,7 @@ pub const FilePicker = struct {
         self.dom.dirty = true;
         self.tree.setFocus(false);
         self.tree.clearHover();
+        if (self.host.did_hide) |hide| hide(self.host.context);
     }
 
     pub fn count(self: *const FilePicker) usize {
@@ -416,7 +420,8 @@ pub const FilePicker = struct {
     /// while the picker may be open; only a state change rebuilds the subtree,
     /// like `ContextMenu.renderDom`. `cell_borders` selects the native rounded
     /// cell-border frame instead of glyph corners.
-    pub fn renderDom(self: *FilePicker, doc: *ui.Document, cell_borders: bool) !void {
+    pub fn renderDom(self: *FilePicker, parent: *ui.Node, cell_borders: bool) !void {
+        const doc = parent.document;
         if (!self.visible) {
             self.dom.hide(doc);
             return;
@@ -428,7 +433,7 @@ pub const FilePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        const prepared = try self.dom.prepare(doc, doc.cols, doc.rows, cell_borders);
+        const prepared = try self.dom.prepare(parent, doc.cols, doc.rows, cell_borders);
         if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
         self.dom.show(prepared.node);
     }
@@ -555,7 +560,7 @@ pub const FilePicker = struct {
         }
         const label_width = inner_width -| col;
         if (label_width > 0 and item.name.len > 0) {
-            const allocator = doc.arena.allocator();
+            const allocator = doc.allocator;
             const visible = try clippedText(allocator, item.name, label_width);
             defer allocator.free(visible);
             _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
@@ -706,6 +711,7 @@ pub const OutlinePicker = struct {
         self.tree.setFocus(false);
         self.tree.clearHover();
         self.outline = null;
+        if (self.host.did_hide) |hide| hide(self.host.context);
     }
 
     pub fn count(self: *const OutlinePicker) usize {
@@ -718,7 +724,8 @@ pub const OutlinePicker = struct {
     }
 
     /// Builds the picker as overlay DOM nodes. See `FilePicker.renderDom`.
-    pub fn renderDom(self: *OutlinePicker, doc: *ui.Document, cell_borders: bool) !void {
+    pub fn renderDom(self: *OutlinePicker, parent: *ui.Node, cell_borders: bool) !void {
+        const doc = parent.document;
         if (!self.visible) {
             self.dom.hide(doc);
             return;
@@ -730,7 +737,7 @@ pub const OutlinePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        const prepared = try self.dom.prepare(doc, doc.cols, doc.rows, cell_borders);
+        const prepared = try self.dom.prepare(parent, doc.cols, doc.rows, cell_borders);
         if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
         self.dom.show(prepared.node);
     }
@@ -845,7 +852,7 @@ pub const OutlinePicker = struct {
         if (col < inner_width) {
             const glyph = SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
             if (glyph.len > 0) {
-                const allocator = doc.arena.allocator();
+                const allocator = doc.allocator;
                 const visible = try clippedText(allocator, glyph, inner_width -| col);
                 defer allocator.free(visible);
                 _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
@@ -855,7 +862,7 @@ pub const OutlinePicker = struct {
         }
         const label_width = inner_width -| col;
         if (label_width > 0 and item.label.len > 0) {
-            const allocator = doc.arena.allocator();
+            const allocator = doc.allocator;
             const visible = try clippedText(allocator, item.label, label_width);
             defer allocator.free(visible);
             _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
@@ -1009,9 +1016,9 @@ pub const Picker = struct {
     /// Builds the picker as overlay DOM nodes. Both picker kinds are visited
     /// so a hidden one hides its retained frame instead of leaving stale cells
     /// in the overlay document.
-    pub fn renderDom(self: *Picker, doc: *ui.Document, cell_borders: bool) !void {
-        if (self.file) |picker| try picker.renderDom(doc, cell_borders);
-        if (self.outline) |picker| try picker.renderDom(doc, cell_borders);
+    pub fn renderDom(self: *Picker, parent: *ui.Node, cell_borders: bool) !void {
+        if (self.file) |picker| try picker.renderDom(parent, cell_borders);
+        if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
     }
 
     /// VSCodeVim's list j/k bindings require IListService focus; the anchored
@@ -1202,7 +1209,7 @@ fn textSpan(
 /// a full `─` top/bottom row with rounded corners and `│` sides.
 fn buildGlyphFrame(doc: *ui.Document, frame: *ui.Node, width: usize, height: usize, color: ui.Color) !void {
     if (width < 2 or height < 2) return;
-    const allocator = doc.arena.allocator();
+    const allocator = doc.allocator;
     var top: std.ArrayList(u8) = .empty;
     defer top.deinit(allocator);
     try top.appendSlice(allocator, "╭");

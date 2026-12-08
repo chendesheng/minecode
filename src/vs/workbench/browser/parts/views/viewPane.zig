@@ -65,7 +65,7 @@ pub const Header = struct {
     focused_action: ?usize = null,
     native_outline: bool = false,
     outdated: bool = false,
-    surface: ?ui.Surface = null,
+    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     nodes: std.array_list.Managed(NodeRef),
     signature: u64 = 0,
 
@@ -80,7 +80,7 @@ pub const Header = struct {
     }
 
     pub fn deinit(self: *Header) void {
-        if (self.surface) |*surface| surface.deinit();
+        self.body.deinit();
         self.nodes.deinit();
         self.* = undefined;
     }
@@ -92,19 +92,25 @@ pub const Header = struct {
     /// Moves the pointer over the header surface. The library resolves the
     /// element under the cell, keeps the hover chain and repaints the hover
     /// style on the next `paintFrame`; layout errors only lose the highlight.
-    pub fn setHoveredAt(self: *Header, local_x: usize, local_y: usize) void {
-        if (self.surface) |*surface| {
-            _ = surface.updateHoverAt(local_x, local_y) catch {};
-        }
+    pub fn setHoveredAt(self: *Header, x: usize, y: usize) void {
+        const root = self.body.element orelse return;
+        _ = root.document.defaultView().?.updateHoverAt(x, y) catch {};
     }
 
-    /// Clears the header's pointer/hover state when the pointer moves away.
     pub fn clearHover(self: *Header) void {
-        if (self.surface) |*surface| _ = surface.clearHover();
+        const root = self.body.element orelse return;
+        var target = root.document.hoverTarget();
+        while (target) |node| : (target = node.parent) {
+            if (node == root) {
+                _ = root.document.defaultView().?.clearHover();
+                return;
+            }
+        }
     }
 
     pub fn render(
         self: *Header,
+        parent: *ui.Node,
         grid: *ui.CellGrid,
         rect: ui.Rect,
         palette: ?*const theme_colors_mod.ThemeColors,
@@ -146,19 +152,13 @@ pub const Header = struct {
         }
         const signature = hasher.final();
 
-        if (self.surface == null or self.surface.?.doc.cols != width) {
-            if (self.surface) |*surface| {
-                try surface.resize(width, 1);
-            } else {
-                self.surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = 1 });
-                _ = try self.surface.?.document().registerSheet(css.sheet);
-            }
-        }
-        const surface = &self.surface.?;
+        if (self.body.element == null) _ = try parent.document.registerSheet(css.sheet);
+        try self.body.mount(parent);
+        const holder = try self.body.layout(x, y, width, 1, null);
+        const doc = parent.document;
 
-        if (self.signature != signature) {
-            const doc = surface.document();
-            doc.clear();
+        if (self.signature != signature or holder.first_child == null) {
+            holder.clearChildren();
             self.nodes.clearRetainingCapacity();
 
             const root = try doc.createElement(.div);
@@ -203,15 +203,14 @@ pub const Header = struct {
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(.{ .id = action.id, .node = button });
             }
-            doc.setRoot(root);
+            _ = try holder.appendChild(root);
             self.signature = signature;
         }
 
         // Hover is live paint state, not part of the signature: repaint the
         // one-row surface so a pointer move over a title action is reflected.
         // The library also re-resolves the stored pointer cell after a rebuild.
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, y, width, 1);
+        try self.body.paint(grid);
         if (!self.native_outline) return;
         if (focused) {
             paintFocusOutline(grid, x, y, width, colors.focus_border);
@@ -219,10 +218,8 @@ pub const Header = struct {
             const action = if (index < self.actions.len) self.actions[index] else return;
             for (self.nodes.items) |entry| {
                 if (!std.mem.eql(u8, entry.id, action.id)) continue;
-                const box = surface.box_tree.find(entry.node) orelse break;
-                const left = @min(box.rect.x.snap(), width);
-                const right = @min(box.rect.right().snap(), width);
-                paintFocusOutline(grid, x + left, y, right -| left, colors.focus_border);
+                const box = rect.intersect(entry.node.boundingRect());
+                paintFocusOutline(grid, box.x.snap(), y, box.w.snap(), colors.focus_border);
                 break;
             }
         }
@@ -243,11 +240,10 @@ pub const Header = struct {
         const rect_y = rect.y.snap();
         const width = rect.w.snap();
         if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
-        const surface = self.surface orelse return null;
-        const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
+        const cell_x = @as(f64, @floatFromInt(x)) + 0.5;
         for (self.nodes.items) |entry| {
-            const box = surface.box_tree.find(entry.node) orelse continue;
-            if (local_x < box.rect.floatX() or local_x >= box.rect.floatX() + box.rect.floatW()) continue;
+            const bounds = entry.node.boundingRect();
+            if (cell_x < bounds.floatX() or cell_x >= bounds.floatRight()) continue;
             if (entry.toggle) return .toggle;
             return .{ .action = entry.id };
         }
@@ -330,6 +326,10 @@ test "view pane header paints title/actions and hit-tests them" {
     var grid = try ui.CellGrid.init(allocator, 40, 1);
     defer grid.deinit();
 
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 1 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var header = Header.init(allocator, "Explorer");
     defer header.deinit();
     const actions = [_]views.TitleAction{
@@ -338,7 +338,7 @@ test "view pane header paints title/actions and hit-tests them" {
     header.setActions(&actions);
     header.outdated = true;
     const rect = ui.Rect.fromFloats(0, 0, 40, 1);
-    try header.render(&grid, rect, null, false);
+    try header.render(parent, &grid, rect, null, false);
 
     const text = try grid.rowText(allocator, 0);
     defer allocator.free(text);
@@ -352,13 +352,13 @@ test "view pane header paints title/actions and hit-tests them" {
     const title_col = std.mem.indexOfScalar(u32, grid.cluster, 'E').?;
     const title_fg = grid.fg[title_col];
     const title_bg = grid.bg[title_col];
-    try header.render(&grid, rect, null, true);
+    try header.render(parent, &grid, rect, null, true);
     try std.testing.expectEqual(title_fg, grid.fg[title_col]);
     try std.testing.expect(title_bg != grid.bg[title_col]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[title_col] & ui.cell.Attr.underline);
 
     header.native_outline = true;
-    try header.render(&grid, rect, null, true);
+    try header.render(parent, &grid, rect, null, true);
     try std.testing.expectEqual(title_fg, grid.fg[title_col]);
     try std.testing.expectEqual(title_bg, grid.bg[title_col]);
     try std.testing.expect(grid.border[title_col] != 0);
@@ -368,6 +368,10 @@ test "narrow toolbar keeps action padding and ellipsizes the pane title" {
     const a = std.testing.allocator;
     var grid = try ui.CellGrid.init(a, 48, 1);
     defer grid.deinit();
+    var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 1 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var header = Header.init(a, "Source Control Graph");
     defer header.deinit();
     header.setActions(&.{
@@ -377,7 +381,7 @@ test "narrow toolbar keeps action padding and ellipsizes the pane title" {
     });
     for ([_]usize{ 48, 25, 19, 48 }) |width| {
         const rect: ui.Rect = ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1);
-        try header.render(&grid, rect, null, false);
+        try header.render(parent, &grid, rect, null, false);
         const text = try grid.rowText(a, 0);
         defer a.free(text);
         if (width == 25) try std.testing.expect(std.mem.indexOf(u8, text, "…") != null);

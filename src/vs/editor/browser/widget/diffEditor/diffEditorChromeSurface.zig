@@ -1,54 +1,23 @@
-//! Retained DOM surface for the diff editor's chrome.
-//!
-//! Terminal adaptation for phase 5 of `docs/dom-widget-migration-plan.md`:
-//! the diff gutter, gutter toolbar, moved-block connectors and the combined
-//! overview ruler are DOM text/background nodes instead of `grid.put*` calls.
-//! The widget owns one pane-sized `ui.Surface`; each `paint` builds the
-//! bounded visible-window subtree (one node per painted cell or run), paints
-//! it once, and copies only the rectangles the parts recorded as painted into
-//! the host frame with `CellGrid.blitSub`. Records are cell-granular, so a
-//! part that paints only a few cells does not overwrite the editor background
-//! around them.
-//!
-//! The two editor line grids remain cell content. They are the documented
-//! exceptions in the migration plan: this surface is composited next to them,
-//! never over them. Rebuilding the visible chrome window per frame is a
-//! bounded migration step, like the shared `domViewSurface.BodySurface`; it is
-//! O(viewport cells), not O(model size), and the document arena is reused.
+//! DOM parts for the diff gutter, toolbar, moved-block connectors and overview ruler.
 const std = @import("std");
 const ui = @import("ui");
 
-/// A rectangle of cells the canvas wrote. Coordinates are surface-relative.
-pub const Rect = struct {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-};
-
-/// Builds absolutely positioned nodes inside one part container and records
-/// the cells it painted so `Surface.blit` can copy exactly those cells.
 pub const Canvas = struct {
     allocator: std.mem.Allocator,
     document: *ui.Document,
     base_root: *ui.Node,
     root: *ui.Node,
-    rects: *std.ArrayList(Rect),
-    origin_x: usize = 0,
-    origin_y: usize = 0,
 
     pub fn init(
         allocator: std.mem.Allocator,
         document: *ui.Document,
         root: *ui.Node,
-        rects: *std.ArrayList(Rect),
     ) Canvas {
         return .{
             .allocator = allocator,
             .document = document,
             .base_root = root,
             .root = root,
-            .rects = rects,
         };
     }
 
@@ -68,8 +37,6 @@ pub const Canvas = struct {
         try node.setAttribute("class", class_name);
         _ = try self.base_root.appendChild(node);
         self.root = node;
-        self.origin_x = x;
-        self.origin_y = y;
         return node;
     }
 
@@ -86,7 +53,6 @@ pub const Canvas = struct {
             .background = color,
         });
         _ = try self.root.appendChild(node);
-        try self.mark(x, y, width, height);
     }
 
     /// One cell-sized glyph with optional background and pointer shape.
@@ -134,7 +100,6 @@ pub const Canvas = struct {
         try text_node.setStyle(.{ .color = color });
         _ = try span.appendChild(text_node);
         _ = try self.root.appendChild(span);
-        try self.mark(x, y, width, 1);
     }
 
     /// A horizontal run of the same glyph, kept to one text node.
@@ -150,88 +115,24 @@ pub const Canvas = struct {
         }
         try self.text(x, y, bytes, cells, color, null, .default);
     }
-
-    fn mark(self: *Canvas, x: usize, y: usize, width: usize, height: usize) !void {
-        if (width == 0 or height == 0) return;
-        try self.rects.append(self.allocator, .{
-            .x = self.origin_x + x,
-            .y = self.origin_y + y,
-            .w = width,
-            .h = height,
-        });
-    }
 };
 
-/// One retained, pane-sized surface shared by all diff chrome parts.
-pub const Surface = struct {
+pub const Chrome = struct {
     allocator: std.mem.Allocator,
-    surface: ?ui.Surface = null,
-    rects: std.ArrayList(Rect) = .empty,
+    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
 
-    pub fn init(allocator: std.mem.Allocator) Surface {
+    pub fn init(allocator: std.mem.Allocator) Chrome {
         return .{ .allocator = allocator };
     }
 
-    pub fn deinit(self: *Surface) void {
-        if (self.surface) |*surface| surface.deinit();
-        self.surface = null;
-        self.rects.deinit(self.allocator);
+    pub fn deinit(self: *Chrome) void {
+        self.body.deinit();
     }
 
-    /// Clears the document and installs a full-pane transparent root.
-    /// Returns null for a zero-area pane.
-    pub fn begin(self: *Surface, width: usize, height: usize) !?Canvas {
+    pub fn begin(self: *Chrome, x: usize, y: usize, width: usize, height: usize) !?Canvas {
         if (width == 0 or height == 0) return null;
-        if (self.surface) |*surface| {
-            try surface.resize(width, height);
-        } else {
-            self.surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-        }
-        const surface = &self.surface.?;
-        const doc = surface.document();
-        // Retain the document and its root across paints; rebuild only the
-        // bounded chrome children. `doc.clear()` would recycle every node and
-        // reset focus/hover even when the visible chrome is unchanged.
-        const root = doc.root orelse blk: {
-            const created = try doc.createElement(.div);
-            doc.setRoot(created);
-            break :blk created;
-        };
-        root.clearChildren();
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(height) },
-            .overflow = .hidden,
-        });
-        self.rects.clearRetainingCapacity();
-        return Canvas.init(self.allocator, doc, root, &self.rects);
-    }
-
-    /// Lays out and paints the prepared chrome tree once.
-    pub fn paint(self: *Surface) !void {
-        const surface = if (self.surface) |*value| value else return;
-        try surface.paintFrame();
-    }
-
-    /// Copies every recorded (painted) rectangle into `grid` at the pane
-    /// origin. `blitSub` handles clipping at the frame edges.
-    pub fn blit(self: *Surface, grid: *ui.CellGrid, x: usize, y: usize) !void {
-        const surface = if (self.surface) |*value| value else return;
-        for (self.rects.items) |rect| {
-            try grid.blitSub(surface.grid(), x + rect.x, y + rect.y, rect.x, rect.y, rect.w, rect.h);
-        }
-    }
-
-    pub fn document(self: *Surface) ?*ui.Document {
-        if (self.surface) |*value| return value.document();
-        return null;
-    }
-
-    pub fn pointerAt(self: *Surface, col: usize, row: usize) !?ui.Pointer {
-        const surface = if (self.surface) |*value| value else return null;
-        return surface.pointerAt(col, row);
+        const root = try self.body.update(x, y, width, height, null);
+        root.setPointerEvents(false);
+        return Canvas.init(self.allocator, root.document, root);
     }
 };

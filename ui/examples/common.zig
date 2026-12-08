@@ -98,9 +98,9 @@ pub fn probeImageCapability(
 }
 
 /// A fullscreen surface: the terminal's current size, or the 80x24 fallback.
-pub fn fullscreenSurface(allocator: std.mem.Allocator) !ui.Surface {
+pub fn fullscreenSurface(allocator: std.mem.Allocator) !ui.Window {
     const size = terminalSize();
-    return ui.Surface.init(allocator, .{ .cols = size.width, .rows = size.height });
+    return ui.Window.init(allocator, .{ .cols = size.width, .rows = size.height });
 }
 
 /// A host-level overlay painted after the scene. Native widgets such as
@@ -164,7 +164,7 @@ pub const MouseRouter = struct {
     press: ?struct { x: usize, y: usize } = null,
     moved: bool = false,
 
-    pub fn dispatch(self: *MouseRouter, surface: *ui.Surface, event: *ui.MouseEvent) !void {
+    pub fn dispatch(self: *MouseRouter, surface: *ui.Window, event: *ui.MouseEvent) !void {
         const doc = surface.document();
         const target = (try surface.elementFromPoint(event.x, event.y)) orelse
             (doc.root orelse return);
@@ -309,7 +309,7 @@ const Runner = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     example: Example,
-    surface: ui.Surface,
+    surface: ui.Window,
     worker_io: ui.WorkerIo,
     wake: WakePipe,
 

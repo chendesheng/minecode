@@ -19,8 +19,13 @@ fn rowText(grid: *ui.CellGrid, row: usize) ![]u8 {
 }
 
 test "StatusbarPart: horizontal padding stays outside entry hit and hover areas" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 24, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     const left = try part.addEntry(.{ .name = "left", .text = "L" }, "left", .left, .{ .number = 1 });
     const right = try part.addEntry(.{ .name = "right", .text = "R" }, "right", .right, .{ .number = 1 });
     _ = try part.addEntry(.{ .name = "second right", .text = "X" }, "other", .right, .{ .number = 2 });
@@ -50,8 +55,13 @@ test "StatusbarPart: horizontal padding stays outside entry hit and hover areas"
 }
 
 test "StatusbarPart: left/right order, compact location and hit testing" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 24, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
 
     const left = try part.addEntry(.{ .name = "left", .text = "L" }, "left", .left, .{ .number = 3 });
     _ = left;
@@ -84,8 +94,13 @@ test "StatusbarPart: left/right order, compact location and hit testing" {
 }
 
 test "StatusbarPart: visibility, overrides and duplicate-id disposal" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 16, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
 
     const first = try part.addEntry(.{ .name = "first", .text = "A" }, "same", .left, .{ .number = 2 });
     const second = try part.addEntry(.{ .name = "second", .text = "B" }, "same", .left, .{ .number = 1 });
@@ -122,8 +137,13 @@ test "StatusbarPart: visibility, overrides and duplicate-id disposal" {
 }
 
 test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 24, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
 
     const first = try part.addEntry(.{
         .name = "first",
@@ -145,14 +165,8 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     defer std.testing.allocator.free(tooltip);
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "first tooltip") != null);
 
-    // The tooltip is a DOM box in its own one-row widget document, positioned
-    // absolutely above the bar and filled with the editor-widget colors.
-    const surface = &part.tooltip_surface.?;
-    const doc = surface.document();
-    const frame = doc.root orelse return error.MissingTooltipRoot;
-    try std.testing.expectEqual(ui.Position.absolute, frame.computedStyle().position);
-    try std.testing.expectEqual(ui.ComputedDimension{ .cells = ui.LayoutUnit.one }, frame.computedStyle().height);
-    const root = frame.first_child orelse return error.MissingTooltipBox;
+    const root = part.tooltip orelse return error.MissingTooltipBox;
+    try std.testing.expectEqual(doc, root.document);
     const root_style = root.computedStyle();
     try std.testing.expectEqual(ui.Position.absolute, root_style.position);
     try std.testing.expectEqual(ui.ComputedDimension{ .cells = ui.LayoutUnit.one }, root_style.height);
@@ -186,8 +200,13 @@ test "StatusbarPart: style override priority" {
 }
 
 test "StatusbarPart: multiple right entries stay on the row" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 30, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     _ = try part.addEntry(.{ .name = "left", .text = "L" }, "left", .left, .{ .number = 1 });
     _ = try part.addEntry(.{ .name = "r1", .text = "R1" }, "r1", .right, .{ .number = 3 });
     _ = try part.addEntry(.{ .name = "r2", .text = "R2" }, "r2", .right, .{ .number = 2 });
@@ -204,8 +223,13 @@ test "StatusbarPart: multiple right entries stay on the row" {
 }
 
 test "StatusbarPart: hover background covers only the hovered item" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 20, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     _ = try part.addEntry(.{ .name = "a", .text = "A" }, "a", .right, .{ .number = 3 });
     const middle = try part.addEntry(.{ .name = "b", .text = "B" }, "b", .right, .{ .number = 2 });
     _ = try part.addEntry(.{ .name = "c", .text = "C" }, "c", .right, .{ .number = 1 });
@@ -242,8 +266,13 @@ test "StatusbarPart: hover background covers only the hovered item" {
 }
 
 test "StatusbarPart: compact hover highlights hovered item brighter, partners subtler, and hit boxes do not overlap" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
 
     const branch = try part.addEntry(.{ .name = "Branch", .text = "main" }, "status.scm.0", .left, .{ .number = 10000 });
     const provider = try part.addEntry(.{ .name = "Provider", .text = "repo" }, "status.scm.provider", .left, .{

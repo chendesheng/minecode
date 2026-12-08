@@ -1,5 +1,5 @@
 // Test window for the terminal adaptation of workbench.ts. It owns the
-// document and cell surface for the entire lifetime of the mounted workbench.
+// UI window and its document for the lifetime of the mounted workbench.
 const std = @import("std");
 const ui = @import("ui");
 
@@ -9,33 +9,33 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
     return struct {
         const Self = @This();
         workbench: *Window,
-        surface: *ui.Surface,
+        ui_window: *ui.Window,
 
         pub fn init(allocator: std.mem.Allocator, io: std.Io, paths: []const []const u8, cols: usize, rows: usize) !Self {
             return initWithOptions(allocator, io, paths, cols, rows, .{}, null);
         }
 
         pub fn initWithOptions(allocator: std.mem.Allocator, io: std.Io, paths: []const []const u8, cols: usize, rows: usize, options: WorkbenchOptions, previous: ?Window.PreviousState) !Self {
-            const surface = try allocator.create(ui.Surface);
-            errdefer allocator.destroy(surface);
-            surface.* = try ui.Surface.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
-            errdefer surface.deinit();
-            const doc = surface.document();
+            const ui_window = try allocator.create(ui.Window);
+            errdefer allocator.destroy(ui_window);
+            ui_window.* = try ui.Window.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
+            errdefer ui_window.deinit();
+            const doc = ui_window.document();
             doc.setRoot(try doc.createElement(.div));
             var services = try @import("../../workbench.common.main.zig").createServices(allocator);
             defer services.deinit();
-            const workbench = try Window.init(allocator, io, factory, surface, &services, options, previous);
+            const workbench = try Window.init(allocator, io, factory, ui_window, &services, options, previous);
             errdefer workbench.deinit();
             _ = try workbench.startup();
             for (paths) |path| try workbench.openPath(path);
-            return .{ .surface = surface, .workbench = workbench };
+            return .{ .ui_window = ui_window, .workbench = workbench };
         }
 
         pub fn deinit(self: Self) void {
-            const allocator = self.surface.allocator;
+            const allocator = self.ui_window.allocator;
             self.workbench.deinit();
-            self.surface.deinit();
-            allocator.destroy(self.surface);
+            self.ui_window.deinit();
+            allocator.destroy(self.ui_window);
         }
     };
 }

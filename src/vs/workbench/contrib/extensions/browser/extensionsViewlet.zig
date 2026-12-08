@@ -96,11 +96,11 @@ pub const ExtensionsViewPaneContainer = struct {
                 .recommended => recommended,
                 else => view,
             };
-            panes[i] = .{ .id = descriptor.id, .title = descriptor.name, .context = context, .render_body = renderBody, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .title_actions = titleActions };
+            panes[i] = .{ .id = descriptor.id, .title = descriptor.name, .context = context, .mount = mountList, .render_body = renderBody, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .title_actions = titleActions };
         }
         const container = try sidebar.createViewPaneContainer(descriptors, view_model, panes);
         self.* = .{ .allocator = allocator, .sidebar = sidebar, .descriptors = descriptors, .model = view_model, .panes = panes, .container = container, .view = view, .themes = themes, .languages = languages, .recent = recent, .popular = popular, .recommended = recommended };
-        container.setFixedHeader(.{ .id = model.VIEW_ID, .title = "Search Extensions", .context = view, .render_body = renderSearch, .handle_key = handleSearchKey, .handle_mouse = handleSearchMouse, .set_focused = setSearchFocused, .title_actions = titleActions });
+        container.setFixedHeader(.{ .id = model.VIEW_ID, .title = "Search Extensions", .context = view, .mount = mountSearch, .render_body = renderSearch, .handle_key = handleSearchKey, .handle_mouse = handleSearchMouse, .set_focused = setSearchFocused, .title_actions = titleActions });
         view.query_changed = .{ .context = self, .run = queryChanged };
         return self;
     }
@@ -190,6 +190,11 @@ pub const ExtensionsViewPaneContainer = struct {
         return .default;
     }
 
+    fn mountList(context: *anyopaque, parent: *ui.Node) !void {
+        const view: *ExtensionsListView = @ptrCast(@alignCast(context));
+        try view.mountList(parent);
+    }
+
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
         try view.render(grid, rect, focused);
@@ -209,6 +214,10 @@ pub const ExtensionsViewPaneContainer = struct {
     fn titleActions(context: *anyopaque) []const views.TitleAction {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
         return view.titleActions();
+    }
+    fn mountSearch(context: *anyopaque, parent: *ui.Node) !void {
+        const view: *ExtensionsListView = @ptrCast(@alignCast(context));
+        try view.mountSearch(parent);
     }
     fn renderSearch(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));

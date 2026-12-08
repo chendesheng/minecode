@@ -166,6 +166,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn onDidModelChange(event: @import("../../../common/editor/editorGroupModel.zig").GroupModelChangeEvent, self: *Self) !void {
             switch (event) {
+                .EDITOR_OPEN, .EDITOR_CLOSE => try self.updateContainer(),
                 .EDITOR_DIRTY => |change| try self.onDidChangeEditorDirty(change.editor),
                 else => {},
             }
@@ -197,8 +198,31 @@ pub fn EditorGroupView(comptime View: type) type {
             self.tabs.deinit(self.allocator);
         }
 
-        fn layoutDom(self: *Self, grid: *ui.Node, part_bounds: ui.Rect, visible: bool) !void {
-            if (self.dom == null) self.dom = try GroupDom.create(grid);
+        pub fn createContainer(self: *Self, grid: *ui.Node) !void {
+            if (self.dom != null) return;
+            self.dom = try GroupDom.create(grid);
+            try self.updateContainer();
+        }
+
+        fn updateContainer(self: *Self) !void {
+            const dom = self.dom orelse return;
+            if (self.group.model.count() == 0) {
+                try dom.editor_container.addClass(css.editor_group.Class.empty_editor_container);
+            } else {
+                dom.editor_container.removeClass(css.editor_group.Class.empty_editor_container);
+            }
+        }
+
+        fn mountPane(self: *Self, tab: View) !void {
+            if (comptime @hasDecl(@typeInfo(View).pointer.child, "mount")) {
+                const dom = self.dom orelse return;
+                const dimensions = self.contentDimensions();
+                try tab.mount(dom.editor_container, self.rect.x.snap(), self.rect.y.snap() + self.chromeHeight(), dimensions.width, dimensions.height);
+            }
+        }
+
+        pub fn layoutDom(self: *Self, grid: *ui.Node, part_bounds: ui.Rect, visible: bool) !void {
+            try self.createContainer(grid);
             const dom = self.dom.?;
             if (visible) {
                 if (dom.split_view.hasClass(css.splitview.Class.hidden_view)) {
@@ -223,11 +247,6 @@ pub fn EditorGroupView(comptime View: type) type {
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = @floatCast(@max(0, self.rect.floatH() - chrome)) },
             });
-            if (self.activeTab() == null) {
-                try dom.editor_container.addClass(css.editor_group.Class.empty_editor_container);
-            } else if (dom.editor_container.hasClass(css.editor_group.Class.empty_editor_container)) {
-                dom.editor_container.removeClass(css.editor_group.Class.empty_editor_container);
-            }
         }
 
         /// Layout and mount the active editor pane into its group container.
@@ -235,7 +254,6 @@ pub fn EditorGroupView(comptime View: type) type {
             self: *Self,
             grid: *ui.Node,
             part_bounds: ui.Rect,
-            surface: *ui.Surface,
             visible: bool,
             show_tips: bool,
             colors: @import("editorGroupWatermark.zig").Colors,
@@ -258,14 +276,7 @@ pub fn EditorGroupView(comptime View: type) type {
             }
             if (active) |tab| {
                 if (width == 0 or height == 0) return;
-                try tab.mount(
-                    surface,
-                    container,
-                    self.rect.x.snap(),
-                    self.rect.y.snap() + self.chromeHeight(),
-                    width,
-                    height,
-                );
+                try self.mountPane(tab);
             } else if (container.first_child) |child| {
                 child.remove();
             }
@@ -339,6 +350,8 @@ pub fn EditorGroupView(comptime View: type) type {
         /// Upstream restores the active pane and passes all editors to the title
         /// control. Terminal groups retain one tab view per supported input.
         pub fn restoreEditors(self: *Self, panes: anytype) !void {
+            // Deserialization populates the group without individual editor-open events.
+            try self.updateContainer();
             const editors = try self.group.model.getEditors(self.allocator, .SEQUENTIAL, false);
             defer self.allocator.free(editors);
             try self.tabs.ensureUnusedCapacity(self.allocator, editors.len);
@@ -871,6 +884,7 @@ pub fn EditorGroupView(comptime View: type) type {
         fn setActivePane(self: *Self, pane: ?View) void {
             const previous = self.panes.activePane();
             if (pane != previous) if (pane) |tab| {
+                self.mountPane(tab) catch {};
                 if (@hasDecl(@typeInfo(View).pointer.child, "ensureControllers")) tab.ensureControllers() catch {};
             };
             self.panes.setActive(pane);

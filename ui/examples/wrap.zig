@@ -160,7 +160,7 @@ test "wrap example keeps both ellipsis markers inside the gallery preview" {
     const allocator = std.testing.allocator;
     const sidebar = 16;
     for ([_]usize{ 96, 90, 80, 50, 36 }) |cols| {
-        var surface = try ui.Surface.init(allocator, .{ .cols = cols, .rows = 30 });
+        var surface = try ui.Window.init(allocator, .{ .cols = cols, .rows = 30 });
         defer surface.deinit();
         const doc = surface.document();
         const root = try doc.createElement(.div);

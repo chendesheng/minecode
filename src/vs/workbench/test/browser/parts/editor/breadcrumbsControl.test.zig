@@ -247,7 +247,7 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     try control.updateEditorTypeControl();
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 60, .rows = 4 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 60, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

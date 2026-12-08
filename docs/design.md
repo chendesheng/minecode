@@ -218,16 +218,10 @@ keeps its immutable text while edits invalidate the tree’s reference.
   Text runs share interned paint styles keyed like CSS classes (`mtk*` +
   decoration classes). A scroll no longer rebuilds the whole editor model,
   the line DOM or the workbench chrome.
-- Status bar, side bar title and panel title keep their last painted surface
-  grid and skip the clear + flex layout when their content, width, theme,
-  focus and hover state are unchanged, matching the editor's retained line
-  DOM: a scroll in the editor renders only the lines that moved or entered.
-  Activity bar, editor tabs, breadcrumbs, terminal tabs, notifications and
-  quick pick keep a retained DOM document instead and rebuild only on the
-  model/theme/focus/size events their owner already emits. View bodies use the
-  shared `domViewSurface.BodySurface` helper (`begin`/`finish`) and blit their
-  DOM-painted rows into the frame; `ListView`/`ui.RowHost` retain a pooled
-  visible window for the shared list/tree views.
+- The workbench parts and their widgets mount into one window document. The
+  status bar, pane titles and editor lines retain their elements across frames.
+  View bodies build rows under their assigned parent. ListView and ui.RowHost
+  pool visible rows across scrolls.
 - The Unicode line-break property tables are decoded at compile time instead
   of rebuilt on every `layoutTree` call, which removes a fixed per-layout cost
   from every surface. The paint path also has an ASCII fast path.
@@ -1577,7 +1571,7 @@ in [terminal-ui.md](terminal-ui.md).
   the panel. The part owns the side bar width/position/visibility, the
   active viewlet, its title row and its
   toolbar actions; the row is built with the `ui` DOM (`Document` painted
-  through a `Surface`) exactly like the panel title, and the view pane
+  through a `Window`) exactly like the panel title, and the view pane
   containers render below it without their own section headers. The Search
   title toolbar runs `Clear Search Results` (`x`) and `Toggle Search Details`
   (`…`); the Source Control overflow manages the Changes and Graph views. Right-click a
@@ -2013,9 +2007,8 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   focus. The result tree follows `workbench.tree.renderIndentGuides` and
   marks shortened previews and labels with ellipses. **Open in editor** opens
   a pinned Search Editor with its own query, case/word/regex options, context
-  (the header is a host-composited cell surface reserved through the editor’s
-  top inset),
-  line count, and include/exclude filters. Enter or the title action runs the
+  line count, and include/exclude filters. Its query form mounts in the pane's
+  document above the results. Enter or the title action runs the
   query in place. The generated results show source syntax and match
   highlights. Enter or double-click opens a result at its source location.
   `Enter` opens a match or toggles a folder/file. `Left` / `Right`
@@ -2241,28 +2234,23 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
 
 ### DOM widget migration
 
-The DOM widget migration plan is implemented through phase 5: workbench
-chrome and view bodies render retained `ui` nodes instead of writing cells.
-Breadcrumb picker, editor group tab strip, breadcrumbs, activity bar, terminal
-tabs, notifications, quick pick, the status-bar tooltip
-and the diff editor gutter/overview/moved-block/binary-placeholder chrome build
-DOM subtrees that the window's main or overlay surface paints. Explorer,
-Source Control, Extensions, Search results, Outline, Problems, Output, Testing,
-bulk edit, multi-diff file list, extension tree views, the accessibility
-caption and the extension editor body use the shared
-`src/vs/base/browser/ui/domViewSurface.zig` body surface (or the retained
-`ui.RowHost` window for the shared list/tree contract). The window paints in
-this order: background, UI surface, cell content (terminal emulator, kitty
-images, cell-border frames), overlay surface, ANSI diff. Editor line grids,
-the terminal grid, accessible diff viewer and image cells remain documented
-cell content. The migration guide in
-[dom-view-conversion-guide.md](dom-view-conversion-guide.md) records the row
-template and shared helpers.
+Quick Open mounts its absolutely positioned widget directly under the workbench
+container. It retains its input node across result updates and window resizes.
+The window document owns focus and delivers blur and focus events as the picker
+opens and closes. Settings Search, split text editors, the extension details
+pane, the accessible view and the status bar also mount into this document.
+Breadcrumbs and drag feedback use the same window for painting.
+
+Explorer, Source Control, Extensions, Search results, panel views, diff editors
+and previews also mount under their part or tab. The terminal emulator, image
+protocol and native borders contribute cells to the same frame. The
+[view conversion guide](dom-view-conversion-guide.md) describes mounting and
+disposing a view body.
 
 ### Mouse input
 
 - Mouse input is wired through the library: SGR reports in mode 1003/1006 become
-  `ui.MouseEvent`s, `Surface.elementFromPoint` hit-tests the box tree, and a
+  `ui.MouseEvent`s, `Window.elementFromPoint` hit-tests the box tree, and a
   press focuses the element under the cell. In the editor, left-click places the
   caret, Shift-click extends, dragging selects (a selecting drag is not a
   click), the wheel scrolls three view lines in the pane under the pointer

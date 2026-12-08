@@ -63,7 +63,7 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
 - A **derived layout box tree** separate from the DOM: a viewport root,
   principal boxes, anonymous inline/flex boxes and text boxes. Layout and paint
   operate on that tree. `Node.boundingRect()` reads the last solved box through
-  the attached provider; `Surface.ensureLayout()` refreshes geometry before a
+  the attached provider; `Window.ensureLayout()` refreshes geometry before a
   current measurement. DOM nodes do not store layout rects.
 - Mutation-driven invalidation. The DOM reports tree/style/text changes to the
   attached box tree; boxes carry `needs_layout`, and the tree carries
@@ -175,12 +175,12 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
 - Keyboard and mouse events and focus: per-node listeners with
   capture/target/bubble, `Document.activeElement`, `focus`/`blur` plus
   `focusin`/`focusout`, and `Tab` traversal driven by `Element.focusable` /
-  `Element.tab_index`. `Surface.elementFromPoint` hit-tests the box tree against
+  `Element.tab_index`. `Window.elementFromPoint` hit-tests the box tree against
   a viewport cell, and mouse presses focus the nearest focusable ancestor.
   Form controls also dispatch bubbling `input`/`change` `UiEvent`s through the
   same listener list. Terminal bytes are decoded by `ui.input.decode`.
 - Mouse pointer shapes: `Style.pointer` is an inherited CSS-`cursor`-like
-  property, `Surface.pointerAt` resolves the computed shape from the box under
+  property, `Window.pointerAt` resolves the computed shape from the box under
   a cell, and `ui.pointer` writes the kitty/xterm OSC 22 sequence when the
   top-level renderer's shape changes. See “Pointer shapes” below.
 - No hidden globals; allocators are passed explicitly.
@@ -229,7 +229,7 @@ Ctrl-Q) to exit; `example-todo` owns its loop and `example-inputbox` declares
 `quit_on_q = false`, so `q` is text there and Ctrl-Q exits.
 The examples install a `SIGWINCH` handler backed by a self-pipe: hiding a
 software keyboard or rotating the device wakes the loop, re-queries the
-terminal size, calls `Surface.resize` and rebuilds the scene at the new
+terminal size, calls `Window.resize` and rebuilds the scene at the new
 viewport. The focus example handles Tab/Shift-Tab and Enter. The two mouse examples request SGR mouse reports (mode
 1003/1006), so they accept real terminal input or piped `CSI < b ; x ; y M/m`
 sequences; `example-mouse` shows selection, hover and wheel scrolling, and its
@@ -313,7 +313,7 @@ pub fn main(init: std.process.Init) !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 40, .rows = 8 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 8 });
     defer surface.deinit();
 
     const doc = surface.document();
@@ -348,7 +348,7 @@ pub fn main(init: std.process.Init) !void {
 
 ### Cell borders
 
-`Surface` can paint borders as terminal cell attributes instead of box-drawing
+`Window` can paint borders as terminal cell attributes instead of box-drawing
 glyphs, using the draft `DCS 1 + b cell-border` protocol. The terminal must be
 probed by the host: `src/tui/cellBorders.zig` sends the query followed by DA1.
 Set `Options.cell_borders` or call `surface.setCellBorders(true)` once support
@@ -362,7 +362,7 @@ solid centred strokes below text; rounded joints, double/dashed/dotted lines and
 the outside fill are stored in the model but not painted yet. A terminal that
 does not understand the DCS ignores it, so the probe result is the only switch.
 
-`Surface.resize(cols, rows)` reallocates the double buffer, updates the
+`Window.resize(cols, rows)` reallocates the double buffer, updates the
 document viewport and invalidates the box tree; the next layout pass resolves
 percentages and absolute geometry against the new size, and the next `render`
 clears the terminal. Rebuild the tree (or update the parts whose build captured
@@ -456,7 +456,7 @@ again on release. Call `cancel` when the source is removed or the terminal
 loses focus. Call `paintImage` after ordinary painting to draw the preview
 without changing hit testing.
 
-`Surface.elementFromPoint` solves pending layout, walks the box tree in reverse
+`Window.elementFromPoint` solves pending layout, walks the box tree in reverse
 paint order and clips to `overflow: hidden`/`clip`, so the deepest, topmost
 element under a cell wins. A text box reports its parent element, matching
 `document.elementFromPoint`.
@@ -486,7 +486,7 @@ _ = try surface.updateHoverAt(mouse.x, mouse.y);
 
 `Node.isHovered()` reports the inclusive ancestor chain (CSS `:hover`), while
 `Document.hoverTarget()`/`setHoverTarget()`/`clearHover()` expose the underlying
-state. `Surface` remembers the last `updateHoverAt` cell, so a document rebuilt
+state. `Window` remembers the last `updateHoverAt` cell, so a document rebuilt
 under a stationary pointer keeps its highlight. `HoverStyle` has no layout
 properties: hover never dirties or re-runs layout. `HoverStyle.visibility`
 overlays paint visibility on the hovered element and its descendants, so a
@@ -523,7 +523,7 @@ try link.setStyle(.{ .display = .inline_, .pointer = .pointer });
 _ = try link.appendChild(try doc.createText("docs"));
 ```
 
-`Surface.pointerAt(col, row)` solves pending layout, hit-tests exactly like
+`Window.pointerAt(col, row)` solves pending layout, hit-tests exactly like
 `elementFromPoint` (paint order plus `overflow` clipping and `pointer-events`),
 and returns the computed shape or `null` when no box contains the cell. The
 computed value lives on the layout box (`LayoutBox.pointer`), so text and
@@ -531,7 +531,7 @@ anonymous boxes inherit it without a DOM walk on every mouse move.
 
 The pointer is terminal-global state, not part of the cell grid. Enable
 emission with `Options.pointer_shapes = true` or `surface.setPointerShapes(true)`,
-record the shape with `surface.setPointer(shape)`, and let `Surface.render`
+record the shape with `surface.setPointer(shape)`, and let `Window.render`
 write it before the frame:
 
 ```zig
@@ -539,7 +539,7 @@ surface.setPointerShapes(true);
 _ = surface.setPointer(.text);
 ```
 
-`Surface.render` keeps a `pointer.State` and writes `OSC 22 ; <name> ST` only
+`Window.render` keeps a `pointer.State` and writes `OSC 22 ; <name> ST` only
 when the shape changes; the initial `.default` writes nothing. A host that
 composites several surfaces into one grid (the TUI workbench paints panes into a
 single frame) must keep its own `ui.pointer.State` beside its writer instead of
@@ -677,7 +677,7 @@ an emoji ZWJ sequence each measure as one glyph with the width a terminal draws.
 
 `ui.dom.defaultMeasureWidth`, `ui.text.width`, `Document.measureText`, layout,
 paint and `ui.text.drawEllipsis` all use that measurement, so a document needs
-no host callback for CJK or emoji. `Surface.Options.measure_width` remains an
+no host callback for CJK or emoji. the `measure_width` window option remains an
 override for a host that must paint with a different column rule; the code
 editor passes its VS Code visible-column rule so cursor columns and painted
 cells stay aligned. The default follows the reference library: ambiguous
@@ -810,7 +810,7 @@ listener consumed it, use `Document.dispatchEvent(&event)`; it resets
 ## Modal dialogs
 
 `ui.Dialog` is a host-composited modal confirmation. It is useful when a view
-already owns a `CellGrid` instead of a `Surface` and needs a blocking choice:
+already owns a `CellGrid` instead of a `Window` and needs a blocking choice:
 
 ```zig
 const dialog = try ui.Dialog.init(allocator, message, detail, &.{
@@ -923,7 +923,7 @@ keys. OS
 mnemonics/type-ahead, native animations/shadows, accessibility and the submenu
 delay timer are omitted; a hover submenu opens immediately.
 
-For examples and other `Surface` hosts, `Surface.renderWithOverlay` paints the
+For examples and other `Window` hosts, `Window.renderWithOverlay` paints the
 menu after the tree and before ANSI encoding:
 
 ```zig

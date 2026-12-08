@@ -97,6 +97,7 @@ pub const LayoutBox = struct {
     pointer: style_mod.Pointer = .default,
     parent: ?*LayoutBox = null,
     children: std.ArrayList(*LayoutBox) = .empty,
+
     /// Border box.
     rect: style_mod.Rect = .{},
     /// Border box inset by the border widths.
@@ -166,6 +167,8 @@ pub const BoxTree = struct {
     node_boxes: std.AutoHashMapUnmanaged(*dom.Node, *LayoutBox) = .empty,
     /// Sparse overflow ellipsis records for inline runs, backed by `scratch`.
     line_ellipses: LineEllipsisMap = .empty,
+    paint_children: std.AutoHashMapUnmanaged(*const LayoutBox, []*LayoutBox) = .empty,
+
     /// A structure, style or text change needs the boxes rebuilt from the DOM.
     needs_rebuild: bool = true,
     /// The rebuilt boxes need the layout solved. Per-box `needs_layout` records
@@ -191,6 +194,38 @@ pub const BoxTree = struct {
     /// subtrees it changed, like WebKit's layout invalidation on a dirty
     /// subtree. Generic surfaces keep the automatic path.
     auto_invalidate: bool = true,
+
+    pub fn paintOrder(self: *const BoxTree, parent: *const LayoutBox) []const *LayoutBox {
+        if (self.paint_children.count() != 0) {
+            if (self.paint_children.get(parent)) |order| return order;
+        }
+        return parent.children.items;
+    }
+
+    fn stackLevel(child: *const LayoutBox) i32 {
+        if (child.style.position == .static and (child.parent == null or child.parent.?.style.display != .flex)) return 0;
+        return child.style.z_index;
+    }
+
+    fn paintsBefore(_: void, first: *LayoutBox, second: *LayoutBox) bool {
+        return stackLevel(first) < stackLevel(second);
+    }
+
+    fn updatePaintOrder(self: *BoxTree, parent: *LayoutBox) !void {
+        const allocator = self.arena.allocator();
+        const children = parent.children.items;
+        if (std.sort.isSorted(*LayoutBox, children, {}, paintsBefore)) {
+            if (self.paint_children.count() != 0) _ = self.paint_children.remove(parent);
+            return;
+        }
+        const order = if (self.paint_children.get(parent)) |prior|
+            if (prior.len == children.len) prior else try allocator.alloc(*LayoutBox, children.len)
+        else
+            try allocator.alloc(*LayoutBox, children.len);
+        @memcpy(order, children);
+        std.mem.sort(*LayoutBox, order, {}, paintsBefore);
+        try self.paint_children.put(allocator, parent, order);
+    }
 
     pub fn init(allocator: std.mem.Allocator) !BoxTree {
         var arena = std.heap.ArenaAllocator.init(allocator);
@@ -250,7 +285,13 @@ pub const BoxTree = struct {
     /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
     /// before destroying this tree, as `Surface.deinit` does.
     pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
-        return .{ .context = self, .bounding_rect = boundingRect };
+        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell };
+    }
+
+    fn hitCell(context: *anyopaque, col: usize, row: usize) ?*dom.Node {
+        const self: *BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return null;
+        return self.elementFromPoint(style_mod.LayoutUnit.fromUsize(col).add(style_mod.LayoutUnit.half), style_mod.LayoutUnit.fromUsize(row).add(style_mod.LayoutUnit.half));
     }
 
     fn boundingRect(context: *anyopaque, node: *const dom.Node) style_mod.Rect {
@@ -269,10 +310,10 @@ pub const BoxTree = struct {
     /// sibling wins, and clipping follows `overflow` as the painter does. A hit
     /// on a text box retargets to its parent element, like `elementFromPoint`.
     ///
-    /// The tree must have been laid out; `Surface.elementFromPoint` does that
+    /// The tree must have been laid out; `Window.elementFromPoint` does that
     /// before calling here.
     pub fn elementFromPoint(self: *const BoxTree, x: Unit, y: Unit) ?*dom.Node {
-        const hit = hitTestBox(self.root, x, y, self.root.rect) orelse return null;
+        const hit = hitTestBox(self, self.root, x, y, self.root.rect) orelse return null;
         return elementForNode(hit);
     }
 
@@ -280,10 +321,10 @@ pub const BoxTree = struct {
     /// box contains it. Hit testing follows paint order and clipping exactly
     /// like `elementFromPoint`; text hits read the text box's inherited shape.
     ///
-    /// The tree must have been laid out; `Surface.pointerAt` does that before
+    /// The tree must have been laid out; `Window.pointerAt` does that before
     /// calling here.
     pub fn pointerAt(self: *const BoxTree, x: Unit, y: Unit) ?style_mod.Pointer {
-        const hit = hitTestBox(self.root, x, y, self.root.rect) orelse return null;
+        const hit = hitTestBox(self, self.root, x, y, self.root.rect) orelse return null;
         var node: ?*dom.Node = hit;
         while (node) |current| : (node = current.parent) {
             if (self.node_boxes.get(current)) |box| return box.pointer;
@@ -376,6 +417,7 @@ pub const BoxTree = struct {
             },
         };
         try parent_box.children.append(allocator, box);
+        try self.updatePaintOrder(parent_box);
         if (box.kind == .element) {
             box.needs_layout = true;
         } else {
@@ -396,6 +438,15 @@ pub const BoxTree = struct {
                     break;
                 }
             }
+            if (self.paint_children.getPtr(parent)) |stored| {
+                const order = stored.*;
+                for (order, 0..) |child, index| {
+                    if (child != box) continue;
+                    @memmove(order[index .. order.len - 1], order[index + 1 ..]);
+                    stored.* = order[0 .. order.len - 1];
+                    break;
+                }
+            }
             invalidateIntrinsicAncestors(parent);
         }
         removeBoxMappings(self, box);
@@ -408,6 +459,7 @@ pub const BoxTree = struct {
         const box = self.node_boxes.get(node) orelse return self.addSubtree(node);
         for (box.children.items) |child| removeBoxMappings(self, child);
         box.children.clearRetainingCapacity();
+        _ = self.paint_children.remove(box);
         if (node.kind == .element) {
             const default_inherited = style_mod.ComputedStyle{};
             const inherited = if (box.parent) |parent| &parent.style else &default_inherited;
@@ -428,6 +480,7 @@ pub const BoxTree = struct {
                 box.style.border = .{};
             }
             try populateBox(self, box, node, node.asElement(), &computed, box.paint_delta);
+            if (box.parent) |parent| try self.updatePaintOrder(parent);
         }
         box.max_content_epoch = 0;
         invalidateIntrinsicAncestors(box.parent);
@@ -474,6 +527,7 @@ pub const BoxTree = struct {
         self.releaseNodeMappings();
         self.node_generation = doc.currentGeneration();
         self.line_ellipses = .empty;
+        self.paint_children = .empty;
         _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
         const allocator = self.arena.allocator();
@@ -507,7 +561,7 @@ pub const BoxTree = struct {
     }
 };
 
-fn hitTestBox(current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect) ?*dom.Node {
+fn hitTestBox(tree: *const BoxTree, current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect) ?*dom.Node {
     switch (current.kind) {
         .text => {
             if (!rectContains(clip, x, y)) return null;
@@ -539,10 +593,11 @@ fn hitTestBox(current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect)
             // non-clipping box may lie outside the parent's rect and still be
             // hit, so the parent's rect does not gate the descent.
             if (!child_clip.isEmpty() and rectContains(child_clip, x, y)) {
-                var index = current.children.items.len;
+                const order = tree.paintOrder(current);
+                var index = order.len;
                 while (index > 0) {
                     index -= 1;
-                    if (hitTestBox(current.children.items[index], x, y, child_clip)) |hit| {
+                    if (hitTestBox(tree, order[index], x, y, child_clip)) |hit| {
                         return hit;
                     }
                 }
@@ -570,7 +625,9 @@ fn hitTestBox(current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect)
 }
 
 fn rectContains(rect: style_mod.Rect, x: Unit, y: Unit) bool {
-    return x.raw >= rect.x.raw and x.raw < rect.right().raw and y.raw >= rect.y.raw and y.raw < rect.bottom().raw;
+    // Hit the same cells paint covers, including a half-cell edge rounded up.
+    return x.floor() >= rect.x.round() and x.floor() < rect.right().round() and
+        y.floor() >= rect.y.round() and y.floor() < rect.bottom().round();
 }
 
 fn elementForNode(node: *dom.Node) ?*dom.Node {
@@ -632,6 +689,7 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
             }
         }
     }
+    if (tree.paint_children.count() != 0) _ = tree.paint_children.remove(box);
     if (tree.line_ellipses.count() > 0) _ = tree.line_ellipses.remove(box);
     for (box.children.items) |child| removeBoxMappings(tree, child);
 }
@@ -832,6 +890,7 @@ fn collectChildren(
     // CSS `order` reorders flex items for layout, painting and hit testing.
     // The sort is stable, so equal orders keep document order.
     if (flex and parent.children.items.len > 1) std.mem.sort(*LayoutBox, parent.children.items, {}, flexOrderLessThan);
+    if (flush_at_end) try tree.updatePaintOrder(parent);
 }
 
 /// Creates the box children of one principal element box. An `img` is a void

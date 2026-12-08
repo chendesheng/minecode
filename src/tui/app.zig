@@ -2,7 +2,7 @@ const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
-const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createHandle);
+const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createWorkbenchHandle);
 const builtin = @import("builtin");
 const Io = std.Io;
 const tui = @import("./tui.zig");
@@ -101,14 +101,14 @@ pub fn logStd(
 /// the main log file. While the alternate screen is active the message goes to
 /// the log only: a direct stderr write would paint over the cell grid.
 const WillShutdownEvent = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig").WillShutdownEvent;
-pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Surface, paths: []const []const u8, previous: ?Workbench.PreviousState) !*Workbench {
+pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState) !*Workbench {
     return startWorkbenchWithOptions(allocator, io, surface, paths, previous, .{});
 }
 
-pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Surface, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
+pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
     var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
     defer services.deinit();
-    const workbench = try Workbench.init(allocator, io, @import("./editorView.zig").View.createHandle, surface, &services, options, previous);
+    const workbench = try Workbench.init(allocator, io, @import("./editorView.zig").View.createWorkbenchHandle, surface, &services, options, previous);
     errdefer workbench.deinit();
     _ = try workbench.startup();
     for (paths) |path| try workbench.openPath(path);
@@ -798,8 +798,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .workspace_storage_path = workspace_storage_path,
     };
 
-    var surface: ui.Surface = undefined;
-    try terminal_workbench.initWindowSurface(&surface, allocator, size.width, size.height);
+    var surface: ui.Window = undefined;
+    try terminal_workbench.initUiWindow(&surface, allocator, size.width, size.height);
     defer surface.deinit();
     var workbench: *Workbench = undefined;
     var restored = false;

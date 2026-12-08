@@ -158,6 +158,7 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 pub const ImageControl = struct {
     context: *anyopaque,
+    mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
     pointer: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     layout: *const fn (*anyopaque, usize, usize) anyerror!void,
@@ -172,6 +173,7 @@ pub const ImageControl = struct {
 /// Native rendering and invalidation hooks for the Markdown preview.
 pub const PreviewSurface = struct {
     context: *anyopaque,
+    mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     destroy: *const fn (*anyopaque) void,
     paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
     pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
@@ -197,7 +199,7 @@ pub const RegisteredPane = struct {
     key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
     mouse: *const fn (*anyopaque, *const ui.MouseEvent) anyerror!bool,
 
-    input_surface: ?*const fn (*anyopaque) ?*ui.Surface = null,
+    mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
 
     pub fn init(pane: anytype) RegisteredPane {
         const T = @TypeOf(pane);
@@ -220,23 +222,14 @@ pub const RegisteredPane = struct {
             fn key(context: *anyopaque, event: *const ui.KeyEvent) !bool {
                 return get(context).handleKey(event);
             }
-            fn inputSurface(context: *anyopaque) ?*ui.Surface {
-                return get(context).inputSurface();
+            fn mount(context: *anyopaque, parent: *ui.Node) !void {
+                try get(context).mount(parent);
             }
             fn mouse(context: *anyopaque, event: *const ui.MouseEvent) !bool {
-                const view = get(context);
-                var changed = false;
-                if (@hasDecl(@typeInfo(T).pointer.child, "inputSurface")) {
-                    if (view.inputSurface()) |surface| {
-                        var mouse_event = event.*;
-                        changed = try surface.dispatchMouseAt(&mouse_event);
-                        if (mouse_event.default_prevented or mouse_event.propagation_stopped) return true;
-                    }
-                }
-                return try view.handleMouse(event) or changed;
+                return get(context).handleMouse(event);
             }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .input_surface = if (@hasDecl(@typeInfo(T).pointer.child, "inputSurface")) Adapter.inputSurface else null };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
     }
 };
 
@@ -689,27 +682,38 @@ pub const Tab = struct {
         };
     }
 
+    pub fn createElement(doc: *ui.Document) !*ui.Node {
+        const node = try doc.createElement(.div);
+        try node.addClass(@import("../../workbenchCss.zig").editor_group.Class.editor_instance);
+        try node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
+        return node.retain();
+    }
+
     /// Mounts the visible editor instance inside its group. The terminal
     /// emulator and preview renderers also get a container for hit testing.
-    pub fn mount(self: *Tab, surface: *ui.Surface, container: *ui.Node, x: usize, y: usize, w: usize, h: usize) !void {
-        const doc = surface.document();
+    pub fn mount(self: *Tab, container: *ui.Node, x: usize, y: usize, w: usize, h: usize) !void {
+        const doc = container.document;
         const element = self.element orelse created: {
-            const node = try doc.createElement(.div);
-            try node.addClass(@import("../../workbenchCss.zig").editor_group.Class.editor_instance);
-            try node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
-            self.element = node.retain();
+            const node = try createElement(doc);
+            self.element = node;
             break :created node;
         };
         if (element.parent != container) {
             if (container.first_child) |old| old.remove();
             _ = try container.appendChild(element);
         }
-        if (self.registered_pane != null or self.terminal_control != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
+        if (self.registered_pane) |pane| {
+            if (pane.mount) |mount_pane| try mount_pane(pane.context, element);
+            return;
+        }
+        if (self.image_preview) |preview| return preview.mount(preview.context, element);
+        if (self.markdown_preview) |preview| return preview.mount(preview.context, element);
+        if (self.terminal_control != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.diff) |diff| {
-            try diff.widget.mount(surface, element, x, y);
+            try diff.widget.mount(element, x, y);
         } else {
-            try self.view.mountInto(surface, element, x, y, 0);
+            try self.view.mountInto(element, x, y, 0);
         }
     }
 
@@ -884,6 +888,7 @@ pub const Tab = struct {
     }
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
+        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| diff.widget.setEditorFocused(focused) else _ = self.view.setFocused(focused);

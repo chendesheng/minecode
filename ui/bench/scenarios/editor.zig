@@ -12,7 +12,7 @@ const gutter = 4;
 
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     root: *ui.Node,
     line_nodes: [rows]*ui.Node = undefined,
     text_nodes: [rows]*ui.Node = undefined,
@@ -20,9 +20,9 @@ const State = struct {
     versions: [rows]usize = @splat(0),
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
         const doc = surface.document();
         const root = try fixtures.fullScreenRoot(doc);

@@ -430,7 +430,7 @@ pub const QuickDiffWidget = struct {
         const parent = self.controller.view;
         const origin = parent.surfaceContext();
         const y = @as(f64, @floatFromInt(origin.y + parent.editor.top_inset_rows + 1)) + top;
-        embedded.widget.mount(origin.surface, body, origin.x + self.peek.zone.left, @intFromFloat(@max(0, y))) catch {};
+        embedded.widget.mount(body, origin.x + self.peek.zone.left, @intFromFloat(@max(0, y))) catch {};
     }
 
     fn setChildFocus(self: *QuickDiffWidget, focused: bool) void {

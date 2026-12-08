@@ -1,6 +1,6 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionEditor.ts`.
 // Terminal adaptation: header, action bar, navbar, feature column and the
-// visible Markdown rows are DOM nodes on a retained `ui.Surface`; the shared
+// visible Markdown rows are DOM nodes on a retained `ui.Window`; the shared
 // Markdown document layout replaces the README/changelog webviews. Local
 // or gallery manifest/README/changelog data is displayed without executing HTML.
 const std = @import("std");
@@ -16,7 +16,6 @@ const list = @import("extensionsList.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../../markdown/browser/markdownPreviewDocument.zig");
 const theme = @import("../../../browser/themeColors.zig");
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const grapheme = @import("../../../../base/common/graphemeBreak.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
@@ -94,7 +93,7 @@ pub const ExtensionEditor = struct {
     action_origin_x: usize = 0,
     action_origin_y: usize = 0,
     window: ?*dispatch.Queue = null,
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ?*ui.Node = null,
     asset_job: ?*AssetJob = null,
     remote_assets: ?RemoteAssets = null,
     opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
@@ -114,8 +113,10 @@ pub const ExtensionEditor = struct {
         self.selection.clear();
         if (self.listener) |listener| listener.dispose();
         self.cancelRemote();
-        if (self.dom_body) |*body| body.deinit();
-        self.dom_body = null;
+        if (self.body) |body| {
+            body.remove();
+            body.release();
+        }
         if (self.remote_assets) |*assets| assets.deinit();
         self.clearContent();
         self.clearAdditionalDetails();
@@ -654,6 +655,16 @@ pub const ExtensionEditor = struct {
         return true;
     }
 
+    pub fn mount(self: *ExtensionEditor, parent: *ui.Node) !void {
+        if (self.body) |body| {
+            if (body.parent != parent) _ = try parent.appendChild(body);
+            return;
+        }
+        const body = try parent.document.createElement(.div);
+        _ = try parent.appendChild(body);
+        self.body = body.retain();
+    }
+
     pub fn paint(self: *ExtensionEditor, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
         self.action_origin_x = x;
@@ -676,15 +687,11 @@ pub const ExtensionEditor = struct {
         }
         self.viewport = h -| 7;
         self.clampScroll();
-        const body = self.bodySurface();
-        const doc = (try body.begin(w, h, bg)) orelse return;
-        try self.renderDom(doc, w, h, fg, bg, colors);
-        try body.finish(&frame.next, x, y, w, h);
-    }
-
-    fn bodySurface(self: *ExtensionEditor) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
+        _ = frame;
+        const body = self.body orelse return;
+        try body.setStyle(.{ .position = .absolute, .width = .{ .cells = @floatFromInt(w) }, .height = .{ .cells = @floatFromInt(h) }, .background = bg, .overflow = .hidden });
+        body.clearChildren();
+        try self.renderDom(body, w, h, fg, bg, colors);
     }
 
     /// Builds the editor body from the existing header/markdown layout. The
@@ -692,8 +699,8 @@ pub const ExtensionEditor = struct {
     /// lines become absolutely positioned nodes in the retained body surface;
     /// the cell geometry (columns, widths, scroll offsets and truncation) is
     /// unchanged. Mouse handling still uses the owner's coordinate formulas.
-    fn renderDom(self: *ExtensionEditor, doc: *ui.Document, width: usize, height: usize, foreground: ui.Color, background: ui.Color, colors: list.Colors) !void {
-        const root = doc.root orelse return;
+    fn renderDom(self: *ExtensionEditor, root: *ui.Node, width: usize, height: usize, foreground: ui.Color, background: ui.Color, colors: list.Colors) !void {
+        const doc = root.document;
         const header_height = @min(height, 6);
         const header = try doc.createElement(.div);
         try header.setStyle(.{
@@ -827,7 +834,8 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             if (col >= width -| 1) continue;
             const count = (width -| 1) - col;
             const glyph = "─";
-            const rule = try doc.arena.allocator().alloc(u8, count * glyph.len);
+            const rule = try doc.allocator.alloc(u8, count * glyph.len);
+            defer doc.allocator.free(rule);
             var offset: usize = 0;
             while (offset < count) : (offset += 1) @memcpy(rule[offset * glyph.len ..][0..glyph.len], glyph[0..]);
             _ = try appendTextRun(doc, parent, left + col, top + index, count, rule, TextStyle{ .color = dim });
@@ -842,7 +850,8 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             if (span.style.bold orelse false) style.bold = true;
             if (span.style.italic orelse false) style.italic = true;
             if (span.style.underline orelse false) style.underline = true;
-            const clipped = try ellipsizeText(doc.arena.allocator(), span.text, width - col);
+            const clipped = try ellipsizeText(doc.allocator, span.text, width - col);
+            defer clipped.deinit(doc.allocator);
             if (clipped.used == 0) continue;
             const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, clipped.text, style);
             try selection.paintProjectedRow(node, start + index, col - content_x, clipped.used, selection_color, row.copy_info);
@@ -852,8 +861,14 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
 }
 
 const EllipsizedText = struct {
+    owned: bool = false,
+
     text: []const u8,
     used: usize,
+
+    fn deinit(self: EllipsizedText, allocator: std.mem.Allocator) void {
+        if (self.owned) allocator.free(self.text);
+    }
 };
 
 /// Truncates `value` to `max_width` cells, replacing the last visible cell
@@ -888,16 +903,17 @@ fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usi
     }
     if (!truncated) {
         if (std.mem.eql(u8, out.items, value)) return .{ .text = value, .used = column };
-        return .{ .text = try allocator.dupe(u8, out.items), .used = column };
+        return .{ .owned = true, .text = try out.toOwnedSlice(allocator), .used = column };
     }
     out.shrinkRetainingCapacity(last_start);
     try out.appendSlice(allocator, "…");
-    return .{ .text = try allocator.dupe(u8, out.items), .used = last_start + 1 };
+    return .{ .owned = true, .text = try out.toOwnedSlice(allocator), .used = last_start + 1 };
 }
 
 fn appendEllipsizedText(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, max_width: usize, value: []const u8, style: TextStyle) !usize {
     if (value.len == 0 or max_width == 0) return 0;
-    const text = try ellipsizeText(doc.arena.allocator(), value, max_width);
+    const text = try ellipsizeText(doc.allocator, value, max_width);
+    defer text.deinit(doc.allocator);
     if (text.used == 0) return 0;
     _ = try appendTextRun(doc, parent, left, top, text.used, text.text, style);
     return text.used;

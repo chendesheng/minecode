@@ -374,6 +374,10 @@ test "BulkEditPreview: shared tree enforces file/category check state and token-
 }
 
 test "BulkEditPreview: DOM tree paints checked rows, token context, focus and hover" {
+    var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 80, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const Resolver = @import("../../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
     const Queue = @import("../../../../../base/common/windowDispatch.zig").Queue;
     const BulkTree = @import("../../browser/preview/bulkEditTree.zig").BulkEditTree;
@@ -404,6 +408,7 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
     tree.setFocus(true);
     var frame = try ui.Frame.init(a, 80, 12);
     defer frame.deinit();
+    try tree.body.mount(parent);
     try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
 
     const file_row = try frame.next.rowText(a, 0);
@@ -440,6 +445,10 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
     };
     // Rendering the empty state only touches the pane's own DOM state; the
     // service interfaces are never resolved on this path.
+    var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var pane = Pane.init(a, .{
         .files = undefined,
         .models = undefined,
@@ -453,6 +462,7 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
     defer pane.deinit();
     var frame = try ui.Frame.init(a, 48, 6);
     defer frame.deinit();
+    try pane.body.mount(parent);
     pane.render(&frame.next, ui.Rect.fromFloats(0, 0, 48, 6), false, null);
     const row = try frame.next.rowText(a, 0);
     defer a.free(row);

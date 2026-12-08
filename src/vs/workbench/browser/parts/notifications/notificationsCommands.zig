@@ -261,17 +261,14 @@ pub const NotificationsController = struct {
         self.requestFrame();
         return true;
     }
-    pub fn render(self: *NotificationsController, doc: *const ui.Document, grid: *ui.CellGrid, theme: ?*const ThemeColors) !void {
-        // Terminal adaptation: the list builds its own widget document because
-        // it composites after the editor surface has already been painted into
-        // the frame. The host document is still passed by the workbench for
-        // API fidelity and measurement parity; both documents use the default
-        // cell measurement.
-        _ = doc;
+    pub fn render(self: *NotificationsController, parent: *ui.Node, grid: *ui.CellGrid, theme: ?*const ThemeColors) !void {
         self.list.clear();
         const width = @min(grid.cols -| 2, 56);
         const max_height = grid.rows -| 2;
-        if (width < 6 or max_height < 1) return;
+        if (width < 6 or max_height < 1 or (!self.center.is_visible and self.toasts.toasts.items.len == 0)) {
+            self.list.unmount();
+            return;
+        }
         self.toasts.layout(width, max_height);
         const x: usize = if (self.position == .bottom_left) 1 else grid.cols -| width -| 1;
         if (self.center.is_visible) {
@@ -287,7 +284,7 @@ pub const NotificationsController = struct {
                 self.center.scroll_index += 1;
             }
             const y = if (self.position == .top_right) 0 else grid.rows -| height -| 1;
-            try self.list.beginFrame(x, 0, width, grid.rows);
+            try self.list.beginFrame(parent, x, 0, width, grid.rows);
             try self.list.renderHeader(&self.service.model, rectangle(x, y, width, 1), theme);
             var row = y + 1;
             for (items[self.center.scroll_index..], self.center.scroll_index..) |item, index| {
@@ -297,7 +294,7 @@ pub const NotificationsController = struct {
                 row += row_height;
             }
         } else {
-            try self.list.beginFrame(x, 0, width, grid.rows);
+            try self.list.beginFrame(parent, x, 0, width, grid.rows);
             var row = if (self.position == .top_right) @as(usize, 0) else grid.rows -| 1;
             for (self.toasts.toasts.items, 0..) |toast, index| {
                 if (!toast.visible) continue;

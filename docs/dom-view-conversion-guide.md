@@ -20,9 +20,8 @@ ownership.
 ## Reference implementations
 
 - Explorer rows in `src/vs/workbench/contrib/files/browser/views/explorerView.zig`
-  (`renderDomBody`, `explorerDomRenderer`): per-view `ui.Surface`, a
-  `ui.ScrollView`, absolute row nodes with a row template, sticky rows in an
-  overlay, `surface.paintFrame()` then `grid.blit(...)`.
+  (`renderDomBody`, `explorerDomRenderer`): mounted view body, a
+  `ui.ScrollView`, absolute row nodes with a row template, sticky rows and scoped painting into the workbench frame.
 - Source Control rows in `src/vs/workbench/contrib/scm/browser/scmViewPane.zig`
   and Extensions in `.../extensions/browser/extensionsViews.zig`: retained
   `ListView.renderDom` with the `list.DomRenderer` template contract.
@@ -32,35 +31,25 @@ ownership.
   model/theme/viewport changes rebuilds only when needed.
 - Overlay DOM in `src/vs/workbench/browser/parts/editor/breadcrumbsPicker.zig`
   and `editorDropTarget.zig`: popup/ghost nodes are absolutely positioned in
-  the window overlay document. Context menus and confirm dialogs are
+  the window document. Context menus and confirm dialogs are
   deliberately not DOM (native surfaces upstream) and stay cell widgets.
 
 ## Shared body helper
 
-`src/vs/base/browser/ui/domViewSurface.zig` owns the per-view surface
-lifecycle:
+`src/vs/base/browser/ui/viewBody.zig` retains a clipped div under the parent
+supplied to the view. Mount the body when the pane is attached. Use its
+document to create child nodes and register styles.
 
 ```zig
-dom_body: ?domViewSurface.BodySurface = null,
-
-fn bodySurface(self: *View) *domViewSurface.BodySurface {
-    if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-    return &self.dom_body.?;
-}
-
-// inside render, after the body rect is known:
-if (try self.bodySurface().begin(width, height, background)) |doc| {
-    self.buildBodyDom(doc, rows) catch |err| { ... };
-    try self.bodySurface().finish(grid, x, y, width, height);
-}
+try self.body.mount(parent);
+const root = try self.body.update(x, y, width, height, background);
+try self.buildRows(root, rows);
+try self.body.paint(grid);
 ```
 
-`begin` clears the document and installs a full-body root with the background.
-`finish` paints the surface and blits it into the host grid at the body rect.
-`doc.setRoot` already happened in `begin`; build under `doc.root.?`.
-Register view CSS sheets on `surface.document()` after the first `begin` (or
-after every `begin`; `Sheet.base` overwrites in place). `deinit` the helper in
-the view's `deinit`.
+Use `layout` when retaining the existing children. `update` also removes
+the body's children so the view can replace its visible rows. Dispose the
+body with its owner.
 
 ## Building rows
 
@@ -117,7 +106,7 @@ _ = try row.appendChild(span);
 - Keep temporary cell helpers only when a host still calls them for a documented
   cell exception (terminal emulator, kitty images, cell-border frames).
 - If a row renderer is also used by tests, update the tests to read
-  `Surface.grid()`/`grid.rowText` after `render`, not the removed `Row` painter.
+  `Window.grid()`/`grid.rowText` after `render`, not the removed `Row` painter.
 
 ## Tests and verification
 

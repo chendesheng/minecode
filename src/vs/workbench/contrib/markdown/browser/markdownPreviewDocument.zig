@@ -584,7 +584,7 @@ test "markdown selection flashes copied prose across wraps without introducing l
     // Mount just one continuation row after copying the entire document.
     // Moving the selection must leave the copy highlight on this row.
     projection.selection.begin(.{ .row = 0, .column = 0 }, false);
-    var surface = try ui.Surface.init(a, .{ .cols = 10, .rows = 1 });
+    var surface = try ui.Window.init(a, .{ .cols = 10, .rows = 1 });
     defer surface.deinit();
     const doc = surface.document();
     const row = try doc.createElement(.div);

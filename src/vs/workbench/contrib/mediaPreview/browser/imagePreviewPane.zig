@@ -1,7 +1,7 @@
 //! View adaptation of imagePreviewEditor.ts and imageViewer.ts.
 //!
 //! The browser view (`imageViewer.ts` + `imagePreviewEditor.ts` + their CSS) is
-//! replaced by a `ui.Surface` for the message/background chrome and by kitty
+//! replaced by a `ui.Window` for the message/background chrome and by kitty
 //! Unicode placeholder cells for the image itself. The portable state and
 //! load/reload controller live in
 //! `src/vs/workbench/contrib/mediaPreview/browser/`; this file owns painting,
@@ -71,7 +71,7 @@ pub const ImagePreviewPane = struct {
     runtime: *ui.image.Runtime,
     editor: *ImagePreviewEditor,
     terminal_image: ?*TerminalImage = null,
-    surface: ?ui.Surface = null,
+    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     width: usize = 0,
     height: usize = 0,
     dirty: bool = true,
@@ -124,7 +124,7 @@ pub const ImagePreviewPane = struct {
     pub fn deinit(self: *ImagePreviewPane) void {
         self.cancelLoad();
         self.editor.deinit();
-        if (self.surface) |*surface| surface.deinit();
+        self.body.deinit();
         self.allocator.destroy(self);
     }
 
@@ -199,28 +199,9 @@ pub const ImagePreviewPane = struct {
     }
 
     pub fn layout(self: *ImagePreviewPane, width: usize, height: usize) !void {
-        if (width == 0 or height == 0) {
-            if (self.surface) |*surface| {
-                surface.deinit();
-                self.surface = null;
-            }
-            self.width = width;
-            self.height = height;
-            self.dirty = true;
-            return;
-        }
-        if (self.width == width and self.height == height and self.surface != null) return;
+        if (self.width == width and self.height == height) return;
         self.width = width;
         self.height = height;
-        if (self.surface) |*surface| {
-            try surface.resize(width, height);
-        } else {
-            self.surface = try ui.Surface.init(self.allocator, .{
-                .cols = width,
-                .rows = height,
-                .tab_size = 4,
-            });
-        }
         // A resize can clear the terminal, including image data and virtual
         // placements. Re-upload and re-place on the next paint.
         if (self.terminal_image) |image| image.invalidate();
@@ -286,27 +267,19 @@ pub const ImagePreviewPane = struct {
 
     pub fn paint(self: *ImagePreviewPane, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
-        if (self.width != w or self.height != h or self.surface == null) try self.layout(w, h);
+        try self.layout(w, h);
+        _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        const surface = &(self.surface orelse return);
-        try surface.paintFrame();
-
-        if (self.imageVisible()) {
-            const viewport = viewer_mod.CellRect{ .cols = w, .rows = h };
-            const cell = self.cellSize();
-            self.editor.applyPendingViewState(viewport, cell);
-            try self.paintPlaceholders(surface.presentedGrid(), w, h, viewport, cell);
-        }
-
-        try ui.CellGrid.blit(&frame.next, surface.grid(), x, y, w, h);
+        try self.body.paint(&frame.next);
     }
 
     /// The pointer shape under a pane-relative cell. The message area keeps
     /// the terminal default; the "Open in Text Editor" button is clickable.
     pub fn pointerAt(self: *ImagePreviewPane, x: usize, y: usize) !?ui.Pointer {
         if (self.dirty) try self.buildNodes();
-        const surface = &(self.surface orelse return null);
-        return surface.pointerAt(x, y);
+        const root = self.body.element orelse return null;
+        const origin = root.boundingRect();
+        return root.document.defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
     }
 
     fn imageVisible(self: *const ImagePreviewPane) bool {
@@ -320,43 +293,28 @@ pub const ImagePreviewPane = struct {
         };
     }
 
-    fn paintPlaceholders(
-        self: *ImagePreviewPane,
-        grid: *ui.CellGrid,
-        width: usize,
-        height: usize,
-        viewport: viewer_mod.CellRect,
-        cell: viewer_mod.CellSize,
-    ) !void {
+    fn appendImage(self: *ImagePreviewPane, root: *ui.Node) !void {
         const image = self.terminal_image orelse return;
-        const rendered = self.editor.viewer.renderedCells(viewport, cell);
+        const viewport = viewer_mod.CellRect{ .cols = self.width, .rows = self.height };
+        self.editor.applyPendingViewState(viewport, self.cellSize());
+        const rendered = self.editor.viewer.renderedCells(viewport, self.cellSize());
         if (rendered.cols == 0 or rendered.rows == 0) return;
         try image.ensurePlacement(rendered.cols, rendered.rows);
-
-        const centered_x = rendered.cols <= width;
-        const centered_y = rendered.rows <= height;
-        const origin_x = if (centered_x) (width - rendered.cols) / 2 else 0;
-        const origin_y = if (centered_y) (height - rendered.rows) / 2 else 0;
-        const scroll_left = if (centered_x) 0 else self.editor.viewer.scroll_left;
-        const scroll_top = if (centered_y) 0 else self.editor.viewer.scroll_top;
-
-        var row: usize = 0;
-        while (row < height) : (row += 1) {
-            if (centered_y and row < origin_y) continue;
-            const image_row = if (centered_y) row - origin_y else scroll_top + row;
-            if (image_row >= rendered.rows) continue;
-            var col: usize = 0;
-            while (col < width) : (col += 1) {
-                if (centered_x and col < origin_x) continue;
-                const image_col = if (centered_x) col - origin_x else scroll_left + col;
-                if (image_col >= rendered.cols) continue;
-                try ui.image.putPlaceholderWithBackground(grid, col, row, image.id, image_row, image_col, self.background);
-            }
-        }
+        const node = try root.document.createElement(.img);
+        try node.setStyle(.{
+            .position = .absolute,
+            .display = .block,
+            .left = .{ .cells = if (rendered.cols <= self.width) @floatFromInt((self.width - rendered.cols) / 2) else -@as(f32, @floatFromInt(self.editor.viewer.scroll_left)) },
+            .top = .{ .cells = if (rendered.rows <= self.height) @floatFromInt((self.height - rendered.rows) / 2) else -@as(f32, @floatFromInt(self.editor.viewer.scroll_top)) },
+            .width = .{ .cells = @floatFromInt(rendered.cols) },
+            .height = .{ .cells = @floatFromInt(rendered.rows) },
+        });
+        try node.setImage(.{ .image_id = image.id, .width = rendered.cols, .height = rendered.rows });
+        _ = try root.appendChild(node);
     }
 
     fn buildNodes(self: *ImagePreviewPane) !void {
-        const surface = &(self.surface orelse return);
+        const holder = self.body.element orelse return;
         var background = fallback_background;
         var foreground = fallback_foreground;
         var button_background = fallback_button_background;
@@ -370,8 +328,8 @@ pub const ImagePreviewPane = struct {
             button_border = palette.colorOr("button.border", fallback_button_border);
         }
 
-        const doc = surface.document();
-        doc.clear();
+        const doc = holder.document;
+        holder.clearChildren();
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
@@ -381,7 +339,8 @@ pub const ImagePreviewPane = struct {
             .height = .{ .cells = @floatFromInt(self.height) },
             .background = background,
         });
-        doc.setRoot(root);
+        _ = try holder.appendChild(root);
+        if (self.imageVisible()) try self.appendImage(root);
         self.button_node = null;
 
         self.background = ui.cell.packColor(background);
@@ -535,8 +494,9 @@ pub const ImagePreviewPane = struct {
     }
 
     fn hitNode(self: *ImagePreviewPane, x: usize, y: usize) ?*ui.Node {
-        const surface = &(self.surface orelse return null);
-        return surface.elementFromPoint(x, y) catch null;
+        const root = self.body.element orelse return null;
+        const origin = root.boundingRect();
+        return root.document.defaultView().?.elementFromPoint(x + origin.x.snap(), y + origin.y.snap()) catch null;
     }
 
     fn hostRead(context: *anyopaque, allocator: Allocator, path: []const u8) anyerror!image_preview_editor.FileContent {
@@ -579,6 +539,10 @@ pub const ImagePreviewPane = struct {
 
 test "imagePreview: unsupported terminal shows the message and button" {
     const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -591,6 +555,7 @@ test "imagePreview: unsupported terminal shows the message and button" {
     defer runtime.deinit();
     const pane = try ImagePreviewPane.init(allocator, io, &runtime, path);
     defer pane.deinit();
+    try pane.body.mount(parent);
 
     var frame = try ui.Frame.init(allocator, 40, 10);
     defer frame.deinit();
@@ -610,6 +575,10 @@ test "imagePreview: unsupported terminal shows the message and button" {
 
 test "imagePreview: capable terminal paints placeholders and zooms" {
     const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -625,6 +594,7 @@ test "imagePreview: capable terminal paints placeholders and zooms" {
 
     const pane = try ImagePreviewPane.init(allocator, io, &runtime, path);
     defer pane.deinit();
+    try pane.body.mount(parent);
 
     var frame = try ui.Frame.init(allocator, 40, 10);
     defer frame.deinit();
@@ -651,6 +621,10 @@ test "imagePreview: capable terminal paints placeholders and zooms" {
 
 test "imagePreview: async load reads and decodes off the caller thread" {
     const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -670,6 +644,7 @@ test "imagePreview: async load reads and decodes off the caller thread" {
     var window = dispatch.Queue.initWithWorkerIo(&io_state);
     const pane = try ImagePreviewPane.initAsync(allocator, io, &window, &runtime, path);
     defer pane.deinit();
+    try pane.body.mount(parent);
     try std.testing.expect(pane.hasPendingLoad());
 
     var waited: usize = 0;
@@ -748,13 +723,17 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
     const tab = try editor_pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.path, false, null);
     tab.image_input = imageHandle(input);
     tab.image_runtime = opening.images;
-    tab.image_preview = .{ .context = pane, .paint = paintControl, .layout = layoutControl, .pointer = pointerControl, .theme = themeControl, .focus = focusControl, .redraw = redrawControl, .reload = reloadControl, .invalidate = invalidateControl, .destroy = destroyControl };
+    tab.image_preview = .{ .context = pane, .mount = mountControl, .paint = paintControl, .layout = layoutControl, .pointer = pointerControl, .theme = themeControl, .focus = focusControl, .redraw = redrawControl, .reload = reloadControl, .invalidate = invalidateControl, .destroy = destroyControl };
     return tab;
 }
 
 fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
     try control(context).paint(frame, x, y, w, h);
 }
+fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
+    try control(context).body.mount(parent);
+}
+
 fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {
     try control(context).layout(w, h);
 }

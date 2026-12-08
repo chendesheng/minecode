@@ -23,7 +23,7 @@ pub fn capture(allocator: std.mem.Allocator, workbench: *terminal_workbench.Term
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try terminal_workbench.renderFrame(workbench, &out.writer);
-    return frameText(allocator, &workbench.frame);
+    return frameText(allocator, workbench.frame);
 }
 
 /// Space-preserving row text of the last presented frame.

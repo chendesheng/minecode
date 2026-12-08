@@ -6,9 +6,9 @@ const ui = @import("ui");
 pub const Toggle = struct {
     node: *ui.Node,
 
-    pub fn create(parent: *ui.Node, title: []const u8, checked: bool, glyphs: ui.dom.CheckboxGlyphs, style: ui.Style, change: ui.dom.Listener) !*Toggle {
+    pub fn create(allocator: @import("std").mem.Allocator, parent: *ui.Node, title: []const u8, checked: bool, glyphs: ui.dom.CheckboxGlyphs, style: ui.Style, change: ui.dom.Listener) !*Toggle {
         const doc = parent.document;
-        const self = try doc.arena.allocator().create(Toggle);
+        const self = try allocator.create(Toggle);
         const node = try doc.createElement(.input);
         self.* = .{ .node = node };
         if (checked) try node.setAttribute("checked", "");

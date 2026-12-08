@@ -8,7 +8,6 @@ const std = @import("std");
 const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const theme_colors = @import("../../../browser/themeColors.zig");
 const preferences = @import("../../../services/preferences/common/preferences.zig");
 const preferencesModels = @import("../../../services/preferences/common/preferencesModels.zig");
@@ -65,7 +64,12 @@ pub const SettingsEditor2 = struct {
     width: usize = 0,
     height: usize = 0,
     palette: ?*const theme_colors.ThemeColors = null,
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ?*ui.Node = null,
+    search_container: ?*ui.Node = null,
+    request_search_focus: bool = true,
+    render_arena: std.heap.ArenaAllocator,
+    rendered_inputs: std.ArrayList(*ui.InputBox) = .empty,
+    rendered_selects: std.ArrayList(*ui.Select) = .empty,
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     writing_setting: bool = false,
@@ -99,6 +103,7 @@ pub const SettingsEditor2 = struct {
             .edit_box = ui.InputBox.init(allocator),
             .toc = TOCTree.init(allocator),
             .io = io,
+            .render_arena = std.heap.ArenaAllocator.init(allocator),
             .row_arena = std.heap.ArenaAllocator.init(allocator),
             .window = window,
         };
@@ -137,7 +142,14 @@ pub const SettingsEditor2 = struct {
         self.edit_box.deinit();
         self.closeListWidget();
         self.tree.deinit();
-        if (self.dom_body) |*body| body.deinit();
+        self.disposeRenderedControls();
+        self.render_arena.deinit();
+        self.rendered_inputs.deinit(self.allocator);
+        self.rendered_selects.deinit(self.allocator);
+        if (self.body) |body| {
+            body.remove();
+            body.release();
+        }
         self.arena.deinit();
     }
 
@@ -173,8 +185,41 @@ pub const SettingsEditor2 = struct {
         self.closeListWidget();
         if (self.editing_row != null) self.cancelEdit();
         self.focus = .search;
-        self.search_box.focused = true;
+        self.focusSearch();
         self.edit_box.focused = false;
+    }
+
+    fn focusSearch(self: *SettingsEditor2) void {
+        self.request_search_focus = true;
+        if (self.search_box.currentNode()) |node| {
+            if (node.focus()) self.request_search_focus = false;
+        } else {
+            // The pane can receive a queued keystroke before its first mount.
+            self.search_box.focused = true;
+        }
+    }
+
+    fn blurSearch(self: *SettingsEditor2) void {
+        self.request_search_focus = false;
+        if (self.search_box.currentNode()) |input| input.blur();
+        self.search_box.focused = false;
+    }
+
+    pub fn mount(self: *SettingsEditor2, parent: *ui.Node) !void {
+        if (self.body) |body| {
+            if (body.parent != parent) _ = try parent.appendChild(body);
+            return;
+        }
+        const body = try parent.document.createElement(.div);
+        _ = try parent.appendChild(body);
+        self.body = body.retain();
+    }
+
+    fn disposeRenderedControls(self: *SettingsEditor2) void {
+        for (self.rendered_inputs.items) |input| input.deinit();
+        for (self.rendered_selects.items) |control| control.deinit();
+        self.rendered_inputs.clearRetainingCapacity();
+        self.rendered_selects.clearRetainingCapacity();
     }
 
     // ---- model rebuild -------------------------------------------------
@@ -212,16 +257,16 @@ pub const SettingsEditor2 = struct {
         self.suggestion_visible = false;
     }
 
-    fn renderSuggestions(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, dim: ui.Color) !void {
+    fn renderSuggestions(self: *SettingsEditor2, fg: ui.Color, selection: ui.Color, dim: ui.Color) !void {
         if (self.suggestion_matches.items.len == 0) return;
         const width = self.suggestionWidth();
         const height = self.suggestion_matches.items.len + 2;
         const x: usize = 1;
         const y: usize = 2;
-        try addBox(doc.root.?, x, y, width, height, selection);
+        try addBox(self.body.?, x, y, width, height, selection);
         for (self.suggestion_matches.items, 0..) |index, position| {
             const selected = position == self.suggestion_index;
-            try addText(doc.root.?, x + 2, y + 1 + position, width -| 3, suggestions[index], .{ .color = if (selected) fg else dim, .bold = selected });
+            try addText(self.body.?, x + 2, y + 1 + position, width -| 3, suggestions[index], .{ .color = if (selected) fg else dim, .bold = selected });
         }
     }
 
@@ -399,11 +444,13 @@ pub const SettingsEditor2 = struct {
     // ---- paint ---------------------------------------------------------
 
     pub fn paint(self: *SettingsEditor2, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+        _ = frame;
+        const body = self.body orelse return;
+        const doc = body.document;
         if (w == 0 or h == 0) return;
         if (self.width == w and self.height == h and self.activeSelect() != null) {
             self.origin_x = x;
             self.origin_y = y;
-            try self.bodySurface().finish(&frame.next, x, y, w, h);
             return;
         }
         self.enum_controls.clearRetainingCapacity();
@@ -427,11 +474,33 @@ pub const SettingsEditor2 = struct {
         const border = if (palette) |p| p.color("settings.headerBorder", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
         const accent = if (palette) |p| p.color("focusBorder", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
 
-        const body = self.bodySurface();
-        const doc = (try body.begin(w, h, bg)) orelse return;
+        // Keep the active row input connected while its scroll and row containers change.
+        const editing: ?*ui.InputBox = if (self.editing_row != null) &self.edit_box else if (self.list_widget) |*widget| widget.activeInput() else null;
+        const field = if (editing) |input| input.currentNode() else null;
+        if (field) |node| if (node.parent != null) {
+            _ = try body.appendChild(node);
+        };
+        defer if (field) |node| {
+            if (node.parent == body) node.remove();
+        };
+        self.disposeRenderedControls();
+        var child = body.firstChild();
+        while (child) |node| {
+            child = node.next;
+            if (node != self.search_container and node != field) node.remove();
+        }
+        _ = self.render_arena.reset(.retain_capacity);
+        try body.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(w) },
+            .height = .{ .cells = @floatFromInt(h) },
+            .overflow = .hidden,
+            .background = bg,
+        });
         if (self.search_box.copy_support) |support| doc.copy_support = support;
         if (doc.classStyle(settingsCss.base) == null) _ = try doc.registerSheet(settingsCss.sheet);
-        self.search_box.focused = self.focus == .search;
         self.search_box.color = if (palette) |p| p.colorOr("input.foreground", fg) else fg;
         const input_bg = self.themeColor("input.background", .{ 60, 60, 60 });
         self.search_box.background = input_bg;
@@ -439,25 +508,19 @@ pub const SettingsEditor2 = struct {
         self.search_box.placeholder_color = if (palette) |p| p.colorOr("input.placeholderForeground", dim) else dim;
         if (self.show_defaults) {
             try self.renderDefaultSettings(doc, fg, dim, selection, border);
-            try body.finish(&frame.next, x, y, w, h);
+            if (self.search_container) |container| try container.setStyle(.{ .display = .none });
             return;
         }
         try self.renderHeader(doc, fg, dim);
         try self.renderBody(doc, fg, selection, accent);
-        if (self.suggestion_visible) try self.renderSuggestions(doc, fg, selection, dim);
+        if (self.suggestion_visible) try self.renderSuggestions(fg, selection, dim);
         if (self.open_enum_on_paint) {
             self.open_enum_on_paint = false;
             if (self.enum_controls.get(self.selected_row)) |control| {
-                try body.surface.?.paintFrame();
+                if (doc.defaultView()) |window| try window.ensureLayout();
                 openSelect(control);
             }
         }
-        try body.finish(&frame.next, x, y, w, h);
-    }
-
-    fn bodySurface(self: *SettingsEditor2) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
     }
 
     /// Enters the read-only default-settings view generated from the
@@ -497,8 +560,8 @@ pub const SettingsEditor2 = struct {
 
     fn renderDefaultSettings(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color, selection: ui.Color, border: ui.Color) !void {
         _ = selection;
-        try addText(doc.root.?, 1, 0, self.width -| 2, "Default Settings (read-only)  Esc close", .{ .color = fg, .bold = true });
-        try addText(doc.root.?, 1, 1, self.width -| 2, "Generated from the configuration registry catalog.", .{ .color = dim });
+        try addText(self.body.?, 1, 0, self.width -| 2, "Default Settings (read-only)  Esc close", .{ .color = fg, .bold = true });
+        try addText(self.body.?, 1, 1, self.width -| 2, "Generated from the configuration registry catalog.", .{ .color = dim });
         const text = self.defaults_text orelse return;
         var total: usize = 0;
         var count = std.mem.splitScalar(u8, text, '\n');
@@ -530,7 +593,7 @@ pub const SettingsEditor2 = struct {
         const count_width: usize = if (self.query.items.len != 0 and width > 42) 20 else 0;
         const search_width = width -| (search_x + filter_width + count_width + 1);
         if (search_width > 4) {
-            const container = try doc.createElement(.div);
+            const container = self.search_container orelse try doc.createElement(.div);
             try container.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(search_x) },
@@ -539,33 +602,42 @@ pub const SettingsEditor2 = struct {
                 .height = .{ .cells = 1 },
                 .background = null,
             });
-            const node = try self.search_box.build(doc, search_width);
-            _ = try container.appendChild(node);
-            if (doc.root) |root| _ = try root.appendChild(container);
+            if (self.search_container == null) {
+                _ = try self.body.?.appendChild(container);
+                self.search_container = container;
+                _ = try container.appendChild(try self.search_box.build(doc, search_width));
+            } else {
+                try self.search_box.render(search_width);
+            }
+            if (self.request_search_focus and self.focus == .search) {
+                self.request_search_focus = !self.search_box.currentNode().?.focus();
+            }
+        } else if (self.search_container) |container| {
+            try container.setStyle(.{ .display = .none });
         }
         if (count_width > 0) {
             const count = self.settings_count;
-            const message = if (count == 0) "No Settings Found" else if (count == 1) "1 Setting Found" else try std.fmt.allocPrint(doc.arena.allocator(), "{d} Settings Found", .{count});
-            try addText(doc.root.?, width -| (count_width + filter_width), 0, count_width, message, .{ .color = dim });
+            const message = if (count == 0) "No Settings Found" else if (count == 1) "1 Setting Found" else try std.fmt.allocPrint(self.render_arena.allocator(), "{d} Settings Found", .{count});
+            try addText(self.body.?, width -| (count_width + filter_width), 0, count_width, message, .{ .color = dim });
         }
-        try addText(doc.root.?, width -| filter_width, 0, filter_width, "[Filter]", .{ .color = fg });
-        try addText(doc.root.?, 1, 1, 5, "User", .{ .color = fg, .bold = self.target == .user, .underline = self.target == .user });
+        try addText(self.body.?, width -| filter_width, 0, filter_width, "[Filter]", .{ .color = fg });
+        try addText(self.body.?, 1, 1, 5, "User", .{ .color = fg, .bold = self.target == .user, .underline = self.target == .user });
         if (self.input.workspace) |workspace| {
             if (workspace.getWorkbenchState() != .EMPTY) {
-                try addText(doc.root.?, 8, 1, 10, "Workspace", .{ .color = fg, .bold = self.target == .workspace, .underline = self.target == .workspace });
+                try addText(self.body.?, 8, 1, 10, "Workspace", .{ .color = fg, .bold = self.target == .workspace, .underline = self.target == .workspace });
             }
             if (workspace.getWorkbenchState() == .WORKSPACE and workspace.getWorkspace().folders.items.len != 0) {
                 const label = if (self.target == .folder) std.fs.path.basename(self.target.folder) else "Folder";
-                try addText(doc.root.?, 20, 1, width -| 20, label, .{ .color = fg, .bold = self.target == .folder, .underline = self.target == .folder });
+                try addText(self.body.?, 20, 1, width -| 20, label, .{ .color = fg, .bold = self.target == .folder, .underline = self.target == .folder });
             }
         }
-        if (self.status_message) |message| try addText(doc.root.?, 1, 2, width -| 2, message, .{ .color = dim });
+        if (self.status_message) |message| try addText(self.body.?, 1, 2, width -| 2, message, .{ .color = dim });
     }
 
     fn createScrollView(self: *SettingsEditor2, doc: *ui.Document, x: usize, y: usize, w: usize, h: usize, content: usize, offset: usize) !ui.ScrollView {
         var view: ui.ScrollView = undefined;
         const thumb = ui.scroll_view.default_thumb_color;
-        try view.init(doc, doc.root.?, .{
+        try view.init(doc, self.body.?, .{
             .left = @floatFromInt(x),
             .top = @floatFromInt(y),
             .width = w,
@@ -582,7 +654,7 @@ pub const SettingsEditor2 = struct {
     fn renderBody(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, accent: ui.Color) !void {
         const start = self.bodyTop();
         if (self.query.items.len != 0 and self.settings_count == 0) {
-            try addText(doc.root.?, 1, start, self.width -| 2, "No Settings Found", .{ .color = fg });
+            try addText(self.body.?, 1, start, self.width -| 2, "No Settings Found", .{ .color = fg });
             return;
         }
         if (self.listHeight() == 0) return;
@@ -598,7 +670,7 @@ pub const SettingsEditor2 = struct {
                 const selected = self.toc.isSelected(entry.group.id);
                 if (selected) try addBox(view.contentNode(), 0, y, view.viewportWidth(), 1, selection);
                 if (entry.collapsible) try addText(view.contentNode(), x, y, 1, theme_colors.treeTwistie(self.palette, entry.expanded), .{ .color = fg });
-                const count = try std.fmt.allocPrint(doc.arena.allocator(), " ({d})", .{entry.group.count});
+                const count = try std.fmt.allocPrint(self.render_arena.allocator(), " ({d})", .{entry.group.count});
                 const label_x = x + 2;
                 const label_width = @min(doc.measureText(entry.group.label), view.viewportWidth() -| (label_x + count.len));
                 try addText(view.contentNode(), label_x, y, label_width, entry.group.label, .{ .color = fg, .bold = selected, .text_overflow = .ellipsis });
@@ -677,13 +749,13 @@ pub const SettingsEditor2 = struct {
     }
 
     fn renderControl(self: *SettingsEditor2, parent: *ui.Node, index: usize, row: Row, y: usize, x: usize, width: usize, fg: ui.Color, accent: ui.Color) !void {
-        const doc = parent.document;
         const kind = row.element.setting.?.value_type;
-        const value = try valueText(doc.arena.allocator(), row.element.value);
+        const value = try valueText(self.render_arena.allocator(), row.element.value);
         switch (kind) {
             .string, .multiline_string, .integer, .number, .nullable_integer, .nullable_number => {
-                const input = try doc.arena.allocator().create(ui.InputBox);
-                input.* = ui.InputBox.init(doc.arena.allocator());
+                const input = try self.render_arena.allocator().create(ui.InputBox);
+                input.* = ui.InputBox.init(self.render_arena.allocator());
+                try self.rendered_inputs.append(self.allocator, input);
                 try input.setValue(value);
                 try self.renderInput(parent, input, x, y, fieldWidth(row, width), fg, isNumber(row));
                 return;
@@ -692,12 +764,16 @@ pub const SettingsEditor2 = struct {
         }
         const text = switch (kind) {
             .boolean => {
-                const toggle = try settingsTree.SettingBoolRenderer.render(parent, row, x, y, accent, self.palette, .{ .context = self, .update = onSettingChange });
+                const toggle = try settingsTree.SettingBoolRenderer.render(self.render_arena.allocator(), parent, row, x, y, accent, self.palette, .{ .context = self, .update = onSettingChange });
                 try self.checkboxes.put(self.allocator, index, toggle);
                 return;
             },
             .enum_value => {
-                const select = try settingsTree.SettingEnumRenderer.render(parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
+                const select = try settingsTree.SettingEnumRenderer.render(self.render_arena.allocator(), parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
+                self.rendered_selects.append(self.allocator, select) catch |err| {
+                    select.deinit();
+                    return err;
+                };
                 try self.enum_controls.put(self.allocator, index, select);
                 return;
             },
@@ -724,7 +800,7 @@ pub const SettingsEditor2 = struct {
             }
         }
         if (item == items.count()) {
-            const binding = try doc.arena.allocator().create(AddItemAction);
+            const binding = try self.render_arena.allocator().create(AddItemAction);
             binding.* = .{ .pane = self, .row = row };
             const label = items.addLabel();
             const button_width = @min(width, doc.measureText(label) + 2);
@@ -747,9 +823,9 @@ pub const SettingsEditor2 = struct {
         const can_remove = current and item < items.count() and width > 16 and self.focus != .search;
         const available = width -| (if (can_remove) @as(usize, 8) else 0);
         if (items.hasHeader()) {
-            try renderColumns(parent, x, y, width, items.key(item), try items.itemValueText(doc.arena.allocator(), item), fg, false);
+            try renderColumns(parent, x, y, width, items.key(item), try items.itemValueText(self.render_arena.allocator(), item), fg, false);
         } else {
-            try addText(parent, x, y, available, try items.label(doc.arena.allocator(), item), .{ .color = fg });
+            try addText(parent, x, y, available, try items.label(self.render_arena.allocator(), item), .{ .color = fg });
         }
         if (can_remove) try addText(parent, x + width - 8, y, 8, "[Remove]", .{ .color = accent });
     }
@@ -798,7 +874,9 @@ pub const SettingsEditor2 = struct {
 
     fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
         const doc = parent.document;
-        input.focused = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
+        const editing = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
+        const current = input.currentNode();
+        const focus_on_mount = editing and (current == null or current.?.parent == null);
         const bg = self.themeColor("input.background", .{ 60, 60, 60 });
         input.color = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputForeground else row_colors.settingsTextInputForeground, p.colorOr("input.foreground", fg)) else fg;
         input.background = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputBackground else row_colors.settingsTextInputBackground, bg) else bg;
@@ -812,9 +890,11 @@ pub const SettingsEditor2 = struct {
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
         });
-        const node = try input.build(doc, width);
-        _ = try container.appendChild(node);
         _ = try parent.appendChild(container);
+        const node = current orelse try input.build(doc, width);
+        _ = try container.appendChild(node);
+        if (focus_on_mount) _ = node.focus();
+        if (current != null or focus_on_mount) try input.render(width);
     }
 
     fn valueText(allocator: Allocator, value: ?*const std.json.Value) ![]const u8 {
@@ -846,13 +926,10 @@ pub const SettingsEditor2 = struct {
             return true;
         }
         if (event.mods.ctrl) {
-            const character = switch (event.key) {
-                .text => |text| text,
-                else => "",
-            };
+            const character = event.asKeyboardEvent().key;
             if (std.mem.eql(u8, character, "f")) {
                 self.focus = .search;
-                self.search_box.focused = true;
+                self.focusSearch();
                 return true;
             }
             if (std.mem.eql(u8, character, "j")) {
@@ -904,7 +981,7 @@ pub const SettingsEditor2 = struct {
             .down, .enter, .tab => {
                 try self.flushSearch();
                 self.focus = .tree;
-                self.search_box.focused = false;
+                self.blurSearch();
                 return true;
             },
             .up => return false,
@@ -948,6 +1025,7 @@ pub const SettingsEditor2 = struct {
             },
             .escape => {
                 self.focus = .search;
+                self.focusSearch();
                 return true;
             },
             .tab => {
@@ -1017,10 +1095,12 @@ pub const SettingsEditor2 = struct {
             },
             .escape => {
                 self.focus = .search;
+                self.focusSearch();
                 return true;
             },
             .tab => {
                 self.focus = if (self.tocWidth() > 0) .toc else .search;
+                if (self.focus == .search) self.focusSearch();
                 return true;
             },
             else => return false,
@@ -1103,10 +1183,10 @@ pub const SettingsEditor2 = struct {
         try self.flushSearch();
         if (token.len > 0 and token[token.len - 1] == ':') {
             self.focus = .search;
-            self.search_box.focused = true;
+            self.focusSearch();
         } else {
             self.focus = .tree;
-            self.search_box.focused = false;
+            self.blurSearch();
         }
     }
 
@@ -1477,11 +1557,6 @@ pub const SettingsEditor2 = struct {
         }
     }
 
-    pub fn inputSurface(self: *SettingsEditor2) ?*ui.Surface {
-        const body = if (self.dom_body) |*body| body else return null;
-        return if (body.surface) |*surface| surface else null;
-    }
-
     pub fn pointerAt(self: *SettingsEditor2, x: usize, y: usize) !?ui.Pointer {
         if (y == 0) return if (x >= self.width -| 9) .pointer else .text;
         if (y == 1 or x < self.tocWidth()) return .pointer;
@@ -1519,7 +1594,7 @@ pub const SettingsEditor2 = struct {
     fn dragScroll(self: *SettingsEditor2, y: usize) void {
         const drag = self.drag orelse return;
         const view = self.scrollView(drag.toc) orelse return;
-        view.scrollThumbTo(y -| ui.cell.snap(view.root.boundingRect().floatY()), drag.grab);
+        view.scrollThumbTo((y + self.origin_y) -| ui.cell.snap(view.root.boundingRect().floatY()), drag.grab);
         self.saveScroll(drag.toc, view);
     }
 
@@ -1546,7 +1621,9 @@ pub const SettingsEditor2 = struct {
         }
         const toc = !self.show_defaults and event.x < self.tocWidth();
         const view = self.scrollView(toc) orelse return false;
-        const rect = view.root.boundingRect();
+        var rect = view.root.boundingRect();
+        rect.x = rect.x.sub(ui.LayoutUnit.fromUsize(self.origin_x));
+        rect.y = rect.y.sub(ui.LayoutUnit.fromUsize(self.origin_y));
         if (event.x < rect.x.snap() or event.x >= rect.right().snap() or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return false;
         if (event.kind == .wheel) {
             _ = view.scrollBy(event.delta_y);
@@ -1567,9 +1644,19 @@ pub const SettingsEditor2 = struct {
 
     pub fn handleMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
         const toc_width = self.tocWidth();
+        var changed = false;
+        if (self.body) |body| {
+            if (body.document.defaultView()) |window| {
+                var mouse = event.*;
+                mouse.x += self.origin_x;
+                mouse.y += self.origin_y;
+                changed = try window.dispatchMouseAt(&mouse);
+                if (mouse.default_prevented or mouse.propagation_stopped) return true;
+            }
+        }
         if (self.handleScrollMouse(event)) return true;
         if (self.show_defaults) return false;
-        if (event.kind != .down) return false;
+        if (event.kind != .down) return changed;
         if (self.suggestion_visible and event.y >= 3 and event.y - 3 < self.suggestion_matches.items.len and event.x >= 1 and event.x < 1 + self.suggestionWidth()) {
             self.suggestion_index = event.y - 3;
             try self.applySuggestion();

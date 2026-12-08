@@ -1,4 +1,4 @@
-//! Shared terminal cell width measurement for `ui.Surface` builders.
+//! Shared terminal cell width measurement for `ui.Window` builders.
 
 const std = @import("std");
 const CursorColumns = @import("../vs/editor/common/core/cursorColumns.zig").CursorColumns;

@@ -320,6 +320,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: accessible viewer groups, navigates and reveals the source line" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 10 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "before\nold\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-old\nend", "before\nnew\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-new\nend", "Original", "Modified", 80, 10, .{});
@@ -329,6 +333,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 2), widget.accessible_viewer.model.?.groups.len);
             var frame = try ui.Frame.init(allocator, 80, 10);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 10);
             const header = try frame.next.rowText(allocator, 0);
             defer allocator.free(header);
@@ -340,6 +345,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.dispatchKey(&key));
             try testing.expectEqual(.deleted, widget.accessible_viewer.selectedLine().?.type);
             try testing.expectEqual(@as(usize, 2), widget.modified_editor.modelCursorPosition().lineNumber);
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 10);
             const row = try frame.next.rowText(allocator, 2);
             defer allocator.free(row);
@@ -760,6 +766,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: gutter paints pure deletions and hunks after fillers" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const widget = try DiffEditorWidget.create(
                 editor_all.installContributions,
                 View.createHandle,
@@ -778,6 +788,7 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             var frame = try ui.Frame.init(testing.allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             const gutter = widget.paneWidths().original;
@@ -787,16 +798,20 @@ pub fn Tests(comptime View: type) type {
             // The gutter is a DOM part on the widget's retained chrome
             // surface: the marker text and the cell pointer shape are real
             // node state, not only blitted frame cells.
-            const chrome_doc = widget.chrome.surface.?.document();
+            const chrome_doc = win.document();
             const gutter_node = findByClass(chrome_doc.root.?, "diff-gutter") orelse return error.GutterNodeMissing;
             const gutter_text = try gutter_node.textContentAlloc(testing.allocator);
             defer testing.allocator.free(gutter_text);
             try testing.expect(std.mem.indexOfScalar(u8, gutter_text, '-') != null);
             try testing.expect(std.mem.indexOfScalar(u8, gutter_text, '~') != null);
-            try testing.expectEqual(ui.Pointer.default, (try widget.chrome.surface.?.pointerAt(0, 1)).?);
+            try testing.expectEqual(ui.Pointer.default, (try win.pointerAt(gutter, 1)).?);
         }
 
         test "diffEditorWidget: gutter toolbar renders as pointer DOM cells" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const actions = @import("../../../../platform/actions/common/actions.zig");
             const menu_service = @import("../../../../platform/actions/common/menuService.zig");
             const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
@@ -827,20 +842,25 @@ pub fn Tests(comptime View: type) type {
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
             var frame = try ui.Frame.init(testing.allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             const widths = widget.paneWidths();
             try testing.expectEqual(@as(usize, 2), widths.toolbar);
-            const toolbar = findByClass(widget.chrome.surface.?.document().root.?, "diff-gutter-toolbar") orelse return error.ToolbarNodeMissing;
+            const toolbar = findByClass(widget.chrome.body.element.?, "diff-gutter-toolbar") orelse return error.ToolbarNodeMissing;
             const toolbar_text = try toolbar.textContentAlloc(testing.allocator);
             defer testing.allocator.free(toolbar_text);
             try testing.expectEqualStrings("→", toolbar_text);
             const bounds = gutter_feature.hunkBounds(widget.state().?.mappings[0].line_range_mapping, widget.original_editor, widget.modified_editor);
             const row = bounds.startLineNumber + (bounds.length() - 1) / 2;
-            try testing.expectEqual(ui.Pointer.pointer, (try widget.chrome.surface.?.pointerAt(widths.toolbarLeft(true), row)).?);
+            try testing.expectEqual(ui.Pointer.pointer, (try win.pointerAt(widths.toolbarLeft(true), row)).?);
             try testing.expectEqual(ui.Pointer.pointer, try widget.pointerAt(widths.toolbarLeft(true), row));
         }
 
         test "diffEditorWidget: combined overview reserves two lanes and scrolls both panes" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const common = "2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20";
             const widget = try DiffEditorWidget.create(
@@ -864,10 +884,12 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 80), widths.original + widths.modified + widths.gutter + widths.overview);
             var frame = try ui.Frame.init(allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
-            const chrome_root = widget.chrome.surface.?.document().root.?;
+            const chrome_root = widget.chrome.body.element.?;
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
-            try testing.expectEqual(chrome_root, widget.chrome.surface.?.document().root.?);
+            try testing.expectEqual(chrome_root, widget.chrome.body.element.?);
             // The viewport thumb paints above the overview markers (upstream
             // `.diffViewport` z-index), so the top rows are thumb-colored.
             try testing.expect(frame.next.bg[frame.next.index(78, 0)] != frame.next.bg[frame.next.index(77, 0)]);
@@ -1187,6 +1209,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: pure deletion paints a revert arrow in the filler margin" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 20 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nc", "Original", "Modified", 80, 20, .{});
             defer widget.destroy();
@@ -1194,6 +1220,7 @@ pub fn Tests(comptime View: type) type {
             widget.zones.setColors(.{ .filler = filler });
             var frame = try ui.Frame.init(allocator, 80, 20);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 20);
             const widths = widget.paneWidths();
             var arrows: usize = 0;
@@ -1210,6 +1237,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: moved blocks connect real ranges and compare them through view zones" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 20 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz", "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc", "Original", "Modified", 80, 20, .{ .show_moves = true });
             defer widget.destroy();
@@ -1220,6 +1251,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(?usize, 0), widget.view_model.activeMovedText());
             var frame = try ui.Frame.init(allocator, 80, 20);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 20);
             const widths = widget.paneWidths();
             var arrows: usize = 0;
@@ -1652,6 +1684,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: inline original line numbers follow real aligned model and hide options" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", "initial\nold\nlast", "initial\nnew\nlast", "Original", "Modified", 80, 8, .{ .render_side_by_side = false });
             defer widget.destroy();
@@ -1659,6 +1695,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(original_width > 0);
             var frame = try ui.Frame.init(allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             const column = widget.original_editor.gutterGlyphWidth() + widget.original_editor.gutterNumberWidth() - 1;
             try testing.expectEqual(@as(u32, '1'), frame.next.cluster[frame.next.index(column, 0)]);
@@ -1790,6 +1827,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: bottom unchanged reveal anchors the following line" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 120, .rows = 6 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             var original: std.ArrayList(u8) = .empty;
             defer original.deinit(allocator);
@@ -1816,6 +1857,7 @@ pub fn Tests(comptime View: type) type {
             const before_scroll = editor.scrollTop();
             var frame = try ui.Frame.init(allocator, 120, 6);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 120, 6);
             const column_start = widget.paneWidths().modifiedLeft();
             const Hit = struct { row: usize, col: usize };
@@ -1838,6 +1880,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: window capture delivers bottom disclosure drag outside its pane and cancels on model detach" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 120, .rows = 6 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const a = testing.allocator;
             const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
             var window: window_dispatch.Queue = .{ .io = testing.io, .window_events = .init(a) };
@@ -1885,6 +1931,7 @@ pub fn Tests(comptime View: type) type {
                     try testing.expect(queue.pointer_capture != null);
                 }
             };
+            try widget.mount(parent, 0, 0);
             const hit = try Hit.find(widget, &frame);
             try hit.press(widget, &window);
             try testing.expect(region.is_dragged == .bottom);
@@ -2025,6 +2072,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: CodeLens providers render aligned zones and clickable resolved commands" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 120, .rows = 10 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const a = testing.allocator;
             const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
             const Cache = @import("../../../contrib/codelens/browser/codeLensCache.zig").CodeLensCache;
@@ -2103,6 +2154,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(widget.original_editor.viewLayout().getVerticalOffsetForLineNumber(left_line, false), widget.modified_editor.viewLayout().getVerticalOffsetForLineNumber(right_line, false));
             var frame = try ui.Frame.init(a, 120, 10);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 120, 10);
             const Hit = struct { x: usize, y: usize };
             const hit = blk: {
@@ -2290,6 +2342,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: legacy revert glyph widgets respect options and selected changes" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const allocator = testing.allocator;
             const Range = @import("../../../common/core/range.zig").Range;
             const original = "first\nabc old def stale\nthird\nlast";
@@ -2303,6 +2359,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.revert_buttons.buttons.items[0].change == .selection);
             var frame = try ui.Frame.init(allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             const view_line = widget.modified_editor.viewPositionOfModelPosition(.{ .lineNumber = 2, .column = 1 }).lineNumber;
             const row = widget.modified_editor.visibleRowOfViewLine(view_line).?;
@@ -2326,6 +2383,7 @@ pub fn Tests(comptime View: type) type {
             }
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
             try testing.expect(widget.revert_buttons.buttons.items[0].change == .hunk);
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             event.kind = .down;
             try testing.expect(try widget.dispatchMouse(&event));
@@ -2352,6 +2410,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: inline deleted-code margin copies model lines and reverts the hunk" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
             const Clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
             const ContextMenu = @import("../../../../platform/contextview/browser/contextMenuService.zig").ContextMenuService;
             const Copy = struct {
@@ -2379,6 +2441,7 @@ pub fn Tests(comptime View: type) type {
             widget.attachWindow(&window);
             var frame = try ui.Frame.init(testing.allocator, 80, 8);
             defer frame.deinit();
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             var blank_row: ?usize = null;
             for (0..8) |row| {
@@ -2394,6 +2457,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.dispatchMouse(&event));
             event.kind = .up;
             try testing.expect(try widget.dispatchMouse(&event));
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 }), frame.next.bg[frame.next.index(text_col, row - 1)]);
             var copy_key: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
@@ -2421,6 +2485,7 @@ pub fn Tests(comptime View: type) type {
 
             event = .{ .kind = .move, .x = text_col + 1, .y = row };
             try testing.expect(try widget.dispatchMouse(&event));
+            try widget.mount(parent, 0, 0);
             try widget.paint(&frame, 0, 0, 80, 8);
             const margin = widget.paneWidths().original + widget.modified_editor.gutterWidth() - 1;
             try testing.expectEqual(@as(u32, '◉'), frame.next.cluster[frame.next.index(margin, row)]);

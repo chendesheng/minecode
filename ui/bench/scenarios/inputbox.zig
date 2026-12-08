@@ -8,14 +8,14 @@ const fixtures = @import("../fixtures.zig");
 
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     root: *ui.Node,
     input_box: *ui.InputBox,
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 80, .rows = 6 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 80, .rows = 6 });
         errdefer surface.deinit();
 
         const root = try fixtures.fullScreenRoot(surface.document());

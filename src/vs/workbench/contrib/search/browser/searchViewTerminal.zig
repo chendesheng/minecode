@@ -11,7 +11,7 @@
 // - the result tree is flattened into one windowed column; the visible rows,
 //   header and status/link are `ui` DOM nodes under a per-view `BodySurface`
 //   (the model, row range map, focus/hover and hit testing stay above);
-// - the input rows are a small `ui.Surface` built by `contrib/search/browser/searchWidget.zig`;
+// - the input rows are a small `ui.Window` built by `contrib/search/browser/searchWidget.zig`;
 // - folder compression, multi-selection, context menus and drag/drop are not
 //   ported;
 // - opening a match is explicit (Enter/click) rather than focusing a browser
@@ -54,7 +54,7 @@ const replace_service = @import("./replaceService.zig");
 const BulkEditService = @import("../../../../editor/browser/services/bulkEditService.zig").IBulkEditService;
 const WorkingCopyService = @import("../../../services/workingCopy/common/workingCopyService.zig").WorkingCopyService;
 const css = @import("media/searchview_css.zig");
-const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const widget_mod = @import("./searchWidget.zig");
 const SearchWidget = widget_mod.SearchWidget;
@@ -198,7 +198,7 @@ pub const SearchView = struct {
     badge_buf: [32]u8 = undefined,
     /// The result body is a DOM subtree painted into this per-view surface;
     /// the host grid is only the blit target.
-    dom_body: ?dom_view_surface.BodySurface = null,
+    body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
 
     pub fn init(
@@ -290,8 +290,7 @@ pub const SearchView = struct {
         self.detachActivity();
         self.clearHighlight();
         self.clearReplaceConfirmation();
-        if (self.dom_body) |*body| body.deinit();
-        self.dom_body = null;
+        self.body.deinit();
         self.controller.deinit();
         self.widget.deinit();
         self.rows.deinit();
@@ -1199,7 +1198,16 @@ pub const SearchView = struct {
         self.theme = palette;
     }
 
-    pub fn render(self: *SearchView, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
+    /// Create the form when the view opens so its input can receive focus before paint.
+    pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
+        self.header_rows = @intFromBool(show_header);
+        try self.body.mount(parent);
+        if (parent.document.defaultView()) |window| try window.ensureLayout();
+        const origin = parent.boundingRect();
+        try self.widget.render(parent, rect.x.snap() -| origin.x.snap(), rect.y.snap() + self.header_rows -| origin.y.snap(), rect.w.snap(), rect.h.snap() -| self.header_rows);
+    }
+
+    pub fn render(self: *SearchView, parent: *ui.Node, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
         self.last_rect = rect;
         self.open_in_editor_rect = .{};
         const x = rect.x.snap();
@@ -1224,31 +1232,15 @@ pub const SearchView = struct {
             scrollbar_thumb_color = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb_color);
         }
 
-        // The body is one DOM subtree: header, status/link and the virtualized
-        // result rows. The Search widget above the status keeps its own cell
-        // surface (searchWidget.zig) and is blitted last, so the input fields
-        // stay in their existing owner.
-        //
-        // Upstream the Search view pane container has no section header: the
-        // side bar title area shows `SEARCH` and its actions. The header stays
-        // for standalone preview/test rendering.
-        self.header_rows = if (options.show_header) 1 else 0;
-
-        // The caret belongs to the field only while the view owns input focus;
-        // results navigation and leaving the side bar both hide it.
         self.widget.setFocused(self.panel_focused and !self.results_focused);
         self.widget.cell_borders = options.cell_borders;
         self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
         self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
-        try self.widget.render(width);
+        try self.mount(parent, rect, options.show_header);
 
-        const doc = try self.bodySurface().begin(width, height, background) orelse return;
+        const root = try self.body.update(x, y, width, height, background);
+        const doc = root.document;
         _ = try doc.registerSheet(css.sheet);
-        // Nerd Font file/folder glyphs are private-use codepoints. The cell
-        // renderer forced a one-cell advance for them; the text layout must
-        // measure them the same way or the icon would combine into the gap.
-        doc.measure_width = searchMeasureWidth;
-        const root = doc.root orelse return;
 
         if (self.header_rows > 0) {
             const header = try doc.createElement(.div);
@@ -1387,7 +1379,7 @@ pub const SearchView = struct {
             }
         }
 
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
 
         // Sticky rows can be drawn by the DOM above the scrolling content; the
         // Search view has none, and its guides are the only cell-border
@@ -1402,13 +1394,7 @@ pub const SearchView = struct {
             }
         }
 
-        const widget_height = @min(self.widget.layout.height, height -| self.header_rows);
-        if (widget_height > 0) try grid.blit(self.widget.grid(), x, y + self.header_rows, width, widget_height);
-    }
-
-    fn bodySurface(self: *SearchView) *dom_view_surface.BodySurface {
-        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
+        try parent.document.defaultView().?.paintElementInto(self.widget.element.?, grid);
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };

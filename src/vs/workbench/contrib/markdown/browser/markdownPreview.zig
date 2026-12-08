@@ -9,11 +9,11 @@
 //! The portable behavior is ported from
 //! `vscode/extensions/markdown-language-features/src/preview/preview.ts`,
 //! `preview-src/index.ts` and `preview-src/scroll-sync.ts`. The webview/DOM
-//! layer is replaced by a `ui.Surface` painted only for the visible rows; the
+//! layer mounts the visible rows under the preview tab; the
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
 //! `src/vs/workbench/contrib/markdown`. Displayable images are published as
-//! `ui` `img` elements inside that surface, so the ui layout/paint pipeline
+//! `ui` `img` elements inside that tab, so the ui layout/paint pipeline
 //! owns their placeholder cells and alt-text fallback.
 
 const std = @import("std");
@@ -93,17 +93,18 @@ pub const MarkdownPreview = struct {
     runtime: ?*ui.image.Runtime = null,
     base_dir: []u8 = &.{},
     /// Io used by the worker scripts and the remote image transport. The
-    /// surface's `ui` image store performs the actual reads and fetches.
+    /// preview's image store performs the actual reads and fetches.
     async_io: ?Io = null,
     request_service: ?RequestService = null,
-    /// Sizes of the images the surface's image store has resolved. The row
+    /// Sizes of the images the preview's image store has resolved. The row
     /// projection reserves rows for these; unresolved sources keep alt text.
     image_specs: std.array_list.Managed(preview_doc.ImageSpec),
     /// The window queue and its WorkerIo. `Node.setSrc` loads images on the
     /// window thread and the store's completion rebuilds the row projection.
     window: ?*dispatch.Queue = null,
     image_changed: bool = false,
-    surface: ?ui.Surface = null,
+    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
+    images: *ui.ImageStore,
     content: ?markdown.Content = null,
     document: ?preview_doc.Document = null,
     width: usize = 0,
@@ -146,6 +147,7 @@ pub const MarkdownPreview = struct {
         self.* = .{
             .allocator = allocator,
             .editor = editor,
+            .images = undefined,
             .source_document = editor.document,
             .editor_dispose_listener = undefined,
             .content_listener = undefined,
@@ -171,6 +173,9 @@ pub const MarkdownPreview = struct {
         }
         self.base_dir = try documentBaseDir(allocator, editor.io, editor.path);
         errdefer allocator.free(self.base_dir);
+        self.images = try ui.ImageStore.init(allocator, null, self.base_dir);
+        errdefer self.images.deinit();
+        self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
         self.view_handler = ViewEventHandler.init(self, .{
             .onScrollChanged = onScrollChanged,
             .onCursorStateChanged = onCursorStateChanged,
@@ -188,11 +193,14 @@ pub const MarkdownPreview = struct {
 
     /// Attaches the workbench's terminal image runtime. Called once when the
     /// tab is created; a preview created without it keeps alt-text rendering.
-    /// The surface's `ui` image store uploads and places the images.
+    /// The preview's image store uploads and places the images.
     fn surfaceInterface(self: *MarkdownPreview) pane_mod.PreviewSurface {
         const Surface = struct {
             fn get(ctx: *anyopaque) *MarkdownPreview {
                 return @ptrCast(@alignCast(ctx));
+            }
+            fn mount(ctx: *anyopaque, parent: *ui.Node) !void {
+                try get(ctx).body.mount(parent);
             }
             fn destroy(ctx: *anyopaque) void {
                 get(ctx).deinit();
@@ -217,29 +225,14 @@ pub const MarkdownPreview = struct {
                 if (preview.usesImagePath(path)) preview.refresh(false);
             }
         };
-        return .{ .context = self, .destroy = Surface.destroy, .paint = Surface.paint, .pointer_at = Surface.pointer, .resize = Surface.resize, .invalidate_images = Surface.invalidate, .set_async_io = Surface.setIo, .resource_changed = Surface.changed };
+        return .{ .context = self, .mount = Surface.mount, .destroy = Surface.destroy, .paint = Surface.paint, .pointer_at = Surface.pointer, .resize = Surface.resize, .invalidate_images = Surface.invalidate, .set_async_io = Surface.setIo, .resource_changed = Surface.changed };
     }
 
     pub fn setImageRuntime(self: *MarkdownPreview, runtime: ?*ui.image.Runtime) void {
         if (self.runtime == runtime) return;
         self.runtime = runtime;
-        if (self.surface) |*surface| {
-            surface.setImageRuntime(runtime);
-            self.configureImages(surface) catch {};
-        }
+        self.images.setRuntime(runtime);
         self.dirty = true;
-    }
-
-    /// Connects the surface's image store to the document base path and the
-    /// workbench image transport, and routes load completions to the preview.
-    fn configureImages(self: *MarkdownPreview, surface: *ui.Surface) !void {
-        try surface.setImageBasePath(self.base_dir);
-        surface.setImageRuntime(self.runtime);
-        const store = surface.document().images;
-        store.setOnChange(.{ .context = self, .notify = onImagesChanged });
-        if (self.request_service != null) {
-            store.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
-        }
     }
 
     /// The window-owned Io (`ui.WorkerIo`). Image sources load as fibers on the
@@ -307,7 +300,7 @@ pub const MarkdownPreview = struct {
         self.mermaid.io = io;
         self.math.io = io;
         self.request_service = RequestService.init(self.allocator, dispatch.backingIo(io));
-        if (self.surface) |*surface| self.configureImages(surface) catch {};
+        self.images.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
     }
 
     pub fn setThemeColors(self: *MarkdownPreview, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -348,20 +341,21 @@ pub const MarkdownPreview = struct {
         self.reveal_timer.cancel();
         if (self.document) |*document| document.deinit();
         if (self.content) |*content| content.deinit();
-        if (self.surface) |*surface| surface.deinit();
+        self.body.deinit();
+        self.images.deinit();
         self.allocator.destroy(self);
     }
 
     /// Cancels in-flight image loads on host shutdown.
     pub fn cancelImageLoads(self: *MarkdownPreview) void {
-        if (self.surface) |*surface| surface.document().images.cancelPending();
+        self.images.cancelPending();
     }
 
     /// Drops the terminal image data/placements while keeping the decoded
     /// payload; the next paint re-uploads it. Used after a protocol or terminal
     /// resize cleared the screen.
     pub fn invalidateImages(self: *MarkdownPreview) void {
-        if (self.surface) |*surface| surface.document().images.invalidateTerminal();
+        self.images.invalidateTerminal();
         self.dirty = true;
     }
 
@@ -383,28 +377,11 @@ pub const MarkdownPreview = struct {
         self.width = width;
         self.height = height;
         if (width == 0 or height == 0) {
-            if (self.surface) |*surface| {
-                surface.deinit();
-                self.surface = null;
-            }
             self.dirty = true;
             return;
         }
         self.content_width = @max(width -| 2, 1);
         self.invalidateImages();
-        if (self.surface) |*surface| {
-            try surface.resize(width, height);
-            self.configureImages(surface) catch {};
-        } else {
-            self.surface = try ui.Surface.init(self.allocator, .{
-                .cols = width,
-                .rows = height,
-                .tab_size = 4,
-                .image_runtime = self.runtime,
-                .image_base_path = self.base_dir,
-            });
-            self.configureImages(&self.surface.?) catch {};
-        }
         if (self.content) |*content| {
             const replacement = try self.buildDocument(content);
             if (self.document) |*document| document.deinit();
@@ -497,11 +474,10 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn paint(self: *MarkdownPreview, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-        if (!self.visible or self.surface == null or w == 0 or h == 0) return;
+        if (!self.visible or w == 0 or h == 0) return;
+        _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        const surface = &(self.surface orelse return);
-        try surface.paintFrame();
-        try ui.CellGrid.blit(&frame.next, surface.grid(), x, y, w, h);
+        try self.body.paint(&frame.next);
     }
 
     /// The pointer shape under a preview-relative cell. The content root is
@@ -509,8 +485,9 @@ pub const MarkdownPreview = struct {
     pub fn pointerAt(self: *MarkdownPreview, x: usize, y: usize) !?ui.Pointer {
         if (!self.visible) return null;
         if (self.dirty) try self.buildNodes();
-        const surface = &(self.surface orelse return null);
-        return surface.pointerAt(x, y);
+        const root = self.body.element orelse return null;
+        const origin = root.boundingRect();
+        return root.document.defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
     }
 
     fn flashChanged(context: *anyopaque) void {
@@ -742,15 +719,14 @@ pub const MarkdownPreview = struct {
         });
     }
 
-    /// Queries the surface's image store for the images the row projection can
+    /// Queries the preview's image store for the images the row projection can
     /// display. Unknown sources start a ui image load; until it completes the
     /// renderer keeps the alt text and the completion rebuilds the rows.
     fn syncImages(self: *MarkdownPreview, content: *const markdown.Content) !void {
         self.image_specs.clearRetainingCapacity();
-        const surface = if (self.surface) |*value| value else return;
         const runtime = self.runtime orelse return;
         if (!runtime.enabled()) return;
-        const store = surface.document().images;
+        const store = self.images;
         const io = self.imageIo();
         var seen = std.StringHashMap(void).init(self.allocator);
         defer seen.deinit();
@@ -778,8 +754,7 @@ pub const MarkdownPreview = struct {
     /// The workbench calls this for changed files; a changed image source is
     /// invalidated so the rebuilt rows read it again.
     pub fn usesImagePath(self: *MarkdownPreview, path: []const u8) bool {
-        const surface = if (self.surface) |*value| value else return false;
-        const store = surface.document().images;
+        const store = self.images;
         if (!store.hasKey(path)) return false;
         store.invalidateSrc(path);
         return true;
@@ -802,10 +777,10 @@ pub const MarkdownPreview = struct {
             scrollbar_thumb = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb);
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
-        const surface = &(self.surface orelse return);
+        const holder = self.body.element orelse return;
         const document = &(self.document orelse {
-            const doc = surface.document();
-            doc.clear();
+            const doc = holder.document;
+            holder.clearChildren();
             const root = try doc.createElement(.div);
             try root.setStyle(.{
                 .position = .absolute,
@@ -815,13 +790,13 @@ pub const MarkdownPreview = struct {
                 .height = .{ .cells = @floatFromInt(self.height) },
                 .background = preview_background,
             });
-            doc.setRoot(root);
+            _ = try holder.appendChild(root);
             self.dirty = false;
             return;
         });
 
-        const doc = surface.document();
-        doc.clear();
+        const doc = holder.document;
+        holder.clearChildren();
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
@@ -835,7 +810,7 @@ pub const MarkdownPreview = struct {
             .pointer = .text,
             .user_select = .text,
         });
-        doc.setRoot(root);
+        _ = try holder.appendChild(root);
 
         const end = @min(document.rows.len, self.scroll + self.height);
         var row_index = self.scroll;
@@ -939,7 +914,6 @@ pub const MarkdownPreview = struct {
     /// kitty placeholder cells and owns the alt-text fallback.
     fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
         const document = if (self.document) |*value| value else return;
-        const io = self.imageIo();
         const viewport_end = self.scroll + self.height;
         for (document.images) |placement| {
             if (placement.row + placement.rows <= self.scroll or placement.row >= viewport_end) continue;
@@ -956,7 +930,13 @@ pub const MarkdownPreview = struct {
                 .width = .{ .cells = @floatFromInt(placement.cols) },
                 .height = .{ .cells = @floatFromInt(placement.rows) },
             });
-            if (io) |value| node.setSrc(placement.url, value) catch {};
+            if (self.images.entryForSrc(placement.url)) |entry| {
+                const id = try self.images.ensureUploaded(entry);
+                if (id != 0) {
+                    try self.images.ensurePlaced(entry, placement.cols, placement.rows);
+                    try node.setImage(.{ .image_id = id, .width = placement.cols, .height = placement.rows });
+                }
+            }
             _ = try root.appendChild(node);
         }
     }
@@ -1125,8 +1105,7 @@ test "markdownPreview: image sources load through the surface store" {
     try preview.resize(40, 10);
     try preview.open(null);
 
-    const surface = &preview.surface.?;
-    const store = surface.document().images;
+    const store = preview.images;
     try std.testing.expectEqual(ui.ImageStatus.loading, store.statusForSrc("image.png"));
 
     var waits: usize = 0;
@@ -1142,6 +1121,10 @@ test "markdownPreview: image sources load through the surface store" {
 
 test "markdownPreview: links request the pointer shape" {
     const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 4 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const io = std.testing.io;
     const editor = try Editor.createFromText(
         allocator,
@@ -1157,6 +1140,7 @@ test "markdownPreview: links request the pointer shape" {
     }
     const preview = try MarkdownPreview.init(allocator, editor, null);
     defer preview.deinit();
+    try preview.body.mount(parent);
 
     try preview.resize(40, 4);
     try preview.open(null);

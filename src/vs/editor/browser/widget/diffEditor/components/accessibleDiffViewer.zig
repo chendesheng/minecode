@@ -170,6 +170,14 @@ pub const AccessibleDiffViewer = struct {
         try self.updateView();
     }
 
+    pub fn mount(self: *AccessibleDiffViewer, parent: *ui.Node) !void {
+        if (self.view) |*view| {
+            if (view.body.element) |element| if (element.parent == parent) return;
+            try view.body.mount(parent);
+            try self.updateView();
+        }
+    }
+
     pub fn updateView(self: *AccessibleDiffViewer) !void {
         if (self.model) |*model| {
             if (self.view) |*view| try view.update(model, self.can_close);
@@ -179,7 +187,6 @@ pub const AccessibleDiffViewer = struct {
     pub fn layout(self: *AccessibleDiffViewer, width: usize, height: usize) !void {
         if (self.view) |*view| {
             if (view.width == width and view.height == height) return;
-            try view.surface.resize(@max(width, 1), @max(height, 1));
             view.width = width;
             view.height = height;
             view.last_group = null;
@@ -204,15 +211,8 @@ pub const AccessibleDiffViewer = struct {
 
     pub fn paint(self: *AccessibleDiffViewer, grid: *ui.CellGrid, x: usize, y: usize) !void {
         if (self.view) |*view| {
-            try view.surface.paintFrame();
-            try ui.CellGrid.blit(grid, view.surface.grid(), x, y, view.width, view.height);
-            if (self.model) |*model| {
-                const row = y + model.current_element_index -| view.scroll_top;
-                if (model.currentElement() != null and model.current_element_index >= view.scroll_top and row < grid.rows and row < y + view.height) {
-                    const background = ui.cell.packColor(view.color("list.activeSelectionBackground", .{ 55, 70, 90 }));
-                    for (x..@min(grid.cols, x + view.width)) |col| grid.bg[grid.index(col, row)] = background;
-                }
-            }
+            _ = try view.body.layout(x, y, view.width, view.height, null);
+            try view.body.paint(grid);
         }
     }
 
@@ -268,7 +268,7 @@ const View = struct {
     allocator: std.mem.Allocator,
     original: *Editor,
     modified: *Editor,
-    surface: ui.Surface,
+    body: @import("../../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     root: ?*ui.Node = null,
     width: usize,
     height: usize,
@@ -282,7 +282,6 @@ const View = struct {
             .allocator = allocator,
             .original = original,
             .modified = modified,
-            .surface = try ui.Surface.init(allocator, .{ .cols = @max(width, 1), .rows = @max(height, 1), .tab_size = modified.tabSize() }),
             .width = width,
             .height = height,
             .paint_options = paint,
@@ -291,7 +290,7 @@ const View = struct {
     }
 
     fn deinit(self: *View) void {
-        self.surface.deinit();
+        self.body.deinit();
     }
 
     fn color(self: *View, id: []const u8, fallback: [3]u8) ui.Color {
@@ -306,14 +305,16 @@ const View = struct {
         if (model.current_element_index < self.scroll_top) self.scroll_top = model.current_element_index;
         if (model.current_element_index >= self.scroll_top + @max(self.height, 1)) self.scroll_top = model.current_element_index - @max(self.height, 1) + 1;
         if (!group_changed and previous_top == self.scroll_top and self.root != null) {
-            self.focusRow(model.current_element_index);
+            try self.focusRow(model, self.ownsFocus());
             return;
         }
         try self.renderWindow(model, can_close);
     }
 
     fn renderWindow(self: *View, model: *const ViewModel, can_close: bool) !void {
-        const doc = self.surface.document();
+        const parent = self.body.element orelse return;
+        const doc = parent.document;
+        const take_focus = self.root == null or self.ownsFocus();
         if (self.root) |root| root.remove();
         self.root = null;
         const root = try doc.createElement(.div);
@@ -394,7 +395,7 @@ const View = struct {
                         var measurement = try render_lines.measure(self.allocator, editor.model, range, &editor.view_lines.classifier, options);
                         defer measurement.deinit();
                         var paint_options = self.paint_options;
-                        paint_options.colors = .{ .line_background = row_background, .text_background = row_background };
+                        paint_options.colors = .{ .line_background = null, .text_background = null };
                         const content = try render_lines.renderLines(self.allocator, doc, editor.model, range, &.{}, &measurement, &editor.view_lines.classifier, options, paint_options, .{ .width = self.width - prefix.len, .height = 1, .scroll_left = 0 });
                         var style = content.style().*;
                         style.position = .absolute;
@@ -415,12 +416,23 @@ const View = struct {
             try close.setTextContent("[x]");
             try close.setAttribute("aria-label", "Close");
         }
-        doc.setRoot(root);
+        _ = try parent.appendChild(root);
         self.root = root;
-        self.focusRow(model.current_element_index);
+        try self.focusRow(model, take_focus);
     }
 
-    fn focusRow(self: *View, selected: usize) void {
+    fn ownsFocus(self: *View) bool {
+        const root = self.root orelse return false;
+        var active = root.document.focusedElement();
+        while (active) |node| : (active = node.parent) {
+            if (node == root) return true;
+        }
+        return false;
+    }
+
+    fn focusRow(self: *View, model: *const ViewModel, take_focus: bool) !void {
+        const group = model.currentGroup() orelse return;
+        const selected = model.current_element_index;
         const root = self.root orelse return;
         var child = root.first_child;
         var index = self.scroll_top;
@@ -430,7 +442,14 @@ const View = struct {
         }) {
             if (row.asElement().focusable) {
                 row.asElement().tab_index = if (index == selected) 0 else -1;
-                if (index == selected) _ = row.focus();
+                var style = row.style().*;
+                style.background = if (index == selected) self.color("list.activeSelectionBackground", .{ 55, 70, 90 }) else switch (group.lines[index].type) {
+                    .added => self.color("diffEditor.insertedLineBackground", .{ 55, 61, 41 }),
+                    .deleted => self.color("diffEditor.removedLineBackground", .{ 75, 24, 24 }),
+                    else => self.color("editor.background", .{ 30, 30, 30 }),
+                };
+                if (!std.meta.eql(style.background, row.style().background)) try row.setStyle(style);
+                if (take_focus and index == selected) _ = row.focus();
             }
         }
     }

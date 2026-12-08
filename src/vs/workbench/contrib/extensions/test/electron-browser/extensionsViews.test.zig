@@ -197,7 +197,7 @@ fn initTestView(allocator: std.mem.Allocator) !*views.ExtensionsListView {
 
 /// Drives the real DOM template through the view's normal render path. The
 /// list is virtualized, so one element is installed directly after init.
-fn renderSingleRow(view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *const IExtension, width: usize, height: usize) !void {
+fn renderSingleRow(parent: *ui.Node, view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *const IExtension, width: usize, height: usize) !void {
     const allocator = view.allocator;
     const rows = try allocator.alloc(*const IExtension, 1);
     rows[0] = entry;
@@ -206,11 +206,16 @@ fn renderSingleRow(view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *
     const elements = [_]list_mod.Element{@ptrCast(entry)};
     try view.list.replaceAll(&elements);
     view.list.setSelection(0);
+    try view.mountList(parent);
     try view.render(grid, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), true);
 }
 
 test "Extension list pre-release bookmark does not replace the extension icon" {
     const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 3 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const view = try initTestView(allocator);
     defer view.deinit();
     var grid = try ui.CellGrid.init(testing.allocator, 24, 3);
@@ -219,14 +224,14 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     entry.has_pre_release = true;
     // An installed stable version with a pre-release available still uses
     // the ordinary icon and has no bookmark.
-    try renderSingleRow(view, &grid, &entry, 24, 3);
+    try renderSingleRow(parent, view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
     try testing.expect(grid.cluster[grid.cols] != 'P');
 
     // The bookmark is separate for an installed pre-release version.
     grid.clear();
     entry.is_pre_release = true;
-    try renderSingleRow(view, &grid, &entry, 24, 3);
+    try renderSingleRow(parent, view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
     try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.cols]);
 
@@ -234,20 +239,24 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     grid.clear();
     entry.state = .Uninstalled;
     entry.is_pre_release = false;
-    try renderSingleRow(view, &grid, &entry, 24, 3);
+    try renderSingleRow(parent, view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
     try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.cols]);
 }
 
 test "Extension list row measures CJK text in terminal cells" {
     const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 3 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const view = try initTestView(allocator);
     defer view.deinit();
     var grid = try ui.CellGrid.init(testing.allocator, 60, 3);
     defer grid.deinit();
     var entry = extension("pub.cjk", "可视化扩展", &no_categories, true, false);
     entry.description = "可视化 Go 编译助手：交叉编译、CGO/Zig 可移植 Linux、竞态检测、Bui…";
-    try renderSingleRow(view, &grid, &entry, 20, 3);
+    try renderSingleRow(parent, view, &grid, &entry, 20, 3);
 
     // The first display-name glyph is a two-cell glyph with an empty
     // continuation cell; the row background and text stay inside the width.

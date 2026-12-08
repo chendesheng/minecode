@@ -159,6 +159,7 @@ pub fn Tests(comptime View: type) type {
             return null;
         }
         const Fixture = struct {
+            window: ui.Window = undefined,
             documents: model.MultiDiffEditorModel = undefined,
             queue: dispatch.Queue = .{ .io = testing.io },
             widget: *Widget = undefined,
@@ -167,10 +168,14 @@ pub fn Tests(comptime View: type) type {
             opened_file: usize = 0,
 
             fn init(self: *@This(), items: []const *model.IDocumentDiffItem, variant: variant_mod.MultiDiffEditorVariant, width: usize, height: usize) !void {
+                self.window = try ui.Window.init(testing.allocator, .{ .cols = width, .rows = height });
+                errdefer self.window.deinit();
+                const parent = try self.window.document().createElement(.div);
+                self.window.document().setRoot(parent);
                 self.documents = .init(testing.allocator);
                 errdefer self.documents.deinit();
                 try self.documents.setDocuments(.{ .items = items });
-                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
+                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
                 errdefer self.widget.destroy();
                 self.vm = try self.widget.createViewModel(self.documents.interface(), null);
                 errdefer self.vm.destroy();
@@ -180,6 +185,7 @@ pub fn Tests(comptime View: type) type {
                 try testing.expect(self.widget.impl.last_error == null);
             }
             fn deinit(self: *@This()) void {
+                defer self.window.deinit();
                 self.widget.destroy();
                 self.vm.destroy();
                 self.documents.deinit();
@@ -316,13 +322,13 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try f.widget.dispatchMouse(&click));
             try testing.expect(vm_item.collapsed());
             try testing.expect(vm_item.isFocused());
-            try testing.expectEqual(button, binding.template.header.doc.focusedElement().?);
+            try testing.expectEqual(button, binding.template.root.document.focusedElement().?);
             var key: ui.KeyEvent = .{ .key = .enter };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expect(!vm_item.collapsed());
             key = .{ .key = .tab };
             try testing.expect(try f.widget.dispatchKey(&key));
-            try testing.expectEqual(binding.template.actions, binding.template.header.doc.focusedElement().?);
+            try testing.expectEqual(binding.template.actions, binding.template.root.document.focusedElement().?);
             key = .{ .key = .enter };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expectEqual(@as(usize, 1), f.opened_file);
@@ -347,7 +353,7 @@ pub fn Tests(comptime View: type) type {
                 found = found or std.mem.indexOf(u8, text, "No Changed Files") != null;
             }
             try testing.expect(found);
-            try testing.expect(f.widget.impl.body_surface.document().?.root != null);
+            try testing.expect(f.widget.impl.body.element.?.document == f.window.document());
         }
 
         test "View: MultiDiffEditorWidget renders binary files as a placeholder" {
@@ -375,12 +381,12 @@ pub fn Tests(comptime View: type) type {
             // The binary placeholder body is a DOM subtree on its own surface:
             // the label and Open Diff action are text nodes and the action is
             // a pointer target through the surface hit test.
-            const placeholder_doc = binding.template.binary_surface.?.document();
+            const placeholder_doc = binding.template.body.element.?.document;
             const open_node = findByClass(placeholder_doc.root.?, "diff-binary-open-diff") orelse return error.BinaryPlaceholderNodeMissing;
             const open_text = try open_node.textContentAlloc(testing.allocator);
             defer testing.allocator.free(open_text);
             try testing.expectEqualStrings("Open Diff", open_text);
-            try testing.expectEqual(ui.Pointer.pointer, (try binding.template.binary_surface.?.pointerAt(ui.cell.snap(open_node.boundingRect().floatX()), ui.cell.snap(open_node.boundingRect().floatY()))).?);
+            try testing.expectEqual(ui.Pointer.pointer, (try f.window.pointerAt(ui.cell.snap(open_node.boundingRect().floatX()), ui.cell.snap(open_node.boundingRect().floatY()))).?);
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = placeholder.?.x, .y = placeholder.?.y };
             _ = try f.widget.dispatchMouse(&click);
             try testing.expectEqual(@as(usize, 0), f.opened_binary);

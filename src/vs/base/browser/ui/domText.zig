@@ -90,7 +90,7 @@ pub fn append(
 
 test "domText: fit never splits a wide glyph and append builds a retained span" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 8, .rows = 2 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 8, .rows = 2 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

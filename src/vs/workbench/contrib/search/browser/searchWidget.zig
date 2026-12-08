@@ -3,8 +3,8 @@
 //
 // The browser widget is a DOM form with a search input, replace input, option
 // toggles and the query-details file-pattern inputs. The terminal version
-// renders those rows into one `ui.Surface`; labels and toggles are text nodes
-// in that surface, and editing/focus/caret behavior comes from `ui.InputBox`.
+// mounts the form below its sidebar or editor container. Each InputBox
+// keeps its input element when the surrounding toolbar changes.
 // The results tree is painted separately by `searchViewTerminal.zig` because a
 // terminal search panel is a fixed sidebar, not a browser overflow container.
 
@@ -93,7 +93,8 @@ pub const SearchWidget = struct {
     regex: bool = false,
     preserve_case: bool = false,
     use_excludes: bool = true,
-    surface: ?ui.Surface = null,
+    element: ?*ui.Node = null,
+    pending_focus: bool = false,
     layout: Layout = .{},
     colors: Colors = .{},
     cell_borders: bool = false,
@@ -137,7 +138,10 @@ pub const SearchWidget = struct {
     }
 
     pub fn deinit(self: *SearchWidget) void {
-        if (self.surface) |*surface| surface.deinit();
+        if (self.element) |element| {
+            element.remove();
+            element.release();
+        }
         self.search.deinit();
         self.replace.deinit();
         self.includes.deinit();
@@ -191,15 +195,29 @@ pub const SearchWidget = struct {
     }
 
     pub fn setFocused(self: *SearchWidget, focused: bool) void {
+        if (self.focused == focused) return;
         self.focused = focused;
         self.updateInputFocus();
     }
 
     fn updateInputFocus(self: *SearchWidget) void {
-        inline for ([_]Field{ .search, .replace, .includes, .excludes }) |target| {
-            self.input(target).focused = self.focused and self.focus_control == null and self.focus_field == target;
+        self.pending_focus = false;
+        inline for ([_]Field{ .search, .replace, .includes, .excludes }) |field| {
+            self.setBoxFocus(self.input(field), self.focused and self.focus_control == null and self.focus_field == field);
         }
-        self.context_lines.focused = self.focused and self.focus_control == .context_lines;
+        self.setBoxFocus(&self.context_lines, self.focused and self.focus_control == .context_lines);
+    }
+
+    fn setBoxFocus(self: *SearchWidget, box: *ui.InputBox, wanted: bool) void {
+        if (box.currentNode()) |node| {
+            if (wanted) {
+                self.pending_focus = !node.focus();
+            } else node.blur();
+        } else if (wanted) self.pending_focus = true;
+    }
+
+    pub fn detach(self: *SearchWidget) void {
+        if (self.element) |element| element.remove();
     }
 
     const FocusTarget = union(enum) {
@@ -268,38 +286,40 @@ pub const SearchWidget = struct {
         };
     }
 
-    pub fn render(self: *SearchWidget, width: usize) !void {
+    pub fn render(self: *SearchWidget, parent: *ui.Node, left: usize, top: usize, width: usize, height: usize) !void {
         const layout = self.computeLayout();
         self.layout = layout;
-        const signature = self.renderSignature(width, layout);
-        if (self.surface != null and self.last_render_signature == signature and
-            self.surface.?.grid().cols == width and self.surface.?.grid().rows == layout.height)
-        {
-            return;
-        }
-        self.last_render_signature = null;
-        if (self.surface == null) {
-            var surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = layout.height });
-            errdefer surface.deinit();
-            _ = try surface.document().registerSheet(css.sheet);
-            _ = try surface.document().registerSheet(search_editor_css.sheet);
-            self.surface = surface;
-        }
-        const surface = &self.surface.?;
-        try surface.resize(width, layout.height);
-        surface.setCellBorders(self.cell_borders);
-        const doc = surface.document();
-        doc.clear();
-        self.updateInputFocus();
-        self.nodes = @splat(null);
-        self.controls = @splat(null);
-
-        const root = try appendElement(doc, null, .search_view, .{
+        const doc = parent.document;
+        const root = self.element orelse create: {
+            _ = try doc.registerSheet(css.sheet);
+            _ = try doc.registerSheet(search_editor_css.sheet);
+            const node = try doc.createElement(.div);
+            try node.addClass(css.Class.search_view);
+            self.element = node.retain();
+            break :create node;
+        };
+        if (root.parent != parent) _ = try parent.appendChild(root);
+        try root.setStyle(.{
+            .position = .absolute,
+            .left = cells(left),
+            .top = cells(top),
+            .width = cells(width),
+            .height = cells(@min(height, layout.height)),
+            .z_index = 1,
+            .overflow = .hidden,
             .background = self.colors.background,
             .color = self.colors.foreground,
         });
+        const signature = self.renderSignature(width, layout);
+        if (signature == self.last_render_signature) return;
+        self.last_render_signature = null;
+        self.nodes = @splat(null);
+        self.controls = @splat(null);
+        const previous = root.first_child;
+        const content = try appendElement(doc, root, null, .{ .position = .relative, .width = .{ .percent = 100 }, .height = cells(layout.height) });
+        errdefer content.remove();
         if (self.editor_mode) try root.addClass(search_editor_css.Class.search_editor);
-        const widgets = try appendElement(doc, root, .search_widgets_container, .{
+        const widgets = try appendElement(doc, content, .search_widgets_container, .{
             .padding = .{ .top = css.widgets_padding_top },
             .height = cells(layout.more_y - layout.search_y),
         });
@@ -316,7 +336,7 @@ pub const SearchWidget = struct {
             try self.renderButton(doc, toggle, .toggle_replace, iconText(self.colors, icon_presentation.disclosureIcon(self.replace_visible)), false, true);
         }
 
-        const details = try appendElement(doc, root, .query_details, .{
+        const details = try appendElement(doc, content, .query_details, .{
             .height = cells(layout.height - layout.more_y),
         });
         const more = try appendElement(doc, details, .more, .{
@@ -326,8 +346,8 @@ pub const SearchWidget = struct {
         try self.renderButton(doc, more, .more, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.ellipsis, "…")), false, true);
         if (self.details_visible) try self.renderQueryDetails(doc, details, width);
 
-        doc.setRoot(root);
-        try surface.paintFrame();
+        if (previous) |old| old.remove();
+        if (self.pending_focus) self.updateInputFocus();
         self.last_render_signature = signature;
     }
 
@@ -373,8 +393,11 @@ pub const SearchWidget = struct {
         return hasher.final();
     }
 
-    pub fn grid(self: *SearchWidget) *const ui.CellGrid {
-        return self.surface.?.grid();
+    fn mountInput(box: *ui.InputBox, holder: *ui.Node, width: usize) !*ui.Node {
+        const node = if (box.currentNode()) |node| node else try box.build(holder.document, width);
+        _ = try holder.appendChild(node);
+        try box.render(width);
+        return node;
     }
 
     fn renderSearchInput(self: *SearchWidget, doc: *ui.Document, widget: *ui.Node, width: usize) !void {
@@ -408,8 +431,7 @@ pub const SearchWidget = struct {
         });
         try number_box.addClass(search_editor_css.Class.context_lines_input);
         self.context_lines.color = self.colors.input_foreground;
-        const number = try self.context_lines.build(doc, search_editor_css.context_width);
-        _ = try number_box.appendChild(number);
+        _ = try mountInput(&self.context_lines, number_box, search_editor_css.context_width);
         self.controls[@backingInt(Control.context_lines)] = number_box;
 
         const toggle = try appendElement(doc, widget, null, .{ .left = cells(toggle_x), .top = cells(0) });
@@ -485,8 +507,7 @@ pub const SearchWidget = struct {
             .height = cells(1),
             .overflow = .hidden,
         });
-        const node = try box.build(doc, width);
-        _ = try holder.appendChild(node);
+        const node = try mountInput(box, holder, width);
         self.nodes[@backingInt(field)] = node;
     }
 
@@ -529,20 +550,38 @@ pub const SearchWidget = struct {
     pub fn controlRect(self: *const SearchWidget, control: Control) ?ui.Rect {
         const node = self.controls[@backingInt(control)] orelse return null;
         const rect = node.boundingRect();
-        return if (rect.floatW() > 0 and rect.floatH() > 0) rect else null;
+        if (rect.floatW() == 0 or rect.floatH() == 0) return null;
+        const origin = self.element.?.boundingRect();
+        return ui.Rect.fromFloats(rect.floatX() - origin.floatX(), rect.floatY() - origin.floatY(), rect.floatW(), rect.floatH());
     }
 
     pub fn clearHover(self: *SearchWidget) void {
-        if (self.surface) |*surface| _ = surface.clearHover();
+        const root = self.element orelse return;
+        var target = root.document.hover_target;
+        while (target) |node| : (target = node.parent) {
+            if (node == root) {
+                _ = root.document.clearHover();
+                return;
+            }
+        }
     }
 
     pub fn pointerAt(self: *SearchWidget, x: usize, y: usize) ui.Pointer {
-        const surface = if (self.surface) |*present| present else return .default;
-        return (surface.pointerAt(x, y) catch null) orelse .default;
+        const root = self.element orelse return .default;
+        const origin = root.boundingRect();
+        return (root.document.defaultView().?.pointerAt(origin.x.snap() + x, origin.y.snap() + y) catch null) orelse .default;
     }
 
-    pub fn handleMouse(self: *SearchWidget, x: usize, y: usize, event: *ui.MouseEvent) bool {
-        const surface = if (self.surface) |*present| present else return false;
+    pub fn handleMouse(self: *SearchWidget, local_x: usize, local_y: usize, local_event: *ui.MouseEvent) bool {
+        const root = self.element orelse return false;
+        const surface = root.document.defaultView().?;
+        const origin = root.boundingRect();
+        const x = origin.x.snap() + local_x;
+        const y = origin.y.snap() + local_y;
+        var translated = local_event.*;
+        translated.x = x;
+        translated.y = y;
+        const event = &translated;
         _ = surface.updateHoverAt(x, y) catch false;
         const activating = (event.kind == .down or event.kind == .click) and event.button != .right and event.button != .middle;
         for (self.controls, 0..) |optional, index| {
@@ -660,28 +699,37 @@ fn contains(node: *ui.Node, x: usize, y: usize) bool {
         y >= rect.y.snap() and y < rect.bottom().snap();
 }
 
+fn renderTest(widget: *SearchWidget, window: *ui.Window, width: usize) !void {
+    const doc = window.document();
+    if (doc.root == null) doc.setRoot(try doc.createElement(.div));
+    try widget.render(doc.root.?, 0, 0, width, doc.rows);
+    try window.paintFrame();
+}
+
 test "SearchWidget: renders search row and toggle controls" {
     const allocator = std.testing.allocator;
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(allocator);
     defer widget.deinit();
 
-    try widget.render(28);
-    const row = try widget.grid().rowText(allocator, widget.layout.search_y);
+    try renderTest(widget, &window, 28);
+    const row = try window.grid().rowText(allocator, widget.layout.search_y);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "Search") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "Aa") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, ".*") != null);
 
     try std.testing.expectEqual(widget.layout.search_y + 1, widget.layout.more_y);
-    const more = try widget.grid().rowText(allocator, widget.layout.more_y);
+    const more = try window.grid().rowText(allocator, widget.layout.more_y);
     defer allocator.free(more);
     try std.testing.expect(std.mem.indexOf(u8, more, "…") != null);
     try std.testing.expect(widget.controls[@backingInt(Control.more)].?.hasClass(css.Class.more));
     try std.testing.expect(widget.controlRect(.replace_all) == null);
 
     widget.replace_visible = true;
-    try widget.render(28);
-    const replace_row = try widget.grid().rowText(allocator, widget.layout.replace_y.?);
+    try renderTest(widget, &window, 28);
+    const replace_row = try window.grid().rowText(allocator, widget.layout.replace_y.?);
     defer allocator.free(replace_row);
     try std.testing.expect(std.mem.indexOf(u8, replace_row, "Replace") != null);
     try std.testing.expect(std.mem.indexOf(u8, replace_row, "AB") != null);
@@ -690,14 +738,16 @@ test "SearchWidget: renders search row and toggle controls" {
 }
 
 test "SearchWidget: centers and aligns Search Editor icon buttons" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(std.testing.allocator);
     defer widget.deinit();
     widget.editor_mode = true;
     widget.context_enabled = true;
     widget.setDetailsVisible(true);
-    try widget.render(40);
+    try renderTest(widget, &window, 40);
 
-    const grid = widget.grid();
+    const grid = window.grid();
     const right: usize = 40 - css.widgets_right;
     const buttons = [_]struct { control: Control, icon: u32 }{
         .{ .control = .toggle_context, .icon = 'C' },
@@ -716,6 +766,8 @@ test "SearchWidget: centers and aligns Search Editor icon buttons" {
 
 test "SearchWidget: mouse clicks toggle options and place the caret" {
     const allocator = std.testing.allocator;
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(allocator);
     defer widget.deinit();
 
@@ -727,7 +779,7 @@ test "SearchWidget: mouse clicks toggle options and place the caret" {
             typed.option = value;
         }
     }.callback };
-    try widget.render(28);
+    try renderTest(widget, &window, 28);
     const rect = widget.controlRect(.regex).?;
     var event = ui.MouseEvent{ .kind = .down, .x = rect.x.snap(), .y = rect.y.snap(), .button = .left };
     try std.testing.expect(widget.handleMouse(event.x, event.y, &event));
@@ -736,13 +788,15 @@ test "SearchWidget: mouse clicks toggle options and place the caret" {
 
 test "SearchWidget: hover does not move input focus, press does" {
     const allocator = std.testing.allocator;
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(allocator);
     defer widget.deinit();
 
-    widget.focused = true;
+    widget.setFocused(true);
     widget.replace_visible = true;
-    widget.focus_field = .replace;
-    try widget.render(28);
+    widget.focusField(.replace);
+    try renderTest(widget, &window, 28);
     try std.testing.expect(!widget.search.focused);
     try std.testing.expect(widget.replace.focused);
 
@@ -750,7 +804,7 @@ test "SearchWidget: hover does not move input focus, press does" {
     var move = ui.MouseEvent{ .kind = .move, .x = 3, .y = widget.layout.search_y };
     try std.testing.expect(widget.handleMouse(move.x, move.y, &move));
     try std.testing.expectEqual(Field.replace, widget.focus_field);
-    try widget.render(28);
+    try renderTest(widget, &window, 28);
     try std.testing.expect(!widget.search.focused);
     try std.testing.expect(widget.replace.focused);
 
@@ -761,42 +815,46 @@ test "SearchWidget: hover does not move input focus, press does" {
     var key = ui.KeyEvent{ .key = .{ .char = 'x' } };
     try std.testing.expect(widget.handleKey(&key));
     try std.testing.expectEqualStrings("x", widget.value(.search));
-    try widget.render(28);
+    try renderTest(widget, &window, 28);
     try std.testing.expect(widget.search.focused);
     try std.testing.expect(!widget.replace.focused);
 
     // The view owning no input focus hides the caret without forgetting the
     // last field.
-    widget.focused = false;
-    try widget.render(28);
+    widget.setFocused(false);
+    try renderTest(widget, &window, 28);
     try std.testing.expect(!widget.search.focused);
     try std.testing.expectEqual(Field.search, widget.focus_field);
 }
 
 test "SearchWidget: an unchanged frame keeps its retained nodes" {
     const allocator = std.testing.allocator;
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(allocator);
     defer widget.deinit();
 
-    try widget.render(32);
+    try renderTest(widget, &window, 32);
     const more = widget.controls[@backingInt(Control.more)].?;
     const search_box = widget.search.currentNode().?;
-    try widget.render(32);
+    try renderTest(widget, &window, 32);
     try std.testing.expectEqual(more, widget.controls[@backingInt(Control.more)].?);
     try std.testing.expectEqual(search_box, widget.search.currentNode().?);
 
     // A state change rebuilds the tree and updates the signature.
     widget.match_case = true;
-    try widget.render(32);
+    try renderTest(widget, &window, 32);
     try std.testing.expect(widget.last_render_signature != null);
 }
 
 test "SearchWidget: narrow toolbar gives the input the remaining columns" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
     const widget = try SearchWidget.init(std.testing.allocator);
     defer widget.deinit();
     widget.replace_visible = true;
     for ([_]usize{ 28, 16, 12, 28 }) |width| {
-        try widget.render(width);
+        try renderTest(widget, &window, width);
         const first = widget.controlRect(.match_case).?;
         const second = widget.controlRect(.whole_word).?;
         const third = widget.controlRect(.regex).?;

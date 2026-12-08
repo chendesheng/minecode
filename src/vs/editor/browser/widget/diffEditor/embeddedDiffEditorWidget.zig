@@ -63,10 +63,9 @@ pub const EmbeddedDiffEditorWidget = struct {
     }
 
     pub fn mount(self: *EmbeddedDiffEditorWidget, node: *ui.Node, x: usize, y: usize, width: usize, height: usize) !void {
-        const surface = self.parent.surfaceContext().surface;
         if (!self.widget.modified_view.isMounted()) self.widget.setThemeColors(self.parent.themeColors());
         if (self.widget.currentWidth() != width or self.widget.currentHeight() != height) self.widget.layout(width, height);
-        try self.widget.mount(surface, node, x, y);
+        try self.widget.mount(node, x, y);
         if (self.widget.original_view.isMounted()) try self.widget.original_view.paint();
         try self.widget.modified_view.paint();
     }

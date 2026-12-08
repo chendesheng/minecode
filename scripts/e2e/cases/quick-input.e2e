@@ -2,7 +2,18 @@ file first.txt "FirstUniqueContents\n"
 file second.txt "SecondUniqueContents\n"
 launch first.txt
 expect screen() "FirstUniqueContents"
-type Ctrl+P "second.txt"
+
+# The Quick Open input shows its caret after dismissing a breadcrumb picker.
+type Ctrl+P ">Focus and Select Breadcrumbs"
+expect screen(.picker) "Focus and Select Breadcrumbs"
+type Enter
+expect screen(.editor) "second.txt"
+type Escape
+expect-not screen(.editor) "second.txt"
+type Ctrl+P
+expect screen(text="Search files") has-cursor .blinking-bar
+type "second.txt" Home
+expect screen(:2,text="second.txt") has-cursor .blinking-bar
 expect screen(.picker) second.txt
 type Enter
 expect screen() "SecondUniqueContents"

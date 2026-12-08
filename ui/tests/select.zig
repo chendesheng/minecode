@@ -20,7 +20,7 @@ fn addOption(
     return select.appendChild(option);
 }
 
-fn buildScene(surface: *ui.Surface, select: *Select, width: usize) !*Node {
+fn buildScene(surface: *ui.Window, select: *Select, width: usize) !*Node {
     const doc = surface.document();
     doc.clear();
     const root = try doc.createElement(.div);
@@ -47,17 +47,17 @@ fn buildScene(surface: *ui.Surface, select: *Select, width: usize) !*Node {
     return element;
 }
 
-fn render(surface: *ui.Surface) !void {
+fn render(surface: *ui.Window) !void {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try surface.render(&out.writer, .{});
 }
 
-fn rowText(surface: *ui.Surface, allocator: Allocator, row: usize) ![]u8 {
+fn rowText(surface: *ui.Window, allocator: Allocator, row: usize) ![]u8 {
     return surface.grid().rowText(allocator, row);
 }
 
-fn gridContains(surface: *ui.Surface, allocator: Allocator, needle: []const u8) !bool {
+fn gridContains(surface: *ui.Window, allocator: Allocator, needle: []const u8) !bool {
     var row: usize = 0;
     while (row < surface.document().rows) : (row += 1) {
         const text = try rowText(surface, allocator, row);
@@ -224,7 +224,7 @@ test "DOM select: input and change events bubble in order" {
 
 test "Select widget: closed control paints the selected label and marker" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -247,7 +247,7 @@ test "Select widget: closed control paints the selected label and marker" {
 
 test "Select widget: keyboard changes the value and fires input then change" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -311,7 +311,7 @@ test "Select widget: keyboard changes the value and fires input then change" {
 }
 
 test "Select widget: a detached popup can be replaced and a detached control cannot open one" {
-    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
     var select = Select.init(std.testing.allocator);
     defer select.deinit();
@@ -340,7 +340,7 @@ test "Select widget: a detached popup can be replaced and a detached control can
 }
 
 test "Select widget: document reset discards all control and popup pointers" {
-    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
     var select = Select.init(std.testing.allocator);
     defer select.deinit();
@@ -365,7 +365,7 @@ test "Select widget: document reset discards all control and popup pointers" {
 
 test "Select widget: popup navigation commits on Enter and cancels on Escape" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -409,7 +409,7 @@ test "Select widget: popup navigation commits on Enter and cancels on Escape" {
 
 test "Select widget: disabled options are skipped by navigation and typeahead" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -443,7 +443,7 @@ test "Select widget: disabled options are skipped by navigation and typeahead" {
 
 test "Select widget: clicking a popup row commits and clicking outside dismisses" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -494,7 +494,7 @@ test "Select widget: clicking a popup row commits and clicking outside dismisses
 
 test "Select widget: blur closes the popup and a disabled select ignores input" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -525,7 +525,7 @@ test "Select widget: blur closes the popup and a disabled select ignores input" 
 
 test "Select widget: programmatic changes do not fire events" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -566,7 +566,7 @@ test "Select widget: programmatic changes do not fire events" {
 
 test "Select widget: list windows to the space below and scrolls" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 10 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 10 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -624,7 +624,7 @@ test "Select widget: list windows to the space below and scrolls" {
 
 test "Select widget: Tab commits the highlighted option and moves on" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);
@@ -651,7 +651,7 @@ test "Select widget: Tab commits the highlighted option and moves on" {
 
 test "Select widget: borderless style is one row high and focuses with a background" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 32, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
     defer surface.deinit();
 
     var select = Select.init(allocator);

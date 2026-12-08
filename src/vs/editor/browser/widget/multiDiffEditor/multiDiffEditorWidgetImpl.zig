@@ -22,7 +22,7 @@ const std_uri = @import("../../../../base/common/stdUri.zig");
 const theme_service = @import("../../../../platform/theme/common/themeService.zig");
 const editor_theme = @import("../../../common/editorTheme.zig");
 const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap;
-const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
@@ -161,7 +161,8 @@ pub const MultiDiffEditorWidgetImpl = struct {
     pending_scroll: ?scroll_mod.ScrollPosition = null,
     pending_dimensions: ?scroll_mod.ScrollDimensions = null,
     last_error: ?anyerror = null,
-    body_surface: dom_view_surface.BodySurface = undefined,
+    body: ViewBody = .{},
+    background: ViewBody = .{},
     on_did_change_layout: Emitter(void),
     on_did_change_active_control: Emitter(void),
 
@@ -180,7 +181,6 @@ pub const MultiDiffEditorWidgetImpl = struct {
             .scroll_view = scroll_view,
             .manager = undefined,
             .padding = .{ .change = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditor.paddingChanged", null) },
-            .body_surface = dom_view_surface.BodySurface.init(allocator),
             .on_did_change_layout = .init(allocator),
             .on_did_change_active_control = .init(allocator),
             .active_control_observable = try observableModule.observableValue(?*Widget, void, allocator, "MultiDiffEditorWidget.activeControl", null, null),
@@ -192,6 +192,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
         errdefer self.visible_items_observable.destroy();
         errdefer self.on_did_change_layout.deinit();
         errdefer self.on_did_change_active_control.deinit();
+        try self.body.mount(host.parent);
+        errdefer self.body.deinit();
+        try self.background.mount(self.body.element.?);
+        errdefer self.background.deinit();
         self.manager = try Manager.create(allocator, .{
             .context = self,
             .get_id = getItemId,
@@ -212,11 +216,12 @@ pub const MultiDiffEditorWidgetImpl = struct {
     }
 
     pub fn destroy(self: *Self) void {
-        self.body_surface.deinit();
         self.setFocused(false) catch {};
         self.detachModel();
         if (self.layout_listener) |id| self.scroll_view.on_did_change_layout.unlisten(id);
         self.manager.destroy();
+        self.background.deinit();
+        self.body.deinit();
         self.scroll_view.destroy();
         self.padding.change.destroy();
         self.active_control_observable.destroy();
@@ -357,7 +362,9 @@ pub const MultiDiffEditorWidgetImpl = struct {
     }
     fn createTemplate(context: *anyopaque, _: []const u8) !*Template {
         const self: *Self = @ptrCast(@alignCast(context));
-        return Template.create(self.allocator, self.io, &self.config, self.queue, self.host);
+        var host = self.host;
+        host.parent = self.body.element.?;
+        return Template.create(self.allocator, self.io, &self.config, self.queue, host);
     }
     fn saveTemplateData(self: *Self, binding: *Binding) !void {
         const selections = if (binding.editor) |editor| try editor.modified_editor.getSelections() else null;
@@ -844,7 +851,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 const result = binding.dispatchHeaderKey(event);
                 if (result.leave) |direction| return self.moveHeaderTab(item, direction);
                 if (result.action) |action| {
-                    if (action == .toolbar_action) try binding.runToolbarAction(binding.keyboardToolbarAnchor(self.origin_x, self.origin_y)) else try self.runItemAction(item, action);
+                    if (action == .toolbar_action) try binding.runToolbarAction(binding.keyboardToolbarAnchor()) else try self.runItemAction(item, action);
                     return true;
                 }
                 return result.handled;
@@ -995,7 +1002,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
         if (self.scroll_view.width != width or self.scroll_view.height != height) try self.layout(width, height);
         const bg = if (self.config.theme) |theme| editor_theme.resolveColor(theme, "multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
         const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
-        if (try self.body_surface.begin(width, height, bg)) |doc| {
+        _ = try self.body.layout(x, y, width, height, null);
+        {
+            const root = try self.background.update(x, y, width, height, bg);
+            const doc = root.document;
             if (self.manager.items.len == 0) {
                 const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
                 const node = try doc.createElement(.div);
@@ -1009,17 +1019,17 @@ pub const MultiDiffEditorWidgetImpl = struct {
                     .color = fg,
                 });
                 _ = try node.appendChild(try doc.createText(message));
-                _ = try doc.root.?.appendChild(node);
+                _ = try root.appendChild(node);
             } else {
-                try self.paintScrollbarDom(doc, self.scroll_view.width, height);
+                try self.paintScrollbarDom(root, self.scroll_view.width, height);
             }
-            try self.body_surface.finish(&frame.next, x, y, width, height);
+            try self.background.paint(&frame.next);
         }
         if (self.manager.items.len == 0) return;
         for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(frame, x, y);
     }
 
-    fn paintScrollbarDom(self: *Self, doc: *ui.Document, x: usize, height: usize) !void {
+    fn paintScrollbarDom(self: *Self, root: *ui.Node, x: usize, height: usize) !void {
         if (self.scroll_view.width + 1 > self.config.width or height == 0) return;
         const content_height = self.scroll_view.layout.scrollHeight;
         const view_height = self.scroll_view.height;
@@ -1028,7 +1038,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const max_top = content_height - view_height;
         const thumb_top = @min(view_height -| thumb_height, self.scroll_view.layout.scrollTop * (view_height -| thumb_height) / @max(max_top, 1));
         const theme_color = editor_theme.resolveColor(self.config.theme, "scrollbarSlider.background", .{ 108, 108, 108 });
-        const node = try doc.createElement(.div);
+        const node = try root.document.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
@@ -1037,6 +1047,6 @@ pub const MultiDiffEditorWidgetImpl = struct {
             .height = .{ .cells = @floatFromInt(thumb_height) },
             .background = theme_color,
         });
-        _ = try doc.root.?.appendChild(node);
+        _ = try root.appendChild(node);
     }
 };

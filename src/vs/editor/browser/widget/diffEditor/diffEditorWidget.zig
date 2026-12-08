@@ -6,9 +6,8 @@
 // heights, and inserts the original's deleted code above modified lines in
 // inline mode. The gutters use vertical-layout offsets and the combined
 // overview ruler reserves one cell per lane. The diff gutter, gutter toolbar,
-// moved-block connectors and overview ruler are DOM nodes on the widget's
-// dedicated retained chrome surface (`diffEditorChromeSurface.zig`); only the
-// two editor line grids and the accessible viewer remain cell content.
+// moved-block connectors and overview ruler mount under the same container
+// as the two editor views. The accessible viewer mounts there when opened.
 // True-inline text uses shared injected-text projection. The two sibling DOM
 // containers upstream share an owning window. The terminal supplies that
 // window’s dispatcher when constructing each inner editor.
@@ -200,10 +199,8 @@ pub const DiffEditorWidget = struct {
     moved_blocks: moved_feature.MovedBlocksLinesFeature = undefined,
     inline_margin_menu: inline_margin.MenuController,
     gutter_toolbar: gutter_feature.DiffGutterToolbar = undefined,
-    /// Dedicated retained DOM surface for the diff gutter, toolbar,
-    /// moved-block connectors and combined overview ruler. The two editor
-    /// line grids stay cell content and are composited next to it.
-    chrome: diff_chrome.Surface,
+    /// Mounted gutter, toolbar, moved-block connectors and overview ruler.
+    chrome: diff_chrome.Chrome,
     revert_buttons: revert_feature.RevertButtonsFeature = undefined,
     screen_x: usize = 0,
     screen_y: usize = 0,
@@ -550,7 +547,7 @@ pub const DiffEditorWidget = struct {
             .on_did_update_diff = .init(allocator),
             .accessible_viewer = accessible_module.AccessibleDiffViewer.init(allocator),
             .inline_margin_menu = .{ .allocator = allocator },
-            .chrome = diff_chrome.Surface.init(allocator),
+            .chrome = diff_chrome.Chrome.init(allocator),
             .original_editor = original,
             .modified_editor = modified,
             .original_view = undefined,
@@ -1475,10 +1472,13 @@ pub const DiffEditorWidget = struct {
         self.accessible_viewer.setTheme(palette) catch {};
     }
 
-    pub fn mount(self: *Self, surface: *ui.Surface, container: *ui.Node, x: usize, y: usize) !void {
+    pub fn mount(self: *Self, container: *ui.Node, x: usize, y: usize) !void {
         self.screen_x = x;
         self.screen_y = y;
+        try self.chrome.body.mount(container);
         if (self.accessible_viewer.visible()) {
+            self.chrome.body.element.?.clearChildren();
+            try self.accessible_viewer.mount(container);
             self.original_view.detach();
             self.modified_view.detach();
             return;
@@ -1486,14 +1486,14 @@ pub const DiffEditorWidget = struct {
         if (self.sideBySide()) {
             const widths = self.paneWidths();
             const offset = widths.modifiedLeft();
-            try self.original_view.mountInto(surface, container, x, y, 0);
-            try self.modified_view.mountInto(surface, container, x + offset, y, offset);
+            try self.original_view.mountInto(container, x, y, 0);
+            try self.modified_view.mountInto(container, x + offset, y, offset);
         } else {
             const widths = self.paneWidths();
             if (widths.original > 0) {
-                try self.original_view.mountInto(surface, container, x + widths.toolbar, y, widths.toolbar);
+                try self.original_view.mountInto(container, x + widths.toolbar, y, widths.toolbar);
             } else self.original_view.detach();
-            try self.modified_view.mountInto(surface, container, x + widths.modifiedLeft(), y, widths.modifiedLeft());
+            try self.modified_view.mountInto(container, x + widths.modifiedLeft(), y, widths.modifiedLeft());
         }
     }
 
@@ -1512,7 +1512,7 @@ pub const DiffEditorWidget = struct {
         // Build this frame's bounded chrome window (gutter, moved-block
         // connectors, toolbar and overview ruler) on the widget's retained
         // DOM surface, then composite only the cells those parts painted.
-        var chrome_canvas = try self.chrome.begin(w, h);
+        var chrome_canvas = try self.chrome.begin(x, y, w, h);
         if (chrome_canvas) |*canvas| {
             if (self.sideBySide()) {
                 try self.renderGutterDom(canvas, widths.original, 0, h);
@@ -1546,30 +1546,12 @@ pub const DiffEditorWidget = struct {
                 const thumb = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, thumb_id, .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
                 try self.overview.renderDom(canvas, w - widths.overview, 0, self.modified_editor, removed, inserted, thumb);
             }
-            try self.chrome.paint();
-            try self.chrome.blit(&frame.next, x, y);
         }
 
-        if (self.sideBySide()) {
-            try self.original_view.paint();
-            if (!self.original_view.isMounted()) try ui.CellGrid.blit(&frame.next, self.original_view.grid(), x, y, widths.original, h);
-            try self.modified_view.paint();
-            if (!self.modified_view.isMounted()) try ui.CellGrid.blit(
-                &frame.next,
-                self.modified_view.grid(),
-                x + widths.modifiedLeft(),
-                y,
-                widths.modified,
-                h,
-            );
-        } else {
-            if (widths.original > 0) {
-                try self.original_view.paint();
-                if (!self.original_view.isMounted()) try ui.CellGrid.blit(&frame.next, self.original_view.grid(), x + widths.toolbar, y, widths.original, h);
-            }
-            try self.modified_view.paint();
-            if (!self.modified_view.isMounted()) try ui.CellGrid.blit(&frame.next, self.modified_view.grid(), x + widths.modifiedLeft(), y, widths.modified, h);
-        }
+        if (self.sideBySide() or widths.original > 0) try self.original_view.paint();
+        try self.modified_view.paint();
+        const container = self.chrome.body.element.?.parent.?;
+        try container.document.defaultView().?.paintElementInto(container, &frame.next);
     }
 
     /// The pointer shape under a pane-relative cell: text from the side that
@@ -2029,6 +2011,7 @@ pub const DiffEditorWidget = struct {
             .decoration_bits_fn = self.modified_view.decorationBitsFunction(),
         };
         try self.accessible_viewer.show(state_value.mappings, self.original_editor, self.modified_editor, self.currentWidth(), self.currentHeight(), !self.currentOptions().only_show_accessible_diff_viewer, paint_args, self.modified_view.themeColors());
+        if (self.chrome.body.element) |node| if (node.parent) |parent| try self.mount(parent, self.screen_x, self.screen_y);
         self.original_view.detach();
         self.modified_view.detach();
         self.updateContextState(self.isSimpleDiff());

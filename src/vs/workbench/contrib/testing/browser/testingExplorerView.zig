@@ -14,7 +14,7 @@ const TestService = @import("../common/testServiceImpl.zig").TestService;
 const projection = @import("explorerProjections/treeProjection.zig");
 const Pane = @import("../../../browser/parts/views/viewPaneContainer.zig").Pane;
 const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
-const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const views = @import("../../../common/views.zig");
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
@@ -57,7 +57,7 @@ pub const TestingExplorerView = struct {
     profile_picker: ?*ProfilePicker = null,
     show_output: ?struct { context: *anyopaque, run: *const fn (*anyopaque) anyerror!void } = null,
     /// Retained body surface for the virtualized tree body.
-    dom_body: ?dom_view_surface.BodySurface = null,
+    body: ViewBody = .{},
     scroll_view: ui.ScrollView = undefined,
     icons: ?icon_presentation.IIconPresenter = null,
 
@@ -94,7 +94,7 @@ pub const TestingExplorerView = struct {
         if (self.profile_listener) |listener| listener.dispose();
         if (self.collection_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.tree.deinit();
         self.projection.deinit();
         self.allocator.destroy(self);
@@ -114,6 +114,7 @@ pub const TestingExplorerView = struct {
             .id = ID,
             .title = "Test Explorer",
             .context = self,
+            .mount = mountBody,
             .render_body = renderBody,
             .handle_key = handleKey,
             .handle_mouse = handleMouse,
@@ -137,6 +138,11 @@ pub const TestingExplorerView = struct {
             const item = self.service.collection.getItem(id) orelse continue;
             if (item.expand == .expandable) self.service.expand(id, 0) catch {};
         }
+    }
+
+    fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        try self.body.mount(parent);
     }
 
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) !void {
@@ -368,11 +374,6 @@ pub const TestingExplorerView = struct {
     /// still requires a renderer slot, but this path paints no cells.
     fn renderCellRow(_: *anyopaque, _: *const Row, _: *const projection.Tree.Model.Node) void {}
 
-    fn bodySurface(self: *TestingExplorerView) *dom_view_surface.BodySurface {
-        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     /// Read-only snapshot of the row state the shared tree/list owns.
     const RowDetails = struct {
         selected: bool = false,
@@ -396,9 +397,8 @@ pub const TestingExplorerView = struct {
         view.prepareRender(rect);
         const list_view = &view.widget.view;
         const total = self.tree.count();
-        const body = self.bodySurface();
-        const doc = try body.begin(width, height, row_background) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, row_background);
+        const doc = root.document;
 
         const scroll_top = ui.cell.snap(list_view.scroll_top);
         try self.scroll_view.init(doc, root, .{
@@ -466,7 +466,7 @@ pub const TestingExplorerView = struct {
             }
         }
 
-        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
+        try self.body.paint(grid);
     }
 
     /// Builds one tree row: indent guides, twistie, result glyph and label.
@@ -679,6 +679,10 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     var service = TestService.init(allocator, std.testing.io);
     defer service.deinit();
     var window: Window = .{ .io = std.testing.io };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 32, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const view = try TestingExplorerView.create(allocator, &service, &window, .{
         .context = undefined,
         .changed = testHostChanged,
@@ -697,6 +701,7 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     const rect = ui.Rect.fromFloats(0, 0, 32, 6);
     var grid = try ui.CellGrid.init(allocator, 32, 6);
     defer grid.deinit();
+    try view.body.mount(parent);
     try TestingExplorerView.renderBody(view, &grid, rect, true);
 
     const root_row = try grid.rowText(allocator, 0);
@@ -709,7 +714,7 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     try std.testing.expectEqual(ui.cell.packColor(row_background), grid.bg[grid.index(0, 1)]);
 
     // DOM structure: body root -> scroll view -> viewport -> content -> rows.
-    const content = explorerContent(view.dom_body.?.document().?);
+    const content = explorerContent(view.body.element.?);
     try std.testing.expectEqual(@as(usize, 2), contentChildren(content));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(content).style().pointer.?);
 
@@ -723,12 +728,12 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     const hovered_row = try grid.rowText(allocator, 1);
     defer allocator.free(hovered_row);
     try std.testing.expectEqualStrings(" │   ○ Alpha", std.mem.trimEnd(u8, hovered_row, " "));
-    try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(explorerContent(view.dom_body.?.document().?)).style().pointer.?);
+    try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(explorerContent(view.body.element.?)).style().pointer.?);
 }
 
 /// `root -> scroll view root -> viewport -> content`.
-fn explorerContent(doc: *ui.Document) *ui.Node {
-    return doc.root.?.first_child.?.first_child.?.first_child.?;
+fn explorerContent(root: *ui.Node) *ui.Node {
+    return root.first_child.?.first_child.?.first_child.?;
 }
 
 fn firstRowLabel(content: *ui.Node) *ui.Node {

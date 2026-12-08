@@ -1,6 +1,6 @@
 // Native extension host lifecycle integration test.
 const std = @import("std");
-const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("editorView.zig").View.createHandle);
+const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("editorView.zig").View.createWorkbenchHandle);
 const extensions_enablement = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig");
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
@@ -267,8 +267,8 @@ fn verifyLiveInstall(workspace_marker: enum { missing, literal, glob }) !void {
     // widget action, as the native rendering loop does.
     try editor.setCursorPosition(Position.init(1, 3));
     const watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
-    const surface = workbench.editor_surface;
-    try workbench.part.layoutEditorArea(surface, false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+    const surface = workbench.ui_window;
+    try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
     try workbench.activeTab().?.view.paint();
     try surface.paintFrame();
     try workbench.commands.execute("editor.action.showHover");

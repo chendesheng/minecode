@@ -296,7 +296,7 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   receives keys before any widget takes focus. `Document.focusedElement()`
   returns the focused element or null, which distinguishes "nothing focused"
   from "the root is focused".
-- Mouse events carry zero-based terminal-cell coordinates. `Surface.elementFromPoint`
+- Mouse events carry zero-based terminal-cell coordinates. `Window.elementFromPoint`
   solves pending layout, walks the box tree in reverse paint order and clips to
   `overflow: hidden`/`clip`; a text hit reports its parent element, like the DOM
   API. A non-canceled press focuses the nearest focusable ancestor, or blurs.
@@ -310,7 +310,7 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   applied by the painter. The declaration can also set `visibility`, which the
   painter overlays on the hovered element and its descendants so a
   `.parent:hover .child { opacity: 1 }` rule has a terminal equivalent (the
-  folding gutter's expanded icons use it). `Surface.updateHoverAt` is the coordinate entry point
+  folding gutter's expanded icons use it). `Window.updateHoverAt` is the coordinate entry point
   for hosts that hit-test themselves and keeps its pointer cell across a tree
   rebuild. Declarations cascade through `ComputedStyle`, but there is no
   selector engine, no `mouseenter`/`mouseleave` synthesis and no transition;
@@ -450,7 +450,7 @@ their children are promoted into the parent's formatting context.
 `layoutTree(tree, doc)` sets the viewport and solves the box tree. Geometry lives
 only on boxes. `Node.boundingRect()` queries the document's attached
 `GeometryProvider` without solving layout; callers needing current geometry
-first call `Surface.ensureLayout()`. Detached nodes and nodes without a box
+first call `Window.ensureLayout()`. Detached nodes and nodes without a box
 return an empty rectangle. One-shot measurements retain the tree returned by
 `layoutDocument` until the measurement is finished. The provider returns a
 `style.Rect` (exported as `ui.Rect`), the single fixed-point rectangle
@@ -695,10 +695,10 @@ default; a host no longer needs a callback for CJK or emoji. The
 `measure_width: fn (u21) u2` option remains an override for a surface that must
 paint with another column rule; the code editor keeps its VS Code
 visible-column measure until cursor columns use the terminal policy too.
-Color depth and synchronized-output support are `Surface` options. Two terminal
+Color depth and synchronized-output support are `Window` options. Two terminal
 capabilities are probed: `ui/src/render/cell_border.zig` sends the cell-border DCS query followed by
 DA1, and `ui/src/terminal/image.zig` sends the kitty graphics/feature queries followed by
-DA1. The host calls `Surface.setCellBorders` and
+DA1. The host calls `Window.setCellBorders` and
 `ui.image.Runtime.setProtocol`. `TIOCGWINSZ`'s `ws_xpixel`/`ws_ypixel` provide
 the cell pixel size used for image row counts (defaults 8x16 when a terminal
 reports zeros). Mode 2027 and DECRQSS remain later additions. The POC assumes
@@ -902,8 +902,8 @@ The menu is deliberately not part of the DOM: it does not enter
 `Document.activeElement`, node listeners or tab order. It paints into a host
 `CellGrid` after the normal UI and the host routes every key/mouse event to it
 while it is open, like `Dialog`. Vertical slices and the context menu are
-native surfaces upstream too; only the browser Menu widget is DOM. `Surface.renderWithOverlay` is the standalone
-`Surface` hook for that compositing step; the workbench path is the same
+native surfaces upstream too; only the browser Menu widget is DOM. `Window.renderWithOverlay` is the standalone
+`Window` hook for that compositing step; the workbench path is the same
 `renderWithBorderCapabilities(&frame.next, caps)` call used for dialogs and
 other native overlays.
 
@@ -1146,7 +1146,7 @@ decodes with the pinned MagickWand static build (PNG passes through;
 JPEG/GIF/BMP/TIFF are encoded as PNG, or RGBA when that encoder fails),
 `imageViewer.zig`
 and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
-`src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Surface` and the
+`src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Window` and the
 image through placeholder cells. Browser-only behavior (clipboard image copy,
 context menus, pinch zoom, CSS scrollbars, pixelated rendering) is omitted as
 documented in `docs/design.md`.
@@ -1170,11 +1170,11 @@ the container's computed value, so a text hit reports the right shape without a
 DOM walk. There is no `auto`: without a browser user agent there is no distinct
 automatic shape, and the terminal default is the fallback.
 
-Hit testing: `BoxTree.pointerAt`/`Surface.pointerAt(col, row)` use the same
+Hit testing: `BoxTree.pointerAt`/`Window.pointerAt(col, row)` use the same
 reverse-paint-order walk, `overflow` clipping and `pointer-events` rules as
 `elementFromPoint`. The result is `null` when no box contains the cell.
 
-Emission: the pointer is written only at the top-level writer. `Surface.render`
+Emission: the pointer is written only at the top-level writer. `Window.render`
 keeps a `pointer.State` and writes OSC 22 before the frame when
 `Options.pointer_shapes`/`setPointerShapes(true)` is enabled and the shape from
 `setPointer` differs from the last emitted shape. In the workbench,
@@ -1213,7 +1213,7 @@ host terminal.
 ```zig
 const ui = @import("ui");
 
-var surface = try ui.Surface.init(allocator, .{
+var surface = try ui.Window.init(allocator, .{
     .cols = 80,
     .rows = 24,
     .tab_size = 4,
@@ -1249,7 +1249,7 @@ const cells = surface.grid(); // read-only CellGrid for tests
 
 Public surface for the POC:
 
-- `Surface`: allocator, `Document`, viewport, color depth, tab size, width
+- `Window`: allocator, `Document`, viewport, color depth, tab size, width
   callback, `render(writer, options)`, and `resize(cols, rows)`. Resize
   reallocates the double buffer, updates the document viewport, invalidates the
   box tree and forces the next frame to clear. The host owns terminal resize
@@ -1300,8 +1300,8 @@ Public surface for the POC:
   sizing never computes the bar width. The quick pick is the deliberate
   exception: its auto-hiding bar overlays the list's existing right margin.
 - Measurement: `Node.boundingRect()` reads the last completed layout; use
-  `Surface.ensureLayout()` first when fresh geometry is needed. Paint tests
-  read `Surface.grid()` directly. Full browser `getBoundingClientRect` /
+  `Window.ensureLayout()` first when fresh geometry is needed. Paint tests
+  read `Window.grid()` directly. Full browser `getBoundingClientRect` /
   `offsetWidth` DOM APIs are not implemented.
 - Layout: absolute positioning against the nearest positioned ancestor using
   `left`/`top`, with the margin box anchored there (right/bottom anchoring and
@@ -1318,16 +1318,16 @@ Public surface for the POC:
   row/column direction, wrap, grow/shrink/basis, justify/align, gap, order and
   auto margins; text wraps at each item's resolved content width. No grid,
   table layout or margin collapsing in the POC.
-- Rendering: `Surface.render` = layout -> paint into the next grid -> diff against
-  the previous grid -> ANSI to the writer. Tests read `Surface.grid()` instead of
+- Rendering: `Window.render` = layout -> paint into the next grid -> diff against
+  the previous grid -> ANSI to the writer. Tests read `Window.grid()` instead of
   parsing ANSI.
 - Ownership: the document owns all nodes; text/attribute buffers are
   document-allocated; `remove()` detaches the intact subtree; `Document.deinit`
   frees everything. The allocator is always explicit, no globals.
 - Events: `ui/src/dom/event.zig` (keys, mouse, focus, listener dispatch),
-  `ui/src/layout/box.zig`/`ui/src/surface.zig` (`elementFromPoint`, `pointerAt`) and
+  `ui/src/layout/box.zig`/`ui/src/window.zig` (`elementFromPoint`, `pointerAt`) and
   `ui/src/terminal/input.zig` (the terminal byte decoder, including SGR mouse reports).
-  `ui/src/terminal/pointer.zig` encodes OSC 22 pointer shapes; `Surface.Options.pointer_shapes`
+  `ui/src/terminal/pointer.zig` encodes OSC 22 pointer shapes; the `pointer_shapes` window option
   / `setPointerShapes` and `setPointer` drive emission. The preview also handles
   Up/Down, PageUp/PageDown, Home/End and mouse-wheel scrolling, and Alt-Q to
   quit.
@@ -1396,7 +1396,7 @@ Library constraints:
     deltas before token blocks, and polls completed results from its main
     loop; the fallback `DefaultBackgroundTokenizer` still handles tests,
     too-large models and tokenizers without a TextMate grammar.
-- The workbench status bar is a separate one-row `ui.Surface` owned by the
+- The workbench status bar is a one-row flex element owned by the
   ported `StatusbarPart`. `StatusbarPart.render` rebuilds a flex document
   (root row, left `flex_grow` container, right `row_reverse` container with a
   fixed content width, item containers and label containers), paints it, and
@@ -1687,9 +1687,8 @@ Library constraints:
   and focuses the editor. Problems is registered at
   `ViewContainerLocation.Panel` like upstream, so it opens in the bottom panel
   beside the terminal; the panel part (`parts/panel/panelPart.zig`) builds the
-  one-row composite bar as a `ui.Document` element tree in a one-row
-  `ui.Surface` (the same DOM-to-cells path as the status bar), the Problems
-  tab carries the error/warning badge and `hideIfEmpty` drops the tab while
+  one-row composite bar under its panel element in the workbench document.
+  The Problems tab carries the error/warning badge and `hideIfEmpty` drops the tab while
   the container is empty and inactive.
   Filters, table/tree mode, related information and quick fixes in the Problems
   panel and file decorations are not ported. Diagnostic related locations and
@@ -1787,7 +1786,7 @@ Library constraints:
   word-separator cache owns its keys instead of borrowing editor slices.
 - `src/tui/app.zig` dispatches keys and mouse events to the editor, refreshes
   the view and syncs the hardware cursor after each frame; a viewport change
-  resizes the `ui.Surface` in place and discards only the line window, while
+  resizes the `ui.Window` in place and discards only the line window, while
   the retained chrome roots survive. The terminal runs in mouse mode 1003 with SGR coordinates (1006), so
   press, release, idle/button-held motion and wheel arrive as `ui.MouseEvent`s.
   `View.dispatchMouse` hit-tests, applies press-to-focus, places the caret
@@ -1861,19 +1860,19 @@ Library constraints:
   tab order/MRU/preview/pinned/sticky state, `FileEditorInput` exposes each
   editor's path/dirty/save state, and `Tab` keeps one persistent
   view/contribution set per file. The terminal grid gives each split leaf an
-  absolute cell rectangle in the shared document. `Surface.paintInto` then
-  paints the editor tree into the workbench frame. The window also owns a
-  dedicated overlay `ui.Surface`, painted last in
-  `src/tui/workbench.zig:renderFrame` after the UI surface and the
-  terminal/image/border cell rects; DOM popups (breadcrumb picker, drag ghost,
-  drop preview, quick pick) are absolutely positioned nodes in that document,
-  in document order. This is the documented frame order
-  (background, UI surface, cell content, overlay surface, diff). Text and diff views hit-test
+  absolute cell rectangle in the shared document. `Window.paintElementInto`
+  paints the editor part into the workbench frame. Quick Open mounts its
+  absolutely positioned widget under the workbench container. Its input remains attached while the
+  list changes and the viewport resizes. Settings Search and the picker use
+  the same document focus. The breadcrumb control opens its file or outline picker
+  through the context-view service, which mounts its child in the active container.
+  The terminal host paints mounted popups over native cell content before
+  presenting the window frame. Text and diff views hit-test
   against that same tree, and wheel listeners run through DOM propagation.
   Each tab keeps its scroll position and decorations while detached. The
-  standalone preview uses its own document. Workbench title chrome, shell
-  parts, the terminal emulator and image/Markdown preview output use their
-  existing cell painters. Group state is serialized
+  standalone preview uses its own window. Workbench chrome and previews
+  mount elements in the shared document. The terminal emulator supplies its
+  native grid. Group state is serialized
   through the workbench editor serializer registry. The session stores the
   editor grid with group models at its leaves, the active group ID and the
   most recently active groups. Saved branch sizes are in cells and scale to
@@ -2021,7 +2020,7 @@ Library constraints:
   registry id and the activity bar position, while `PaneCompositePart` (shared
   with the panel) carries the title label, the title toolbar actions and the
   composite bar position (`top`/`title`/`bottom`). The title row is one cell
-  built with the `ui` DOM and painted through a `ui.Surface`, so the part owns
+  built with the `ui` DOM and painted through a `ui.Window`, so the part owns
   the `EXPLORER`/`SEARCH`/`SOURCE CONTROL` label (uppercased like
   `text-transform: uppercase`) and its actions; the Explorer, Search and SCM
   views render below it with `show_header = false` instead of painting their
@@ -2068,8 +2067,9 @@ Library constraints:
   request/execute); `searchResultsView.zig` owns the data source, ordering,
   row labels and accessibility labels; `searchCompare.zig` and
   `searchActions*.zig` port the comparers and action helpers.
-  `src/vs/workbench/contrib/search/browser/searchWidget.zig` renders the input/replace/details rows on a
-  `ui.Surface` with the hand-ported `media/searchview_css.zig` classes.
+  `src/vs/workbench/contrib/search/browser/searchWidget.zig` mounts the search,
+  replace and details fields in the view's element and styles them with the
+  hand-ported `media/searchview_css.zig` classes.
   Input boxes use one text row, and rounded outlines use native cell borders
   when the terminal supports them. The replace-all request uses the workbench
   modal dialog. `src/vs/workbench/contrib/search/browser/searchViewTerminal.zig`
@@ -2078,10 +2078,9 @@ Library constraints:
   strokes or vertical glyphs and follow the tree guide setting. The renderer
   maps text overflow to cell-width ellipses.
   **Open in editor** opens a pinned Search Editor. Its query controls share the
-  Search widget, including context lines and file filters. The query form is a
-  host-composited cell surface above the mounted result editor (the terminal
-  equivalent of upstream’s sibling DOM containers); the editor’s top inset
-  reserves its rows. The pane runs an
+  Search widget, including context lines and file filters. The query form and
+  result editor share the pane's document. The editor's top inset reserves
+  the form's rows. The pane runs an
   independent search and updates the generated, read-only result model using
   the bundled Search Result TextMate grammar. Opening a result uses the file
   path and source line from the serialization. The result editor uses the
@@ -2527,10 +2526,9 @@ Terminal substitutions and their reasons:
   and inline colors are pre-composited over the dark editor background
   (`quickDiff.zig`, `diffEditorDecorations.zig`, `src/tui/editorView.zig`).
   The diff gutter and action buttons, moved-block connectors, overview-ruler
-  lanes and the multi-diff binary placeholder are DOM nodes on a retained
-  diff chrome surface (`diffEditorChromeSurface.zig`); the editor line grids
-  remain cell content and the chrome surface copies only the rectangles it
-  painted into the frame.
+  lanes and the multi-diff binary placeholder are mounted DOM nodes. Both
+  code editors, their headers and the accessible diff viewer use the same
+  document and viewport clipping.
   `scm.diffDecorationsGutterPattern` is represented by dimming; the pattern,
   minimap and gutter-width settings cannot be represented as cells.
 - **Changes rows as cells.** Upstream rows are 22px flex DOM rows with icons
@@ -2697,28 +2695,16 @@ screen reader detection and native ARIA traversal are not available.
 
 ### 8.3 DOM view bodies
 
-Every workbench view body now renders through `ui` DOM nodes. The shared
-`src/vs/base/browser/ui/domViewSurface.zig` helper owns the per-view surface:
-`begin` resizes it, clears the document and installs a full-body root;
-`finish` lays it out, paints it and blits the result into the frame at the
-view rectangle. The view's ported owner keeps its model, range map,
-selection/focus/hover, scrolling, hit testing and commands; only the row/text
-surface is DOM. Explorer, Source Control, Extensions, Search results, Outline,
-Problems, Output, Testing (explorer, results tree/output/content), bulk edit,
-the multi-diff changed-files list, extension tree views and the accessibility
-caption use this path. Rows are one-cell absolute boxes with text spans;
-twisties, icons, indent guides, badges, highlights, strike-through and
-selection colors keep their cell geometry and theme colors.
+The workbench owns one `ui.Window`. Quick Open, notifications and context views
+mount positioned elements in its document. An input keeps its element across
+paints and resizes, and the document's focused input supplies the hardware caret.
 
-Retention differs by owner: `ListView`/`ui.RowHost` keep a pooled window and
-only materialize visible rows; the per-view `BodySurface` clears and rebuilds
-its bounded visible window each paint. Chrome (activity bar, tabs,
-breadcrumbs, terminal tabs, notifications, quick pick) keeps a retained
-document and rebuilds only when its model/theme/focus/size changes. The
-terminal emulator grid, kitty images, cell-border frames and the embedded
-editor line grids remain cell content: they are blitted into the frame before
-or after the DOM bodies, and views reserve their rectangles instead of
-building text nodes for them.
+`src/vs/base/browser/ui/viewBody.zig` mounts a clipped element inside a pane
+or tab. The view keeps its model, selection, commands and scrolling. Its
+visible rows and chrome are children of that element. ListView and ui.RowHost
+pool row templates. Diff headers, embedded editors, image elements and Markdown
+previews use the same document and geometry provider. The native terminal grid,
+image transport and negotiated border commands share the final terminal frame.
 
 ## 9. POC acceptance
 
@@ -3005,7 +2991,7 @@ by `extensionsViewlet_css.zig`. The terminal detail editor replaces the
 browser README/changelog webview with the existing Markdown document layout,
 uses a text action bar and navbar, and opens supported external links via the
 native opener. The detail body (header, feature rows, dividers and Markdown
-paragraphs/rules) is a retained `BodySurface` DOM subtree. Extension icon assets and browser-only webview styles are not
+paragraphs/rules) is a mounted DOM subtree. Extension icon assets and browser-only webview styles are not
 rendered in this port; the generic extension codicon is used for list rows
 and editor tabs. The pre-release bookmark uses the cell below the list icon
 (instead of a browser overlay), with the upstream visibility and theme color.

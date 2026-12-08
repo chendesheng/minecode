@@ -865,7 +865,7 @@ pub fn Tests(comptime ViewType: type) type {
 
         test "sticky navigation in mounted editor preserves scroll on content click" {
             const allocator = testing.allocator;
-            var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 20 });
+            var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 20 });
             defer surface.deinit();
             const doc = surface.document();
             try @import("../../../../browser/editorCss.zig").register(doc);
@@ -887,7 +887,7 @@ pub fn Tests(comptime ViewType: type) type {
             try fixture.createView();
             try fixture.updateProvider();
             const view = fixture.view.?;
-            try view.mountInto(&surface, pane, 12, 3, 0);
+            try view.mountInto(pane, 12, 3, 0);
             for (0..2) |header| {
                 _ = fixture.editor.setTopViewLine(9);
                 try view.refresh();

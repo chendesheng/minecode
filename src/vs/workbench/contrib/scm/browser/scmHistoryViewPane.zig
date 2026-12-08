@@ -5,13 +5,14 @@
 // map, incoming/outgoing nodes and list/tree change children keep the upstream
 // shape. The browser tree/quick-pick/menu layer is replaced by a `ui` DOM list:
 // rows are absolute 1-cell nodes, mouse/focus events go through the DOM, and the
-// result is composited through `ui.Surface`. Terminal adaptations:
+// result is composited through `ui.Window`. Terminal adaptations:
 // - hover is plain text (no markdown/avatars/commands);
 // - one click selects and a second click on the selected commit toggles
 //   expansion. Open Changes uses the host's single-file diff and picker;
 // - initial history loading and pagination await detached provider reads on
 //   the window executor; ref resolution and cursor reveal remain synchronous.
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -177,7 +178,7 @@ pub const SCMHistoryViewPane = struct {
     collapsed_folders: std.StringHashMap(void),
     changes: std.StringHashMap([]const history.ISCMHistoryItemChange),
 
-    surface: ?ui.Surface = null,
+    body: ViewBody = .{},
     scroll_view: ui.ScrollView = undefined,
     signature: u64 = 0,
     revision: u64 = 0,
@@ -194,7 +195,7 @@ pub const SCMHistoryViewPane = struct {
     list_focused: bool = false,
     list_focus: list_service.ListFocus,
     hover_content: ?[]u8 = null,
-    hover_surface: ?ui.Surface = null,
+    hover: ViewBody = .{},
     last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
 
     pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
@@ -233,7 +234,7 @@ pub const SCMHistoryViewPane = struct {
         for (self.filter_ids.items) |id| self.allocator.free(id);
         self.filter_ids.deinit(self.allocator);
         self.clearHover();
-        if (self.surface) |*surface| surface.deinit();
+        self.body.deinit();
         self.arena.deinit();
         self.changes_arena.deinit();
         self.graph_arena.deinit();
@@ -1249,6 +1250,7 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn renderHover(
         self: *SCMHistoryViewPane,
+        parent: *ui.Node,
         cells: *ui.CellGrid,
         column: ui.Rect,
         sidebar_position: @import("../../../services/layout/browser/layoutService.zig").Position,
@@ -1270,9 +1272,8 @@ pub const SCMHistoryViewPane = struct {
         const size = scmHistoryHoverSize(max_width, max_height, lines);
         const x = if (sidebar_position == .left) column.x.snap() + gap else column.right().snap() - gap - size.width;
 
-        if (self.hover_surface == null) self.hover_surface = try ui.Surface.init(self.allocator, .{ .cols = size.width, .rows = size.height });
-        const surface = &self.hover_surface.?;
-        try surface.resize(size.width, size.height);
+        try self.hover.mount(parent);
+        const holder = try self.hover.layout(x, y, size.width, size.height, null);
         var background = ui.Color{ .r = 37, .g = 37, .b = 38 };
         var foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
         var border = ui.Color{ .r = 69, .g = 69, .b = 69 };
@@ -1282,14 +1283,13 @@ pub const SCMHistoryViewPane = struct {
             border = palette.color("editorHoverWidget.border", .{ 69, 69, 69 });
         }
         const frame = if (caps.has(.round)) ui.cell.RoundedCellFrame.capture(cells, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(size.width), @floatFromInt(size.height))) else null;
-        try paintScmHistoryHover(surface, content, size, background, foreground, if (frame == null) border else null);
-        try cells.blit(surface.grid(), x, y, size.width, size.height);
+        try paintScmHistoryHover(holder, content, size, background, foreground, if (frame == null) border else null);
+        try self.hover.paint(cells);
         if (frame) |rounded| rounded.paint(cells, caps, .{ .rgb = border });
     }
 
     pub fn clearHover(self: *SCMHistoryViewPane) void {
-        if (self.hover_surface) |*surface| surface.deinit();
-        self.hover_surface = null;
+        self.hover.deinit();
         self.hovered_row = null;
         self.hovered_action = false;
         if (self.hover_content) |content| self.allocator.free(content);
@@ -1315,15 +1315,7 @@ pub const SCMHistoryViewPane = struct {
         self.last_rect = rect;
         self.clampScroll();
 
-        if (self.surface == null or self.surface.?.doc.cols != width or self.surface.?.doc.rows != height) {
-            if (self.surface) |*surface| {
-                try surface.resize(width, height);
-            } else {
-                self.surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
-                _ = try self.surface.?.document().registerSheet(css.sheet);
-            }
-        }
-        const surface = &self.surface.?;
+        const holder = try self.body.layout(x, y, width, height, null);
 
         var hasher = std.hash.Wyhash.init(0);
         hasher.update(std.mem.asBytes(&self.revision));
@@ -1341,10 +1333,11 @@ pub const SCMHistoryViewPane = struct {
         });
         hasher.update(std.mem.asBytes(&self.theme_ptr));
         const signature = hasher.final();
-        if (self.signature != signature) {
+        if (self.signature != signature or holder.first_child == null) {
             const colors = self.viewColors();
-            const doc = surface.document();
-            doc.clear();
+            const doc = holder.document;
+            holder.clearChildren();
+            _ = try doc.registerSheet(css.sheet);
             const root = try doc.createElement(.div);
             try root.setStyle(.{
                 .position = .absolute,
@@ -1357,7 +1350,7 @@ pub const SCMHistoryViewPane = struct {
                 .color = colors.foreground,
                 .white_space = .pre,
             });
-            doc.setRoot(root);
+            _ = try holder.appendChild(root);
 
             if (self.rows.items.len == 0) {
                 const welcome = try doc.createElement(.div);
@@ -1389,6 +1382,7 @@ pub const SCMHistoryViewPane = struct {
                         .overflow = .hidden,
                     });
                     const template = try renderer.render_template(renderer.context, row_node);
+                    defer doc.allocator.destroy(@as(*HistoryDomTemplate, @ptrCast(@alignCast(template))));
                     try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
                         .focused = focused,
                     });
@@ -1396,11 +1390,10 @@ pub const SCMHistoryViewPane = struct {
                 }
             }
 
-            doc.setRoot(root);
-            try surface.paintFrame();
             self.signature = signature;
         }
-        try grid.blit(surface.grid(), x, y, width, height);
+        grid.clearLayoutBordersRect(rect);
+        try self.body.paint(grid);
         if (caps.has(.pen) and caps.has(.center)) {
             self.paintGraphCenterLines(grid, x, y, width, height);
         }
@@ -1457,7 +1450,8 @@ pub const SCMHistoryViewPane = struct {
 
     fn renderHistoryTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
         const doc = container.document;
-        const template = try doc.arena.allocator().create(HistoryDomTemplate);
+        const template = try doc.allocator.create(HistoryDomTemplate);
+        errdefer doc.allocator.destroy(template);
         const line = try doc.createElement(.div);
         try line.addClass(css.Class.history_item);
         try line.setStyle(.{
@@ -1586,7 +1580,9 @@ pub const SCMHistoryViewPane = struct {
                 try appendGlyphs(doc, line, placeholder, self.theme);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
-                _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + change.depth * 2));
+                const padding = try indentText(doc.allocator, 2 + change.depth * 2);
+                defer doc.allocator.free(padding);
+                _ = try indent.appendText(padding);
                 _ = try line.appendChild(indent);
                 const name = std.fs.path.basename(change.change.path);
                 if (self.file_icons.forFile(name, null)) |icon| try appendFileIcon(doc, line, icon);
@@ -1625,7 +1621,9 @@ pub const SCMHistoryViewPane = struct {
                 try appendGlyphs(doc, line, placeholder, self.theme);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
-                _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + folder.depth * 2));
+                const padding = try indentText(doc.allocator, 2 + folder.depth * 2);
+                defer doc.allocator.free(padding);
+                _ = try indent.appendText(padding);
                 _ = try line.appendChild(indent);
                 const collapsed = self.collapsed_folders.contains(folder.key);
                 _ = try line.appendText(theme_colors_mod.treeTwistie(self.theme, !collapsed));
@@ -1925,7 +1923,7 @@ fn scmHistoryHoverSize(max_width: usize, max_height: usize, lines: usize) ScmHis
 }
 
 fn paintScmHistoryHover(
-    surface: *ui.Surface,
+    holder: *ui.Node,
     content: []const u8,
     size: ScmHistoryHoverSize,
     background: ui.Color,
@@ -1933,11 +1931,11 @@ fn paintScmHistoryHover(
     glyph_border: ?ui.Color,
 ) !void {
     const border_width: f64 = if (glyph_border != null) 1 else 0;
-    const doc = surface.document();
-    const root = doc.root orelse root: {
+    const doc = holder.document;
+    const root = holder.first_child orelse root: {
         const element = try doc.createElement(.div);
         _ = try element.appendText(content);
-        doc.setRoot(element);
+        _ = try holder.appendChild(element);
         break :root element;
     };
     const style = ui.Style{
@@ -1956,7 +1954,6 @@ fn paintScmHistoryHover(
         .overflow = .hidden,
     };
     if (!std.meta.eql(root.style().*, style)) try root.setStyle(style);
-    try surface.paintFrame();
 }
 
 // Existing terminal palette metadata is preserved; upstream f1=false

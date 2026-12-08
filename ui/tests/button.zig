@@ -2,7 +2,7 @@ const std = @import("std");
 const ui = @import("ui");
 
 test "button activates on click, Enter and Space and cancels an outside release" {
-    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 30, .rows = 4 });
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 30, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

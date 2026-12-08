@@ -2,7 +2,7 @@
 // `src/vs/workbench/browser/parts/editor/breadcrumbsPicker.ts`.
 //
 // Painting is a `ui` DOM overlay (`renderDom`); the tests read the composited
-// `ui.Surface` grid, exactly like the context-menu and dialog tests.
+// `ui.Window` grid, exactly like the context-menu and dialog tests.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -75,8 +75,9 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "picker" });
     defer allocator.free(root);
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 40, .rows = 12 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
     defer surface.deinit();
+    surface.document().setRoot(try surface.document().createElement(.div));
 
     const State = struct {
         var opened: usize = 0;
@@ -115,7 +116,7 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expectEqual(@as(usize, 3), file_picker.count());
 
     file_picker.anchor = .{ .start = 3, .end = 10, .cursor = 8 };
-    try file_picker.renderDom(surface.document(), false);
+    try file_picker.renderDom(surface.document().root.?, false);
     try surface.paintFrame();
     const grid = surface.grid();
     try std.testing.expectEqual(@as(usize, 30), ui.cell.snap(file_picker.rect.w));
@@ -155,7 +156,7 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     // Hovering the tree paints the ancestor guide under the parent's twistie
     // and the hovered row background.
     _ = file_picker.handleMouse(&.{ .kind = .move, .x = frame_x + 1, .y = frame_y + 2 });
-    try file_picker.renderDom(surface.document(), false);
+    try file_picker.renderDom(surface.document().root.?, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(frame_x + 1, frame_y + 2)]);
     try std.testing.expectEqual(
@@ -166,14 +167,14 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expect(file_picker.handleKey(&.{ .key = .left }));
     try std.testing.expectEqual(@as(usize, 2), file_picker.count());
     icons.disabled = true;
-    try file_picker.renderDom(surface.document(), false);
+    try file_picker.renderDom(surface.document().root.?, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(icon_col, frame_y + 1)]);
 
     // The painted twistie, not the indentation gutter, toggles the folder.
     try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 1, .y = frame_y + 1 }));
     try std.testing.expectEqual(@as(usize, 3), file_picker.count());
-    try file_picker.renderDom(surface.document(), false);
+    try file_picker.renderDom(surface.document().root.?, false);
     try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 5, .y = frame_y + 2 }));
     try std.testing.expectEqual(@as(usize, 1), State.opened);
     try std.testing.expect(!file_picker.isVisible());
@@ -191,8 +192,9 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
     const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "picker" });
     defer allocator.free(root);
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 40, .rows = 12, .cell_borders = true });
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12, .cell_borders = true });
     defer surface.deinit();
+    surface.document().setRoot(try surface.document().createElement(.div));
     surface.border_capabilities = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
 
     const State = struct {
@@ -216,7 +218,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
     defer file_picker.deinit();
 
     try file_picker.showDirectory(root, null);
-    try file_picker.renderDom(surface.document(), true);
+    try file_picker.renderDom(surface.document().root.?, true);
     try surface.paintFrame();
 
     const x = ui.cell.snap(file_picker.rect.x);
@@ -233,7 +235,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
 
     // Switching back to glyph corners reuses the retained layer and rebuilds
     // its frame content.
-    try file_picker.renderDom(surface.document(), false);
+    try file_picker.renderDom(surface.document().root.?, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, '╭'), grid.cluster[grid.index(x, y)]);
     try std.testing.expectEqual(@as(u32, '╯'), grid.cluster[grid.index(right, bottom)]);

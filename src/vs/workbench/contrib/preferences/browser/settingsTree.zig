@@ -152,13 +152,13 @@ pub const SettingBoolRenderer = struct {
     change: SettingChange,
     key: []const u8,
 
-    pub fn render(parent: *ui.Node, row: Row, x: usize, y: usize, color: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*Toggle {
-        const binding = try parent.document.arena.allocator().create(SettingBoolRenderer);
+    pub fn render(arena: std.mem.Allocator, parent: *ui.Node, row: Row, x: usize, y: usize, color: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*Toggle {
+        const binding = try arena.create(SettingBoolRenderer);
         binding.* = .{ .change = change, .key = row.element.setting.?.key };
         const value = row.element.value;
         const checked = icon_presentation.checkboxIcon(true);
         const unchecked = icon_presentation.checkboxIcon(false);
-        const toggle = try Toggle.create(parent, binding.key, value != null and value.?.* == .bool and value.?.bool, .{
+        const toggle = try Toggle.create(arena, parent, binding.key, value != null and value.?.* == .bool and value.?.bool, .{
             .checked = if (palette) |p| p.icon(checked) else checked.fallback,
             .unchecked = if (palette) |p| p.icon(unchecked) else unchecked.fallback,
         }, .{
@@ -189,10 +189,8 @@ pub const SettingEnumRenderer = struct {
     // Upstream's 320px control occupies approximately 40 monospace cells.
     pub const max_width = 40;
 
-    pub fn render(parent: *ui.Node, row: Row, x: usize, y: usize, width: usize, fg: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*ui.Select {
+    pub fn render(arena: std.mem.Allocator, parent: *ui.Node, row: Row, x: usize, y: usize, width: usize, fg: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*ui.Select {
         const doc = parent.document;
-        // The control, its option copies and its listeners share the body document lifetime.
-        const arena = doc.arena.allocator();
         const setting = row.element.setting.?;
         const values = setting.enum_values orelse &.{};
         var typed_values: std.ArrayList(std.json.Value) = .empty;
@@ -219,6 +217,7 @@ pub const SettingEnumRenderer = struct {
         }
         const control = try arena.create(ui.Select);
         control.* = ui.Select.init(arena);
+        errdefer control.deinit();
         control.borderless = true;
         control.color = if (palette) |pal| pal.colorOr("settings.dropdownForeground", fg) else fg;
         control.background = if (palette) |pal| pal.color("settings.dropdownBackground", .{ 60, 60, 60 }) else .{ .r = 60, .g = 60, .b = 60 };

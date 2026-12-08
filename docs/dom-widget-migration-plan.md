@@ -1,5 +1,10 @@
 # DOM widget migration plan
 
+The window and focus implementation now supersedes this plan's surface
+lifetimes. Workbench widgets mount elements in one window document. See
+[DOM view bodies](terminal-ui.md#83-dom-view-bodies) for the current API.
+
+
 **Status:** implemented through phase 6 cleanup of widget text painting;
 remaining cell-native exceptions are listed below.
 The conversion notes and deviations are recorded in the implementation status

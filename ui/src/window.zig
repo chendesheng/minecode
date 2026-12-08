@@ -56,11 +56,18 @@ pub const Overlay = struct {
     paint: *const fn (context: ?*anyopaque, grid: *cell.CellGrid) void,
 };
 
-pub const Surface = struct {
+/// Backing storage used for presentation. Only the window creates or resizes it.
+const Surface = struct {
+    frame: frame_mod.Frame,
+    ansi_buf: std.ArrayList(u8) = .empty,
+    presented_text_cursor: ?screen.TextCursor = null,
+};
+
+pub const Window = struct {
     allocator: std.mem.Allocator,
     doc: dom.Document,
     box_tree: *box.BoxTree,
-    frame: frame_mod.Frame,
+    backing: Surface,
     color_depth: ColorDepth,
     /// The negotiated paint extensions. The box tree separately controls
     /// whether ordinary borders take up layout cells.
@@ -71,17 +78,13 @@ pub const Surface = struct {
     pointer: Pointer = .default,
     pointer_state: pointer_mod.State = .{},
     first_frame: bool = true,
-    presented_text_cursor: ?screen.TextCursor = null,
     /// The last pointer cell reported through `updateHoverAt`. Kept so a
     /// cleared or rebuilt tree can re-resolve its hover target on the next
     /// paint without the host re-sending the pointer position.
     hover_cell: ?[2]usize = null,
     pressed_control: ?ControlId = null,
-    /// Retained ANSI scratch buffer reused across `renderWithOverlay` calls so
-    /// steady-state frames do not allocate/free an output slice every render.
-    ansi_buf: std.ArrayList(u8) = .empty,
 
-    pub fn init(allocator: std.mem.Allocator, options: Options) !Surface {
+    pub fn init(allocator: std.mem.Allocator, options: Options) !Window {
         var doc = try dom.Document.init(allocator, .{
             .cols = options.cols,
             .rows = options.rows,
@@ -91,9 +94,10 @@ pub const Surface = struct {
             .image_base_path = options.image_base_path,
         });
         errdefer doc.deinit();
+        doc.window_document = true;
 
-        var frame = try frame_mod.Frame.init(allocator, doc.cols, doc.rows);
-        errdefer frame.deinit();
+        var buffers = try frame_mod.Frame.init(allocator, doc.cols, doc.rows);
+        errdefer buffers.deinit();
 
         const box_tree = try box.BoxTree.create(allocator);
         errdefer box_tree.destroy();
@@ -108,82 +112,75 @@ pub const Surface = struct {
             .allocator = allocator,
             .doc = doc,
             .box_tree = box_tree,
-            .frame = frame,
+            .backing = .{ .frame = buffers },
             .color_depth = options.color_depth,
             .pointer_shapes = options.pointer_shapes,
         };
     }
 
-    pub fn deinit(self: *Surface) void {
+    pub fn deinit(self: *Window) void {
         self.setPressedControl(null);
-        self.ansi_buf.deinit(self.allocator);
+        self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
         self.doc.setGeometryProvider(null);
         self.doc.deinit();
         self.box_tree.destroy();
-        self.frame.deinit();
+        self.backing.frame.deinit();
     }
 
     /// Attaches or replaces the kitty runtime used by `Node.setSrc` images.
     /// Previously loaded sources are re-uploaded on their next paint.
-    pub fn setImageRuntime(self: *Surface, runtime: ?*image_mod.Runtime) void {
+    pub fn setImageRuntime(self: *Window, runtime: ?*image_mod.Runtime) void {
         if (self.doc.images.runtime == runtime) return;
         self.doc.setImageRuntime(runtime);
         self.box_tree.markFullRebuild();
     }
 
     /// Sets the base path used to resolve relative image sources.
-    pub fn setImageBasePath(self: *Surface, base_path: []const u8) !void {
+    pub fn setImageBasePath(self: *Window, base_path: []const u8) !void {
         try self.doc.setImageBasePath(base_path);
         self.box_tree.markFullRebuild();
     }
 
-    pub fn document(self: *Surface) *dom.Document {
+    pub fn document(self: *Window) *dom.Document {
         return &self.doc;
     }
 
     /// Switches between cell borders and the box-drawing fallback. The box tree
     /// is rebuilt because border widths take part in layout only in fallback
     /// mode; the first render after a change repaints affected rows.
-    pub fn setCellBorders(self: *Surface, enabled: bool) void {
+    pub fn setCellBorders(self: *Window, enabled: bool) void {
         if (self.box_tree.cell_borders == enabled) return;
         self.box_tree.cell_borders = enabled;
         self.box_tree.needs_rebuild = true;
         self.box_tree.needs_layout = true;
     }
 
-    pub fn cellBorders(self: *const Surface) bool {
+    pub fn cellBorders(self: *const Window) bool {
         return self.box_tree.cell_borders;
     }
 
     /// Enables or disables OSC 22 emission. Disabling does not emit a reset;
     /// the host owns that transition through `pointer_state`.
-    pub fn setPointerShapes(self: *Surface, enabled: bool) void {
+    pub fn setPointerShapes(self: *Window, enabled: bool) void {
         self.pointer_shapes = enabled;
     }
 
-    pub fn pointerShapes(self: *const Surface) bool {
+    pub fn pointerShapes(self: *const Window) bool {
         return self.pointer_shapes;
     }
 
     /// Records the pointer shape the next render should show. Returns true when
     /// the shape changed, so a host can schedule a redraw.
-    pub fn setPointer(self: *Surface, shape: Pointer) bool {
+    pub fn setPointer(self: *Window, shape: Pointer) bool {
         if (self.pointer == shape) return false;
         self.pointer = shape;
         return true;
     }
 
-    pub fn grid(self: *Surface) *const cell.CellGrid {
-        return self.frame.present();
-    }
-
-    /// Writable view of the grid the last `paintFrame` produced. Terminal
-    /// graphics overlays (image placeholders) write here before the caller
-    /// composites the grid; the writes are part of the following frame diff.
-    pub fn presentedGrid(self: *Surface) *cell.CellGrid {
-        return self.frame.presentMut();
+    pub fn grid(self: *Window) *const cell.CellGrid {
+        return self.backing.frame.present();
     }
 
     /// Reallocates the double buffers for a new terminal viewport and marks the
@@ -191,15 +188,15 @@ pub const Surface = struct {
     /// adjust) its tree afterwards; the next layout pass resolves percentages
     /// and absolute geometry against the new size. The following frame clears
     /// the terminal because a resize may have reflowed the old contents.
-    pub fn resize(self: *Surface, cols: usize, rows: usize) !void {
+    pub fn resize(self: *Window, cols: usize, rows: usize) !void {
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
         if (new_cols == self.doc.cols and new_rows == self.doc.rows) return;
 
-        var frame = try frame_mod.Frame.init(self.allocator, new_cols, new_rows);
-        errdefer frame.deinit();
-        self.frame.deinit();
-        self.frame = frame;
+        var buffers = try frame_mod.Frame.init(self.allocator, new_cols, new_rows);
+        errdefer buffers.deinit();
+        self.backing.frame.deinit();
+        self.backing.frame = buffers;
         self.doc.cols = new_cols;
         self.doc.rows = new_rows;
         self.box_tree.needs_rebuild = true;
@@ -213,28 +210,49 @@ pub const Surface = struct {
         }
     }
 
-    /// Lays out the current tree and paints it into the next frame without
-    /// encoding ANSI. Hosts that composite several surfaces use this and read
-    /// `grid()` afterwards; `render` is the one-surface convenience.
-    pub fn paintFrame(self: *Surface) !void {
+    /// Frame used by the native host when composing terminal cells with DOM content.
+    pub fn frame(self: *Window) *frame_mod.Frame {
+        return &self.backing.frame;
+    }
+
+    /// Write the composed cell layer. The host can bracket it with image uploads.
+    pub fn present(self: *Window, writer: *std.Io.Writer, options: RenderOptions) !void {
+        const buffers = self.frame();
         try self.ensureLayout();
-        self.resolveHover();
-        self.frame.begin();
-        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
-        self.frame.swap();
+        buffers.next.text_cursor = paint.focusedTextCursor(self.box_tree, &self.doc, &buffers.next);
+        try ansi.encodeInto(self.allocator, &self.backing.ansi_buf, if (buffers.have_prev) &buffers.prev else null, &buffers.next, .{ .color_depth = self.color_depth, .synchronized = options.synchronized });
+        if (self.backing.ansi_buf.items.len != 0) try writer.writeAll(self.backing.ansi_buf.items);
+        buffers.swap();
+    }
+
+    /// Lays out the current tree and paints it into the next frame without
+    /// encoding ANSI. The resulting cells are available through `grid()`.
+    pub fn paintFrame(self: *Window) !void {
+        self.backing.frame.begin();
+        try self.paintInto(&self.backing.frame.next);
+        self.backing.frame.swap();
     }
 
     /// Paints this viewport into a host frame with the same dimensions.
-    pub fn paintInto(self: *Surface, target: *cell.CellGrid) !void {
+    pub fn paintInto(self: *Window, target: *cell.CellGrid) !void {
         std.debug.assert(target.cols == self.doc.cols and target.rows == self.doc.rows);
         try self.ensureLayout();
         self.resolveHover();
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, target, self.border_capabilities);
+        target.text_cursor = paint.focusedTextCursor(self.box_tree, &self.doc, target);
+    }
+
+    /// Paints a mounted element over native cell content in window coordinates.
+    pub fn paintElementInto(self: *Window, element: *dom.Node, target: *cell.CellGrid) !void {
+        std.debug.assert(element.document == &self.doc);
+        try self.ensureLayout();
+        self.resolveHover();
+        try paint.paintElement(self.box_tree, element, target, self.border_capabilities);
     }
 
     /// Lays out the current tree, paints it, diffs it against the previous
     /// frame and writes the ANSI delta. An unchanged frame writes nothing.
-    pub fn render(self: *Surface, writer: *std.Io.Writer, options: RenderOptions) !void {
+    pub fn render(self: *Window, writer: *std.Io.Writer, options: RenderOptions) !void {
         return self.renderWithOverlay(writer, options, null);
     }
 
@@ -242,7 +260,7 @@ pub const Surface = struct {
     /// after the tree and before the ANSI diff. The overlay participates in
     /// the same double-buffered frame, so the next frame clears its cells.
     pub fn renderWithOverlay(
-        self: *Surface,
+        self: *Window,
         writer: *std.Io.Writer,
         options: RenderOptions,
         overlay: ?Overlay,
@@ -256,39 +274,27 @@ pub const Surface = struct {
 
         try self.ensureLayout();
         self.resolveHover();
-        self.frame.begin();
-        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
-        if (overlay) |value| value.paint(value.context, &self.frame.next);
+        self.backing.frame.begin();
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
+        if (overlay) |value| value.paint(value.context, &self.backing.frame.next);
 
-        try ansi.encodeInto(
-            self.allocator,
-            &self.ansi_buf,
-            if (self.frame.have_prev) &self.frame.prev else null,
-            &self.frame.next,
-            .{
-                .color_depth = self.color_depth,
-                .synchronized = options.synchronized,
-            },
-        );
-        if (self.ansi_buf.items.len != 0) try writer.writeAll(self.ansi_buf.items);
-
-        const cursor = self.frame.next.text_cursor;
+        try self.present(writer, options);
+        const cursor = self.backing.frame.prev.text_cursor;
         if (cursor) |position| {
             // Painting a changed row also moves the terminal's hardware cursor.
-            if (self.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.presented_text_cursor))
+            if (self.backing.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.backing.presented_text_cursor))
                 try position.show(writer);
-        } else if (self.presented_text_cursor != null) {
+        } else if (self.backing.presented_text_cursor != null) {
             try screen.hideCursor(writer);
         }
-        self.presented_text_cursor = cursor;
-        self.frame.swap();
+        self.backing.presented_text_cursor = cursor;
     }
 
     /// The element under a viewport cell, or null when nothing was hit. The
     /// box tree is rebuilt and solved first when mutations are pending, so a
     /// pointer can be resolved before the next frame is painted. A cell's
     /// center is the point tested.
-    pub fn elementFromPoint(self: *Surface, col: usize, row: usize) !?*dom.Node {
+    pub fn elementFromPoint(self: *Window, col: usize, row: usize) !?*dom.Node {
         try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
@@ -297,7 +303,7 @@ pub const Surface = struct {
 
     /// Routes a viewport mouse event through the hit element's DOM listeners.
     /// Returns whether hover changed, so a host can repaint after idle motion.
-    pub fn dispatchMouseAt(self: *Surface, event: *dom.MouseEvent) !bool {
+    pub fn dispatchMouseAt(self: *Window, event: *dom.MouseEvent) !bool {
         const moving = event.kind == .move;
         const changed = moving and try self.updateHoverAt(event.x, event.y);
         const target = (if (moving) self.doc.hoverTarget() else try self.elementFromPoint(event.x, event.y)) orelse {
@@ -345,12 +351,12 @@ pub const Surface = struct {
 
     const ControlId = union(enum) { id_hash: u64, node: struct { address: *dom.Node, generation: u64 } };
 
-    fn controlNode(self: *Surface, id: ?ControlId) ?*dom.Node {
+    fn controlNode(self: *Window, id: ?ControlId) ?*dom.Node {
         const control = id orelse return null;
         return if (control == .node and control.node.generation == self.doc.generation) control.node.address else null;
     }
 
-    fn setPressedControl(self: *Surface, id: ?ControlId) void {
+    fn setPressedControl(self: *Window, id: ?ControlId) void {
         if (self.controlNode(id)) |node| _ = node.retain();
         if (self.controlNode(self.pressed_control)) |old| old.release();
         self.pressed_control = id;
@@ -364,7 +370,7 @@ pub const Surface = struct {
     /// The computed mouse pointer shape under a viewport cell, or null when no
     /// box contains it. Style inheritance and hit-test clipping follow
     /// `elementFromPoint`; text nodes report the container's shape.
-    pub fn pointerAt(self: *Surface, col: usize, row: usize) !?Pointer {
+    pub fn pointerAt(self: *Window, col: usize, row: usize) !?Pointer {
         try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
@@ -375,7 +381,7 @@ pub const Surface = struct {
     /// target can be re-resolved after the tree is rebuilt. Returns whether the
     /// hover target changed. Hover is paint state only and never dirties
     /// layout. A point outside the viewport clears the hover.
-    pub fn updateHoverAt(self: *Surface, col: usize, row: usize) !bool {
+    pub fn updateHoverAt(self: *Window, col: usize, row: usize) !bool {
         try self.ensureLayout();
         if (col >= self.doc.cols or row >= self.doc.rows) {
             self.hover_cell = null;
@@ -389,7 +395,7 @@ pub const Surface = struct {
 
     /// Clears the stored pointer and the hover target, for a pointer that left
     /// the surface. Returns whether the target changed.
-    pub fn clearHover(self: *Surface) bool {
+    pub fn clearHover(self: *Window) bool {
         self.hover_cell = null;
         return self.doc.clearHover();
     }
@@ -397,7 +403,7 @@ pub const Surface = struct {
     /// Re-resolves the stored pointer cell after the document was cleared or
     /// rebuilt under a stationary pointer. No-op without a stored cell or when
     /// the current target is still valid.
-    fn resolveHover(self: *Surface) void {
+    fn resolveHover(self: *Window) void {
         const point = self.hover_cell orelse return;
         if (self.doc.hover_target != null) return;
         if (point[0] >= self.doc.cols or point[1] >= self.doc.rows) {
@@ -409,7 +415,7 @@ pub const Surface = struct {
         _ = self.doc.setHoverTarget(self.box_tree.elementFromPoint(x, y));
     }
 
-    pub fn ensureLayout(self: *Surface) !void {
+    pub fn ensureLayout(self: *Window) !void {
         if (self.box_tree.needs_rebuild) {
             try self.box_tree.rebuild(&self.doc);
         }

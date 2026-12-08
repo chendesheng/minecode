@@ -2,7 +2,7 @@
 // src/vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.ts.
 // The existing terminal regression cases preserve fixed-cell sizing and
 // pointer semantics; upstream DOM-specific browser fixtures are not copied.
-// The strip is built as DOM under a `ui.Surface` root and read back through
+// The strip is built as DOM under a `ui.Window` root and read back through
 // `surface.grid()` after `paintFrame()`.
 const std = @import("std");
 const ui = @import("ui");
@@ -20,13 +20,13 @@ const tabCloseButtonVisible = tabs_control.tabCloseButtonVisible;
 /// contract the group title node gives the workbench strip.
 const Strip = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     root: *ui.Node,
 
     fn init(allocator: std.mem.Allocator, cols: usize, cell_borders: bool) !Strip {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{
+        surface.* = try ui.Window.init(allocator, .{
             .cols = cols,
             .rows = 1,
             .cell_borders = cell_borders,

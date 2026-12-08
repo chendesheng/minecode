@@ -74,14 +74,14 @@ fn decodeAndTransmitStep(state: *DecodeState, _: usize) !void {
 
 const PaintState = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     img_node: *ui.Node,
     writer: std.Io.Writer.Allocating,
 
     fn init(allocator: std.mem.Allocator) !PaintState {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 30 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 30 });
         errdefer surface.deinit();
 
         const doc = surface.document();

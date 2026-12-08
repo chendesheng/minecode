@@ -10,16 +10,16 @@ const fixtures = @import("../fixtures.zig");
 const paragraph_count = 80;
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     paragraphs: [paragraph_count]*ui.Node = undefined,
     text_nodes: [paragraph_count]*ui.Node = undefined,
     buffers: [paragraph_count][512]u8 = undefined,
     versions: [paragraph_count]usize = @splat(0),
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
         const doc = surface.document();
         const root = try fixtures.fullScreenRoot(doc);

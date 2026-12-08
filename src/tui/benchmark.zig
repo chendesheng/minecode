@@ -144,8 +144,8 @@ test "benchmark: allocation profile" {
     const allocator = counter.allocator();
     const initial = counter.snapshot();
     {
-        var surface: ui.Surface = undefined;
-        try terminal_workbench.initWindowSurface(&surface, allocator, 140, 44);
+        var surface: ui.Window = undefined;
+        try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
         defer surface.deinit();
         const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
         defer workbench.deinit();
@@ -547,8 +547,8 @@ test "benchmark: workbench scroll frame" {
     const path = benchFile();
     std.Io.Dir.cwd().access(io, path, .{}) catch return error.SkipZigTest;
 
-    var surface: @import("ui").Surface = undefined;
-    try terminal_workbench.initWindowSurface(&surface, allocator, 140, 44);
+    var surface: @import("ui").Window = undefined;
+    try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
     defer surface.deinit();
     const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
     defer workbench.deinit();
@@ -606,8 +606,8 @@ test "benchmark: explorer sidebar scroll" {
     if (!enabled()) return error.SkipZigTest;
     const allocator = std.heap.page_allocator;
     const io = std.testing.io;
-    var surface: @import("ui").Surface = undefined;
-    try terminal_workbench.initWindowSurface(&surface, allocator, 140, 44);
+    var surface: @import("ui").Window = undefined;
+    try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
     defer surface.deinit();
     const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{}, null);
     defer workbench.deinit();
@@ -651,7 +651,7 @@ test "benchmark: explorer sidebar scroll" {
 // workbench ANSI frame. Timings are diagnostics rather than platform gates.
 const BenchPattern = enum { identical, one, many, insert_all, delete_all };
 const BenchCase = struct { path: []const u8, lines: usize, pattern: BenchPattern };
-const BenchWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_workbench.TerminalWorkbench, @import("./editorView.zig").View.createHandle);
+const BenchWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_workbench.TerminalWorkbench, @import("./editorView.zig").View.createWorkbenchHandle);
 const BenchSnapshotSource = @import("../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
 
 const BenchAllocation = struct {
@@ -1157,8 +1157,8 @@ test "benchmark: startup" {
         const cwd_len = try std.Io.Dir.cwd().realPath(io, &cwd_buf);
         const workspace_root = cwd_buf[0..cwd_len];
 
-        var surface: ui.Surface = undefined;
-        try terminal_workbench.initWindowSurface(&surface, allocator, 140, 44);
+        var surface: ui.Window = undefined;
+        try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
         defer surface.deinit();
 
         const t_wb = counter.snapshot();

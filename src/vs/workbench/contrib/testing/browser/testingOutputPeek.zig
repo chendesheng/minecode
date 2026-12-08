@@ -31,12 +31,17 @@ pub const TestResultsView = struct {
     }
 
     pub fn pane(self: *TestResultsView) Pane {
-        return .{ .id = ID, .title = "Test Results", .context = self, .render_body = renderBody, .set_icon_presenter = setIconPresenter, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .set_body_visible = setBodyVisible, .title_actions = titleActions };
+        return .{ .id = ID, .title = "Test Results", .context = self, .mount = mountBody, .render_body = renderBody, .set_icon_presenter = setIconPresenter, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .set_body_visible = setBodyVisible, .title_actions = titleActions };
     }
 
     fn setIconPresenter(context: *anyopaque, icons: ?icon_presentation.IIconPresenter) void {
         const self: *TestResultsView = @ptrCast(@alignCast(context));
         self.content.history.icons = icons;
+    }
+
+    fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *TestResultsView = @ptrCast(@alignCast(context));
+        try self.content.body.mount(parent);
     }
 
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) !void {

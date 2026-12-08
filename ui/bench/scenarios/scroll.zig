@@ -11,7 +11,7 @@ const visible_rows = 40;
 
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     root: *ui.Node,
     lines: [visible_rows]*ui.Node = undefined,
     buffers: [visible_rows][128]u8 = undefined,
@@ -19,9 +19,9 @@ const State = struct {
     next_line: usize = visible_rows,
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
         const doc = surface.document();
         const root = try fixtures.fullScreenRoot(doc);

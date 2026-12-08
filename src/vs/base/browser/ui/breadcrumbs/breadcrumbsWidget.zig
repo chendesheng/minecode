@@ -455,7 +455,7 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     };
     try widget.setItems(&items);
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 20, .rows = 1 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 20, .rows = 1 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

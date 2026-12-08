@@ -127,7 +127,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     var layout = try @import("../../../markdown/browser/markdownPreviewDocument.zig").build(allocator, &content, 24, .{});
     defer layout.deinit();
 
-    var surface = try ui.Surface.init(allocator, .{ .cols = 24, .rows = 10 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 24, .rows = 10 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

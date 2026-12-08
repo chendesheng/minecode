@@ -9,16 +9,16 @@ const fixtures = @import("../fixtures.zig");
 const box_count = 24;
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     boxes: [box_count]*ui.Node = undefined,
     writer: std.Io.Writer.Allocating,
     changed: usize = 0,
     light: [box_count]bool = @splat(false),
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{
+        surface.* = try ui.Window.init(allocator, .{
             .cols = 100,
             .rows = 40,
             .cell_borders = true,

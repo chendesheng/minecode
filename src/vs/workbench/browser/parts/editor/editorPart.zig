@@ -136,6 +136,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             try grid_element.addClass(css.gridview.Class.monaco_grid_view);
             _ = try container.appendChild(grid_element);
             self.grid_element = grid_element;
+            if (@hasDecl(GroupView, "createContainer")) for (self.group_views.items) |view| try view.createContainer(grid_element);
             return container;
         }
 
@@ -750,10 +751,10 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         /// Update mounted editor panes after the native surface is sized.
         /// Only the visible group is laid out when the group is maximized.
-        pub fn layoutEditorArea(self: *Self, surface: *ui.Surface, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
+        pub fn layoutEditorArea(self: *Self, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
             for (self.group_views.items) |pane| {
                 const visible = self.maximized_group == null or self.maximized_group == pane;
-                try pane.layoutEditorArea(self.grid_element.?, self.base.bounds.?, surface, visible, show_tips, colors, shortcuts);
+                try pane.layoutEditorArea(self.grid_element.?, self.base.bounds.?, visible, show_tips, colors, shortcuts);
             }
         }
 
@@ -769,13 +770,14 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.viewport = rect;
             grid.layoutNode(*GroupView, self.root, self.contentRect(), self, gapCallback, min_pane_width);
             self.syncRects(self.root);
+            if (self.maximized_group) |expanded| expanded.rect = self.contentRect();
             for (self.group_views.items) |view| {
                 if (@hasDecl(GroupView, "updatePartOptions")) view.updatePartOptions(self.part_options.show_tabs, self.part_options.breadcrumbs_enabled);
                 view.layout();
-            }
-            if (self.maximized_group) |expanded| {
-                expanded.rect = self.contentRect();
-                expanded.layout();
+                if (@hasDecl(GroupView, "layoutDom")) if (self.grid_element) |parent| {
+                    const visible = self.maximized_group == null or self.maximized_group == view;
+                    view.layoutDom(parent, self.base.bounds orelse rect, visible) catch {};
+                };
             }
         }
 
@@ -957,6 +959,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
+            if (@hasDecl(GroupView, "createContainer")) if (self.grid_element) |parent| try view.createContainer(parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
             if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try view.attachTitleMenu(host);
             // Upstream `doCreateGroupView`: a focused group becomes the active

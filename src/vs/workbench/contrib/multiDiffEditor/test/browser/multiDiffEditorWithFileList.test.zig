@@ -42,6 +42,7 @@ pub fn Tests(comptime View: type) type {
         const Pane = pane_mod.MultiDiffEditor;
         const FileList = Composite.FileList;
         const Fixture = struct {
+            window: ui.Window = undefined,
             documents: model.MultiDiffEditorModel = undefined,
             store: *storage.StorageService = undefined,
             queue: dispatch.Queue = .{ .io = testing.io },
@@ -49,6 +50,10 @@ pub fn Tests(comptime View: type) type {
             vm: *vm_mod.MultiDiffEditorViewModel = undefined,
             workspace: ?*Workspace = null,
             fn init(self: *@This(), items: []const *model.IDocumentDiffItem, enabled: bool, mode: common.MultiDiffEditorFileListViewMode, width: usize, height: usize, root: ?[]const u8, stored_width: ?usize) !void {
+                self.window = try ui.Window.init(testing.allocator, .{ .cols = width, .rows = height });
+                errdefer self.window.deinit();
+                const parent = try self.window.document().createElement(.div);
+                self.window.document().setRoot(parent);
                 self.documents = .init(testing.allocator);
                 errdefer self.documents.deinit();
                 self.store = try storage.StorageService.init(testing.allocator);
@@ -57,7 +62,7 @@ pub fn Tests(comptime View: type) type {
                 if (root) |path| self.workspace = try Workspace.initWithFolders(testing.allocator, "workspace", &.{path});
                 errdefer if (self.workspace) |workspace| workspace.deinit();
                 try self.documents.setDocuments(.{ .items = items });
-                self.composite = try Composite.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, .noCardsNonCompact, self.store.interface(), self.workspace, null, &.{}, enabled, mode, .right);
+                self.composite = try Composite.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle }, .noCardsNonCompact, self.store.interface(), self.workspace, null, &.{}, enabled, mode, .right);
                 errdefer self.composite.destroy();
                 self.vm = try self.composite.widget.createViewModel(self.documents.interface(), null);
                 errdefer self.vm.destroy();
@@ -66,6 +71,7 @@ pub fn Tests(comptime View: type) type {
                 try self.composite.setViewModel(self.vm, true);
             }
             fn deinit(self: *@This()) void {
+                defer self.window.deinit();
                 self.composite.destroy();
                 self.vm.destroy();
                 self.documents.deinit();
@@ -110,6 +116,10 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqualStrings(expected, result.items);
         }
         fn testExperimental(enabled: bool) !void {
+            var window = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 15 });
+            defer window.deinit();
+            const parent = try window.document().createElement(.div);
+            window.document().setRoot(parent);
             var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var cfg: MockConfig = .{ .enabled = .{ .bool = enabled }, .changed = .init(testing.allocator) };
@@ -118,7 +128,7 @@ pub fn Tests(comptime View: type) type {
             const input = try input_mod.MultiDiffEditorInput.create(testing.allocator, "multi-diff-editor:test", null, false);
             defer input.destroy();
             try input.setResolvedItems(&.{});
-            const pane = try Pane.create(testing.allocator, testing.io, input, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, null, 80, 15, true, .{ .configuration_service = cfg.interface(), .storage_service = store.interface() });
+            const pane = try Pane.create(testing.allocator, testing.io, input, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle }, null, 80, 15, true, .{ .configuration_service = cfg.interface(), .storage_service = store.interface() });
             defer pane.destroy();
             try testing.expectEqual(enabled, pane.composite != null);
             try testing.expectEqual(enabled, pane.fileListAvailable());
@@ -132,6 +142,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "View: MultiDiffEditorWithFileList focus action shows a hidden list before focusing" {
+            var window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+            defer window.deinit();
+            const parent = try window.document().createElement(.div);
+            window.document().setRoot(parent);
             var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var cfg: MockConfig = .{ .enabled = .{ .bool = true }, .changed = .init(testing.allocator) };
@@ -140,7 +154,7 @@ pub fn Tests(comptime View: type) type {
             const input = try input_mod.MultiDiffEditorInput.create(testing.allocator, "multi-diff-editor:test", null, false);
             defer input.destroy();
             try input.setResolvedItems(&.{.{ .modified = .{ .uri = file("/repo/a.png") } }});
-            const pane = try Pane.create(testing.allocator, testing.io, input, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, null, 80, 15, true, .{ .configuration_service = cfg.interface(), .storage_service = store.interface() });
+            const pane = try Pane.create(testing.allocator, testing.io, input, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle }, null, 80, 15, true, .{ .configuration_service = cfg.interface(), .storage_service = store.interface() });
             defer pane.destroy();
             try common.toggleMultiDiffEditorFileList(store.interface());
             try testing.expect(!pane.fileListVisible() and pane.fileListAvailable() and !pane.fileListFocused());
@@ -149,6 +163,10 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "View: MultiDiffEditorWithFileList orders the input diffs like the changed files list" {
+            var window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+            defer window.deinit();
+            const parent = try window.document().createElement(.div);
+            window.document().setRoot(parent);
             var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var config_on: MockConfig = .{ .enabled = .{ .bool = true }, .changed = .init(testing.allocator) };
@@ -168,9 +186,9 @@ pub fn Tests(comptime View: type) type {
             defer input_off.destroy();
             try input_on.setResolvedItems(&values);
             try input_off.setResolvedItems(&values);
-            const pane = try Pane.create(testing.allocator, testing.io, input_on, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, null, 80, 30, true, .{ .configuration_service = config_on.interface(), .storage_service = store.interface() });
+            const pane = try Pane.create(testing.allocator, testing.io, input_on, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle }, null, 80, 30, true, .{ .configuration_service = config_on.interface(), .storage_service = store.interface() });
             defer pane.destroy();
-            const plain = try Pane.create(testing.allocator, testing.io, input_off, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, null, 80, 30, true, .{ .configuration_service = config_off.interface(), .storage_service = store.interface() });
+            const plain = try Pane.create(testing.allocator, testing.io, input_off, &queue, .{ .context = &queue, .install_contributions = editor_all.installContributions, .parent = parent, .view_factory = View.createHandle }, null, 80, 30, true, .{ .configuration_service = config_off.interface(), .storage_service = store.interface() });
             defer plain.destroy();
             try fileNames(pane.composite.?.file_list.?, &.{ "d.png", "b.png", "a.png", "c.png" });
             try diffNames(pane.widget.getViewModel().?, &.{ "d.png", "b.png", "a.png", "c.png" });

@@ -24,7 +24,6 @@ const views = @import("../../../../editor/browser/widget/codeEditor/terminalEdit
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
 const theme_mod = @import("../../../browser/themeColors.zig");
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const resolver = @import("accessibleViewKeybindingResolver.zig");
 
 pub const AccessibleView = struct {
@@ -36,7 +35,9 @@ pub const AccessibleView = struct {
     is_pasting: bool = false,
     focused_action: ?usize = null,
     showing_custom_help: bool = false,
-    dom_body: ?domViewSurface.BodySurface = null,
+    container: ?*ui.Node = null,
+    caption: ?*ui.Node = null,
+    editor_container: ?*ui.Node = null,
 
     fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !AccessibleView {
         const path = try std.fmt.allocPrint(allocator, "accessible-view-{s}", .{api.providerIdString(provider.id)});
@@ -68,9 +69,11 @@ pub const AccessibleView = struct {
     }
 
     fn deinit(self: *AccessibleView) void {
-        if (self.dom_body) |*body| body.deinit();
-        self.dom_body = null;
         self.view.deinit();
+        if (self.container) |node| {
+            node.remove();
+            node.release();
+        }
         self.editor.deinit();
         self.allocator.destroy(self.editor);
         self.provider.deinit();
@@ -117,12 +120,24 @@ pub const AccessibleView = struct {
         self.focused_action = null;
     }
 
-    fn bodySurface(self: *AccessibleView) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
+    fn mount(self: *AccessibleView, parent: *ui.Node) !void {
+        if (self.container != null) return;
+        const doc = parent.document;
+        const container = try doc.createElement(.div);
+        errdefer container.remove();
+        const caption = try doc.createElement(.div);
+        _ = try container.appendChild(caption);
+        try caption.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .cells = 1 } });
+        const editor = try doc.createElement(.div);
+        _ = try container.appendChild(editor);
+        try editor.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .width = .{ .percent = 100 } });
+        _ = try parent.appendChild(container);
+        self.container = container.retain();
+        self.caption = caption;
+        self.editor_container = editor;
     }
 
-    fn render(self: *AccessibleView, grid: *ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
+    fn render(self: *AccessibleView, parent: *ui.Node, grid: *ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
         if (grid.cols < 3 or grid.rows < 4) return;
         const width = @min(@as(usize, 80), grid.cols - 2);
         const height = @min(@as(usize, 20), grid.rows - 3);
@@ -130,23 +145,32 @@ pub const AccessibleView = struct {
         const y: usize = 1;
         self.bounds = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
         if (self.editor.screen_width != width or self.editor.screen_height != height - 1) self.editor.setViewport(width, height - 1);
-        try self.view.paint();
         const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const bg = if (theme) |colors| colors.color("editorWidget.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-        const body = self.bodySurface();
-        const doc = (try body.begin(width, height, bg)) orelse return;
-        try self.buildCaptionDom(doc, width, fg);
-        try body.finish(grid, x, y, width, height);
-        // The wrapped read-only editor content is the terminal editor view's
-        // DOM painted into its own surface; composite it below the caption row.
-        try ui.CellGrid.blit(grid, self.view.grid(), x, y + 1, width, height - 1);
+        try self.mount(parent);
+        const container = self.container.?;
+        try container.setStyle(.{
+            .position = .absolute,
+            .top = .{ .cells = @floatFromInt(y) },
+            .left = .{ .cells = @floatFromInt(x) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .background = bg,
+            .overflow = .hidden,
+        });
+        const caption = self.caption.?;
+        caption.clearChildren();
+        try self.buildCaptionDom(caption, width, fg);
+        try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
+        try self.view.paint();
+        try parent.document.defaultView().?.paintElementInto(container, grid);
     }
 
     /// Builds the upstream caption row: the title, the close button and the
     /// provider actions. Positions come from the owner's existing action
     /// columns; the row is presentation only.
-    fn buildCaptionDom(self: *AccessibleView, doc: *ui.Document, width: usize, fg: ui.Color) !void {
-        const root = doc.root orelse return;
+    fn buildCaptionDom(self: *AccessibleView, root: *ui.Node, width: usize, fg: ui.Color) !void {
+        const doc = root.document;
         const caption = self.title();
         const caption_width = width -| 2;
         try appendTextSpan(doc, root, 1, 0, caption_width, caption[0..@min(caption.len, caption_width)], fg, .{ .bold = true });
@@ -389,8 +413,8 @@ pub const AccessibleViewService = struct {
         self.theme = theme;
         if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
-    pub fn render(self: *AccessibleViewService, grid: *ui.CellGrid) !void {
-        if (self.current) |*view| try view.render(grid, self.theme);
+    pub fn render(self: *AccessibleViewService, parent: *ui.Node, grid: *ui.CellGrid) !void {
+        if (self.current) |*view| try view.render(parent, grid, self.theme);
     }
     pub fn cursorCell(self: *AccessibleViewService) ?views.Cell {
         if (self.current) |*view| return view.cursorCell();

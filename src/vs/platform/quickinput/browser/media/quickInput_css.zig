@@ -28,6 +28,7 @@ pub const Class = enum(u16) {
     checkbox,
     keycap,
     text,
+    widget,
 };
 
 const styles = [_]ui.Style{
@@ -159,6 +160,7 @@ const styles = [_]ui.Style{
         .white_space = .pre,
         .overflow = .hidden,
     },
+    .{ .position = .absolute, .z_index = 2550, .overflow = .hidden },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

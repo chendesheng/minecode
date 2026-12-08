@@ -106,6 +106,10 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
 
     var copies = @import("../../../../services/workingCopy/common/workingCopyService.zig").WorkingCopyService.init(allocator);
     defer copies.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 20 });
+    defer window.deinit();
+    const parent = try window.document().createElement(.div);
+    window.document().setRoot(parent);
     const search_view = try terminal_view.SearchView.init(
         allocator,
         std.testing.io,
@@ -159,13 +163,13 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     const rect = ui.Rect.fromFloats(0, 0, 60, 20);
     var grid = try ui.CellGrid.init(allocator, 60, 20);
     defer grid.deinit();
-    try search_view.render(&grid, rect, .{ .show_header = false });
+    try search_view.render(parent, &grid, rect, .{ .show_header = false });
 
     // Structure: the body document owns the header/status/list subtree, and
     // the first result row is the file row with its ported CSS class.
-    const doc = search_view.dom_body.?.document().?;
-    try std.testing.expect(doc.root != null);
-    var last: *ui.Node = doc.root.?.first_child orelse return error.ExpectedBody;
+    const body = search_view.body.element.?;
+    try std.testing.expectEqual(parent, body.parent.?);
+    var last: *ui.Node = body.first_child orelse return error.ExpectedBody;
     while (last.next) |next| last = next;
     const viewport = last.first_child orelse return error.ExpectedViewport;
     const content = viewport.first_child orelse return error.ExpectedContent;
@@ -193,7 +197,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     // Hover: the row background and the action pointer come from the view's
     // existing hover tracking, not from the DOM.
     try std.testing.expect(search_view.handleMouse(&.{ .kind = .move, .x = 2, .y = search_view.results_y }));
-    try search_view.render(&grid, rect, .{ .show_header = false });
+    try search_view.render(parent, &grid, rect, .{ .show_header = false });
     const hover_bg = ui.cell.packColor(ui.Color{ .r = 42, .g = 42, .b = 46 });
     try std.testing.expectEqual(hover_bg, grid.bg[grid.index(2, search_view.results_y)]);
     try std.testing.expectEqual(ui.Pointer.pointer, search_view.pointerAt(58, search_view.results_y));
@@ -201,7 +205,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     // Focus: the selected row uses the active-selection background and the
     // status link exposes its hit rect and pointer.
     search_view.focusResults();
-    try search_view.render(&grid, rect, .{ .show_header = false });
+    try search_view.render(parent, &grid, rect, .{ .show_header = false });
     const selected_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 65, .b = 80 });
     try std.testing.expectEqual(selected_bg, grid.bg[grid.index(2, search_view.results_y)]);
     try std.testing.expectEqual(@as(f64, "Open in editor".len), search_view.open_in_editor_rect.floatW());

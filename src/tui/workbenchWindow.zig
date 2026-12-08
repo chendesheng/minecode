@@ -372,11 +372,8 @@ pub const TerminalWorkbench = struct {
 
     service: *editor_groups.EditorGroupsService,
     part: *editor_part.EditorPart(GroupPane),
-    frame: ui.Frame,
-    editor_surface: *ui.Surface,
-    /// Dedicated document painted after the UI surface and cell content.
-    /// Popups live here so their nodes are above terminal/image/border cells.
-    overlay_surface: ui.Surface,
+    frame: *ui.Frame,
+    ui_window: *ui.Window,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
     sidebar: ?*Sidebar = null,
@@ -538,6 +535,8 @@ pub const TerminalWorkbench = struct {
     clipboard_service: @import("clipboardService.zig").ClipboardService,
     copy_support: ui.text_selection.CopySupport,
     clipboard_api: @import("../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
+    context_view_service: @import("../vs/platform/contextview/browser/contextViewService.zig").ContextViewService,
+    context_view_api: @import("../vs/platform/contextview/browser/contextView.zig").IContextViewService,
     context_menu_api: context_menus.IContextMenuService,
     action_widget_service: @import("../vs/platform/actionWidget/browser/actionWidget.zig").ActionWidgetService,
     action_widget_api: @import("../vs/platform/actionWidget/browser/actionWidget.zig").IActionWidgetService,
@@ -576,8 +575,9 @@ pub const TerminalWorkbench = struct {
     definitions_peek_owner: ?*Tab = null,
     definitions_peek_dispose_listener: ?usize = null,
     definitions_peek_model_listener: ?usize = null,
-    list_search_surface: ?ui.Surface = null,
-    placeholder_surface: ?ui.Surface = null,
+    list_search_label: ?*ui.Node = null,
+    sidebar_placeholder: ?*ui.Node = null,
+    panel_placeholder: ?*ui.Node = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
@@ -617,7 +617,7 @@ pub const TerminalWorkbench = struct {
 
     /// Constructs the window. The host owns the surface and the option slices
     /// through startup. Service instances supplied by the host remain borrowed.
-    pub fn init(allocator: Allocator, io: Io, view_factory: @import("../vs/workbench/browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Surface, services: *ServiceCollection, options: IWorkbenchOptions, state: ?PreviousState) !*TerminalWorkbench {
+    pub fn init(allocator: Allocator, io: Io, view_factory: @import("../vs/workbench/browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, options: IWorkbenchOptions, state: ?PreviousState) !*TerminalWorkbench {
         const parent = surface.document().root orelse return error.MissingWorkbenchParent;
         const self = try allocator.create(TerminalWorkbench);
         errdefer allocator.destroy(self);
@@ -648,8 +648,9 @@ pub const TerminalWorkbench = struct {
         self.definitions_peek_owner = null;
         self.definitions_peek_dispose_listener = null;
         self.definitions_peek_model_listener = null;
-        self.list_search_surface = null;
-        self.placeholder_surface = null;
+        self.list_search_label = null;
+        self.sidebar_placeholder = null;
+        self.panel_placeholder = null;
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -666,21 +667,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.disk_files.deinit();
         self.text_file_service = .init(allocator, &self.disk_files);
         errdefer self.text_file_service.deinit();
-        self.editor_surface = surface;
-        self.overlay_surface = try ui.Surface.init(allocator, .{
-            .cols = surface.document().cols,
-            .rows = surface.document().rows,
-        });
-        errdefer self.overlay_surface.deinit();
-        const overlay_root = try self.overlay_surface.document().createElement(.div);
-        try overlay_root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-        });
-        self.overlay_surface.document().setRoot(overlay_root);
+        self.ui_window = surface;
         self.cols = surface.document().cols;
         self.tab_service = null;
         self.tab_command_result = null;
@@ -820,9 +807,8 @@ pub const TerminalWorkbench = struct {
             .clipboard = .{ .context = self.clipboard_api.context, .write = self.clipboard_api.write_text },
             .feedback = theme_colors_mod.ThemeColors.flashFeedback(self.theme_palette, &self.window_events),
         };
-        self.editor_surface.document().copy_support = &self.copy_support;
+        self.ui_window.document().copy_support = &self.copy_support;
         errdefer self.detachSelectionDocument();
-        self.overlay_surface.document().copy_support = &self.copy_support;
         self.hovered_tab = null;
         self.hovered_pane = null;
         self.declarative = options.initial_declarative;
@@ -983,8 +969,7 @@ pub const TerminalWorkbench = struct {
         self.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../vs/workbench/browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
         try self.part.base.register(self.layout.interface());
-        self.frame = try ui.Frame.init(allocator, self.cols, self.rows);
-        errdefer self.frame.deinit();
+        self.frame = surface.frame();
         self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
             .context = self,
             .get_extension = untitledExtensionForResource,
@@ -1000,6 +985,9 @@ pub const TerminalWorkbench = struct {
         errdefer self.default_editor_registration.dispose();
         self.markdown_preview_registration = try MarkdownPreviewManager.registerCustomEditor(self.editor_resolver_api);
         errdefer self.markdown_preview_registration.dispose();
+        self.context_view_service = .{ .host = self, .active_container = quickActiveContainer };
+        self.context_view_api = self.context_view_service.interface();
+        errdefer self.context_view_service.deinit();
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, self.home_path, .{
             .context = self,
             .file_icon_theme = currentFileIconTheme,
@@ -1026,6 +1014,7 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
             .editor_resolver = self.editor_resolver_api,
+            .context_view = self.context_view_api,
             .context_menu = self.context_menu_api,
             .reopen_editor_with = reopenEditorWithArgs,
             .open_editor_to_side = openEditorTypeToSide,
@@ -1621,6 +1610,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);
         self.context_menu_api = self.context_menu_service.interface();
         _ = try self.services.set(context_menus.context_menu_service_id, &self.context_menu_api);
+        _ = try self.services.set(@import("../vs/platform/contextview/browser/contextView.zig").context_view_service_id, &self.context_view_api);
         _ = try self.services.set(editor_resolver_common.editor_resolver_service_id, &self.editor_resolver_api);
         _ = try self.services.set(@import("../vs/platform/actionWidget/browser/actionWidget.zig").action_widget_service_id, &self.action_widget_api);
         _ = try self.services.set(@import("../vs/platform/clipboard/common/clipboardService.zig").clipboard_service_id, &self.clipboard_api);
@@ -1962,6 +1952,7 @@ pub const TerminalWorkbench = struct {
             .id = "explorer",
             .title = "Explorer",
             .context = self,
+            .mount = explorerPaneMount,
             .render_body = explorerPaneRenderBody,
             .handle_key = explorerPaneHandleKey,
             .set_focused = struct {
@@ -1978,6 +1969,7 @@ pub const TerminalWorkbench = struct {
             .id = "outline",
             .title = "Outline",
             .context = self,
+            .mount = outlinePaneMount,
             .render_body = outlinePaneRenderBody,
             .handle_key = outlinePaneHandleKey,
             .set_focused = struct {
@@ -2002,6 +1994,7 @@ pub const TerminalWorkbench = struct {
             .id = "changes",
             .title = "Changes",
             .context = self,
+            .mount = scmChangesMount,
             .render_body = scmChangesRenderBody,
             .handle_key = scmChangesHandleKey,
             .set_focused = struct {
@@ -2024,6 +2017,7 @@ pub const TerminalWorkbench = struct {
             .id = "graph",
             .title = "Graph",
             .context = self,
+            .mount = scmHistoryMount,
             .render_body = scmHistoryRenderBody,
             .handle_key = scmHistoryHandleKey,
             .set_focused = struct {
@@ -2167,6 +2161,8 @@ pub const TerminalWorkbench = struct {
                 .lookup_keycaps = quickLookupKeycaps,
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
+                .active_container = quickActiveContainer,
+                .return_focus = quickReturnFocus,
                 .get_excludes = quickGetExcludes,
                 .get_file_search_settings = quickGetFileSearchSettings,
                 .file_icon_theme = currentFileIconTheme,
@@ -2375,9 +2371,19 @@ pub const TerminalWorkbench = struct {
         }
     }
 
+    pub fn removeHostLabels(self: *TerminalWorkbench) void {
+        for ([_]*?*ui.Node{ &self.list_search_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
+            if (slot.*) |node| {
+                node.remove();
+                node.release();
+                slot.* = null;
+            }
+        }
+    }
+
     fn detachSelectionDocument(self: *TerminalWorkbench) void {
         // The caller owns the surface and can reuse it after this window closes.
-        const document = self.editor_surface.document();
+        const document = self.ui_window.document();
         if (document.copy_support != &self.copy_support) return;
         document.text_selection.flash.cancel();
         document.copy_support = &.{};
@@ -2385,16 +2391,16 @@ pub const TerminalWorkbench = struct {
 
     pub fn deinit(self: *TerminalWorkbench) void {
         self.window_events.joinHandlers();
+        // Hide open pickers while their providers and focus targets are still alive.
+        self.quick_access.input.hide();
+        self.quick_access.controller.hide();
         self.detachSelectionDocument();
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
-        if (self.list_search_surface) |*surface| surface.deinit();
-        self.list_search_surface = null;
-        if (self.placeholder_surface) |*surface| surface.deinit();
-        self.placeholder_surface = null;
+        self.removeHostLabels();
         if (self.language_status_contribution) |contribution| contribution.deinit();
         self.language_status_contribution = null;
         self.cancelJsonActivation();
@@ -2448,6 +2454,7 @@ pub const TerminalWorkbench = struct {
             factory.shutdown();
         }
         self.breadcrumbs.deinit();
+        self.context_view_service.deinit();
         self.markdown_preview_registration.dispose();
         self.default_editor_registration.dispose();
         self.editor_resolver.deinit();
@@ -2580,7 +2587,6 @@ pub const TerminalWorkbench = struct {
         self.resource_file_service.deinit();
         self.window_events.deinitWindowEvents();
         if (self.layout.main_container) |main| main.remove();
-        self.overlay_surface.deinit();
         self.terminal_tabbed_view.deinit(self.allocator);
         if (self.terminal_service) |service| {
             service.deinit();
@@ -2608,7 +2614,6 @@ pub const TerminalWorkbench = struct {
             service.deinit();
             self.allocator.destroy(service);
         }
-        self.frame.deinit();
         self.editor_opening.deinit();
         self.editor_panes.deinit();
         self.text_file_service.deinit();
@@ -3122,10 +3127,21 @@ pub const TerminalWorkbench = struct {
         self.clearSidebarViewHover();
         if (self.activeSidebarViewContainer()) |container| container.cancelHeaderDrag();
         _ = try self.activity_bar_part.setActive(id);
-        if (!std.mem.eql(u8, id, "search")) if (self.search_window.view) |view| view.blur();
+        if (!std.mem.eql(u8, id, "search")) if (self.search_window.view) |view| {
+            view.blur();
+            view.widget.detach();
+            view.body.deinit();
+        };
         _ = try self.sidebar_part.openPaneComposite(id);
         try self.setSidebarVisible(true);
         try self.syncActivityBarVisibility();
+        self.layoutAll();
+        if (std.mem.eql(u8, id, "search")) {
+            if (self.search_window.view) |view| {
+                const content = sidebar_part_mod.contentRect(&self.sidebar_part, self.geometry().sidebarRect());
+                try view.mount(self.layout.getContainer(.sidebar).?, content, false);
+            }
+        }
         if (focus) {
             self.setFocus(.sidebar);
             self.statusbar.main_part.clearFocus();
@@ -3134,7 +3150,6 @@ pub const TerminalWorkbench = struct {
             }
         }
         if (self.range_highlights) |highlights| highlights.removeHighlightRange();
-        self.layoutAll();
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
@@ -3286,6 +3301,10 @@ pub const TerminalWorkbench = struct {
 
     fn openPanelContainerWithFocus(self: *TerminalWorkbench, id: []const u8, focus: bool) !bool {
         const was_hidden = !self.layout.isVisible(.panel);
+        if (self.output_view) |*view| if (!std.mem.eql(u8, id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) view.body.deinit();
+        if (self.problems_view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
+        if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
+        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.body.deinit();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
@@ -4857,6 +4876,11 @@ pub const TerminalWorkbench = struct {
         if (self.scm.history) |view| view.refresh(.reload) catch {};
     }
 
+    fn scmChangesMount(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (self.scm.changes) |view| try view.mountInput(parent);
+    }
+
     fn scmChangesRenderBody(
         context: *anyopaque,
         grid: *ui.CellGrid,
@@ -4888,6 +4912,11 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.changes orelse return &.{};
         return view.titleActions();
+    }
+
+    fn scmHistoryMount(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (self.scm.history) |view| try view.body.mount(parent);
     }
 
     fn scmHistoryRenderBody(
@@ -5960,11 +5989,11 @@ pub const TerminalWorkbench = struct {
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
-        editor_contrib_css.hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-        editor_contrib_css.parameter_hints.registerTheme(self.editor_surface.document(), editor_contrib_css.parameter_hints.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.rename.registerTheme(self.editor_surface.document(), editor_contrib_css.rename.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.light_bulb.registerTheme(self.editor_surface.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.message.registerTheme(self.editor_surface.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.hover.registerTheme(self.ui_window.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
+        editor_contrib_css.parameter_hints.registerTheme(self.ui_window.document(), editor_contrib_css.parameter_hints.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.rename.registerTheme(self.ui_window.document(), editor_contrib_css.rename.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.light_bulb.registerTheme(self.ui_window.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.message.registerTheme(self.ui_window.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         self.applyContextMenuTheme(palette);
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
@@ -6220,6 +6249,23 @@ pub const TerminalWorkbench = struct {
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         if (focus != .sidebar and self.list_search.active) stopListSearch(self, false);
+        if (self.focus != focus) {
+            // Moving to a native part takes focus out of the previous DOM subtree.
+            const previous = self.layout.getContainer(switch (self.focus) {
+                .editor, .breadcrumbs => .editor,
+                .sidebar => .sidebar,
+                .statusbar => .statusbar,
+                else => .panel,
+            });
+            const doc = self.ui_window.document();
+            var ancestor = doc.focusedElement();
+            while (ancestor) |node| : (ancestor = node.parent) {
+                if (node == previous) {
+                    doc.blur();
+                    break;
+                }
+            }
+        }
         self.focus = focus;
         self.sidebar_part.setFocused(focus == .sidebar);
         self.updatePartFocus() catch {};
@@ -6470,12 +6516,8 @@ pub const TerminalWorkbench = struct {
 
         self.cols = new_cols;
         self.rows = new_rows;
-        try self.overlay_surface.resize(new_cols, new_rows);
 
-        const replacement = try ui.Frame.init(self.allocator, new_cols, new_rows);
-        var previous = self.frame;
-        self.frame = replacement;
-        previous.deinit();
+        try self.ui_window.resize(new_cols, new_rows);
 
         self.layoutAll();
     }
@@ -6483,7 +6525,7 @@ pub const TerminalWorkbench = struct {
     /// Hosts call this after the terminal capability probe. Cell borders keep
     /// the split gutters from consuming a column/row; the fallback keeps them.
     pub fn setCellBorders(self: *TerminalWorkbench, enabled: bool) void {
-        self.overlay_surface.setCellBorders(enabled);
+        self.ui_window.setCellBorders(enabled);
         if (self.outline_view) |view| view.setBorderRendering(enabled);
         if (self.part.cell_borders == enabled) return;
         self.part.setCellBorders(enabled);
@@ -6492,7 +6534,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn setCellBorderCapabilities(self: *TerminalWorkbench, capabilities: ?ui.cell_border.Capabilities) void {
         self.part.cell_border_capabilities = capabilities orelse .{};
-        self.overlay_surface.border_capabilities = self.part.cell_border_capabilities;
+        self.ui_window.border_capabilities = self.part.cell_border_capabilities;
         self.setCellBorders(capabilities != null);
     }
 
@@ -6503,11 +6545,9 @@ pub const TerminalWorkbench = struct {
         self.pointer_shapes = enabled;
     }
 
-    /// The window-level overlay document. DOM popups (breadcrumb picker, drag
-    /// ghost, drop preview and quick pick) build absolutely positioned nodes
-    /// under this document's root; document order is paint order.
+    /// Native drag images and context views attach to the window document.
     pub fn overlayDocument(self: *TerminalWorkbench) *ui.Document {
-        return self.overlay_surface.document();
+        return self.ui_window.document();
     }
 
     /// The shape the next frame requests; the renderer diffs it against the
@@ -6520,6 +6560,11 @@ pub const TerminalWorkbench = struct {
         return self.pointer;
     }
 };
+
+fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.sidebar) |sidebar| try sidebar.mount(parent);
+}
 
 fn explorerPaneRenderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -6566,6 +6611,11 @@ fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
 
 fn explorerPaneTitleActions(_: *anyopaque) []const views_mod.TitleAction {
     return &.{};
+}
+
+fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.outline_view) |view| try view.body.mount(parent);
 }
 
 fn outlinePaneRenderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
@@ -6759,6 +6809,21 @@ fn quickReportError(context: *anyopaque, message: []const u8) void {
     if (self.activeTab()) |tab| {
         tab.editor.setMessage("Quick open: {s}", .{message});
     }
+}
+
+fn quickActiveContainer(context: *anyopaque) ?*ui.Node {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return self.layout.getContainer(null);
+}
+
+fn quickReturnFocus(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.layout_api.focusPart(switch (self.focus) {
+        .editor, .breadcrumbs => .editor,
+        .sidebar => .sidebar,
+        .statusbar => .statusbar,
+        else => .panel,
+    });
 }
 
 fn quickCancelPopups(context: *anyopaque) void {

@@ -13,7 +13,7 @@
 // grid; the title is one cell row. The title
 // is still built the upstream way: `renderTitle` creates a `ui.Document`
 // element tree (flex row, one element per composite) and paints it through a
-// `ui.Surface`, so tabs keep DOM-shaped node state instead of ad-hoc spans.
+// `ui.Window`, so tabs keep DOM-shaped node state instead of ad-hoc spans.
 // Like upstream, the default is text labels; icon-only mode resolves container
 // icons through the terminal presentation. The browser active-item border is
 // omitted in the one-cell title; active/inactive foregrounds indicate selection.
@@ -63,16 +63,14 @@ pub const PanelPart = struct {
     /// Composite-bar hover, driven by the workbench mouse routing.
     hovered_id: ?[]const u8 = null,
     /// One-row title surface; created on the first render.
-    title_surface: ?ui.Surface = null,
-    /// Element nodes per visible composite, used for hit testing. The nodes
-    /// live in the surface document arena and are rebuilt every render.
+    title_element: ?*ui.Node = null,
+    /// Title elements used for hit testing in the window document.
     title_nodes: std.array_list.Managed(TitleNode),
     title_action_nodes: std.array_list.Managed(TitleNode),
     title_menu: ?*menus.Menu = null,
     view_title_menus: std.StringHashMapUnmanaged(*menus.Menu) = .empty,
     on_did_change: Emitter(void),
-    /// Last painted title grid; unchanged chrome is blitted instead of being
-    /// cleared and laid out again on every editor frame.
+    /// Inputs used to build the current title elements.
     title_signature: ?u64 = null,
 
     const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription, hide_if_empty: bool };
@@ -108,8 +106,11 @@ pub const PanelPart = struct {
         while (registrations.next()) |entry| entry.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
         self.base.deinit();
-        if (self.title_surface) |*surface| surface.deinit();
-        self.title_surface = null;
+        if (self.title_element) |node| {
+            node.remove();
+            node.release();
+        }
+        self.title_element = null;
         self.title_nodes.deinit();
         self.title_action_nodes.deinit();
         if (self.title_menu) |menu| {
@@ -381,9 +382,7 @@ fn badgeFor(badges: []const Badge, id: []const u8) []const u8 {
     return "";
 }
 
-/// Paints the panel title: one DOM row of container tabs in pane-composite
-/// order. The title is rebuilt from the model on every render, like the
-/// status-bar part, so the surface keeps its frame diff for the blitted row.
+/// Paints the mounted panel tabs in pane-composite order.
 pub fn renderTitle(
     part: *PanelPart,
     grid: *ui.CellGrid,
@@ -398,12 +397,9 @@ pub fn renderTitle(
     const width = rect.w.snap();
     if (!part.visible or width == 0 or rect.h.snap() == 0) return;
 
-    if (part.title_surface) |*surface| {
-        if (surface.doc.cols != width or surface.doc.rows != 1) try surface.resize(width, 1);
-    } else {
-        part.title_surface = try ui.Surface.init(part.allocator, .{ .cols = width, .rows = 1 });
-    }
-    const surface = &part.title_surface.?;
+    const parent = part.base.getContainer() orelse return;
+    const doc = parent.document;
+    const window = doc.defaultView() orelse return;
 
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(std.mem.asBytes(&x));
@@ -442,12 +438,11 @@ pub fn renderTitle(
     }
     const signature = hasher.final();
     if (part.title_signature == signature) {
-        try grid.blit(surface.grid(), x, y, width, 1);
+        try window.paintElementInto(part.title_element.?, grid);
         return;
     }
 
-    const doc = surface.document();
-    doc.clear();
+    part.title_signature = null;
     part.title_nodes.clearRetainingCapacity();
     part.title_action_nodes.clearRetainingCapacity();
 
@@ -473,11 +468,21 @@ pub fn renderTitle(
         ui.Color{ .r = 48, .g = 48, .b = 52 };
 
     const groups = part.titleActionGroups();
-    const root = try doc.createElement(.div);
+    const root = part.title_element orelse blk: {
+        const node = try doc.createElement(.div);
+        _ = try parent.appendChild(node);
+        part.title_element = node.retain();
+        break :blk node;
+    };
+    root.clearChildren();
+    const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
+        .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
         .display = .flex,
         .flex_direction = .row,
-        .width = .{ .percent = 100 },
+        .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
         .background = background,
@@ -567,10 +572,8 @@ pub fn renderTitle(
         try part.title_action_nodes.append(.{ .id = action.id(), .node = button });
     };
 
-    doc.setRoot(root);
-    try surface.paintFrame();
+    try window.paintElementInto(root, grid);
     part.title_signature = signature;
-    try grid.blit(surface.grid(), x, y, width, 1);
 }
 
 /// Terminal presentation of the panel title actions. The menu action keeps its
@@ -591,11 +594,12 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
 /// First column after the composite titles and their badges.
 pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     const x = rect.x.snap();
-    const surface = &(part.title_surface orelse return x);
+    const root = part.title_element orelse return x;
+    const window = root.document.defaultView() orelse return x;
     const last = part.title_nodes.getLastOrNull() orelse return x;
-    const box = surface.box_tree.find(last.node) orelse return x;
+    const box = window.box_tree.find(last.node) orelse return x;
     const row = box.parent orelse return x;
-    return x + row.rect.right().min(box.rect.right()).snap();
+    return row.rect.right().min(box.rect.right()).snap();
 }
 
 const title_action_width = 3;
@@ -611,11 +615,11 @@ pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
 
 pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     if (!part.visible or y != rect.y.snap() or x < titleActionsStart(part, rect) or x >= rect.right().snap()) return null;
-    const surface = &(part.title_surface orelse return null);
-    const local_x = @as(f64, @floatFromInt(x - rect.x.snap())) + 0.5;
+    if (part.title_element == null) return null;
+    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
     for (part.title_action_nodes.items) |button| {
-        const box = surface.box_tree.find(button.node) orelse continue;
-        if (local_x >= box.rect.floatX() and local_x < box.rect.right().toFloat()) return button.id;
+        const bounds = button.node.boundingRect();
+        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return button.id;
     }
     return null;
 }
@@ -624,16 +628,16 @@ pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize)
 /// DOM layout pass that produced the currently painted title.
 pub fn hitTest(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     if (!part.visible) return null;
-    const surface = &(part.title_surface orelse return null);
+    if (part.title_element == null) return null;
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
     const width = rect.w.snap();
     if (width == 0 or y != rect_y or x < rect_x or x >= titleContentEnd(part, rect)) return null;
 
-    const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
+    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
     for (part.title_nodes.items) |tab| {
-        const box = surface.box_tree.find(tab.node) orelse continue;
-        if (local_x >= box.rect.floatX() and local_x < box.rect.floatX() + box.rect.floatW()) return tab.id;
+        const bounds = tab.node.boundingRect();
+        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return tab.id;
     }
     return null;
 }
@@ -666,8 +670,13 @@ test "panelPart: title order, badges and hit testing" {
     var grid = try ui.CellGrid.init(allocator, 40, 2);
     defer grid.deinit();
 
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = PanelPart.init(allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" } });
     try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" } });
     part.visible = true;

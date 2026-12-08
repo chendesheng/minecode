@@ -10,13 +10,13 @@ const content_rows = 200;
 
 const VerticalState = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     view: *ui.ScrollView,
 
     fn init(allocator: std.mem.Allocator) !VerticalState {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
 
         const view = try allocator.create(ui.ScrollView);
@@ -71,13 +71,13 @@ fn verticalWheelStep(state: *VerticalState, index: usize) !void {
 
 const TwoAxisState = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     view: *ui.ScrollView,
 
     fn init(allocator: std.mem.Allocator) !TwoAxisState {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
 
         const view = try allocator.create(ui.ScrollView);

@@ -130,8 +130,8 @@ pub fn modelPositionAtCell(allocator: std.mem.Allocator, model: *TextModel, rang
 
 pub const PaintOptions = struct {
     colors: struct {
-        line_background: ui.Color,
-        text_background: ui.Color,
+        line_background: ?ui.Color,
+        text_background: ?ui.Color,
     },
     style_fn: ViewLine.PartStyleFn,
     decoration_bits_fn: *const fn ([]const u8) u32,

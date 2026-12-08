@@ -123,6 +123,10 @@ test "problemsView: empty state and list rendering" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var view = view_mod.MarkersView.init(allocator);
     defer view.deinit();
     try view.attach(&service, .{
@@ -135,6 +139,7 @@ test "problemsView: empty state and list rendering" {
 
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
+    try view.body.mount(parent);
     try view.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
     const empty = try grid.rowText(allocator, 2);
     defer allocator.free(empty);
@@ -202,6 +207,10 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var view = view_mod.MarkersView.init(allocator);
     defer view.deinit();
     try view.attach(&service, .{
@@ -218,6 +227,7 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
     const rect = ui.Rect.fromFloats(3, 4, 32, 4);
+    try view.body.mount(parent);
     try view.render(&grid, rect, true, .{ .show_header = false });
     const row = try grid.rowText(allocator, 6);
     defer allocator.free(row);
@@ -232,6 +242,10 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var view = view_mod.MarkersView.init(allocator);
     defer view.deinit();
     try view.attach(&service, .{
@@ -248,11 +262,12 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
     const rect = ui.Rect.fromFloats(0, 0, 40, 10);
+    try view.body.mount(parent);
     try view.render(&grid, rect, true, .{});
 
     // The body is a `ui` document: header, counts, divider and rows are DOM
     // text nodes, not cell painting.
-    const doc = view.dom_body.?.document().?;
+    const doc = parent.document;
     try testing.expectEqual(@as(usize, 40), doc.cols);
     try testing.expectEqual(@as(usize, 10), doc.rows);
     const body_text = try doc.root.?.textContentAlloc(allocator);
@@ -264,7 +279,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     // Focus bolds the header text in the composited frame.
     try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) != 0);
     // A list row is a pointer target through the surface hit test.
-    try testing.expectEqual(ui.Pointer.pointer, (try view.dom_body.?.surface.?.pointerAt(3, 2)).?);
+    try testing.expectEqual(ui.Pointer.pointer, (try ui_window.pointerAt(3, 2)).?);
 
     try view.render(&grid, rect, false, .{});
     try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) == 0);

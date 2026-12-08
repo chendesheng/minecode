@@ -11,7 +11,7 @@ const ui = @import("ui");
 const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
 const tree_css = @import("../../../../base/browser/ui/tree/media/tree_css.zig");
-const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const Pane = @import("viewPaneContainer.zig").Pane;
 const views = @import("../../../common/views.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -121,7 +121,7 @@ pub const CustomTreeView = struct {
     /// Visible rows are DOM nodes under this per-view surface; the host grid
     /// is only the blit target. The tree/list range map, selection, focus,
     /// hover, wheel handling and commands stay in the shared tree.
-    dom_body: ?dom_view_surface.BodySurface = null,
+    body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
 
     pub fn create(a: Allocator, id: []const u8, name: []const u8, host: Host) !*CustomTreeView {
@@ -153,8 +153,7 @@ pub const CustomTreeView = struct {
     pub fn deinit(self: *CustomTreeView) void {
         self.cancelReveals();
         self.reveals.deinit(self.allocator);
-        if (self.dom_body) |*body| body.deinit();
-        self.dom_body = null;
+        self.body.deinit();
         self.tree.deinit();
         self.clearItems();
         self.items.deinit(self.allocator);
@@ -271,6 +270,7 @@ pub const CustomTreeView = struct {
             .id = self.id,
             .title = self.name,
             .context = self,
+            .mount = mountBody,
             .render_body = renderBody,
             .set_icon_presenter = setIconPresenter,
             .handle_key = handleKey,
@@ -448,15 +448,15 @@ pub const CustomTreeView = struct {
         self.icons = icons;
     }
 
+    fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *CustomTreeView = @ptrCast(@alignCast(context));
+        try self.body.mount(parent);
+    }
+
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         const self: *CustomTreeView = @ptrCast(@alignCast(context));
         _ = focused;
         try self.renderDomBody(grid, rect);
-    }
-
-    fn bodySurface(self: *CustomTreeView) *dom_view_surface.BodySurface {
-        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
     }
 
     /// Builds the message row and the visible extension-tree rows as DOM
@@ -478,9 +478,9 @@ pub const CustomTreeView = struct {
             "";
         const message_rows: usize = @intFromBool(message.len > 0 and height >= 1);
 
-        const doc = try self.bodySurface().begin(width, height, tree_row_background) orelse return;
+        const root = try self.body.update(x, y, width, height, tree_row_background);
+        const doc = root.document;
         _ = try doc.registerSheet(tree_css.sheet);
-        const root = doc.root orelse return;
 
         if (message_rows > 0) {
             _ = try appendCellText(doc, root, 1, 0, width -| 1, message, .{ .fg = tree_message_foreground });
@@ -586,7 +586,7 @@ pub const CustomTreeView = struct {
             }
         }
 
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 
     fn renderRowDom(

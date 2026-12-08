@@ -58,7 +58,7 @@ fn lineText(buffer: []u8, index: usize) []const u8 {
 
 test "stress: 1000-row document solves and paints" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fullRoot(doc);
@@ -86,7 +86,7 @@ test "stress: 1000-row document solves and paints" {
 test "stress: retained 200-step scroll window stays bounded" {
     const allocator = std.testing.allocator;
     const visible = 40;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fullRoot(doc);
@@ -130,7 +130,7 @@ test "stress: retained 200-step scroll window stays bounded" {
 
 test "stress: 64-level nested boxes solve, hit test and resize" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fullRoot(doc);
@@ -160,7 +160,7 @@ test "stress: 64-level nested boxes solve, hit test and resize" {
 
 test "stress: 120-line wrapped paragraph produces linear fragments" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 60, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 60, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fullRoot(doc);
@@ -222,7 +222,7 @@ test "stress: 500 bordered cells encode and diff" {
 
 test "stress: 500-row focus and hit-test traversal" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try fullRoot(doc);
@@ -246,7 +246,7 @@ test "stress: 500-row focus and hit-test traversal" {
 test "stress: 200 class toggles with auto invalidation" {
     const allocator = std.testing.allocator;
     const Class = enum(u16) { a = 0, b = 1, active = 2 };
-    var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
     defer surface.deinit();
     const doc = surface.document();
     _ = try doc.registerSheet(.{ .styles = &.{

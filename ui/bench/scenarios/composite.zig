@@ -94,12 +94,12 @@ const Class = enum(u16) {
 
 const CascadeState = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
 
     fn init(allocator: std.mem.Allocator) !CascadeState {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
 
         const doc = surface.document();

@@ -35,7 +35,7 @@ pub const CursorStyle = struct {
 pub const EditorViewFactory = *const fn (std.mem.Allocator, *Editor) anyerror!*IEditorView;
 
 /// The mounted document and native origin used by an embedded editor.
-pub const SurfaceContext = struct { surface: *ui.Surface, x: usize, y: usize };
+pub const SurfaceContext = struct { surface: *ui.Window, x: usize, y: usize };
 
 /// The inline-completion ghost text surface used by the editor view. The
 /// browser editor exposes this narrow interface so the workbench API layer
@@ -116,7 +116,7 @@ pub const IEditorView = struct {
         deinit: *const fn (*anyopaque) void,
         refresh: *const fn (*anyopaque) anyerror!void,
         paint: *const fn (*anyopaque) anyerror!void,
-        mountInto: *const fn (*anyopaque, *ui.Surface, *ui.Node, usize, usize, usize) anyerror!void,
+        mountInto: *const fn (*anyopaque, *ui.Node, usize, usize, usize) anyerror!void,
         detach: *const fn (*anyopaque) void,
         unmountSurface: *const fn (*anyopaque) void,
         surfaceContext: *const fn (*anyopaque) SurfaceContext,
@@ -176,8 +176,8 @@ pub const IEditorView = struct {
         return self.vtable.paint(self.context);
     }
 
-    pub fn mountInto(self: *IEditorView, surface: *ui.Surface, parent: *ui.Node, x: usize, y: usize, left: usize) anyerror!void {
-        return self.vtable.mountInto(self.context, surface, parent, x, y, left);
+    pub fn mountInto(self: *IEditorView, parent: *ui.Node, x: usize, y: usize, left: usize) anyerror!void {
+        return self.vtable.mountInto(self.context, parent, x, y, left);
     }
 
     pub fn detach(self: *IEditorView) void {
@@ -391,9 +391,9 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.paint();
             }
-            fn mountInto(context: *anyopaque, surface: *ui.Surface, parent: *ui.Node, x: usize, y: usize, left: usize) anyerror!void {
+            fn mountInto(context: *anyopaque, parent: *ui.Node, x: usize, y: usize, left: usize) anyerror!void {
                 const view: *Native = @ptrCast(@alignCast(context));
-                return view.mountInto(surface, parent, x, y, left);
+                return view.mountInto(parent, x, y, left);
             }
             fn detach(context: *anyopaque) void {
                 const view: *Native = @ptrCast(@alignCast(context));

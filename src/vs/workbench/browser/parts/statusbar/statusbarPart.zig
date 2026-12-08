@@ -16,10 +16,7 @@
 // underline/prefix glyphs; window focus events, auxiliary
 // parts and scoped services have no terminal counterpart.
 //
-// The hover tooltip is also DOM: `renderTooltipDom` builds an absolutely
-// positioned editor-widget box in the tooltip surface document, and
-// `paintTooltip` composites that one-row surface at the part's row above the
-// bar. There is no cell-painted tooltip path left.
+// The hover tooltip mounts beside the status bar in the workbench document.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -133,11 +130,8 @@ pub const StatusbarPart = struct {
 
     allocator: Allocator,
     model: StatusbarModel,
-    surface: ui.Surface,
-    /// One-row widget document for the hover tooltip above the bar. The bar
-    /// document is only one row tall; the tooltip is composited at the row
-    /// above the part, so it owns a separate retained surface.
-    tooltip_surface: ?ui.Surface = null,
+    element: ?*ui.Node = null,
+    tooltip: ?*ui.Node = null,
     base_entries: std.ArrayList(BaseEntry),
     entry_overrides: std.array_list.Managed(EntryOverrideEntry),
     style_overrides: std.array_list.Managed(StyleOverrideEntry),
@@ -155,6 +149,7 @@ pub const StatusbarPart = struct {
     pub fn setVisible(self: *StatusbarPart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
+        if (!visible) self.removeTooltip();
         try self.base.setVisible(visible);
     }
 
@@ -216,16 +211,10 @@ pub const StatusbarPart = struct {
     }
 
     pub fn init(allocator: Allocator) !StatusbarPart {
-        var surface = try ui.Surface.init(allocator, .{
-            .cols = 1,
-            .rows = 1,
-        });
-        errdefer surface.deinit();
         return .{
             .base = Part.init(allocator, .statusbar, StatusbarPart),
             .allocator = allocator,
             .model = StatusbarModel.init(allocator),
-            .surface = surface,
             .base_entries = .empty,
             .entry_overrides = std.array_list.Managed(EntryOverrideEntry).init(allocator),
             .style_overrides = std.array_list.Managed(StyleOverrideEntry).init(allocator),
@@ -234,15 +223,17 @@ pub const StatusbarPart = struct {
     }
 
     pub fn deinit(self: *StatusbarPart) void {
-        if (self.tooltip_surface) |*surface| surface.deinit();
-        self.tooltip_surface = null;
+        self.removeTooltip();
+        if (self.element) |node| {
+            node.remove();
+            node.release();
+        }
         self.base.deinit();
         self.nodes.deinit();
         self.style_overrides.deinit();
         self.entry_overrides.deinit();
         self.base_entries.deinit(self.allocator);
         self.model.deinit();
-        self.surface.deinit();
     }
 
     pub fn setCommandExecutor(self: *StatusbarPart, executor: StatusbarCommandExecutor) void {
@@ -462,13 +453,9 @@ pub const StatusbarPart = struct {
         if (width == 0 or rect.h.snap() == 0) return;
         self.rect = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1);
 
-        if (self.surface.doc.cols != width or self.surface.doc.rows != 1) {
-            try self.surface.resize(width, 1);
-        }
-
-        // A status bar that did not change keeps its last painted grid. This
-        // is the terminal equivalent of upstream's retained DOM: a scroll in
-        // the editor no longer clears and flex-lays-out the whole bar.
+        const parent = self.base.getContainer() orelse return;
+        const doc = parent.document;
+        const window = doc.defaultView() orelse return;
         var hasher = std.hash.Wyhash.init(0);
         hasher.update(std.mem.asBytes(&self.render_revision));
         hasher.update(std.mem.asBytes(&self.model.revision));
@@ -484,13 +471,13 @@ pub const StatusbarPart = struct {
         hasher.update(&flags);
         const signature = hasher.final();
         if (self.render_signature == signature) {
-            try grid.blit(self.surface.grid(), x, y, width, 1);
-            try self.paintTooltip(grid);
+            try window.paintElementInto(self.element.?, grid);
+            if (self.tooltip) |tooltip| try window.paintElementInto(tooltip, grid);
             return;
         }
 
-        const doc = self.surface.document();
-        doc.clear();
+        self.render_signature = null;
+        self.removeTooltip();
         self.nodes.clearRetainingCapacity();
         if (self.hovered) |handle| {
             if (self.model.findByHandle(handle) == null) self.hovered = null;
@@ -507,8 +494,19 @@ pub const StatusbarPart = struct {
             if (value.foreground) |rgb| foreground = colorFromRgb(rgb);
         }
 
-        const root = try doc.createElement(.div);
+        const root = self.element orelse blk: {
+            const node = try doc.createElement(.div);
+            _ = try parent.appendChild(node);
+            self.element = node.retain();
+            break :blk node;
+        };
+        const bounds = self.base.bounds orelse ui.Rect{};
+        root.clearChildren();
         try root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
+            .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
+            .width = .{ .cells = @floatFromInt(width -| @min(width, 2)) },
             .display = .flex,
             .height = .{ .cells = 1 },
             .padding = .{ .left = 1, .right = if (width > 1) 1 else 0 },
@@ -563,27 +561,25 @@ pub const StatusbarPart = struct {
             try self.appendItem(doc, right, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle, &compact_left, &compact_right));
         }
 
-        doc.setRoot(root);
-        try self.surface.paintFrame();
-        self.render_signature = signature;
-        try grid.blit(self.surface.grid(), x, y, width, 1);
+        try window.paintElementInto(root, grid);
         for (self.nodes.items) |*node_entry| {
-            const container_box = self.surface.box_tree.find(node_entry.container_node) orelse continue;
+            const container_box = window.box_tree.find(node_entry.container_node) orelse continue;
             // Both item groups clip their children; hit only the visible cells.
             const parent_box = container_box.parent orelse continue;
             const hit_rect = ui.style.Rect.intersect(container_box.rect, parent_box.padding_rect);
-            const hit_x = hit_rect.x.snap();
+            const hit_x = hit_rect.x.snap() -| x;
             const hit_width = hit_rect.w.snap();
             if (hit_width == 0) continue;
             node_entry.hit_x = hit_x;
             node_entry.hit_width = @min(width -| hit_x, hit_width);
-            if (self.surface.box_tree.find(node_entry.text_node)) |text_box| {
-                node_entry.text_x = text_box.rect.x.snap();
+            if (window.box_tree.find(node_entry.text_node)) |text_box| {
+                node_entry.text_x = text_box.rect.x.snap() -| x;
             } else {
                 node_entry.text_x = hit_x;
             }
         }
-        try self.paintTooltip(grid);
+        try self.paintTooltip(grid, window, parent.parent orelse parent);
+        self.render_signature = signature;
     }
 
     fn appendItem(
@@ -682,44 +678,16 @@ pub const StatusbarPart = struct {
         return self.compactGroupRoot(hovered_handle) == self.compactGroupRoot(handle);
     }
 
-    /// Builds the hover tooltip as an absolutely positioned DOM box in `doc`.
-    /// The box is `width` cells wide and owns the editor-widget colors; the
-    /// text is fitted to the one-cell padding on both sides exactly like the
-    /// former clipped cell run. The box is appended to the document root (the
-    /// one-row widget surface created here), so a host that keeps an overlay
-    /// document can call this without replacing that document's root. The
-    /// caller places the doc origin at the tooltip's frame column.
-    pub fn renderTooltipDom(self: *StatusbarPart, doc: *ui.Document, width: usize, text: []const u8) !void {
-        if (width == 0) return;
-        const background = self.color("editorWidget.background", tooltip_background);
-        const foreground = self.color("editorWidget.foreground", tooltip_foreground);
-        if (doc.root == null) {
-            const frame = try doc.createElement(.div);
-            try frame.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(width) },
-                .height = .{ .cells = 1 },
-            });
-            doc.setRoot(frame);
+    fn removeTooltip(self: *StatusbarPart) void {
+        if (self.tooltip) |node| {
+            node.remove();
+            node.release();
+            self.tooltip = null;
+            self.render_signature = null;
         }
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
-            .background = background,
-            .color = foreground,
-            .overflow = .hidden,
-        });
-        _ = try domText.append(doc, root, 1, 0, width -| 2, text, .{ .color = foreground });
-        _ = try doc.root.?.appendChild(root);
     }
 
-    fn paintTooltip(self: *StatusbarPart, grid: *ui.CellGrid) !void {
+    fn paintTooltip(self: *StatusbarPart, grid: *ui.CellGrid, window: *ui.Window, parent: *ui.Node) !void {
         const handle = self.hovered orelse return;
         const entry = self.model.findByHandle(handle) orelse return;
         const text = entry.item.tooltip() orelse return;
@@ -727,22 +695,29 @@ pub const StatusbarPart = struct {
         const global_x = self.rect.x.snap() + node_entry.text_x;
         const tooltip_width = @min(
             grid.cols,
-            self.surface.doc.measureText(text) + 2,
+            parent.document.measureText(text) + 2,
         );
         if (tooltip_width <= 2 or grid.rows == 0) return;
         const row = self.rect.y.snap();
         if (row == 0) return;
         const x = @min(global_x, grid.cols - tooltip_width);
-        if (self.tooltip_surface) |*surface| {
-            try surface.resize(tooltip_width, 1);
-        } else {
-            self.tooltip_surface = try ui.Surface.init(self.allocator, .{ .cols = tooltip_width, .rows = 1 });
-        }
-        const surface = &self.tooltip_surface.?;
-        surface.document().clear();
-        try self.renderTooltipDom(surface.document(), tooltip_width, text);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), x, row - 1, tooltip_width, 1);
+        const doc = parent.document;
+        const node = try doc.createElement(.div);
+        const foreground = self.color("editorWidget.foreground", tooltip_foreground);
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x) },
+            .top = .{ .cells = @floatFromInt(row - 1) },
+            .width = .{ .cells = @floatFromInt(tooltip_width) },
+            .height = .{ .cells = 1 },
+            .background = self.color("editorWidget.background", tooltip_background),
+            .color = foreground,
+            .overflow = .hidden,
+        });
+        _ = try domText.append(doc, node, 1, 0, tooltip_width -| 2, text, .{ .color = foreground });
+        _ = try parent.appendChild(node);
+        self.tooltip = node.retain();
+        try window.paintElementInto(node, grid);
     }
 
     fn nodeFor(self: *const StatusbarPart, handle: EntryHandle) ?NodeEntry {
@@ -937,8 +912,13 @@ pub const StatusbarService = struct {
 };
 
 test "StatusbarPart: flex layout, hit testing and focus" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 20, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
 
     const left = try part.addEntry(.{ .name = "left", .text = "L" }, "left", .left, .{ .number = 3 });
     _ = left;
@@ -959,8 +939,13 @@ test "StatusbarPart: flex layout, hit testing and focus" {
 }
 
 test "StatusbarPart: hidden entries are omitted and overrides update text" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 12, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     const accessor = try part.addEntry(.{ .name = "a", .text = "A" }, "a", .left, .{ .number = 1 });
     var grid = try ui.CellGrid.init(std.testing.allocator, 12, 1);
     defer grid.deinit();
@@ -979,8 +964,13 @@ test "StatusbarPart: hidden entries are omitted and overrides update text" {
 }
 
 test "StatusbarPart: command entries request the pointer shape" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 20, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     _ = try part.addEntry(
         .{ .name = "cmd", .text = "C", .command = .{ .id = "test.cmd" } },
         "cmd",

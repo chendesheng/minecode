@@ -216,7 +216,7 @@ const App = struct {
     }
 
     /// Resizes the surface and rebuilds the TodoMVC tree at the new viewport.
-    fn resizeIfNeeded(self: *App, surface: *ui.Surface) !bool {
+    fn resizeIfNeeded(self: *App, surface: *ui.Window) !bool {
         const size = common.terminalSize();
         const doc = surface.document();
         if (size.width == doc.cols and size.height == doc.rows) return false;
@@ -225,7 +225,7 @@ const App = struct {
         return true;
     }
 
-    fn run(self: *App, surface: *ui.Surface, io: std.Io) !void {
+    fn run(self: *App, surface: *ui.Window, io: std.Io) !void {
         var buffer: [8192]u8 = undefined;
         var stdout = std.Io.File.stdout().writer(io, &buffer);
         const out = &stdout.interface;
@@ -292,7 +292,7 @@ const App = struct {
         }
     }
 
-    fn rebuild(self: *App, surface: *ui.Surface) !void {
+    fn rebuild(self: *App, surface: *ui.Window) !void {
         const doc = surface.document();
         doc.clear();
         const root = try createRoot(doc);

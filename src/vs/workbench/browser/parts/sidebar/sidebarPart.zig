@@ -74,16 +74,14 @@ pub const SidebarPart = struct {
     activity_bar: ?*const activity_bar_mod.ActivityBarPart = null,
     /// One-row title chrome. `title` holds the title label and the actions,
     /// `bar` holds the top/bottom activity bar composite bar.
-    title_surface: ?ui.Surface = null,
+    title_element: ?*ui.Node = null,
     title_nodes: std.array_list.Managed(TitleNode),
-    bar_surface: ?ui.Surface = null,
+    bar_element: ?*ui.Node = null,
     bar_nodes: std.array_list.Managed(TitleNode),
     hovered_action_id: ?[]const u8 = null,
     hovered_composite_id: ?[]const u8 = null,
     on_did_change: Emitter(void),
-    /// Last painted title/composite-bar grids. The terminal equivalent of
-    /// upstream's retained DOM: unchanged chrome is blitted instead of being
-    /// cleared and flex-laid-out again on every editor frame.
+    /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
     bar_signature: ?u64 = null,
 
@@ -192,11 +190,17 @@ pub const SidebarPart = struct {
         var registrations = self.view_pane_containers.valueIterator();
         while (registrations.next()) |registration| registration.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
-        if (self.title_surface) |*surface| surface.deinit();
-        self.title_surface = null;
+        if (self.title_element) |node| {
+            node.remove();
+            node.release();
+        }
+        self.title_element = null;
         self.title_nodes.deinit();
-        if (self.bar_surface) |*surface| surface.deinit();
-        self.bar_surface = null;
+        if (self.bar_element) |node| {
+            node.remove();
+            node.release();
+        }
+        self.bar_element = null;
         self.bar_nodes.deinit();
         self.on_did_change.deinit();
         self.pane.deinit();
@@ -498,15 +502,6 @@ fn hashPalette(hasher: *std.hash.Wyhash, palette: ?*const theme_colors_mod.Theme
     hasher.update(std.mem.asBytes(&value));
 }
 
-fn prepareSurface(part: *SidebarPart, slot: *?ui.Surface, width: usize) !*ui.Surface {
-    if (slot.*) |*surface| {
-        if (surface.doc.cols != width or surface.doc.rows != 1) try surface.resize(width, 1);
-    } else {
-        slot.* = try ui.Surface.init(part.allocator, .{ .cols = width, .rows = 1 });
-    }
-    return &slot.*.?;
-}
-
 fn sidebarColors(palette: ?*const theme_colors_mod.ThemeColors) struct {
     background: ui.Color,
     title_background: ui.Color,
@@ -563,9 +558,10 @@ pub fn renderTitle(
     const height = rect.h.snap();
     if (!part.visible or width == 0 or height == 0 or !part.pane.has_title) return;
 
-    const new_surface = part.title_surface == null;
-    const surface = try prepareSurface(part, &part.title_surface, width);
-    if (new_surface) _ = try surface.document().registerSheet(view_pane.css.sheet);
+    const parent = part.base.getContainer() orelse return;
+    const doc = parent.document;
+    const window = doc.defaultView() orelse return;
+    if (part.title_element == null) _ = try doc.registerSheet(view_pane.css.sheet);
 
     var hasher = std.hash.Wyhash.init(0);
     hashRect(&hasher, x, y, width, height);
@@ -589,21 +585,30 @@ pub fn renderTitle(
     }
     const signature = hasher.final();
     if (part.title_signature == signature) {
-        try grid.blit(surface.grid(), x, y, width, 1);
+        try window.paintElementInto(part.title_element.?, grid);
         return;
     }
 
-    const doc = surface.document();
-    doc.clear();
+    part.title_signature = null;
     part.title_nodes.clearRetainingCapacity();
 
     const colors = sidebarColors(palette);
-    const root = try doc.createElement(.div);
+    const root = part.title_element orelse blk: {
+        const node = try doc.createElement(.div);
+        _ = try parent.appendChild(node);
+        part.title_element = node.retain();
+        break :blk node;
+    };
+    root.clearChildren();
+    const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
+        .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
         .display = .flex,
         .flex_direction = .row,
         .align_items = .center,
-        .width = .{ .percent = 100 },
+        .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
         .background = colors.title_background,
@@ -640,10 +645,8 @@ pub fn renderTitle(
     try inset.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
     _ = try root.appendChild(inset);
 
-    doc.setRoot(root);
-    try surface.paintFrame();
+    try window.paintElementInto(root, grid);
     part.title_signature = signature;
-    try grid.blit(surface.grid(), x, y, width, 1);
 }
 
 /// Paints the activity bar when it lives in the side bar: a one-row composite
@@ -661,7 +664,9 @@ pub fn renderCompositeBar(
     const height = rect.h.snap();
     if (!part.visible or width == 0 or height == 0 or !part.pane.shouldShowCompositeBar()) return;
 
-    const surface = try prepareSurface(part, &part.bar_surface, width);
+    const parent = part.base.getContainer() orelse return;
+    const doc = parent.document;
+    const window = doc.defaultView() orelse return;
 
     var hasher = std.hash.Wyhash.init(0);
     hashRect(&hasher, x, y, width, height);
@@ -684,22 +689,31 @@ pub fn renderCompositeBar(
     }
     const signature = hasher.final();
     if (part.bar_signature == signature) {
-        try grid.blit(surface.grid(), x, y, width, 1);
+        try window.paintElementInto(part.bar_element.?, grid);
         return;
     }
 
-    const doc = surface.document();
-    doc.clear();
+    part.bar_signature = null;
     part.bar_nodes.clearRetainingCapacity();
 
     const colors = sidebarColors(palette);
-    const root = try doc.createElement(.div);
+    const root = part.bar_element orelse blk: {
+        const node = try doc.createElement(.div);
+        _ = try parent.appendChild(node);
+        part.bar_element = node.retain();
+        break :blk node;
+    };
+    root.clearChildren();
+    const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
+        .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
         .display = .flex,
         .flex_direction = .row,
         .align_items = .center,
         .justify_content = .flex_start,
-        .width = .{ .percent = 100 },
+        .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
         .background = colors.bar_background,
@@ -737,10 +751,8 @@ pub fn renderCompositeBar(
         try part.bar_nodes.append(.{ .id = item.id, .node = button });
     }
 
-    doc.setRoot(root);
-    try surface.paintFrame();
+    try window.paintElementInto(root, grid);
     part.bar_signature = signature;
-    try grid.blit(surface.grid(), x, y, width, 1);
 }
 
 /// Paints the side bar background and its title chrome (header composite bar,
@@ -769,6 +781,15 @@ pub fn render(
     );
 
     const chrome = layout(part, rect);
+    if (chrome.header == null and chrome.footer == null) {
+        if (part.bar_element) |node| {
+            node.remove();
+            node.release();
+            part.bar_element = null;
+            part.bar_signature = null;
+            part.bar_nodes.clearRetainingCapacity();
+        }
+    }
     if (chrome.header) |header| try renderCompositeBar(part, grid, header, palette, badges);
     if (part.pane.has_title) try renderTitle(part, grid, chrome.title, palette);
     if (chrome.footer) |footer| try renderCompositeBar(part, grid, footer, palette, badges);
@@ -782,15 +803,15 @@ fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
     return null;
 }
 
-fn hitSurface(surface: *const ui.Surface, nodes: []const SidebarPart.TitleNode, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
+fn hitTitleNodes(nodes: []const SidebarPart.TitleNode, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
     const width = rect.w.snap();
     if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
-    const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
+    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
     for (nodes) |node| {
-        const box = surface.box_tree.find(node.node) orelse continue;
-        if (local_x >= box.rect.floatX() and local_x < box.rect.floatX() + box.rect.floatW()) return node.id;
+        const bounds = node.node.boundingRect();
+        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return node.id;
     }
     return null;
 }
@@ -800,17 +821,17 @@ pub fn hitTest(part: *const SidebarPart, rect: ui.Rect, x: usize, y: usize) ?Sid
     if (!part.visible) return null;
     const chrome = layout(part, rect);
     if (chrome.header) |header| {
-        if (part.bar_surface) |*surface| {
-            if (hitSurface(surface, part.bar_nodes.items, header, x, y)) |id| return .{ .composite = id };
+        if (part.bar_element != null) {
+            if (hitTitleNodes(part.bar_nodes.items, header, x, y)) |id| return .{ .composite = id };
         }
     }
     if (chrome.footer) |footer| {
-        if (part.bar_surface) |*surface| {
-            if (hitSurface(surface, part.bar_nodes.items, footer, x, y)) |id| return .{ .composite = id };
+        if (part.bar_element != null) {
+            if (hitTitleNodes(part.bar_nodes.items, footer, x, y)) |id| return .{ .composite = id };
         }
     }
-    if (part.title_surface) |*surface| {
-        if (hitSurface(surface, part.title_nodes.items, chrome.title, x, y)) |id| return .{ .action = id };
+    if (part.title_element != null) {
+        if (hitTitleNodes(part.title_nodes.items, chrome.title, x, y)) |id| return .{ .action = id };
     }
     return null;
 }
@@ -818,12 +839,10 @@ pub fn hitTest(part: *const SidebarPart, rect: ui.Rect, x: usize, y: usize) ?Sid
 pub fn compositeItemRect(part: *const SidebarPart, rect: ui.Rect, id: []const u8) ?ui.Rect {
     const chrome = layout(part, rect);
     const bar = chrome.header orelse chrome.footer orelse return null;
-    const surface = if (part.bar_surface) |*value| value else return null;
+    if (part.bar_element == null) return null;
     for (part.bar_nodes.items) |entry| {
         if (!std.mem.eql(u8, entry.id, id)) continue;
-        const box = surface.box_tree.find(entry.node) orelse continue;
-        const width = @min(box.rect.floatW(), bar.floatW() - box.rect.floatX());
-        return ui.Rect.fromFloats(bar.floatX() + box.rect.floatX(), bar.floatY(), width, 1);
+        return ui.Rect.intersect(entry.node.boundingRect(), bar);
     }
     return null;
 }
@@ -915,8 +934,13 @@ test "sidebarPart: title label, actions and hit testing" {
     var grid = try ui.CellGrid.init(allocator, 30, 3);
     defer grid.deinit();
 
+    var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = SidebarPart.init(allocator, std.testing.io);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "explorer", .name = "Explorer", .order = 0 });
     try part.pane.addPaneComposite(.{ .id = "search", .name = "Search", .order = 1 });
     part.visible = true;
@@ -963,8 +987,13 @@ test "sidebarPart: composite bar header and footer layout" {
     var grid = try ui.CellGrid.init(allocator, 30, 3);
     defer grid.deinit();
 
+    var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = SidebarPart.init(allocator, std.testing.io);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "explorer", .name = "Explorer", .order = 0, .icon = .{ .theme_icon = .{ .id = "files" }, .fallback = "E" } });
     try part.pane.addPaneComposite(.{ .id = "search", .name = "Search", .order = 1, .icon = .{ .theme_icon = .{ .id = "search" }, .fallback = "F" } });
     part.visible = true;

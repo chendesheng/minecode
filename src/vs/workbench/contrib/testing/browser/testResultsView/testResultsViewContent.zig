@@ -10,7 +10,7 @@ const results_mod = @import("../../common/testResultService.zig");
 const tree_mod = @import("testResultsTree.zig");
 const subject = @import("testResultsSubject.zig");
 const output = @import("testResultsOutput.zig");
-const dom_view_surface = @import("../../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const Subscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const Allocator = std.mem.Allocator;
 
@@ -33,7 +33,7 @@ pub const TestResultsViewContent = struct {
     listener: ?Subscription = null,
     host: Host,
     /// Retained body surface for the output pane and the split divider.
-    dom_body: ?dom_view_surface.BodySurface = null,
+    body: ViewBody = .{},
 
     pub const Host = struct { context: *anyopaque, changed: *const fn (*anyopaque) void };
 
@@ -52,7 +52,7 @@ pub const TestResultsViewContent = struct {
 
     pub fn deinit(self: *TestResultsViewContent) void {
         if (self.listener) |listener| listener.dispose();
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.history.deinit();
         self.display.deinit();
         self.allocator.destroy(self);
@@ -108,11 +108,6 @@ pub const TestResultsViewContent = struct {
         }
     }
 
-    fn bodySurface(self: *TestResultsViewContent) *dom_view_surface.BodySurface {
-        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     pub fn render(self: *TestResultsViewContent, grid: *ui.CellGrid, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
@@ -124,6 +119,7 @@ pub const TestResultsViewContent = struct {
         self.output_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY(), @floatFromInt(output_width), rect.floatH());
         self.history_rect = ui.Rect.fromFloats(rect.floatX() + @as(f64, @floatFromInt(output_width + 1)), rect.floatY(), @floatFromInt(history_width), rect.floatH());
         try self.renderContentDom(grid, rect, output_width, width, height);
+        try self.history.body.mount(self.body.element.?);
         try self.history.renderDom(grid, self.history_rect);
     }
 
@@ -138,12 +134,11 @@ pub const TestResultsViewContent = struct {
         width: usize,
         height: usize,
     ) !void {
-        const body = self.bodySurface();
-        const doc = try body.begin(width, height, output_background) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, output_background);
+        const doc = root.document;
 
         const title = if (self.current) |value| value.title() else "Test Output";
-        try output.renderDom(doc, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
+        try output.renderDom(root, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
 
         // The one-cell split divider between the subject and the history.
         for (0..height) |row| {
@@ -162,7 +157,7 @@ pub const TestResultsViewContent = struct {
             _ = try root.appendChild(divider);
         }
 
-        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
+        try self.body.paint(grid);
     }
 
     pub fn handleKey(self: *TestResultsViewContent, event: *ui.KeyEvent) !bool {
@@ -227,6 +222,10 @@ test "View: test results content paints output, divider and history DOM" {
     try run.appendOutput("task", "hello ✓\r\nworld\r\n\x1b[31mred\x1b[0m\r\n", .null, "ctrl");
 
     var changed: usize = 0;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 8 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const content = try TestResultsViewContent.create(allocator, &results, .{
         .context = &changed,
         .changed = testHostChanged,
@@ -238,6 +237,7 @@ test "View: test results content paints output, divider and history DOM" {
     const rect = ui.Rect.fromFloats(0, 0, 40, 8);
     var grid = try ui.CellGrid.init(allocator, 40, 8);
     defer grid.deinit();
+    try content.body.mount(parent);
     try content.render(&grid, rect);
 
     const title = try grid.rowText(allocator, 0);
@@ -280,10 +280,10 @@ test "View: test results content paints output, divider and history DOM" {
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[grid.index(20, 1)]);
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(21, 1)]);
 
-    const content_root = content.dom_body.?.document().?.root.?;
-    // Title, four output lines and one divider span per body row.
-    try std.testing.expectEqual(@as(usize, 13), contentChildren(content_root));
-    const history_content = content.history.dom_body.?.document().?.root.?.first_child.?.first_child.?.first_child.?;
+    const content_root = content.body.element.?;
+    // Title, four output lines, eight divider spans and the history subtree.
+    try std.testing.expectEqual(@as(usize, 14), contentChildren(content_root));
+    const history_content = content.history.body.element.?.first_child.?.first_child.?.first_child.?;
     try std.testing.expectEqual(@as(usize, 2), contentChildren(history_content));
     try std.testing.expectEqual(ui.Pointer.pointer, history_content.first_child.?.lastChild().?.style().pointer.?);
 }

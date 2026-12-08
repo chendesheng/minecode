@@ -90,6 +90,10 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
         .{ .id = "changes", .title = "Changes", .context = &first, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
         .{ .id = "graph", .title = "Graph", .context = &second, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions, .show_actions = .when_expanded },
     };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
     defer {
         container.deinit();
@@ -99,6 +103,7 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
     const rect = ui.Rect.fromFloats(0, 0, 20, 10);
     var grid = try ui.CellGrid.init(allocator, 20, 10);
     defer grid.deinit();
+    try container.create(parent);
     try container.render(&grid, rect, false, null);
 
     const header_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
@@ -137,7 +142,7 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
     container.setHoveredAt(action_x.?, header_y);
     try testing.expect(action_node.isHovered());
     container.clearHover();
-    try testing.expect(container.headers.items[1].surface.?.document().hoverTarget() == null);
+    try testing.expect(parent.document.hoverTarget() == null);
     try testing.expect(!action_node.isHovered());
 
     // A header rebuild (here: activation + focus changes the signature) keeps
@@ -207,6 +212,10 @@ test "ViewPaneContainer: CSS action visibility and keyboard focus follow pane st
         .{ .id = "changes", .title = "Changes", .context = &first, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions, .run_title_action = TestPane.runAction },
         .{ .id = "graph", .title = "Graph", .context = &second, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions, .show_actions = .when_expanded },
     };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 12 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
     defer {
         container.deinit();
@@ -215,6 +224,7 @@ test "ViewPaneContainer: CSS action visibility and keyboard focus follow pane st
     const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 20, 12);
     var grid = try ui.CellGrid.init(allocator, 20, 12);
     defer grid.deinit();
+    try container.create(parent);
     try container.render(&grid, rect, false, null);
     try testing.expectEqual(@as(usize, 0), container.headers.items[0].actions.len);
     try testing.expectEqual(@as(usize, 1), container.headers.items[1].actions.len);
@@ -269,6 +279,10 @@ test "ViewPaneContainer: a sash resizes the nearest expanded panes and dragging 
         .{ .id = "b", .title = "B", .context = &second, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
         .{ .id = "c", .title = "C", .context = &third, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
     };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 20 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
     defer {
         container.deinit();
@@ -295,6 +309,7 @@ test "ViewPaneContainer: a sash resizes the nearest expanded panes and dragging 
     event.y = ui.cell.snap(container.sections.items[2].header_rect.floatY());
     try testing.expect(try container.handleMouse(&event, rect));
     const source_y = event.y;
+    try container.create(parent);
     try container.render(&grid, rect, true, null);
     const upper_body_y: usize = 1;
     const lower_body_y = ui.cell.snap(container.sections.items[0].body_rect.floatBottom()) - 1;
@@ -523,6 +538,10 @@ const TreeViewFixture = struct {
 
 test "Tree View: DOM rows keep selection, hover and message output" {
     const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     var host_context: u8 = 0;
     const view = try tree_view_mod.CustomTreeView.create(allocator, "dom.tree", "DOM Tree", .{
         .context = &host_context,
@@ -552,6 +571,7 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     const rect = ui.Rect.fromFloats(0, 0, 40, 6);
     var grid = try ui.CellGrid.init(allocator, 40, 6);
     defer grid.deinit();
+    try pane.mount.?(pane.context, parent);
     try pane.render_body(pane.context, &grid, rect, true);
 
     const first_row = try grid.rowText(allocator, 0);
@@ -580,8 +600,8 @@ test "Tree View: DOM rows keep selection, hover and message output" {
 
     // Structure: the first row is a DOM node carrying the ported tree row
     // class, and the row window is the scroll view's content node.
-    const doc = view.dom_body.?.document().?;
-    var last: *ui.Node = doc.root.?.first_child orelse return error.ExpectedBody;
+    const body = view.body.element.?;
+    var last: *ui.Node = body.first_child orelse return error.ExpectedBody;
     while (last.next) |next| last = next;
     const viewport = last.first_child orelse return error.ExpectedViewport;
     const content = viewport.first_child orelse return error.ExpectedContent;

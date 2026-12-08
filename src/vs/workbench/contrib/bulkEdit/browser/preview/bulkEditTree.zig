@@ -14,7 +14,7 @@ const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const ranges = @import("../../../../../editor/common/core/range.zig");
 const tree_mod = @import("../../../../../base/browser/ui/tree/objectTree.zig");
 const list_mod = @import("../../../../../base/browser/ui/list/list.zig");
-const domViewSurface = @import("../../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const uri_util = @import("../../../../../base/common/stdUri.zig");
 const ThemeColors = @import("../../../../browser/themeColors.zig").ThemeColors;
 const SnippetParser = @import("../../../../../editor/contrib/snippet/browser/snippetParser.zig");
@@ -241,7 +241,7 @@ pub const BulkEditTree = struct {
     tree: *Tree,
     theme: ?*const ThemeColors = null,
     identity: BulkEditIdentityProvider = .{},
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ViewBody = .{},
     dom_scroll: ui.ScrollView = undefined,
 
     pub const ViewState = @import("../../../../../base/browser/ui/tree/abstractTree.zig").AbstractTreeViewState;
@@ -257,7 +257,7 @@ pub const BulkEditTree = struct {
         return self;
     }
     pub fn dispose(self: *BulkEditTree) void {
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.tree.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -357,19 +357,15 @@ pub const BulkEditTree = struct {
         try self.renderDomBody(grid, x, y, width, height);
     }
 
-    fn bodySurface(self: *BulkEditTree) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     fn renderDomBody(self: *BulkEditTree, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize) !void {
         self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const background = self.color("editor.background", .{ 30, 30, 33 });
-        const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
+        const root = try self.body.update(x, y, width, height, background);
+        const doc = root.document;
         const view = &self.tree.view.widget.view;
         const total = self.tree.count();
         const scroll_top = ui.cell.snap(view.scroll_top);
-        try self.dom_scroll.init(doc, doc.root.?, .{
+        try self.dom_scroll.init(doc, root, .{
             .width = width,
             .height = height,
             .content_height = total,
@@ -393,7 +389,7 @@ pub const BulkEditTree = struct {
                 continue;
             try self.renderDomRow(doc, self.dom_scroll.contentNode(), index, node, content_width);
         }
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 
     fn renderDomRow(
@@ -404,6 +400,8 @@ pub const BulkEditTree = struct {
         node: *const Tree.Model.Node,
         width: usize,
     ) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
         const element = node.element orelse return;
         const view = &self.tree.view.widget.view;
         var bg = self.color("editor.background", .{ 30, 30, 33 });
@@ -440,33 +438,33 @@ pub const BulkEditTree = struct {
         if (x >= right) return;
         switch (element.*) {
             .category => |category| {
-                const label = try clipText(doc.arena.allocator(), category.category.metadata.label, right - x, false);
+                const label = try clipText(scratch.allocator(), category.category.metadata.label, right - x, false);
                 try appendTextSpan(doc, row, x, right - x, label.text, .{ .color = fg, .dim = dim });
             },
             .file => |file| {
                 const deleted = file.operation.type_mask & @backingInt(preview.BulkFileOperationType.Delete) != 0;
-                const label = try clipText(doc.arena.allocator(), file.label, right - x, false);
+                const label = try clipText(scratch.allocator(), file.label, right - x, false);
                 try appendTextSpan(doc, row, x, right - x, label.text, .{ .color = fg, .dim = dim, .strikethrough = deleted });
                 x += label.width;
                 if (x < right -| 1) {
-                    const description = try clipText(doc.arena.allocator(), file.description, right - x - 1, false);
+                    const description = try clipText(scratch.allocator(), file.description, right - x - 1, false);
                     try appendTextSpan(doc, row, x + 1, right - x - 1, description.text, .{ .color = self.color("descriptionForeground", .{ 145, 145, 145 }) });
                 }
             },
             .text => |text| {
-                const prefix = try clipText(doc.arena.allocator(), text.prefix, right - x, false);
+                const prefix = try clipText(scratch.allocator(), text.prefix, right - x, false);
                 try appendTextSpan(doc, row, x, right - x, prefix.text, .{ .color = fg, .dim = dim });
                 x += prefix.width;
                 const selecting_width = right -| x;
-                const selecting = try clipText(doc.arena.allocator(), text.selecting, selecting_width, false);
+                const selecting = try clipText(scratch.allocator(), text.selecting, selecting_width, false);
                 try appendTextSpan(doc, row, x, selecting_width, selecting.text, .{ .color = self.color("diffEditor.removedTextForeground", .{ 245, 120, 120 }), .dim = dim, .strikethrough = true });
                 x += selecting.width;
                 const inserting_width = right -| x;
-                const inserting = try clipText(doc.arena.allocator(), text.inserting, inserting_width, false);
+                const inserting = try clipText(scratch.allocator(), text.inserting, inserting_width, false);
                 try appendTextSpan(doc, row, x, inserting_width, inserting.text, .{ .color = self.color("diffEditor.insertedTextForeground", .{ 129, 184, 139 }), .dim = dim });
                 x += inserting.width;
                 const suffix_width = right -| x;
-                const suffix = try clipText(doc.arena.allocator(), text.suffix, suffix_width, false);
+                const suffix = try clipText(scratch.allocator(), text.suffix, suffix_width, false);
                 try appendTextSpan(doc, row, x, suffix_width, suffix.text, .{ .color = fg, .dim = dim });
             },
         }

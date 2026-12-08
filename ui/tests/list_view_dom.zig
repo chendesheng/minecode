@@ -123,7 +123,7 @@ test "RowHost: materializes the visible window and recycles stable rows" {
 
 test "RowHost: paints rows at their content positions" {
     const allocator = testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 8, .rows = 3 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 8, .rows = 3 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);

@@ -11,14 +11,14 @@ const Class = enum(u16) { row_a = 0, row_b = 1, active = 2 };
 
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     rows: [row_count]*ui.Node = undefined,
     active_row: ?usize = null,
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = 40 });
         errdefer surface.deinit();
         const doc = surface.document();
         _ = try doc.registerSheet(.{ .styles = &.{

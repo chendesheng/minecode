@@ -1164,7 +1164,7 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
 
 test "paint: text overflow ellipsis is a display-only inline line operation" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 6, .rows = 4 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 6, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -1208,7 +1208,7 @@ test "paint: text overflow ellipsis is a display-only inline line operation" {
 
 test "paint: text overflow uses the content edge only for clipping blocks" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 12, .rows = 6 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 12, .rows = 6 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -1321,7 +1321,7 @@ test "paint: text overflow hides a non-fitting atomic inline item without changi
 
 test "selectable text rows paint and copy a reverse multiline range" {
     const a = std.testing.allocator;
-    var surface = try ui.Surface.init(a, .{ .cols = 12, .rows = 3 });
+    var surface = try ui.Window.init(a, .{ .cols = 12, .rows = 3 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -1364,7 +1364,7 @@ test "user-select defaults to none and only an opted-in subtree copies and flash
     const a = std.testing.allocator;
     var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
     defer runtime.deinit();
-    var surface = try ui.Surface.init(a, .{ .cols = 16, .rows = 5 });
+    var surface = try ui.Window.init(a, .{ .cols = 16, .rows = 5 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -1459,7 +1459,7 @@ test "user-select defaults to none and only an opted-in subtree copies and flash
 
 test "non-focusable text may opt into selection under a focusable container" {
     const a = std.testing.allocator;
-    var surface = try ui.Surface.init(a, .{ .cols = 12, .rows = 2 });
+    var surface = try ui.Window.init(a, .{ .cols = 12, .rows = 2 });
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
@@ -1488,4 +1488,24 @@ test "non-focusable text may opt into selection under a focusable container" {
     const event = doc.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
     try std.testing.expect(event.default_prevented);
     try std.testing.expect(clipboard.called);
+}
+
+test "positioned siblings use the same stacking order for painting and hit testing" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 4, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const parent = try doc.createElement(.div);
+    doc.setRoot(parent);
+    const front = try doc.createElement(.div);
+    try front.setStyle(.{ .position = .absolute, .z_index = 2, .width = .{ .cells = 2 }, .height = .{ .cells = 1 }, .background = .{ .r = 0, .g = 255, .b = 0 } });
+    _ = try parent.appendChild(front);
+    const back = try doc.createElement(.div);
+    try back.setStyle(.{ .position = .absolute, .width = .{ .cells = 2 }, .height = .{ .cells = 1 }, .background = .{ .r = 255, .g = 0, .b = 0 } });
+    _ = try parent.appendChild(back);
+    try window.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0, .g = 255, .b = 0 }), window.grid().bg[0]);
+    try std.testing.expectEqual(front, (try window.elementFromPoint(0, 0)).?);
+    front.remove();
+    try std.testing.expectEqual(back, (try window.elementFromPoint(0, 0)).?);
 }

@@ -1,6 +1,6 @@
 // Port of `src/vs/editor/common/core/cursorColumns.ts`.
 // Terminal adaptation: measureCodepoint projects the same visible-column rules
-// to the width callback required by ui.Surface.
+// to the width callback required by ui.Window.
 const std = @import("std");
 const strings = @import("../../../base/common/strings.zig");
 const grapheme = @import("../../../base/common/graphemeBreak.zig");

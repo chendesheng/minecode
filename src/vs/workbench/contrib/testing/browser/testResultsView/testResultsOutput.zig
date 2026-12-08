@@ -11,13 +11,13 @@ const ui = @import("ui");
 /// Builds the output title row and visible lines under `doc`'s root. `rect` is
 /// in the caller's body coordinates; the caller prepared the root and its
 /// background with `domViewSurface.BodySurface.begin`.
-pub fn renderDom(doc: *ui.Document, rect: ui.Rect, title: []const u8, text: []const u8, scroll: *usize, focused: bool) !void {
+pub fn renderDom(parent: *ui.Node, rect: ui.Rect, title: []const u8, text: []const u8, scroll: *usize, focused: bool) !void {
     const x = rect.x.snap();
     const y = rect.y.snap();
     const width = rect.w.snap();
     const height = rect.h.snap();
     if (width == 0 or height == 0) return;
-    const parent = doc.root orelse return;
+    const doc = parent.document;
     const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };
     try appendTextSpan(doc, parent, x, y, width, title, fg, focused);
     const count = std.mem.count(u8, text, "\n") + 1;
@@ -49,7 +49,9 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
         .white_space = .pre,
         .overflow = .hidden,
     });
-    const text = try doc.createText(try visibleLine(doc, value));
+    var buffer: std.ArrayList(u8) = .empty;
+    defer buffer.deinit(doc.allocator);
+    const text = try doc.createText(try visibleLine(doc.allocator, &buffer, value));
     try text.setStyle(.{ .color = fg, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
@@ -59,10 +61,9 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
 /// dropped, and every other control byte becomes one space, which is what the
 /// cell painter used to put in that cell. Lines without control bytes keep
 /// their original slice.
-fn visibleLine(doc: *ui.Document, line: []const u8) ![]const u8 {
+fn visibleLine(allocator: std.mem.Allocator, buffer: *std.ArrayList(u8), line: []const u8) ![]const u8 {
     for (line) |byte| {
         if (byte >= 0x20 and byte != 0x7f) continue;
-        var buffer: std.ArrayList(u8) = .empty;
         var index: usize = 0;
         while (index < line.len) {
             // Do not paint terminal marker sequences as text.
@@ -95,10 +96,10 @@ fn visibleLine(doc: *ui.Document, line: []const u8) ![]const u8 {
             const start = index;
             index += decoded.len;
             if (decoded.cp < 32 or decoded.cp == 127) {
-                try buffer.append(doc.arena.allocator(), ' ');
+                try buffer.append(allocator, ' ');
                 continue;
             }
-            try buffer.appendSlice(doc.arena.allocator(), line[start..index]);
+            try buffer.appendSlice(allocator, line[start..index]);
         }
         return buffer.items;
     }

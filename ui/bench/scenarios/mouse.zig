@@ -32,13 +32,13 @@ const Counter = struct {
 
 const State = struct {
     allocator: std.mem.Allocator,
-    surface: *ui.Surface,
+    surface: *ui.Window,
     counter: *Counter,
 
     fn init(allocator: std.mem.Allocator) !State {
-        const surface = try allocator.create(ui.Surface);
+        const surface = try allocator.create(ui.Window);
         errdefer allocator.destroy(surface);
-        surface.* = try ui.Surface.init(allocator, .{ .cols = 100, .rows = rows });
+        surface.* = try ui.Window.init(allocator, .{ .cols = 100, .rows = rows });
         errdefer surface.deinit();
 
         const counter = try allocator.create(Counter);

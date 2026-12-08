@@ -23,6 +23,7 @@ pub const Pane = struct {
     id: []const u8,
     title: []const u8,
     context: *anyopaque,
+    mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     render_body: *const fn (context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) anyerror!void,
     set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
     handle_key: *const fn (context: *anyopaque, event: *ui.KeyEvent) anyerror!bool,
@@ -90,7 +91,7 @@ const SashDrag = struct {
 };
 
 pub const ViewPaneContainer = struct {
-    const PaneVisibility = struct { view: bool = false, body: bool = false };
+    const PaneVisibility = struct { view: bool = false, body: bool = false, element: ?*ui.Node = null };
 
     allocator: Allocator,
     io: std.Io,
@@ -100,6 +101,7 @@ pub const ViewPaneContainer = struct {
     headers: std.ArrayList(view_pane.Header),
     sections: std.ArrayList(Section),
     active_id: ?[]const u8 = null,
+    element: ?*ui.Node = null,
     fixed_header: ?Pane = null,
     fixed_header_rect: ui.Rect = .{},
     fixed_header_focused: bool = false,
@@ -121,7 +123,7 @@ pub const ViewPaneContainer = struct {
     drop_activity: ?ui.Rect = null,
     native_outline: bool = false,
     sashes: std.ArrayList(Sash) = .empty,
-    sash_surface: ?ui.Surface = null,
+    sash_body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     sash_hovered: ?usize = null,
     sash_dragging: ?SashDrag = null,
     last_sash_click: ?struct { index: usize, time: i64 } = null,
@@ -167,12 +169,30 @@ pub const ViewPaneContainer = struct {
         return self;
     }
 
+    pub fn create(self: *ViewPaneContainer, parent: *ui.Node) !void {
+        if (self.element) |element| {
+            if (element.parent != parent) _ = try parent.appendChild(element);
+            return;
+        }
+        const element = try parent.document.createElement(.div);
+        _ = try parent.appendChild(element);
+        self.element = element.retain();
+    }
+
     /// Releases the header surfaces and lists. The owner destroys the struct,
     /// matching the other terminal view objects.
     pub fn deinit(self: *ViewPaneContainer) void {
         self.setVisible(false);
+        if (self.element) |element| {
+            element.remove();
+            element.release();
+        }
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
+        for (self.visibility.items) |state| if (state.element) |element| {
+            element.remove();
+            element.release();
+        };
         self.visibility.deinit(self.allocator);
         self.panes.deinit(self.allocator);
         for (self.headers.items) |*header| header.deinit();
@@ -180,8 +200,7 @@ pub const ViewPaneContainer = struct {
         self.sections.deinit(self.allocator);
         self.sashes.deinit(self.allocator);
         self.body_rows.deinit(self.allocator);
-        if (self.sash_surface) |*surface| surface.deinit();
-        self.sash_surface = null;
+        self.sash_body.deinit();
         self.* = undefined;
     }
 
@@ -218,6 +237,10 @@ pub const ViewPaneContainer = struct {
         const index = self.paneIndex(id) orelse return;
         const pane = self.panes.items[index];
         const previous = self.visibility.items[index];
+        if (previous.element) |element| {
+            element.remove();
+            element.release();
+        }
         if (previous.body) if (pane.set_body_visible) |callback| callback(pane.context, false);
         if (previous.view) if (pane.set_visible) |callback| callback(pane.context, false);
         if (idEquals(self.focused_body, id)) {
@@ -252,6 +275,9 @@ pub const ViewPaneContainer = struct {
     pub fn setVisible(self: *ViewPaneContainer, visible: bool) void {
         if (self.visible == visible) return;
         self.visible = visible;
+        if (!visible) {
+            if (self.element) |element| element.remove();
+        }
         self.updateBodyVisibility();
     }
 
@@ -288,7 +314,12 @@ pub const ViewPaneContainer = struct {
             const view_visible = self.visible and self.model.isVisible(pane.id);
             const body_visible = view_visible and (merged or !self.model.isCollapsed(pane.id));
             const previous = self.visibility.items[index];
-            self.visibility.items[index] = .{ .view = view_visible, .body = body_visible };
+            self.visibility.items[index].view = view_visible;
+            self.visibility.items[index].body = body_visible;
+            if (!view_visible or merged) if (self.headers.items[index].body.element) |element| element.remove();
+            if (!body_visible) {
+                if (previous.element) |element| element.remove();
+            }
             if (previous.view != view_visible) if (pane.set_visible) |callback| callback(pane.context, view_visible);
             if (previous.body != body_visible) if (pane.set_body_visible) |callback| callback(pane.context, body_visible);
         }
@@ -529,12 +560,31 @@ pub const ViewPaneContainer = struct {
         palette: ?*const theme_colors_mod.ThemeColors,
     ) !void {
         try self.layout(content);
+        if (self.element) |element| {
+            const parent = element.parent orelse return;
+            if (parent.document.defaultView()) |window| try window.ensureLayout();
+            const bounds = parent.boundingRect();
+            const style = ui.Style{
+                .position = .absolute,
+                .left = .{ .cells = @floatCast(content.floatX() - bounds.floatX()) },
+                .top = .{ .cells = @floatCast(content.floatY() - bounds.floatY()) },
+                .width = .{ .cells = @floatCast(content.floatW()) },
+                .height = .{ .cells = @floatCast(content.floatH()) },
+                .overflow = .hidden,
+            };
+            if (!std.meta.eql(element.style().*, style)) try element.setStyle(style);
+        }
         var background = ui.Color{ .r = 30, .g = 30, .b = 33 };
         if (palette) |colors| background = colors.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 });
         grid.fillLayoutRect(content, .{
             .bg = ui.cell.packColor(background),
         });
-        if (self.fixed_header) |header| if (self.fixed_header_rect.floatH() > 0) try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
+        if (self.fixed_header) |header| {
+            if (self.fixed_header_rect.floatH() > 0) {
+                if (header.mount) |mount| if (self.element) |element| try mount(header.context, element);
+                try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
+            }
+        }
         for (self.sections.items) |section| {
             const index = self.paneIndex(section.id) orelse continue;
             const pane = self.panes.items[index];
@@ -547,12 +597,39 @@ pub const ViewPaneContainer = struct {
                 header.setActions(if (show) pane.title_actions(pane.context) else &.{});
                 header.focused_action = if (header_focused) self.focused_action else null;
                 header.native_outline = self.native_outline;
-                try header.render(grid, section.header_rect, palette, header_focused and self.focused_action == null);
+                try header.render(self.element orelse return error.ViewNotMounted, grid, section.header_rect, palette, header_focused and self.focused_action == null);
             }
             if (section.body_rect.floatH() > 0) {
+                if (pane.mount) |mount| {
+                    if (self.element) |parent| {
+                        const state = &self.visibility.items[index];
+                        const element = state.element orelse blk: {
+                            const node = try parent.document.createElement(.div);
+                            _ = try parent.appendChild(node);
+                            state.element = node.retain();
+                            break :blk node;
+                        };
+                        if (element.parent != parent) _ = try parent.appendChild(element);
+                        const style = ui.Style{
+                            .position = .absolute,
+                            .left = .{ .cells = @floatCast(section.body_rect.floatX() - content.floatX()) },
+                            .top = .{ .cells = @floatCast(section.body_rect.floatY() - content.floatY()) },
+                            .width = .{ .cells = @floatCast(section.body_rect.floatW()) },
+                            .height = .{ .cells = @floatCast(section.body_rect.floatH()) },
+                            .overflow = .hidden,
+                        };
+                        if (!std.meta.eql(element.style().*, style)) try element.setStyle(style);
+                        try mount(pane.context, element);
+                    }
+                }
                 if (pane.set_icon_presenter) |setIcons| setIcons(pane.context, if (palette) |colors| colors.icons else null);
                 try pane.render_body(pane.context, grid, section.body_rect, pane_focused and !header_focused);
             }
+        }
+        if (self.element) |parent| {
+            try self.sash_body.mount(parent);
+            const layer = try self.sash_body.update(content.x.snap(), content.y.snap(), content.w.snap(), content.h.snap(), null);
+            layer.setPointerEvents(false);
         }
         for (self.sashes.items, 0..) |divider, index| {
             const sash = divider.rect;
@@ -570,29 +647,21 @@ pub const ViewPaneContainer = struct {
         }
     }
 
-    /// The horizontal divider between stacked panes used to be painted cell by
-    /// cell. It is chrome owned by this container, so it gets the same DOM
-    /// treatment as the pane headers: a one-row retained surface blitted at the
-    /// sash rect.
+    /// Appends a one-row divider between adjacent panes.
     fn renderSash(self: *ViewPaneContainer, grid: *ui.CellGrid, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
         const left = sash.x.snap() + 1;
         const right = sash.right().snap() -| 1;
         const width = right -| left;
         if (width == 0) return;
-        if (self.sash_surface == null) {
-            self.sash_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = 1 });
-        } else {
-            try self.sash_surface.?.resize(width, 1);
-        }
-        const surface = &self.sash_surface.?;
-        const doc = surface.document();
-        doc.clear();
+        const parent = self.sash_body.element orelse return error.ViewNotMounted;
+        const doc = parent.document;
+        const origin = parent.boundingRect();
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
+            .left = .{ .cells = @floatFromInt(left -| origin.x.snap()) },
+            .top = .{ .cells = @floatFromInt(sash.y.snap() -| origin.y.snap()) },
+            .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
             .background = background,
         });
@@ -607,15 +676,15 @@ pub const ViewPaneContainer = struct {
             .overflow = .hidden,
         });
         const glyph = "─";
-        const line = try doc.arena.allocator().alloc(u8, width * glyph.len);
+        const line = try self.allocator.alloc(u8, width * glyph.len);
+        defer self.allocator.free(line);
         for (0..width) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
         const text = try doc.createText(line);
         try text.setStyle(.{ .color = color });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
-        doc.setRoot(root);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), left, sash.y.snap(), width, 1);
+        _ = try parent.appendChild(root);
+        try doc.defaultView().?.paintElementInto(root, grid);
     }
 
     pub fn paintDropOverlay(grid: *ui.CellGrid, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -651,11 +720,9 @@ pub const ViewPaneContainer = struct {
             if (section.header_rect.floatH() == 0) continue;
             const index = self.paneIndex(section.id) orelse continue;
             const header = &self.headers.items[index];
-            const surface = header.surface orelse continue;
             for (header.nodes.items) |entry| {
                 if (entry.toggle or !std.mem.eql(u8, entry.id, id)) continue;
-                const box = surface.box_tree.find(entry.node) orelse continue;
-                const visible = section.header_rect.intersect(ui.Rect.fromFloats(section.header_rect.floatX() + box.rect.floatX(), section.header_rect.floatY(), box.rect.floatW(), section.header_rect.floatH()));
+                const visible = section.header_rect.intersect(entry.node.boundingRect());
                 if (visible.w.raw > 0) return visible;
             }
         }
@@ -947,7 +1014,7 @@ pub const ViewPaneContainer = struct {
             const header_y = section.header_rect.y.snap();
             const header_w = section.header_rect.w.snap();
             if (x >= header_x and x < header_x + header_w and y == header_y) {
-                header.setHoveredAt(x - header_x, y - header_y);
+                header.setHoveredAt(x, y);
             } else {
                 header.clearHover();
             }

@@ -267,10 +267,10 @@ test "image loader: remote sources share the runtime HTTP cache" {
     runtime.setProtocol(.unicode_placeholders);
 
     const makeSurface = struct {
-        fn make(alloc: std.mem.Allocator, runtime_ptr: *ui.image.Runtime, fetch_context: *Fake) !*ui.Surface {
-            const surface = try alloc.create(ui.Surface);
+        fn make(alloc: std.mem.Allocator, runtime_ptr: *ui.image.Runtime, fetch_context: *Fake) !*ui.Window {
+            const surface = try alloc.create(ui.Window);
             errdefer alloc.destroy(surface);
-            surface.* = try ui.Surface.init(alloc, .{
+            surface.* = try ui.Window.init(alloc, .{
                 .cols = 4,
                 .rows = 2,
                 .image_runtime = runtime_ptr,

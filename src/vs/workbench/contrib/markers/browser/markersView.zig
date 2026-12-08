@@ -12,7 +12,7 @@ const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const marker_service_mod = @import("../../../../platform/markers/common/markerService.zig");
 const MarkerService = marker_service_mod.MarkerService;
@@ -75,7 +75,7 @@ pub const MarkersView = struct {
     scroll: usize = 0,
     counts: Counts = .{},
     /// Retained DOM body for the header, visible rows and the cell scrollbar.
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
@@ -113,7 +113,7 @@ pub const MarkersView = struct {
     pub fn deinit(self: *MarkersView) void {
         self.unlisten();
         self.on_did_change.deinit();
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();
         self.model.deinit();
@@ -472,11 +472,6 @@ pub const MarkersView = struct {
         try self.renderDomBody(grid, x, y, width, height, focused, options);
     }
 
-    fn bodySurface(self: *MarkersView) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     /// Builds the header, the visible row window under a `ScrollView` and the
     /// terminal cell scrollbar as `ui` nodes, then blits the surface into the
     /// host grid. Selection and scroll state stay in this view; the DOM only
@@ -492,8 +487,8 @@ pub const MarkersView = struct {
         options: RenderOptions,
     ) !void {
         const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
-        const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(x, y, width, height, background);
+        const doc = root.document;
         const header_rows = options.headerRows();
 
         if (options.show_header) {
@@ -531,7 +526,7 @@ pub const MarkersView = struct {
             const message = try fitText(self.allocator, "No problems detected", width -| 2, false);
             defer self.allocator.free(message);
             try appendCellText(doc, root, 1, header_rows, width -| 2, message, .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
-            try self.bodySurface().finish(grid, x, y, width, height);
+            try self.body.paint(grid);
             return;
         }
 
@@ -617,7 +612,7 @@ pub const MarkersView = struct {
             }
         }
 
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 };
 

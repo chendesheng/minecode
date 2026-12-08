@@ -378,7 +378,7 @@ pub const PerfCounters = struct {
 
 pub const View = struct {
     const Mount = struct {
-        surface: *ui.Surface,
+        surface: *ui.Window,
         parent: *ui.Node,
         x: usize,
         y: usize,
@@ -388,8 +388,9 @@ pub const View = struct {
     handle: editor_view.IEditorView = undefined,
     allocator: std.mem.Allocator,
     editor: *Editor,
-    surface: ui.Surface,
+    surface: ui.Window,
     owns_surface: bool = false,
+    requires_mount: bool = false,
     pointer_shapes: bool = false,
     mount: ?Mount = null,
     viewport_width: usize = 0,
@@ -546,6 +547,12 @@ pub const View = struct {
         return &self.handle;
     }
 
+    pub fn createWorkbenchHandle(allocator: std.mem.Allocator, editor: *Editor) !*editor_view.IEditorView {
+        const handle = try createHandle(allocator, editor);
+        nativeView(handle).requires_mount = true;
+        return handle;
+    }
+
     /// Only the terminal host and its renderer tests inspect native state.
     pub fn nativeView(handle: *editor_view.IEditorView) *View {
         return @ptrCast(@alignCast(handle.context));
@@ -572,13 +579,14 @@ pub const View = struct {
         self.allocator.destroy(self);
     }
 
-    fn renderSurface(self: *View) *ui.Surface {
+    fn renderSurface(self: *View) *ui.Window {
         return if (self.mount) |mount| mount.surface else &self.surface;
     }
 
     fn ensureSurface(self: *View) !void {
         if (self.mount != null or self.owns_surface) return;
-        self.surface = try ui.Surface.init(self.allocator, .{
+        if (self.requires_mount) return error.ViewNotMounted;
+        self.surface = try ui.Window.init(self.allocator, .{
             .cols = self.editor.screen_width,
             .rows = self.editor.screen_height,
             .tab_size = self.editor.tabSize(),
@@ -598,7 +606,8 @@ pub const View = struct {
 
     /// Attaches the editor element to a workbench editor instance. Moving the
     /// tab reparents the same element in the shared document.
-    pub fn mountInto(self: *View, surface: *ui.Surface, parent: *ui.Node, x: usize, y: usize, left: usize) !void {
+    pub fn mountInto(self: *View, parent: *ui.Node, x: usize, y: usize, left: usize) !void {
+        const surface = parent.document.defaultView() orelse return error.MissingWindow;
         if (self.mount) |previous| {
             std.debug.assert(previous.surface == surface);
             if (self.root_node) |root| {
@@ -1837,6 +1846,10 @@ pub const View = struct {
     pub fn focusEditor(self: *View) void {
         if (ViewBinding.embeddedFocus(self.editor)) |child| {
             child.view.focusEditor();
+            return;
+        }
+        if (self.requires_mount and self.mount == null) {
+            self.pending_text_focus = true;
             return;
         }
         const root = self.ensureEditorRoot() catch return;
@@ -7969,7 +7982,7 @@ test "View: embedded editor releases its mounted document before view-zone clipp
             try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             const mount = self.parent.surfaceContext();
             self.child.editor.setViewport(info.width, info.height);
-            try self.child.mountInto(mount.surface, root, mount.x + info.left, mount.y + @as(usize, @intFromFloat(@max(0, info.viewport_top))), 0);
+            try self.child.mountInto(root, mount.x + info.left, mount.y + @as(usize, @intFromFloat(@max(0, info.viewport_top))), 0);
             try self.child.paint();
             return root;
         }

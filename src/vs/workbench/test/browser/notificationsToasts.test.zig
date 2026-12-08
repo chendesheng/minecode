@@ -121,13 +121,17 @@ test "Notifications: DOM list wraps message text, actions and header" {
     const item = model.notifications.items[0];
     try t.expect(item.expanded);
 
+    var window = try ui.Window.init(a, .{ .cols = 32, .rows = 10 });
+    defer window.deinit();
+    const parent = try window.document().createElement(.div);
+    window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
     var grid = try ui.CellGrid.init(a, 32, 10);
     defer grid.deinit();
 
     const width: usize = 30;
-    try list.beginFrame(1, 0, width, 10);
+    try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, @floatFromInt(width), 1), null);
     const height = List.rowHeight(item, width, 2);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, @floatFromInt(width), @floatFromInt(height)), null, false);
@@ -203,13 +207,17 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     defer handle.release();
     const item = model.notifications.items[0];
 
+    var window = try ui.Window.init(a, .{ .cols = 26, .rows = 10 });
+    defer window.deinit();
+    const parent = try window.document().createElement(.div);
+    window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
     var grid = try ui.CellGrid.init(a, 26, 10);
     defer grid.deinit();
     const width: usize = 24;
     const height = List.rowHeight(item, width, 2);
-    try list.beginFrame(1, 0, width, 10);
+    try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(height)), null, false);
     try list.endFrame(&grid);
 
@@ -232,7 +240,7 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     }
     try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
     list.clear();
-    try list.beginFrame(1, 0, 20, 10);
+    try list.beginFrame(parent, 1, 0, 20, 10);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, 20, @floatFromInt(List.rowHeight(item, 20, 2))), null, true);
     try list.endFrame(&grid);
     try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
@@ -272,12 +280,16 @@ test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
     });
     defer handle.release();
     const item = model.notifications.items[0];
+    var window = try ui.Window.init(a, .{ .cols = 58, .rows = 10 });
+    defer window.deinit();
+    const parent = try window.document().createElement(.div);
+    window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
     var grid = try ui.CellGrid.init(a, 58, 10);
     defer grid.deinit();
     const width = 56;
-    try list.beginFrame(1, 0, width, 10);
+    try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, width, 1), &palette);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(List.rowHeight(item, width, 2))), &palette, false);
     try list.endFrame(&grid);

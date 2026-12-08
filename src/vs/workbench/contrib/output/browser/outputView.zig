@@ -13,7 +13,7 @@ const views_mod = @import("../../../services/views/common/viewsService.zig");
 const Layout = @import("../../../services/layout/browser/layoutService.zig");
 const PaneCompositePart = @import("../../../browser/parts/paneCompositePart.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 
 pub const OutputViewPane = struct {
     pub const ID = output.OUTPUT_VIEW_ID;
@@ -24,7 +24,7 @@ pub const OutputViewPane = struct {
     host: struct { context: *anyopaque, changed: *const fn (*anyopaque) void },
     scroll: usize = 0,
     page_rows: usize = 1,
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ViewBody = .{},
     model_listener: ?usize = null,
     active_listener: ?usize = null,
     open_listener: ?usize = null,
@@ -46,8 +46,7 @@ pub const OutputViewPane = struct {
         if (self.open_listener) |id| self.pane.on_did_pane_composite_open.unlisten(id);
         if (self.close_listener) |id| self.pane.on_did_pane_composite_close.unlisten(id);
         if (self.visibility_listener) |id| self.layout.on_did_change_part_visibility.unlisten(id);
-        if (self.dom_body) |*body| body.deinit();
-        self.dom_body = null;
+        self.body.deinit();
         self.service.setVisible(false);
     }
 
@@ -69,11 +68,6 @@ pub const OutputViewPane = struct {
     }
     fn updateVisibility(self: *OutputViewPane) void {
         self.service.setVisible(self.views.isViewVisible(ID));
-    }
-
-    fn bodySurface(self: *OutputViewPane) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.service.allocator);
-        return &self.dom_body.?;
     }
 
     pub fn handleKey(self: *OutputViewPane, event: *const ui.KeyEvent) !bool {
@@ -122,12 +116,11 @@ pub const OutputViewPane = struct {
         fg: ui.Color,
         bg: ui.Color,
     ) !void {
-        const body = self.bodySurface();
-        const doc = (try body.begin(width, height, bg)) orelse return;
+        const root = try self.body.update(x, y, width, height, bg);
         const active = self.service.active;
         try renderBodyDom(
-            doc,
-            ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)),
+            root,
+            ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)),
             if (active) |channel| channel.descriptor.label else null,
             if (active) |channel| channel.model.content else "",
             &self.scroll,
@@ -135,7 +128,7 @@ pub const OutputViewPane = struct {
             focused,
             fg,
         );
-        try body.finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 };
 
@@ -144,7 +137,7 @@ pub const OutputViewPane = struct {
 /// bottom-anchored `scroll` offset. `page_rows` is derived and clamped exactly
 /// as the cell painter did.
 fn renderBodyDom(
-    doc: *ui.Document,
+    root: *ui.Node,
     rect: ui.Rect,
     title: ?[]const u8,
     text: []const u8,
@@ -153,7 +146,7 @@ fn renderBodyDom(
     focused: bool,
     fg: ui.Color,
 ) !void {
-    const root = doc.root orelse return;
+    const doc = root.document;
     const left = rect.x.snap();
     const top = rect.y.snap();
     const width = rect.w.snap();
@@ -197,7 +190,9 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
         .white_space = .pre,
         .overflow = .hidden,
     });
-    const text = try doc.createText(try visibleLine(doc, value));
+    var buffer: std.ArrayList(u8) = .empty;
+    defer buffer.deinit(doc.allocator);
+    const text = try doc.createText(try visibleLine(doc.allocator, &buffer, value));
     try text.setStyle(.{ .color = fg, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
@@ -207,13 +202,12 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
 /// The cell painter skipped control characters without advancing a cell, so
 /// they must not reach the text layout either. Lines without controls keep
 /// their original slice.
-fn visibleLine(doc: *ui.Document, line: []const u8) ![]const u8 {
+fn visibleLine(allocator: std.mem.Allocator, buffer: *std.ArrayList(u8), line: []const u8) ![]const u8 {
     for (line) |byte| {
         if (byte >= 0x20 and byte != 0x7f) continue;
-        var buffer: std.ArrayList(u8) = .empty;
         for (line) |value| {
             if (value < 0x20 or value == 0x7f) continue;
-            try buffer.append(doc.arena.allocator(), value);
+            try buffer.append(allocator, value);
         }
         return buffer.items;
     }
@@ -222,7 +216,7 @@ fn visibleLine(doc: *ui.Document, line: []const u8) ![]const u8 {
 
 test "View: output body builds the title, lines and no-channel message" {
     const allocator = std.testing.allocator;
-    var surface = try ui.Surface.init(allocator, .{ .cols = 20, .rows = 4 });
+    var surface = try ui.Window.init(allocator, .{ .cols = 20, .rows = 4 });
     defer surface.deinit();
     const doc = surface.document();
     const bg = ui.Color{ .r = 30, .g = 30, .b = 33 };
@@ -240,7 +234,7 @@ test "View: output body builds the title, lines and no-channel message" {
 
     var scroll: usize = 0;
     var page_rows: usize = 0;
-    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg);
     try std.testing.expectEqual(@as(usize, 3), page_rows);
     // Bottom-anchored: scroll 0 shows the tail, so "two", "three" and "four".
     const title = root.firstChild().?;
@@ -266,12 +260,12 @@ test "View: output body builds the title, lines and no-channel message" {
     // Scrolling up keeps the existing offset semantics: one line per unit.
     scroll = 1;
     root.clearChildren();
-    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
     try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
 
     // Without an active channel the body is the no-channel message only.
     root.clearChildren();
-    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg);
     try std.testing.expect(root.firstChild() != null);
     try std.testing.expect(root.firstChild().?.nextSibling() == null);
     try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.asText().data);

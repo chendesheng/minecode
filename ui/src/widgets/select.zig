@@ -697,6 +697,8 @@ pub const Select = struct {
         };
         popup.setStyle(.{
             .position = .absolute,
+            // The native select popup appears above document content.
+            .z_index = std.math.maxInt(i32),
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = @floatFromInt(top) },
             .width = .{ .cells = @floatFromInt(width - 2 * border_cells) },

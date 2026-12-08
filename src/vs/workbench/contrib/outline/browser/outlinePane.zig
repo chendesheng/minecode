@@ -41,7 +41,7 @@ const theme_colors_mod = @import("../../../browser/themeColors.zig");
 const data_tree_mod = @import("../../../../base/browser/ui/tree/dataTree.zig");
 const abstract_tree_mod = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
-const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const view_state_mod = @import("./outline.zig");
 const OutlineViewState = view_state_mod.OutlineViewState;
 const OutlineSortOrder = view_state_mod.OutlineSortOrder;
@@ -105,7 +105,7 @@ pub const OutlinePane = struct {
     border: bool = false,
     /// Retained DOM surface for the visible tree rows. The tree keeps the row
     /// model, range map and input; this only replaces cell-row painting.
-    dom_body: ?domViewSurface.BodySurface = null,
+    body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
     action_buf: [2]views.TitleAction = undefined,
 
@@ -155,7 +155,7 @@ pub const OutlinePane = struct {
         self.detachEditor();
         self.disposeOutline();
         self.tree.deinit();
-        if (self.dom_body) |*body| body.deinit();
+        self.body.deinit();
         self.view_state.deinit();
         self.tree_arena.deinit();
         self.filter_text.deinit(self.allocator);
@@ -543,11 +543,6 @@ pub const OutlinePane = struct {
         try self.renderDomBody(grid, x, y, width, height, rect);
     }
 
-    fn bodySurface(self: *OutlinePane) *domViewSurface.BodySurface {
-        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
-        return &self.dom_body.?;
-    }
-
     /// Builds the visible row window as absolute `ui` nodes under a
     /// `ScrollView`, paints the surface and blits it into the host grid.
     /// Selection, hover, indent guides and sticky rows come from the tree;
@@ -562,18 +557,18 @@ pub const OutlinePane = struct {
         rect: ui.Rect,
     ) !void {
         const background_color = self.background();
-        const doc = (try self.bodySurface().begin(width, height, background_color)) orelse return;
-        const root = doc.root.?;
+        const root = try self.body.update(x, y, width, height, background_color);
+        const doc = root.document;
 
         if (self.message) |message| {
             try self.appendMessage(doc, root, width, message);
-            try self.bodySurface().finish(grid, x, y, width, height);
+            try self.body.paint(grid);
             return;
         }
         const total = self.tree.count();
         if (total == 0) {
             try self.appendMessage(doc, root, width, "No symbols found in the active document.");
-            try self.bodySurface().finish(grid, x, y, width, height);
+            try self.body.paint(grid);
             return;
         }
 
@@ -613,7 +608,7 @@ pub const OutlinePane = struct {
 
         try self.appendStickyRows(doc, root, content_width, height);
 
-        try self.bodySurface().finish(grid, x, y, width, height);
+        try self.body.paint(grid);
     }
 
     const TreeRowDetails = struct {
@@ -1139,6 +1134,10 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     };
     var service = OutlineService.init(allocator);
     defer service.deinit();
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 5 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
     const pane = try OutlinePane.init(allocator, .{
         .context = @ptrCast(&service),
         .active_editor = fakeNoEditor,
@@ -1179,6 +1178,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     var grid = try ui.CellGrid.init(allocator, 20, 5);
     defer grid.deinit();
     pane.tree.tree.view.options.render_indent_guides = .always;
+    try pane.body.mount(parent);
     try pane.render(&grid, ui.Rect.fromFloats(0, 0, 20, 5), true);
     try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(2, 1)]);
     try std.testing.expect(grid.cluster[grid.index(1, 1)] != 0x2502);
@@ -1188,14 +1188,14 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
 
     // The visible window is a DOM row per rendered node under the scroll
     // view's content; only the three visible rows are materialized.
-    const doc = pane.dom_body.?.document().?;
+    const doc = parent.document;
     try std.testing.expectEqual(@as(usize, 20), doc.cols);
     try std.testing.expectEqual(@as(usize, 5), doc.rows);
     const body_text = try doc.root.?.textContentAlloc(allocator);
     defer allocator.free(body_text);
     try std.testing.expect(std.mem.indexOf(u8, body_text, "Root") != null);
     try std.testing.expect(std.mem.indexOf(u8, body_text, "zeta") != null);
-    const scroll_root = doc.root.?.first_child.?;
+    const scroll_root = pane.body.element.?.first_child.?;
     const content = scroll_root.first_child.?.first_child.?;
     var visible_rows: usize = 0;
     var rows = ui.dom.children(content);
@@ -1211,7 +1211,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     try std.testing.expect(pane.handleMouse(&.{ .kind = .move, .x = 4, .y = 1, .button = .left }, ui.Rect.fromFloats(0, 0, 20, 5)));
     try pane.render(&grid, ui.Rect.fromFloats(0, 0, 20, 5), true);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[grid.index(6, 1)]);
-    try std.testing.expectEqual(ui.Pointer.pointer, (try pane.dom_body.?.surface.?.pointerAt(6, 1)).?);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try ui_window.pointerAt(6, 1)).?);
 
     try pane.toggleRow(0);
     try std.testing.expectEqual(@as(usize, 1), pane.rowCount());

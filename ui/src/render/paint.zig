@@ -42,7 +42,8 @@ pub fn paintDocument(doc: *dom.Document, grid: *CellGrid) !void {
 }
 
 pub fn paintTree(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid) !void {
-    return paintTreeWithBorderCapabilities(tree, doc, grid, .{});
+    try paintTreeWithBorderCapabilities(tree, doc, grid, .{});
+    grid.text_cursor = focusedTextCursor(tree, doc, grid);
 }
 
 pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
@@ -53,14 +54,91 @@ pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom
     try paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{
         .cell_borders = tree.cell_borders,
         .capabilities = capabilities,
-        .line_ellipses = &tree.line_ellipses,
+        .tree = tree,
     });
+}
+
+/// Paint a mounted element in window coordinates for hosts with native cell layers.
+pub fn paintElement(tree: *const box.BoxTree, node: *dom.Node, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
+    const element = tree.find(node) orelse return;
+    const viewport = Rect{ .w = Unit.fromUsize(grid.cols), .h = Unit.fromUsize(grid.rows) };
+    const parent = ancestorPaint(node.document, element.parent, viewport);
+    try paintBox(node.document, element, grid, parent.style, parent.visibility, parent.hover_visibility, parent.clip, .{
+        .cell_borders = tree.cell_borders,
+        .capabilities = capabilities,
+        .tree = tree,
+    });
+}
+
+const TextCursor = @import("../terminal/screen.zig").TextCursor;
+
+fn cursorAtBox(doc: *const dom.Document, current: *const LayoutBox, grid: *const CellGrid, clip: Rect) ?TextCursor {
+    const cursor = doc.text_cursor orelse return null;
+    if (current.owner != cursor.owner) return null;
+    const content = current.content_rect;
+    const x = content.x.add(Unit.fromUsize(cursor.column));
+    const bounds = ClipBounds.init(grid, Rect.intersect(content, clip));
+    if (x.raw < 0 or content.y.raw < 0 or !bounds.contains(x.snap(), content.y.snap())) return null;
+    return .{ .col = x.snap(), .row = content.y.snap() };
+}
+
+/// Resolve the focused control's caret through the same ancestor clip as its text.
+pub fn focusedTextCursor(tree: *const box.BoxTree, doc: *const dom.Document, grid: *const CellGrid) ?TextCursor {
+    const cursor = doc.text_cursor orelse return null;
+    if (doc.focusedElement() != cursor.owner) return null;
+    const current = tree.find(cursor.owner) orelse return null;
+    const viewport = Rect{ .w = Unit.fromUsize(grid.cols), .h = Unit.fromUsize(grid.rows) };
+    const state = ancestorPaint(doc, current, viewport);
+    if (state.visibility != .visible) return null;
+    return cursorAtBox(doc, current, grid, state.clip);
+}
+
+const ChildPaint = struct {
+    style: PaintStyle = .{},
+    visibility: style_mod.Visibility = .visible,
+    hover_visibility: ?style_mod.Visibility = null,
+    hover: ?style_mod.HoverStyle = null,
+    clip: Rect,
+};
+
+fn ancestorPaint(doc: *const dom.Document, ancestor: ?*const LayoutBox, viewport: Rect) ChildPaint {
+    const current = ancestor orelse return .{ .clip = viewport };
+    const parent = ancestorPaint(doc, current.parent, viewport);
+    return childPaint(doc, current, parent.style, parent.hover_visibility, parent.clip);
+}
+
+fn childPaint(doc: *const dom.Document, current: *const LayoutBox, inherited: PaintStyle, hover_visibility: ?style_mod.Visibility, clip: Rect) ChildPaint {
+    const style = &current.style;
+    const anonymous = current.kind == .anonymous_inline or
+        current.kind == .anonymous_flex_item;
+    var base = if (hasPaintDelta(&current.paint_delta))
+        mergeTextStyle(inherited, current.paint_delta)
+    else
+        inherited;
+    if (!anonymous) base = mergeStyle(base, style);
+    const hover = if (current.kind == .element and doc.hover_target != null)
+        hoverStyleOf(current.owner)
+    else
+        null;
+    const own = if (hover) |value| mergeHoverStyle(base, value) else base;
+    const child_hover_visibility = if (hover) |value| value.visibility orelse hover_visibility else hover_visibility;
+    const visibility = child_hover_visibility orelse style.visibility;
+    return .{
+        .style = own,
+        .hover = hover,
+        .visibility = visibility,
+        .hover_visibility = child_hover_visibility,
+        .clip = switch (style.overflow) {
+            .visible => clip,
+            .hidden, .clip => Rect.intersect(clip, current.padding_rect),
+        },
+    };
 }
 
 const BorderOptions = struct {
     cell_borders: bool,
     capabilities: cell_border.Capabilities,
-    line_ellipses: *const box.LineEllipsisMap,
+    tree: *const box.BoxTree,
 };
 
 fn paintBox(
@@ -74,8 +152,8 @@ fn paintBox(
     borders: BorderOptions,
 ) anyerror!void {
     if (clip.isEmpty()) return;
-    const ellipses: []const box.LineEllipsis = if (borders.line_ellipses.count() > 0)
-        borders.line_ellipses.get(current) orelse &.{}
+    const ellipses: []const box.LineEllipsis = if (borders.tree.line_ellipses.count() > 0)
+        borders.tree.line_ellipses.get(current) orelse &.{}
     else
         &.{};
     if (ellipses.len == 0) {
@@ -159,20 +237,10 @@ fn paintBoxContent(
             if (style.display == .none or style.display == .contents) return;
 
             const rect = current.rect;
-            const anonymous = current.kind == .anonymous_inline or
-                current.kind == .anonymous_flex_item;
-            var base = if (hasPaintDelta(&current.paint_delta))
-                mergeTextStyle(inherited, current.paint_delta)
-            else
-                inherited;
-            if (!anonymous) base = mergeStyle(base, style);
-            const hover = if (current.kind == .element and doc.hover_target != null)
-                hoverStyleOf(current.owner)
-            else
-                null;
-            const own = if (hover) |value| mergeHoverStyle(base, value) else base;
-            const child_hover_visibility = if (hover) |value| value.visibility orelse hover_visibility else hover_visibility;
-            const visibility = child_hover_visibility orelse style.visibility;
+            const state = childPaint(doc, current, inherited, hover_visibility, clip);
+            const own = state.style;
+            const hover = state.hover;
+            const visibility = state.visibility;
             const visible = visibility == .visible;
             // A hidden box keeps its layout and hit box but paints only its
             // descendants that override visibility back to visible.
@@ -231,23 +299,7 @@ fn paintBoxContent(
                 }
             }
 
-            const child_clip = switch (style.overflow) {
-                .visible => clip,
-                .hidden, .clip => Rect.intersect(clip, current.padding_rect),
-            };
-
-            if (visible and current.kind == .element) {
-                if (doc.text_cursor) |cursor| {
-                    if (current.owner == cursor.owner) {
-                        const content = current.content_rect;
-                        const x = content.x.add(Unit.fromUsize(cursor.column));
-                        const bounds = ClipBounds.init(grid, Rect.intersect(content, child_clip));
-                        if (x.raw >= 0 and content.y.raw >= 0 and bounds.contains(x.snap(), content.y.snap())) {
-                            grid.text_cursor = .{ .col = x.snap(), .row = content.y.snap() };
-                        }
-                    }
-                }
-            }
+            const child_clip = state.clip;
 
             // A replaced box paints its image content instead of children.
             // Source-loaded images upload lazily here and declare the terminal
@@ -276,8 +328,8 @@ fn paintBoxContent(
                 return;
             }
 
-            for (current.children.items) |child| {
-                try paintBox(doc, child, grid, own, visibility, child_hover_visibility, child_clip, borders);
+            for (borders.tree.paintOrder(current)) |child| {
+                try paintBox(doc, child, grid, own, visibility, state.hover_visibility, child_clip, borders);
             }
         },
     }
