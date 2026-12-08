@@ -132,6 +132,8 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     const frame = layer.first_child orelse return error.TestUnexpectedResult;
     try std.testing.expect(frame.next == null);
     const icon_col = std.mem.indexOfScalar(u32, grid.cluster[grid.index(0, frame_y + 1)..][0..grid.cols], 0xE65D) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(frame_x + 3, icon_col);
+    try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(frame_x + 1, frame_y + 1)]);
     const expanded_row = try grid.rowText(allocator, frame_y + 1);
     defer allocator.free(expanded_row);
     try std.testing.expect(std.mem.indexOf(u8, expanded_row, "\u{E65D} a-dir") != null);
@@ -152,13 +154,13 @@ test "breadcrumbsPicker: file tree expands folders inline" {
 
     // Hovering the tree paints the ancestor guide under the parent's twistie
     // and the hovered row background.
-    _ = file_picker.handleMouse(&.{ .kind = .move, .x = 6, .y = 3 });
+    _ = file_picker.handleMouse(&.{ .kind = .move, .x = frame_x + 1, .y = frame_y + 2 });
     try file_picker.renderDom(surface.document(), false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(6, 3)]);
+    try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(frame_x + 1, frame_y + 2)]);
     try std.testing.expectEqual(
         ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }),
-        grid.bg[grid.index(6, 3)],
+        grid.bg[grid.index(frame_x + 1, frame_y + 2)],
     );
 
     try std.testing.expect(file_picker.handleKey(&.{ .key = .left }));
@@ -169,10 +171,10 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(icon_col, frame_y + 1)]);
 
     // The painted twistie, not the indentation gutter, toggles the folder.
-    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 3, .y = frame_y + 1 }));
+    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 1, .y = frame_y + 1 }));
     try std.testing.expectEqual(@as(usize, 3), file_picker.count());
     try file_picker.renderDom(surface.document(), false);
-    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 7, .y = frame_y + 2 }));
+    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 5, .y = frame_y + 2 }));
     try std.testing.expectEqual(@as(usize, 1), State.opened);
     try std.testing.expect(!file_picker.isVisible());
 }
@@ -183,7 +185,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, "picker");
+    try tmp.dir.createDirPath(io, "picker/a-dir");
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(io, &path_buffer);
     const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "picker" });
@@ -227,6 +229,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
     try std.testing.expectEqual(joint.top_right, grid.borderSetAt(right, y).joints);
     try std.testing.expectEqual(joint.bottom_left, grid.borderSetAt(x, bottom).joints);
     try std.testing.expectEqual(joint.bottom_right, grid.borderSetAt(right, bottom).joints);
+    try std.testing.expectEqual(@as(u32, '▸'), grid.cluster[grid.index(x + 1, y + 1)]);
 
     // Switching back to glyph corners reuses the retained layer and rebuilds
     // its frame content.
@@ -234,4 +237,5 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, '╭'), grid.cluster[grid.index(x, y)]);
     try std.testing.expectEqual(@as(u32, '╯'), grid.cluster[grid.index(right, bottom)]);
+    try std.testing.expectEqual(@as(u32, '▸'), grid.cluster[grid.index(x + 1, y + 1)]);
 }

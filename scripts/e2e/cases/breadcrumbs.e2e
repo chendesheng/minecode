@@ -31,6 +31,7 @@ file crumb-folder/breadcrumbs.json <<JSON
 JSON
 launch crumb-folder/breadcrumbs.json --cols 120 --rows 40
 expect screen(.editor) "nestedObject"
+expect screen(on-row="breadcrumbs.json") "│  crumb-folder"
 expect screen(.sidebar,on-row="child-folder") ""
 # Hover a breadcrumb and leave it; the configured focus color is observable.
 expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
@@ -41,7 +42,7 @@ expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
 # A file segment opens sibling files and folders, with a compact frame.
 click on-row="crumb-folder", text="breadcrumbs.json"
 expect screen(.editor) "╭────────────────────────────╮"
-expect screen(.editor) ""
+expect screen(.editor,on-row="child-folder") "│"
 hover .editor, text="sibling.txt"
 expect screen(.editor,on-row="sibling.txt") "sibling.txt" --bg "#345678"
 click .editor, on-row="child-folder", text=""
@@ -70,7 +71,7 @@ click .editor, on-row="breadcrumbs.json", text="…"
 expect screen(.editor) "╭────────────────────────────╮"
 # Root ellipsis opens the outline tree; the shared codicon resolver supplies
 # the object symbol and Explorer's right/down chevrons.
-expect screen(.editor,on-row="nestedObject") " nestedObject"
+expect screen(.editor,on-row="nestedObject") "│  nestedObject"
 # A parent symbol label opens the symbol itself; its twistie only expands.
 click .editor, text=" nestedObject"
 expect screen(.status) "Ln 3, Col 3"

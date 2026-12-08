@@ -526,7 +526,8 @@ pub const FilePicker = struct {
         });
         _ = try frame.appendChild(row);
 
-        var col: usize = @min(2, inner_width);
+        // The frame already provides the left inset; start at the tree indent.
+        var col: usize = 0;
         const indent_width = (node.depth -| 1) * 2;
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
@@ -596,7 +597,7 @@ pub const FilePicker = struct {
             if (index) |row| {
                 const node = self.tree.renderedNode(row) orelse return true;
                 const element = node.element orelse return true;
-                const twistie_x = x + 3 + (node.depth -| 1) * 2;
+                const twistie_x = x + 1 + (node.depth -| 1) * 2;
                 if (node.has_children and event.x == twistie_x) {
                     _ = self.tree.toggleCollapsed(element, false);
                 } else {
@@ -832,7 +833,8 @@ pub const OutlinePicker = struct {
         });
         _ = try frame.appendChild(row);
 
-        var col: usize = @min(2, inner_width);
+        // The frame already provides the left inset; start at the tree indent.
+        var col: usize = 0;
         const indent_width = (node.depth -| 1) * 2;
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
@@ -916,7 +918,7 @@ pub const OutlinePicker = struct {
             if (index) |row| {
                 const node = self.tree.renderedNode(row) orelse return true;
                 const element = node.element orelse return true;
-                const twistie_x = x + 3 + (node.depth -| 1) * 2;
+                const twistie_x = x + 1 + (node.depth -| 1) * 2;
                 if (node.has_children and event.x == twistie_x) {
                     _ = self.tree.toggleCollapsed(element, false);
                 } else {

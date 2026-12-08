@@ -235,6 +235,9 @@ pub const BreadcrumbsWidget = struct {
         self.hits.clearRetainingCapacity();
         if (width == 0) return;
         const cols = width;
+        // Workbench breadcrumb chrome has a two-cell leading inset. Shrink it
+        // first in narrow editors to leave room for the ellipsis and label.
+        const padding_left = @min(2, cols -| 3);
 
         const root = try doc.createElement(.div);
         try root.setStyle(.{
@@ -259,7 +262,7 @@ pub const BreadcrumbsWidget = struct {
 
         // Drop leading items until the wanted tail fits.
         while (first < last) {
-            var used: usize = if (first > 0) leading_ellipsis_width else 0;
+            var used: usize = padding_left + @as(usize, if (first > 0) leading_ellipsis_width else 0);
             var index = first;
             while (index < self.items.items.len) : (index += 1) {
                 const separator: usize = if (index > first) separator_width else 0;
@@ -270,13 +273,13 @@ pub const BreadcrumbsWidget = struct {
         }
         self.first_visible = first;
 
-        var col: usize = 0;
+        var col: usize = padding_left;
         if (first > 0) {
-            if (cols < leading_ellipsis_width) return;
+            if (cols -| col < leading_ellipsis_width) return;
             const hidden_index = first - 1;
             _ = try textSpan(doc, root, col, "…", if (self.hovered == hidden_index) style.hovered else style.separator, null);
-            try self.hits.append(.{ .start = x, .end = x + leading_ellipsis_width, .index = hidden_index });
-            col = leading_ellipsis_width;
+            try self.hits.append(.{ .start = x + col, .end = x + col + leading_ellipsis_width, .index = hidden_index });
+            col += leading_ellipsis_width;
         }
 
         var index = first;
@@ -457,18 +460,21 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.hovered = 1;
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(0, 0)]);
+    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(2, 0)]);
 
     widget.setSelection(null);
     widget.hovered = 0;
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(0, 0)]);
+    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(2, 0)]);
 
-    try std.testing.expect(widget.hitAt(0) != null);
-    widget.setEnabled(false);
     try std.testing.expect(widget.hitAt(0) == null);
+    try std.testing.expect(widget.hitAt(1) == null);
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
+    try std.testing.expectEqual(@as(?usize, 2), widget.hitStart(0));
+    widget.setEnabled(false);
+    try std.testing.expect(widget.hitAt(2) == null);
 
     // When the path overflows, the leading ellipsis anchors the picker for
     // the last hidden segment instead of becoming a dead cell.
@@ -476,9 +482,10 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.setFocused(null);
     widget.hovered = null;
     root.clearChildren();
-    try widget.drawDom(doc, root, 0, 3, style, false);
+    try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(u32, '…'), surface.grid().cluster[surface.grid().index(0, 0)]);
-    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(0));
-    try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(2));
+    try std.testing.expectEqual(@as(u32, '…'), surface.grid().cluster[surface.grid().index(2, 0)]);
+    try std.testing.expectEqual(@as(?usize, null), widget.hitAt(0));
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(4));
 }

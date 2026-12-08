@@ -934,7 +934,8 @@ and leaves the window open. Closing the window does not close the editors;
 they are still mounted while `onWillShutdown` persists the session and layout.
 
 The breadcrumb row is the cell adaptation of `breadcrumbsWidget.ts` and
-`breadcrumbsControl.ts`. Items are painted left to right with a dim `>` between
+`breadcrumbsControl.ts`. A two-cell leading inset aligns the first segment
+with the editor chrome. Items are painted left to right with a dim `>` between
 them; a file segment starts with the Explorer's Nerd Font file icon (glyph and
 color), while folder segments have no icon, matching upstream's `hideIcon`;
 focused/selected items are underlined and white, hovered items brighten,
@@ -949,7 +950,8 @@ directory loading. The popup width follows upstream’s viewport-relative width
 with a 30-cell minimum (240 CSS pixels adapted at eight pixels per cell); its
 height follows visible tree content up to the viewport cap. The shared
 `ui.ScrollView` clips rows and draws the proportional overflow scrollbar;
-the tree retains scroll position and keyboard selection. A left click on a
+the tree retains scroll position and keyboard selection. Popup rows start
+at the frame inset without additional left padding. A left click on a
 file or symbol activates it immediately; the twistie toggles children without
 activating the symbol. Symbol and twistie glyphs use the same Nerd Font
 product-icon resolver as the Explorer and breadcrumb bar.
