@@ -62,7 +62,6 @@ pub const Anchor = picker_mod.Anchor;
 pub const Selection = union(enum) {
     file: *const FileElement,
     outline: OutlineElement2,
-    placeholder,
 };
 
 pub const Host = struct {
@@ -313,14 +312,13 @@ pub const BreadcrumbsControl = struct {
                 .outline => |outline| {
                     try items.append(.{
                         .label = outline.label,
-                        .kind = .symbol,
-                        .icon = if (self.settings.icons)
+                        .kind = if (outline.placeholder) .placeholder else .symbol,
+                        .icon = if (self.settings.icons and !outline.placeholder)
                             .{ .text = @import("../../../../editor/common/languages.zig").SymbolKinds.terminalGlyphWith(outline.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null) }
                         else
                             .none,
                     });
                 },
-                .placeholder => try items.append(.{ .label = "…", .kind = .placeholder }),
             }
         }
         try self.widget.setItems(items.items);
@@ -543,7 +541,6 @@ pub const BreadcrumbsControl = struct {
         const selection: Selection = switch (elements[index]) {
             .file => |file| .{ .file = file },
             .outline => |outline| .{ .outline = outline },
-            .placeholder => .placeholder,
         };
         try self.host.open_element(self.host.context, selection, mode, anchor);
         return true;
@@ -587,7 +584,7 @@ pub const BreadcrumbsControl = struct {
         const elements = model.getElements();
         if (index >= elements.len) return false;
         switch (elements[index]) {
-            .outline => |outline| try self.host.reveal_element(self.host.context, outline.outline, outline.element),
+            .outline => |outline| if (outline.placeholder) return self.selectIndex(index) else try self.host.reveal_element(self.host.context, outline.outline, outline.element),
             else => return self.activateIndex(index, .reveal, self.anchorFor(index, null)),
         }
         return true;
@@ -895,8 +892,7 @@ pub const BreadcrumbsControlCollection = struct {
             } else {
                 try picker.showFileDirectory(picker_mod.inputDirectory(file), file.path, anchor, anchor_y);
             },
-            .outline => |outline| try picker.showOutline(outline.outline, outline.element, anchor, anchor_y),
-            .placeholder => {},
+            .outline => |outline| try picker.showOutline(outline.outline, if (outline.placeholder) null else outline.element, anchor, anchor_y),
         }
         self.host.request_render(self.host.context);
     }
@@ -1207,10 +1203,9 @@ pub const BreadcrumbsControlFactory = struct {
             .file => |file| if (mode == .reveal and file.kind == .FILE) {
                 try BreadcrumbsControlCollection.openFile(self.owner, file.path);
             } else try self.owner.showPicker(self.pane, selection, anchor),
-            .outline => |outline| if (mode == .pick) {
+            .outline => |outline| if (mode == .pick or outline.placeholder) {
                 try self.owner.showPicker(self.pane, selection, anchor);
             } else try BreadcrumbsControlCollection.revealOutline(self.owner, outline.outline, outline.element),
-            .placeholder => {},
         }
     }
     fn revealElement(context: *anyopaque, outline: *IOutline, element: *anyopaque) !void {

@@ -1166,7 +1166,11 @@ in [terminal-ui.md](terminal-ui.md).
   icon; `>` and the segments follow the upstream focus/selection rules. Each
   editor group keeps one persistent breadcrumb control, so an inactive group
   is not rebuilt every frame; disabled breadcrumbs ignore clicks, hover only
-  applies when the item is neither focused nor selected, `focused.selected`
+  applies when the item is neither focused nor selected. The outline-root
+  ellipsis carries its outline just like upstream and opens its symbol tree;
+  the picker projects the shared tree into a ScrollView with viewport-relative
+  sizing, themed icons, single-click opening, and twistie-only symbol expansion.
+  `focused.selected`
   uses `breadcrumb.activeSelectionForeground`, and separators inherit
   `breadcrumb.foreground`; files outside the workspace under `$HOME` get a
   `~` root segment; the widget also exposes the upstream

@@ -70,7 +70,6 @@ pub const Element = union(enum) {
     /// Points into `BreadcrumbsModel.file_info.path`.
     file: *const FileElement,
     outline: OutlineElement2,
-    placeholder,
 };
 
 const FileInfo = struct {
@@ -250,7 +249,12 @@ pub const BreadcrumbsModel = struct {
         const data_source = outline.config.breadcrumbs_data_source;
         const symbols = data_source.get_breadcrumb_elements(data_source.context);
         if (symbols.len == 0) {
-            if (!outline.is_empty) try self.elements.append(.placeholder);
+            if (!outline.is_empty) try self.elements.append(.{ .outline = .{
+                .element = @ptrCast(outline),
+                .outline = outline,
+                .label = "…",
+                .placeholder = true,
+            } });
             return;
         }
         const start: usize = if (self.settings.symbol_path == .last) symbols.len - 1 else 0;

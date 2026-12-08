@@ -131,6 +131,7 @@ test "breadcrumb picker: parent directory stops at the root" {
 
 const ui = @import("ui");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
+const list_view_mod = @import("../../../../base/browser/ui/list/listView.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
 const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeData.zig");
 
@@ -210,6 +211,8 @@ const DomLayer = struct {
     cols: usize = 0,
     rows: usize = 0,
     cell_borders: bool = false,
+    scroll_view: ?ui.ScrollView = null,
+    scrollbar_grab: ?usize = null,
 
     const Prepared = struct { node: *ui.Node, rebuild: bool };
 
@@ -262,6 +265,7 @@ const DomLayer = struct {
             self.rows != rows or
             self.cell_borders != cell_borders;
         if (rebuild) {
+            self.scroll_view = null;
             node.clearChildren();
             self.dirty = false;
             self.cols = cols;
@@ -417,7 +421,7 @@ pub const FilePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows);
+        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows, self.tree.count());
         const width = ui.cell.snap(self.rect.w);
         const height = ui.cell.snap(self.rect.h);
         if (width < 3 or height < 3) {
@@ -451,7 +455,8 @@ pub const FilePicker = struct {
         _ = try layer.appendChild(frame);
         if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
 
-        const inner_width = width -| 2;
+        const body_width = width -| 2;
+        const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
         const inner_height = height -| 2;
         if (inner_width == 0 or inner_height == 0) return;
         self.tree.tree.view.prepareRender(.{
@@ -464,6 +469,20 @@ pub const FilePicker = struct {
         const scroll_top = view.scroll_top;
         const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
         const total = self.tree.count();
+        self.dom.scroll_view = @as(ui.ScrollView, undefined);
+        try self.dom.scroll_view.?.init(doc, frame, .{
+            .left = 1,
+            .top = 1,
+            .width = body_width,
+            .height = inner_height,
+            .content_height = total,
+            .initial_scroll = ui.cell.snap(scroll_top),
+            .handle_mouse_wheel = false,
+            .background = colors.background,
+            .track_color = colors.background,
+            .thumb_color = themeColor(self.theme, "scrollbarSlider.background", .{ 96, 102, 128 }),
+        });
+        const content = self.dom.scroll_view.?.contentNode();
         const guides = switch (self.tree.tree.view.options.render_indent_guides) {
             .none => false,
             .always => true,
@@ -475,8 +494,8 @@ pub const FilePicker = struct {
             const top = view.range_map.positionAt(@intCast(index)) - scroll_top;
             if (top >= @as(f64, @floatFromInt(inner_height))) break;
             if (top + 1 <= 0) continue;
-            const row_top: usize = @intFromFloat(@max(0, @ceil(top)));
-            try self.buildRow(doc, frame, node, row_top, inner_width, .{
+            const row_top = ui.cell.snap(view.range_map.positionAt(@intCast(index)));
+            try self.buildRow(doc, content, node, row_top, inner_width, .{
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
@@ -498,8 +517,8 @@ pub const FilePicker = struct {
         const row = try doc.createElement(.div);
         try row.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = @floatFromInt(row_top + 1) },
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(row_top) },
             .width = .{ .cells = @floatFromInt(inner_width) },
             .height = .{ .cells = 1 },
             .background = colors.bg,
@@ -520,7 +539,7 @@ pub const FilePicker = struct {
         }
         if (col < inner_width) {
             if (node.has_children) {
-                _ = try textSpan(doc, row, col, 0, if (node.collapsed) "▸" else "▾", .{ .color = colors.fg });
+                _ = try textSpan(doc, row, col, 0, theme_colors_mod.treeTwistie(self.theme, !node.collapsed), .{ .color = colors.fg });
             }
             col += 1;
             if (col < inner_width) col += 1;
@@ -560,6 +579,8 @@ pub const FilePicker = struct {
     pub fn handleMouse(self: *FilePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
         self.dom.dirty = true;
+        const widget = &self.tree.tree.view.widget;
+        if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
         const x = ui.cell.snap(self.rect.x);
         const y = ui.cell.snap(self.rect.y);
         const width = ui.cell.snap(self.rect.w);
@@ -569,13 +590,17 @@ pub const FilePicker = struct {
             if (event.kind == .down or event.kind == .click) self.close();
             return true;
         }
-        const handled = self.tree.handleMouse(event);
-        if ((event.kind == .down or event.kind == .click) and handled) {
-            if (self.tree.selectionElement()) |node| {
-                if (node.is_dir) {
-                    const depth = self.tree.selectionDepth() orelse 0;
-                    const twistie_x = x + 1 + depth * 2;
-                    if (event.x == twistie_x) _ = self.tree.toggleCollapsed(node, false);
+        const index = widget.indexAt(event.x, event.y);
+        _ = self.tree.handleMouse(event);
+        if (event.kind == .down and event.button == .left) {
+            if (index) |row| {
+                const node = self.tree.renderedNode(row) orelse return true;
+                const element = node.element orelse return true;
+                const twistie_x = x + 3 + (node.depth -| 1) * 2;
+                if (node.has_children and event.x == twistie_x) {
+                    _ = self.tree.toggleCollapsed(element, false);
+                } else {
+                    fileActivate(self, element);
                 }
             }
         }
@@ -643,7 +668,7 @@ pub const OutlinePicker = struct {
         return self.dom.node;
     }
 
-    pub fn show(self: *OutlinePicker, live_outline: *outline_mod.IOutline, element: *anyopaque) !void {
+    pub fn show(self: *OutlinePicker, live_outline: *outline_mod.IOutline, element: ?*anyopaque) !void {
         self.dom.dirty = true;
         const owned_input = if (live_outline.retain_picker_input) |retain| try retain(live_outline.context) else null;
         const outline = owned_input orelse live_outline;
@@ -658,7 +683,7 @@ pub const OutlinePicker = struct {
             return;
         };
         const roots = source.get_roots(source.context);
-        const target = findElementInTree(roots, element) orelse {
+        const target = (if (element) |value| findElementInTree(roots, value) else null) orelse {
             self.tree.setFocus(true);
             self.visible = true;
             return;
@@ -702,7 +727,7 @@ pub const OutlinePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows);
+        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows, self.tree.count());
         const width = ui.cell.snap(self.rect.w);
         const height = ui.cell.snap(self.rect.h);
         if (width < 3 or height < 3) {
@@ -736,7 +761,8 @@ pub const OutlinePicker = struct {
         _ = try layer.appendChild(frame);
         if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
 
-        const inner_width = width -| 2;
+        const body_width = width -| 2;
+        const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
         const inner_height = height -| 2;
         if (inner_width == 0 or inner_height == 0) return;
         self.tree.tree.view.prepareRender(.{
@@ -749,6 +775,20 @@ pub const OutlinePicker = struct {
         const scroll_top = view.scroll_top;
         const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
         const total = self.tree.count();
+        self.dom.scroll_view = @as(ui.ScrollView, undefined);
+        try self.dom.scroll_view.?.init(doc, frame, .{
+            .left = 1,
+            .top = 1,
+            .width = body_width,
+            .height = inner_height,
+            .content_height = total,
+            .initial_scroll = ui.cell.snap(scroll_top),
+            .handle_mouse_wheel = false,
+            .background = colors.background,
+            .track_color = colors.background,
+            .thumb_color = themeColor(self.theme, "scrollbarSlider.background", .{ 96, 102, 128 }),
+        });
+        const content = self.dom.scroll_view.?.contentNode();
         const guides = switch (self.tree.tree.view.options.render_indent_guides) {
             .none => false,
             .always => true,
@@ -760,8 +800,8 @@ pub const OutlinePicker = struct {
             const top = view.range_map.positionAt(@intCast(index)) - scroll_top;
             if (top >= @as(f64, @floatFromInt(inner_height))) break;
             if (top + 1 <= 0) continue;
-            const row_top: usize = @intFromFloat(@max(0, @ceil(top)));
-            try self.buildRow(doc, frame, node, row_top, inner_width, .{
+            const row_top = ui.cell.snap(view.range_map.positionAt(@intCast(index)));
+            try self.buildRow(doc, content, node, row_top, inner_width, .{
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
@@ -783,8 +823,8 @@ pub const OutlinePicker = struct {
         const row = try doc.createElement(.div);
         try row.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = @floatFromInt(row_top + 1) },
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(row_top) },
             .width = .{ .cells = @floatFromInt(inner_width) },
             .height = .{ .cells = 1 },
             .background = colors.bg,
@@ -805,13 +845,13 @@ pub const OutlinePicker = struct {
         }
         if (col < inner_width) {
             if (node.has_children) {
-                _ = try textSpan(doc, row, col, 0, if (node.collapsed) "▸" else "▾", .{ .color = colors.fg });
+                _ = try textSpan(doc, row, col, 0, theme_colors_mod.treeTwistie(self.theme, !node.collapsed), .{ .color = colors.fg });
             }
             col += 1;
             if (col < inner_width) col += 1;
         }
         if (col < inner_width) {
-            const glyph = SymbolKinds.terminalGlyph(item.symbol_kind orelse 0);
+            const glyph = SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
             if (glyph.len > 0) {
                 const allocator = doc.arena.allocator();
                 const visible = try clippedText(allocator, glyph, inner_width -| col);
@@ -859,6 +899,8 @@ pub const OutlinePicker = struct {
     pub fn handleMouse(self: *OutlinePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
         self.dom.dirty = true;
+        const widget = &self.tree.tree.view.widget;
+        if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
         const x = ui.cell.snap(self.rect.x);
         const y = ui.cell.snap(self.rect.y);
         const width = ui.cell.snap(self.rect.w);
@@ -868,13 +910,17 @@ pub const OutlinePicker = struct {
             if (event.kind == .down or event.kind == .click) self.close();
             return true;
         }
-        const handled = self.tree.handleMouse(event);
-        if ((event.kind == .down or event.kind == .click) and handled) {
-            if (self.tree.selectionElement()) |node| {
-                if (node.children.len > 0) {
-                    const depth = self.tree.selectionDepth() orelse 0;
-                    const twistie_x = x + 1 + depth * 2;
-                    if (event.x == twistie_x) _ = self.tree.toggleCollapsed(node, false);
+        const index = widget.indexAt(event.x, event.y);
+        _ = self.tree.handleMouse(event);
+        if (event.kind == .down and event.button == .left) {
+            if (index) |row| {
+                const node = self.tree.renderedNode(row) orelse return true;
+                const element = node.element orelse return true;
+                const twistie_x = x + 3 + (node.depth -| 1) * 2;
+                if (node.has_children and event.x == twistie_x) {
+                    _ = self.tree.toggleCollapsed(element, false);
+                } else {
+                    outlineActivate(self, element);
                 }
             }
         }
@@ -938,7 +984,7 @@ pub const Picker = struct {
         try self.file.?.showDirectory(directory, focus_path);
     }
 
-    pub fn showOutline(self: *Picker, outline: *outline_mod.IOutline, element: *anyopaque, anchor: Anchor, anchor_y: usize) !void {
+    pub fn showOutline(self: *Picker, outline: *outline_mod.IOutline, element: ?*anyopaque, anchor: Anchor, anchor_y: usize) !void {
         self.closeFile();
         if (self.outline == null) {
             self.outline = try OutlinePicker.init(self.allocator, self.outline_host);
@@ -1209,11 +1255,45 @@ fn clippedText(allocator: Allocator, text: []const u8, max_width: usize) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+/// The tree owns its scroll position; ScrollView owns the scrollbar geometry.
+fn handleScrollbar(dom: *DomLayer, rect: ui.Rect, view: *list_view_mod.ListView, event: *const ui.MouseEvent) bool {
+    const scroll = if (dom.scroll_view) |*value| value else return false;
+    if (dom.scrollbar_grab) |grab| {
+        if (event.kind == .up) {
+            dom.scrollbar_grab = null;
+        } else if (event.kind == .move) {
+            scroll.scrollThumbTo(event.y -| (ui.cell.snap(rect.y) + 1), grab);
+            view.setScrollTop(@floatFromInt(scroll.scrollTop()));
+        }
+        return true;
+    }
+    if (!scroll.hasVerticalScrollbar()) return false;
+    const top = ui.cell.snap(rect.y) + 1;
+    const bar_x = ui.cell.snap(rect.right()) -| 2;
+    if (event.x != bar_x or event.y < top or event.y >= top + scroll.viewport_height) return false;
+    if (event.kind == .wheel) {
+        view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
+    } else if (event.kind == .down and event.button == .left) {
+        const row = event.y - top;
+        const thumb_top = scroll.verticalThumbTop();
+        if (row >= thumb_top and row < thumb_top + scroll.thumb_height) {
+            dom.scrollbar_grab = row - thumb_top;
+        } else {
+            const page: f64 = @floatFromInt(scroll.viewport_height);
+            view.scrollBy(if (row < thumb_top) -page else page);
+        }
+    }
+    return true;
+}
+
 /// Port of the context-view anchor math. Keep the anchor column within the
 /// frame as the picker shifts to fit the viewport.
-fn overlayLayout(anchor: Anchor, anchor_y: usize, cols: usize, rows: usize) ui.Rect {
-    const width = @min(cols, @min(@max(cols -| 4, 20), 64));
-    const height = @min(rows, @min(@max(rows -| 3, 4), 14));
+fn overlayLayout(anchor: Anchor, anchor_y: usize, cols: usize, rows: usize, count: usize) ui.Rect {
+    // Upstream uses max(240px, innerWidth / 4.17), limited by the window.
+    // At eight pixels per monospace cell the minimum is 30 cells.
+    const available = cols -| 1;
+    const width = @min(available, @max(30, available * 100 / 417));
+    const height = @min(rows, @min(@max(count, 1) + 2, @min(@max(rows * 7 / 10, 3), 14)));
     const anchor_column = anchor.cursor orelse anchor.start + (anchor.end -| anchor.start) * 3 / 10;
     const x = @min(cols -| width, @max(anchor.start, anchor_column -| (width -| 2)));
     var y = anchor_y + 1;

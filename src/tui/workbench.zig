@@ -2564,6 +2564,7 @@ pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) boo
     const popup = self.breadcrumbs.picker orelse return false;
     if (!popup.isVisible()) return false;
     _ = popup.handleKey(event);
+    if (!popup.isVisible() and self.focus == .breadcrumbs) self.focusEditor();
     self.requestFrame();
     return true;
 }
@@ -2572,6 +2573,7 @@ pub fn handleBreadcrumbPopupMouse(self: *Workbench, event: *const ui.MouseEvent)
     const popup = self.breadcrumbs.picker orelse return false;
     if (!popup.isVisible()) return false;
     _ = popup.handleMouse(event);
+    if (!popup.isVisible() and self.focus == .breadcrumbs) self.focusEditor();
     self.requestFrame();
     return true;
 }

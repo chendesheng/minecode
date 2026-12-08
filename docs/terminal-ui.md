@@ -938,13 +938,22 @@ The breadcrumb row is the cell adaptation of `breadcrumbsWidget.ts` and
 them; a file segment starts with the Explorer's Nerd Font file icon (glyph and
 color), while folder segments have no icon, matching upstream's `hideIcon`;
 focused/selected items are underlined and white, hovered items brighten,
-and long paths drop leading items behind `…`. A directory/file click opens an
-anchored cell overlay under the clicked item. The terminal overlay uses a
+and long paths drop leading items behind a clickable `…`. An outline with symbols
+but no active symbol has a clickable `…` that opens its root tree. A
+directory/file click opens an anchored cell overlay under the clicked item. The terminal overlay uses a
 continuous rounded frame in place of the browser context view's border and
 CSS pointer. The overlay hosts the ported `BreadcrumbsFilePicker` /
 `BreadcrumbsOutlinePicker` `AsyncDataTree`s, so directories and nested symbols
 expand and collapse inline with the Explorer's twistie behavior and lazy
-directory loading. `Left`/`Right` collapse/expand the selected node,
+directory loading. The popup width follows upstream’s viewport-relative width
+with a 30-cell minimum (240 CSS pixels adapted at eight pixels per cell); its
+height follows visible tree content up to the viewport cap. The shared
+`ui.ScrollView` clips rows and draws the proportional overflow scrollbar;
+the tree retains scroll position and keyboard selection. A left click on a
+file or symbol activates it immediately; the twistie toggles children without
+activating the symbol. Symbol and twistie glyphs use the same Nerd Font
+product-icon resolver as the Explorer and breadcrumb bar.
+`Left`/`Right` collapse/expand the selected node,
 `Up`/`Down`/`Home`/`End` navigate, `Enter` activates and `Escape` or a click
 outside closes it. A symbol click or `Space` calls `IOutline.reveal`. Focus
 navigation in the bar is `Left`/`Right`, `Enter`/`Down` opens the tree,
@@ -953,7 +962,11 @@ navigation in the bar is `Left`/`Right`, `Enter`/`Down` opens the tree,
 
 Breadcrumbs can paint the file path while JSON document symbols are pending.
 The Outline pane and breadcrumbs subscribe to the shared outline model for the
-current model version and provider list. Sticky Scroll makes its own cancellable
+current model version and provider registration identities. Lazy JSON activation
+opens tracked documents before announcing the symbol provider so the initial
+outline request can resolve. Cursor-position events use the upstream 150 ms
+debounce to emit an active-element-only outline change, which refreshes the
+breadcrumb chain without rebuilding symbols. Sticky Scroll makes its own cancellable
 provider request as in VS Code. The JSON reader decodes responses off the UI
 thread and the main event loop delivers them to the requesting view. Closing
 a view releases its subscription. JSON symbol ranges use a per-response index

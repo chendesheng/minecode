@@ -118,7 +118,8 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try file_picker.renderDom(surface.document(), false);
     try surface.paintFrame();
     const grid = surface.grid();
-    try std.testing.expect(ui.cell.snap(file_picker.rect.w) > 3);
+    try std.testing.expectEqual(@as(usize, 30), ui.cell.snap(file_picker.rect.w));
+    try std.testing.expectEqual(@as(usize, 5), ui.cell.snap(file_picker.rect.h));
     // The overlay is anchored to the breadcrumb item's left edge and has a
     // continuous top border under the cursor.
     try std.testing.expectEqual(@as(usize, 3), ui.cell.snap(file_picker.rect.x));
@@ -166,6 +167,14 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try file_picker.renderDom(surface.document(), false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(icon_col, frame_y + 1)]);
+
+    // The painted twistie, not the indentation gutter, toggles the folder.
+    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 3, .y = frame_y + 1 }));
+    try std.testing.expectEqual(@as(usize, 3), file_picker.count());
+    try file_picker.renderDom(surface.document(), false);
+    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .down, .button = .left, .x = frame_x + 7, .y = frame_y + 2 }));
+    try std.testing.expectEqual(@as(usize, 1), State.opened);
+    try std.testing.expect(!file_picker.isVisible());
 }
 
 test "breadcrumbsPicker: cell borders round the DOM frame" {

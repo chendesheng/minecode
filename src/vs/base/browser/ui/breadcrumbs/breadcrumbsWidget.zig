@@ -273,7 +273,9 @@ pub const BreadcrumbsWidget = struct {
         var col: usize = 0;
         if (first > 0) {
             if (cols < leading_ellipsis_width) return;
-            _ = try textSpan(doc, root, col, "…", style.separator, null);
+            const hidden_index = first - 1;
+            _ = try textSpan(doc, root, col, "…", if (self.hovered == hidden_index) style.hovered else style.separator, null);
+            try self.hits.append(.{ .start = x, .end = x + leading_ellipsis_width, .index = hidden_index });
             col = leading_ellipsis_width;
         }
 
@@ -467,4 +469,16 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     try std.testing.expect(widget.hitAt(0) != null);
     widget.setEnabled(false);
     try std.testing.expect(widget.hitAt(0) == null);
+
+    // When the path overflows, the leading ellipsis anchors the picker for
+    // the last hidden segment instead of becoming a dead cell.
+    widget.setEnabled(true);
+    widget.setFocused(null);
+    widget.hovered = null;
+    root.clearChildren();
+    try widget.drawDom(doc, root, 0, 3, style, false);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, '…'), surface.grid().cluster[surface.grid().index(0, 0)]);
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(0));
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(2));
 }
