@@ -20,6 +20,43 @@ pub const IOpenerService = struct {
         self.open_resource(self.context, resource, selection);
     }
 };
+/// Port of upstream extractSelection: line and optional column/range
+/// fragments (#L73,84-L83,52) are consumed before opening a text resource.
+pub fn extractSelection(resource: components) struct { resource: components, selection: ?ITextEditorSelection } {
+    var fragment = resource.fragment;
+    if (fragment.len > 0 and fragment[0] == 'L') fragment = fragment[1..];
+    const line = consumeNumber(&fragment) orelse return .{ .resource = resource, .selection = null };
+    var selection = ITextEditorSelection.point(line, consumeColumn(&fragment));
+    if (fragment.len > 0 and fragment[0] == '-') {
+        fragment = fragment[1..];
+        if (fragment.len > 0 and fragment[0] == 'L') fragment = fragment[1..];
+        if (consumeNumber(&fragment)) |end| {
+            selection.end_line_number = end;
+            selection.end_column = consumeColumn(&fragment);
+        }
+    }
+    var target = resource;
+    target.fragment = "";
+    return .{ .resource = target, .selection = selection };
+}
+
+fn consumeNumber(fragment: *[]const u8) ?usize {
+    var length: usize = 0;
+    while (length < fragment.*.len and std.ascii.isDigit(fragment.*[length])) : (length += 1) {}
+    if (length == 0) return null;
+    const number = std.fmt.parseInt(usize, fragment.*[0..length], 10) catch return null;
+    fragment.* = fragment.*[length..];
+    return number;
+}
+
+fn consumeColumn(fragment: *[]const u8) usize {
+    if (fragment.*.len == 0 or fragment.*[0] != ',') return 1;
+    var rest = fragment.*[1..];
+    const number = consumeNumber(&rest) orelse return 1;
+    fragment.* = rest;
+    return number;
+}
+
 pub fn openExternal(allocator: std.mem.Allocator, io: std.Io, url: []const u8) !bool {
     if (!std.mem.startsWith(u8, url, "https://") and !std.mem.startsWith(u8, url, "http://")) return false;
     const opener = switch (builtin.os.tag) {
