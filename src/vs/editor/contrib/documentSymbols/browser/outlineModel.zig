@@ -670,7 +670,7 @@ pub const OutlineModelService = struct {
     }
     fn sameProviders(a: []const Provider, b: []const Provider) bool {
         if (a.len != b.len) return false;
-        for (a, b) |x, y| if (x.context != y.context or x.provide_document_symbols != y.provide_document_symbols or x.request_document_symbols != y.request_document_symbols) return false;
+        for (a, b) |x, y| if (x.registration_time != y.registration_time or x.context != y.context or x.provide_document_symbols != y.provide_document_symbols or x.request_document_symbols != y.request_document_symbols) return false;
         return true;
     }
 };

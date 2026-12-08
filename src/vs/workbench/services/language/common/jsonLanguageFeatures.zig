@@ -568,8 +568,11 @@ pub const JsonLanguageFeatures = struct {
         for (self.documents.items) |doc| doc.close();
         self.client = client;
         self.unregisterProviders();
-        self.registerProviders();
+        // Provider registration synchronously notifies outline consumers, which
+        // may immediately request symbols. Open the tracked documents first so
+        // that the new provider can answer that initial request.
         for (self.documents.items) |doc| doc.open();
+        self.registerProviders();
     }
 
     pub fn dispatchResponses(self: *JsonLanguageFeatures, wait: bool) bool {

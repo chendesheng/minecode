@@ -308,3 +308,48 @@ test "jsonLanguageFeatures: a pending outline request keeps its shared document 
     try testing.expect(sink.count > 0);
     handle.dispose();
 }
+
+test "jsonLanguageFeatures: lazy activation opens documents before publishing symbol providers" {
+    const allocator = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const text = "{\"nestedObject\": {}}";
+    const path = try writeTmpFile(&tmp, "lazy.json", text, &path_buffer);
+
+    var harness = try Harness.init(allocator);
+    defer harness.deinit();
+    harness.json.setClient(null);
+    const editor = try harness.openEditor(path, text);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    // Like an already-mounted breadcrumb outline, request symbols in the
+    // provider registry's change callback, not on a later editor interaction.
+    const State = struct {
+        features: *LanguageFeaturesService,
+        editor: *Editor,
+        saw_symbols: bool = false,
+
+        fn onChange(_: usize, self: *@This()) !void {
+            var arena = std.heap.ArenaAllocator.init(testing.allocator);
+            defer arena.deinit();
+            const providers = try self.features.document_symbol_provider.ordered(arena.allocator(), self.editor.model, false);
+            if (providers.len == 0) return;
+            const symbols = try providers[0].provide_document_symbols(
+                providers[0].context,
+                arena.allocator(),
+                self.editor.model.interface(),
+                .None,
+            );
+            self.saw_symbols = symbols.len == 1 and std.mem.eql(u8, symbols[0].name, "nestedObject");
+        }
+    };
+    var state: State = .{ .features = harness.features, .editor = editor };
+    const listener = try harness.features.document_symbol_provider.on_did_change.listen(&state, State.onChange);
+    defer harness.features.document_symbol_provider.on_did_change.unlisten(listener);
+    harness.json.setClient(harness.client);
+    try testing.expect(state.saw_symbols);
+}

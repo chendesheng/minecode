@@ -254,6 +254,37 @@ test "OutlineModel#create, cached" {
     try std.testing.expectEqual(3, received);
 }
 
+test "OutlineModel#create, re-registered provider has a new cache identity" {
+    const allocator = std.testing.allocator;
+    var service = outline_model.OutlineModelService.init(allocator, std.testing.io);
+    defer service.deinit();
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "foo", "path.foo", 60, 10);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Registry = @import("../../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(languages.DocumentSymbolProvider);
+    var registry = Registry.init(allocator);
+    defer registry.deinit();
+    var provider = ServiceProvider{};
+    const value: languages.DocumentSymbolProvider = .{ .context = &provider, .provide_document_symbols = ServiceProvider.provide };
+    var registration = try registry.register(.{ .filter = .{ .language = "*" } }, value);
+    defer registration.dispose();
+    const first = try registry.ordered(allocator, editor.model, false);
+    defer allocator.free(first);
+    var received: usize = 0;
+    _ = try service.getOrCreate(editor.model, first, &received, ServiceProvider.accept);
+    try std.testing.expectEqual(1, provider.count);
+
+    registration.dispose();
+    registration = try registry.register(.{ .filter = .{ .language = "*" } }, value);
+    const second = try registry.ordered(allocator, editor.model, false);
+    defer allocator.free(second);
+    _ = try service.getOrCreate(editor.model, second, &received, ServiceProvider.accept);
+    try std.testing.expectEqual(2, provider.count);
+    try std.testing.expectEqual(2, received);
+}
+
 test "OutlineModel#create, cached/cancel" {
     const allocator = std.testing.allocator;
     var service = outline_model.OutlineModelService.init(allocator, std.testing.io);

@@ -855,6 +855,9 @@ pub const DocumentSymbolCallback = struct {
 
 pub const DocumentSymbolProvider = struct {
     context: *anyopaque,
+    /// Registry object identity (upstream compares provider objects by
+    /// reference). A newly registered copy must not reuse an outline cache.
+    registration_time: ?u64 = null,
     display_name: []const u8 = "",
     request_document_symbols: ?*const fn (*anyopaque, Allocator, ITextModel, DocumentSymbolCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     provide_document_symbols: *const fn (

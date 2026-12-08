@@ -75,6 +75,11 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
             entry.selector = try selector_mod.compileSelector(entry.arena.allocator(), selector);
             entry.provider = provider;
             entry.time = self.clock;
+            // Value-based adapters that need upstream provider object identity
+            // carry the registry's existing registration timestamp.
+            if (comptime @typeInfo(T) == .@"struct") {
+                if (@hasField(T, "registration_time")) entry.provider.registration_time = entry.time;
+            }
             self.clock += 1;
             try self.entries.append(self.allocator, entry);
             self.invalidateCandidate();
