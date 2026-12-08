@@ -986,7 +986,8 @@ moving the editor. A release archive already has this layout.
 **[Open the full minecode workbench](https://chendesheng.github.io/minecode/)** —
 the native TUI running on [unkernel](https://github.com/pithings/unkernel), a
 real Linux kernel compiled to WebAssembly. The page boots a customized Alpine
-aarch64 userland with `git` preinstalled, copies the native
+aarch64 userland with `git` and the complete Zig aarch64-linux toolchain
+preinstalled, copies the native
 aarch64 `minecode` binary into it, performs a shallow `git clone --depth 1` of
 `chendesheng/minecode` (or any public GitHub repo passed via `?repo=owner/name`)
 over a Wisp WebSocket proxy (allowlisted to GitHub and Open VSX), and spawns
@@ -1017,8 +1018,9 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 
 The Pages workflow then downloads the pinned unkernel SDK and base Alpine image,
-runs `web/build-alpine-git.mjs` to repack the EROFS image with `git`
-installed, copies the binary into `zig-out/pages/`, and deploys the full
+runs `web/build-alpine-git.mjs` to repack the EROFS image with `git` and the
+checksum-verified Zig toolchain installed under `/opt/zig` (on PATH via
+`/usr/bin/zig`), copies the binary into `zig-out/pages/`, and deploys the full
 workbench at the Pages root.
 File and text search use the native Zig and PCRE2 implementation without
 requiring ripgrep in the guest.

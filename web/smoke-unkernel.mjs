@@ -6,8 +6,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [sdk, pages] = process.argv.slice(2);
-if (!sdk || !pages) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir>");
+const [sdk, pages, zigVersion] = process.argv.slice(2);
+if (!sdk || !pages || !zigVersion) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir> <zig-version>");
 const { BaseDisk, createKernel } = await import(pathToFileURL(resolve(sdk)).href);
 const { fetchDistroBase } = await import(pathToFileURL(resolve(pages, "distro.mjs")).href);
 const { installWorkbench, MINECODE_PATH } = await import(pathToFileURL(resolve(pages, "workbench.mjs")).href);
@@ -83,6 +83,10 @@ try {
   const gitCheck = await vm.exec("git", ["--version"], { user: "user" });
   assert.equal(gitCheck.exitCode, 0, `expected git in Alpine image: ${gitCheck.stderr}`);
   assert.match(gitCheck.stdout, /^git version /);
+
+  const zigCheck = await vm.exec("zig", ["version"], { user: "user" });
+  assert.equal(zigCheck.exitCode, 0, `expected Zig on the guest PATH: ${zigCheck.stderr}`);
+  assert.equal(zigCheck.stdout.trim(), zigVersion);
 
   const rgCheck = await vm.exec("sh", ["-c", "! command -v rg"], { user: "user" });
   assert.equal(rgCheck.exitCode, 0, "ripgrep must not be installed in the demo image");

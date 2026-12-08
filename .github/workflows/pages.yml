@@ -19,6 +19,10 @@ jobs:
     name: Build full workbench demo
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ZIG_VERSION: "0.17.1"
+      # Official Zig aarch64-linux archive checksum from ziglang.org/download/index.json.
+      ZIG_GUEST_SHA256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +31,7 @@ jobs:
         run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.1
+          version: ${{ env.ZIG_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -43,13 +47,26 @@ jobs:
         with:
           path: .cache-nerd-font
           key: iosevka-term-nerd-font-3.5.1
-      - name: Install erofs-utils
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends erofs-utils
+      - name: Install image build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends erofs-utils xz-utils
       - name: Fetch IosevkaTerm Nerd Font
         run: scripts/fetch-iosevka-nerd-font.sh "$PWD/.cache-nerd-font"
       - name: Build aarch64 binary
         run: |
           zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/zig-guest.tar.xz
+          key: zig-guest-aarch64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_GUEST_SHA256 }}
+      - name: Fetch guest Zig toolchain
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/zig-guest.tar.xz ]; then
+            curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+              "https://ziglang.org/download/${ZIG_VERSION}/zig-aarch64-linux-${ZIG_VERSION}.tar.xz" \
+              -o /tmp/zig-guest.tar.xz
+          fi
+          printf '%s  %s\n' "$ZIG_GUEST_SHA256" /tmp/zig-guest.tar.xz | sha256sum --check
       - name: Prepare unkernel demo
         run: |
           set -euo pipefail
@@ -68,11 +85,11 @@ jobs:
             import { fetchDistro } from "/tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs";
             process.stdout.write(await fetchDistro("alpine"));
           ' > /tmp/unkernel-alpine-path
-          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs"
+          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION"
           ls -lh "$demo"
       - name: Smoke test native workbench in unkernel
         timeout-minutes: 2
-        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages
+        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

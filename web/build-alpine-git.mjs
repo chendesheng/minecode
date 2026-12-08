@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Builds an Alpine aarch64 EROFS image for the browser demo with `git` preinstalled.
+// Builds an Alpine aarch64 EROFS image with Git and the pinned Zig toolchain.
 //
 // Boots the stock unkernel Alpine image with host networking, installs `git`
-// via `apk`, exports a clean overlay of only the distro rootfs
+// via `apk`, installs the native Zig distribution, and exports a clean overlay of the distro rootfs
 // plus the apk upperdir (excluding unkernel's runtime `/kw/layer` and virtual
 // filesystems) as a tarball, repacks it with `mkfs.erofs -L kwroot --tar=f`,
 // stamps the KWDISTRO header, and verifies that the resulting image boots and
-// runs `git --version` without a ripgrep dependency.
+// runs Git and compiles a Zig program without external dependencies.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -16,9 +16,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [sdk, baseDistro, outPath] = process.argv.slice(2);
-if (!sdk || !baseDistro || !outPath) {
-  console.error("Usage: node web/build-alpine-git.mjs <unkernel/node.mjs> <base-alpine.erofs> <output.erofs>");
+const [sdk, baseDistro, outPath, zigArchive, zigVersion] = process.argv.slice(2);
+if (!sdk || !baseDistro || !outPath || !zigArchive || !zigVersion) {
+  console.error("Usage: node web/build-alpine-git.mjs <unkernel/node.mjs> <base-alpine.erofs> <output.erofs> <verified-zig.tar.xz> <zig-version>");
   process.exit(2);
 }
 
@@ -65,6 +65,19 @@ const tarPath = join(workDir, "rootfs.tar");
 const resolvedOut = resolve(outPath);
 
 try {
+  // Decompress on the build host, so the guest can extract the complete
+  // compiler distribution using its existing tar without xz or extra packages.
+  const zigTar = await open(join(workDir, "zig.tar"), "w");
+  try {
+    const unpack = spawnSync("xz", ["-dc", resolve(zigArchive)], {
+      stdio: ["ignore", zigTar.fd, "pipe"],
+      encoding: "utf8",
+    });
+    if (unpack.error) throw unpack.error;
+    assert.equal(unpack.status, 0, unpack.stderr);
+  } finally {
+    await zigTar.close();
+  }
   const vm = await createKernel({
     distro: resolve(baseDistro),
     net: directBackend(),
@@ -86,6 +99,11 @@ try {
           'git config --system user.email "demo@minecode.local"',
           "git config --system init.defaultBranch main",
           "git config --system advice.detachedHead false",
+          "mkdir -p /opt/zig",
+          "tar -xf /mnt/out/zig.tar -C /opt/zig --strip-components=1",
+          "ln -s /opt/zig/zig /usr/bin/zig",
+          "test -x /opt/zig/zig",
+          "test -d /opt/zig/lib/std",
           "rm -f /run/kw-lower/kw/tmp/upper/etc/resolv.conf",
           "mkdir -p /tmp/merged",
           "mount -t overlay overlay -o lowerdir=/run/kw-lower/kw/tmp/upper:/run/kw-lower/kw/distro /tmp/merged",
@@ -129,9 +147,9 @@ try {
   assert.equal(probed?.fs, "erofs");
   assert.equal(probed?.label, "kwroot");
 
-  // Verify the image boots cleanly, preserves user ownership, and includes Git
-  // without the obsolete external search dependency.
-  const verifyVm = await createKernel({ distro: resolvedOut, worker: false });
+  // Verify the final image, offline and as the same unprivileged user that
+  // runs the demo. Exercise both PATH and the bundled standard library.
+  const verifyVm = await createKernel({ distro: resolvedOut, worker: false, memoryMiB: 1024 });
   try {
     const check = await verifyVm.exec(
       "sh",
@@ -142,6 +160,26 @@ try {
       { user: "user" },
     );
     assert.equal(check.exitCode, 0, check.stderr);
+    const version = await verifyVm.exec("zig", ["version"], { user: "user" });
+    assert.equal(version.exitCode, 0, version.stderr);
+    assert.equal(version.stdout.trim(), zigVersion);
+    const compile = await verifyVm.exec(
+      "sh",
+      [
+        "-euc",
+        [
+          'cd "$(mktemp -d)"',
+          String.raw`printf '%s\n' 'const std = @import("std"); pub fn main() void { std.debug.print("zig toolchain ready\n", .{}); }' > hello.zig`,
+          // Keep compiler memory usage bounded in the 1 GiB demo guest.
+          "zig build-exe -j1 -target aarch64-linux-musl -O ReleaseSmall hello.zig",
+          "./hello",
+        ].join("\n"),
+      ],
+      { user: "user" },
+    );
+    assert.equal(compile.exitCode, 0, compile.stderr);
+    assert.match(compile.stderr, /zig toolchain ready/);
+    console.log(`guest Zig ${version.stdout.trim()} compiled and ran a program offline`);
     console.log(`built ${resolvedOut} (${(info.size / (1024 * 1024)).toFixed(2)} MiB, ${alg}, ${check.stdout.trim().replace(/\n/g, ", ")})`);
   } finally {
     await verifyVm.stop();

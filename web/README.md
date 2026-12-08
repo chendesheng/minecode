@@ -15,8 +15,20 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 
 It prepares `zig-out/pages` with the static page, native executable, pinned
 Ghostty bundle, built-in declarative extension catalog (including the Seti
-file icon theme), unkernel SDK, a custom Alpine EROFS image with `git`
-preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
+file icon theme), unkernel SDK, a custom Alpine EROFS image with `git` and the
+complete Zig 0.17.1 aarch64-linux toolchain preinstalled
+(`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
+The pinned Zig release is checksum-verified during the Pages build and
+installed at `/opt/zig` with `/usr/bin/zig` on the guest PATH. In the integrated
+terminal, run `zig version` or compile and run a Zig file:
+
+```sh
+zig build-exe -j1 -target aarch64-linux-musl -O ReleaseSmall hello.zig
+./hello
+```
+
+Use `-j1` to limit compiler memory use in the 1 GiB VM. Project-specific
+dependencies may still require network access.
 Quick Open and workspace search use the bundled Zig and PCRE2 search engine;
 the demo does not need a ripgrep executable.
 The demo installs the executable and catalog under the same guest prefix, so
@@ -34,7 +46,7 @@ pinned npm tarball and every extracted file against
 [`ghostty-web.lock.json`](ghostty-web.lock.json). All page URLs are relative,
 so the same assets work under a GitHub Pages project path.
 
-The small Alpine image is fetched as a complete, revalidated HTTP response
+The Alpine image is fetched as a complete, revalidated HTTP response
 and exposed to unkernel as a read-only in-memory disk. This avoids depending
 on partial responses or stale Range-request ETags across Pages deployments.
 
