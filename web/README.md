@@ -14,9 +14,13 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 
 It prepares `zig-out/pages` with the static page, native executable, pinned
-Ghostty bundle, unkernel SDK, a custom Alpine EROFS image with `git` and
+Ghostty bundle, built-in declarative extension catalog (including the Seti
+file icon theme), unkernel SDK, a custom Alpine EROFS image with `git` and
 `ripgrep` (`rg`) preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm
 Nerd Font.
+The demo installs the executable and catalog under the same guest prefix, so
+file icons and other declarative extension contributions resolve just as in
+the native distribution.
 See [the Pages workflow](../.github/workflows/pages.yml) for the asset staging
 commands. Serve that complete directory over HTTP to run the demo locally:
 

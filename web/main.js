@@ -4,6 +4,7 @@ import { Ghostty, Terminal } from "./vendor/ghostty-web/ghostty-web.js";
 import { BaseDisk, createKernel, checkSupport, wispBackend } from "./vendor/unkernel/web.mjs";
 import { fetchDistroBase } from "./distro.mjs";
 import { parseRepoSpec, resolveInitialFile, resolveWispUrl } from "./repo.mjs";
+import { installWorkbench, MINECODE_PATH } from "./workbench.mjs";
 
 const statusElement = document.getElementById("status");
 const terminalElement = document.getElementById("terminal");
@@ -398,8 +399,9 @@ async function start() {
   fitGrid();
 
   showStatus("Booting Linux…");
-  const [binary, distro] = await Promise.all([
+  const [binary, extensions, distro] = await Promise.all([
     fetchBytes("./minecode"),
+    fetchBytes("./builtin-extensions.tar.gz"),
     fetchDistroBase("./alpine.erofs"),
   ]);
   const net = wispUrl ? wispBackend(wispUrl) : undefined;
@@ -412,17 +414,14 @@ async function start() {
     mounts: {
       "/mnt/host": {
         minecode: binary,
+        "builtin-extensions.tar.gz": extensions,
         workspace: WORKSPACE,
       },
     },
   });
 
   showStatus("Installing the workbench…");
-  await vm.exec(
-    "sh",
-    ["-c", "cp /mnt/host/minecode /home/user/minecode && chmod +x /home/user/minecode"],
-    { user: "user" },
-  );
+  await installWorkbench(vm);
 
   let cloned = false;
   if (repoSpec && net) {
@@ -466,7 +465,7 @@ async function start() {
   const spawnArgs = ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace"];
   if (initialFile) spawnArgs.push(`/home/user/workspace/${initialFile}`);
   const pty = await vm.spawn(
-    "/home/user/minecode",
+    MINECODE_PATH,
     spawnArgs,
     { cols: term.cols, rows: term.rows, cwd: "/home/user", user: "user" },
   );

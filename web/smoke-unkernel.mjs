@@ -10,6 +10,7 @@ const [sdk, pages] = process.argv.slice(2);
 if (!sdk || !pages) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir>");
 const { BaseDisk, createKernel } = await import(pathToFileURL(resolve(sdk)).href);
 const { fetchDistroBase } = await import(pathToFileURL(resolve(pages, "distro.mjs")).href);
+const { installWorkbench, MINECODE_PATH } = await import(pathToFileURL(resolve(pages, "workbench.mjs")).href);
 const { DEFAULT_REPO, DEFAULT_WISP_URL, parseRepoSpec, resolveInitialFile, resolveWispUrl } = await import(
   pathToFileURL(resolve(pages, "repo.mjs")).href
 );
@@ -66,10 +67,12 @@ const vm = await createKernel({
   mounts: {
     "/mnt/host": {
       minecode: new Uint8Array(await readFile(resolve(pages, "minecode"))),
+      "builtin-extensions.tar.gz": new Uint8Array(await readFile(resolve(pages, "builtin-extensions.tar.gz"))),
       workspace: {
         "demo.ts": 'import { greet } from "./src/main";\nconsole.log(greet("minecode"));\n',
         src: { "main.ts": 'export function greet(name: string) { return name; }\n' },
         "README.md": "# minecode demo\n",
+        "pages.yml": "name: Pages\n",
         "package.json": '{"name":"minecode-unkernel-demo","private":true}',
       },
     },
@@ -85,13 +88,12 @@ try {
   assert.equal(rgCheck.exitCode, 0, `expected rg in Alpine image: ${rgCheck.stderr}`);
   assert.match(rgCheck.stdout, /^ripgrep /);
 
+  await installWorkbench(vm);
   const install = await vm.exec(
     "sh",
     [
       "-euc",
       [
-        "cp /mnt/host/minecode /home/user/minecode",
-        "chmod +x /home/user/minecode",
         "cp -r /mnt/host/workspace /home/user/workspace",
         "cd /home/user/workspace",
         "git init -q",
@@ -104,7 +106,7 @@ try {
   );
   assert.equal(install.exitCode, 0, install.stderr);
 
-  const pty = await vm.spawn("/home/user/minecode", ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/demo.ts"], {
+  const pty = await vm.spawn(MINECODE_PATH, ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/demo.ts"], {
     cols: 140, rows: 40, cwd: "/home/user", user: "user",
   });
   let output = "";
@@ -125,13 +127,19 @@ try {
     const earlyExit = await Promise.race([pty.ended, delay(5000, null)]);
     assert.equal(earlyExit, null, `minecode exited during startup: ${JSON.stringify(earlyExit)}`);
     assert.doesNotMatch(output, /Source Control disabled/);
+    // The Seti theme must be discovered from the installed extension catalog,
+    // not silently replaced by the generic file glyph (U+F15B).
+    const rendered = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+    assert.match(rendered, /\uE628 +demo\.ts/, "expected Seti TypeScript icon");
+    assert.match(rendered, /\uE66A +README\.md/, "expected Seti README icon");
+    assert.match(rendered, /\uE6A8 +pages\.yml/, "expected Seti YAML icon");
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     assert.match(log.stdout, /startup: first-frame=/);
     await pty.write("\x1bq"); // Alt+Q: verify input and a clean shutdown.
     assert.deepEqual(await Promise.race([pty.ended, delay(10000, "timeout")]), { type: "exit", code: 0 });
     await drain;
     if (outputError) throw outputError;
-    console.log("unkernel demo rendered demo.ts with Git active, stayed alive, and exited cleanly");
+    console.log("unkernel demo rendered Seti file icons and demo.ts with Git active, stayed alive, and exited cleanly");
   } catch (error) {
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     console.error(log.stdout, (await vm.exec("sh", ["-c", "dmesg | tail -15"])).stdout);

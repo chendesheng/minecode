@@ -55,9 +55,10 @@ jobs:
           set -euo pipefail
           demo=zig-out/pages
           mkdir -p "$demo/vendor" "$demo/unkernel"
-          cp web/index.html web/main.js web/distro.mjs web/repo.mjs web/style.css web/favicon.svg web/.nojekyll "$demo/"
+          cp web/index.html web/main.js web/distro.mjs web/repo.mjs web/workbench.mjs web/style.css web/favicon.svg web/.nojekyll "$demo/"
           cp web/unkernel/index.html "$demo/unkernel/"
           cp zig-out/bin/minecode "$demo/minecode"
+          tar -czf "$demo/builtin-extensions.tar.gz" -C zig-out share/minecode/extensions
           node web/fetch-ghostty-web.mjs "$demo/vendor/ghostty-web"
           cp -R "$PWD/.cache-nerd-font" "$demo/fonts"
           npm install --prefix /tmp/unkernel-sdk --no-save --ignore-scripts unkernel@0.2.0-261123-8f039c5
