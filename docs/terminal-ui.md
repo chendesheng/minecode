@@ -18,8 +18,10 @@ font measurement, macOS font smoothing, auxiliary windows, floating panels,
 traffic-light title controls, ARIA live regions/accessible view and browser-managed
 text selection and IME lack equivalent
 host APIs here. Notification center and toast rows are DOM boxes in a retained
-notification surface (wrapped message/link spans, severity glyph and action
-buttons), with terminal cell bounds, explicit link and button hit regions, and
+notification surface (message/link text using the UI inline line-breaking
+layout for both height measurement and painting, severity glyph and action
+buttons), with terminal cell bounds, link hit regions derived from line
+fragments, explicit button hit regions, and
 the status-bar bell in lieu of the browser title bar. Notification deadlines use the shared window scheduler;
 there is no notification-state poll. The terminal routes tab, sash and quick
 input hit testing and terminal pixel/capability changes in `src/tui/workbench.zig`.

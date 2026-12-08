@@ -139,7 +139,18 @@ test "Notifications: DOM list wraps message text, actions and header" {
 
     const first_message_row = try grid.rowText(a, 1);
     defer a.free(first_message_row);
-    try t.expect(std.mem.indexOf(u8, first_message_row, "a very long") != null);
+    // A word which fits by itself moves intact to the following row.
+    try t.expectEqual(@as(usize, 4), List.textRows(item, width));
+    try t.expectEqualStrings("i  a very long", std.mem.trim(u8, first_message_row[0 .. first_message_row.len - 2], " "));
+    const second_message_row = try grid.rowText(a, 2);
+    defer a.free(second_message_row);
+    try t.expectEqualStrings("notification message", std.mem.trim(u8, second_message_row, " "));
+
+    // The right inset and hit regions must follow the actual icon widths.
+    try t.expect(std.mem.endsWith(u8, header, "[v] "));
+    try t.expectEqual(List.Action.hide, list.hitAt(27, 0).?.action);
+    try t.expectEqual(List.Action.close, list.hitAt(29, 1).?.action);
+    try t.expect(std.mem.endsWith(u8, first_message_row, "x "));
 
     // The action button sits on the row after the wrapped message.
     const button_row = 1 + @min(List.textRows(item, width), height);
@@ -172,4 +183,124 @@ test "Notifications: DOM list wraps message text, actions and header" {
     const below = try grid.rowText(a, 9);
     defer a.free(below);
     try t.expectEqualStrings("", std.mem.trim(u8, below, " "));
+}
+
+test "Notifications: uses inline layout for wrapped links and wide words" {
+    const Text = @import("../../../platform/notification/common/notificationMessage.zig").NotificationText;
+    var model = notifications.NotificationsModel.init(a);
+    defer model.deinit();
+    var link = try Text.link(a, "alpha beta gamma delta", "https://example.com", null);
+    defer link.deinit();
+    var message = try Text.concat(a, &.{ .{ .text = "Go " }, .{ .content = &link }, .{ .text = " 漢字漢字漢字漢字漢字" } });
+    defer message.deinit();
+    var action = actions.Action.init(a, "notification.complete", "Complete", null, true, null, undefined);
+    defer action.deinit();
+    const handle = try model.addNotification(.{
+        .severity = .Info,
+        .message = .{ .content = &message },
+        .actions = .{ .primary = &.{action.interface()} },
+    });
+    defer handle.release();
+    const item = model.notifications.items[0];
+
+    var list = List.init(a);
+    defer list.deinit();
+    var grid = try ui.CellGrid.init(a, 26, 10);
+    defer grid.deinit();
+    const width: usize = 24;
+    const height = List.rowHeight(item, width, 2);
+    try list.beginFrame(1, 0, width, 10);
+    try list.renderItem(item, .{ .x = 1, .y = 1, .w = width, .h = @floatFromInt(height) }, null, false);
+    try list.endFrame(&grid);
+
+    // Link fragments are clickable on both rows, but the preceding text
+    // and whitespace on the remainder of a line are not link targets.
+    try t.expectEqual(List.Action.row, list.hitAt(5, 1).?.action);
+    try t.expectEqual(@as(usize, 1), list.hitAt(8, 1).?.action.link);
+    try t.expectEqual(@as(usize, 1), list.hitAt(5, 2).?.action.link);
+    try t.expectEqual(List.Action.row, list.hitAt(19, 1).?.action);
+    try t.expect(List.textRows(item, width) >= 3);
+    const text = try grid.rowText(a, 1);
+    defer a.free(text);
+    try t.expect(std.mem.indexOf(u8, text, "Go alpha beta") != null);
+
+    // Refocusing a primary action after a resize must not depend on how
+    // many fragments the preceding link happens to wrap across.
+    for (list.hits.items) |_| {
+        try t.expect(list.focusAction(item, false));
+        if (list.focusedAction(item).?.action == .primary) break;
+    }
+    try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
+    list.clear();
+    try list.beginFrame(1, 0, 20, 10);
+    try list.renderItem(item, .{ .x = 1, .y = 1, .w = 20, .h = @floatFromInt(List.rowHeight(item, 20, 2)) }, null, true);
+    try list.endFrame(&grid);
+    try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
+}
+
+test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
+    const ThemeColors = @import("../../browser/themeColors.zig").ThemeColors;
+    const ColorThemeData = @import("../../services/themes/common/colorThemeData.zig").ColorThemeData;
+    const ColorRegistry = @import("../../../platform/theme/common/colorUtils.zig").ColorRegistry;
+    const icons = @import("../../../platform/theme/common/iconPresentation.zig");
+    const codicons = @import("../../../base/common/codicons.zig");
+    var registry = ColorRegistry.init(a);
+    defer registry.deinit();
+    const theme = try ColorThemeData.createUnloadedTheme(a, &registry, "test", &.{});
+    defer theme.deinit();
+    const palette = ThemeColors.init(theme).withIcons(.{
+        .context = &registry,
+        .resolve = struct {
+            fn resolve(_: *anyopaque, icon: icons.Icon) []const u8 {
+                for (codicons.getCodiconFontCharacters()) |entry| {
+                    if (std.mem.eql(u8, entry.id, icon.theme_icon.id)) return entry.text;
+                }
+                return icon.fallback;
+            }
+        }.resolve,
+    });
+
+    var model = notifications.NotificationsModel.init(a);
+    defer model.deinit();
+    var action = actions.Action.init(a, "git.open", "Yes", null, true, null, undefined);
+    defer action.deinit();
+    const handle = try model.addNotification(.{
+        .severity = .Info,
+        .message = .{ .text = "A git repository was found in the parent folders of the workspace or the open file(s). Would you like to open the repository?" },
+        .source = .{ .text = "Git" },
+        .actions = .{ .primary = &.{action.interface()} },
+    });
+    defer handle.release();
+    const item = model.notifications.items[0];
+    var list = List.init(a);
+    defer list.deinit();
+    var grid = try ui.CellGrid.init(a, 58, 10);
+    defer grid.deinit();
+    const width = 56;
+    try list.beginFrame(1, 0, width, 10);
+    try list.renderHeader(&model, .{ .x = 1, .y = 0, .w = width, .h = 1 }, &palette);
+    try list.renderItem(item, .{ .x = 1, .y = 1, .w = width, .h = @floatFromInt(List.rowHeight(item, width, 2)) }, &palette, false);
+    try list.endFrame(&grid);
+
+    try t.expectEqual(@as(usize, 3), List.textRows(item, width));
+    for ([_][]const u8{
+        "A git repository was found in the parent folders",
+        "of the workspace or the open file(s). Would you",
+        "like to open the repository?",
+        "Source: Git",
+    }, 1..) |expected, y| {
+        const row = try grid.rowText(a, y);
+        defer a.free(row);
+        try t.expect(std.mem.indexOf(u8, row, expected) != null);
+    }
+    // Header icons and close share the right inset. The severity icon
+    // leaves two empty cells before the message.
+    try t.expectEqual(List.Action.hide, list.hitAt(55, 0).?.action);
+    try t.expectEqual(List.Action.filter, list.hitAt(53, 0).?.action);
+    try t.expectEqual(List.Action.clear_all, list.hitAt(51, 0).?.action);
+    try t.expectEqual(List.Action.close, list.hitAt(55, 1).?.action);
+    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(56, 0)]);
+    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(56, 1)]);
+    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(3, 1)]);
+    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(4, 1)]);
 }

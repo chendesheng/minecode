@@ -3571,6 +3571,9 @@ a palette item.
   bar positioning are not available; the terminal keeps the bell in its status
   bar. The modal extension prompt still uses the quick-input adapter, and the
   per-source filter picker and full command-URI arguments remain unported.
+  The notification delegate measures message height with the same UI inline
+  layout and wrapping style used by the renderer; toolbar actions stay on the
+  first row, and link hit regions come from the laid-out text fragments.
 
 
 ## VS Code CLI port
