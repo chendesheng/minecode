@@ -19,9 +19,8 @@ type Ctrl+P ">File: Open File"
 expect screen(.picker) "Open File"
 type Enter
 expect screen(.picker) "Enter a path or choose an entry"
-type "./other.txt"
-expect screen(.picker) "./other.txt"
-type Enter
+# Accept the typed path even when the directory listing is still updating.
+type "./other.txt" Enter
 expect screen(.editor) "other text"
 type Alt+Q
 expect screen() "Don't Save"

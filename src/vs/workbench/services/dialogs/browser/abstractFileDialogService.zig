@@ -1,6 +1,8 @@
 // Port of the save confirmation and simplified open dialogs in src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts.
 // Dialog labels have no browser mnemonics in the terminal. A completion callback
 // replaces the awaited IPromptResult, with its ownership transferred on success.
+// Like simpleFileDialog.ts, only the latest directory read updates the picker,
+// and an accept received while it is busy runs after that update.
 const std = @import("std");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 
@@ -114,11 +116,13 @@ pub fn pickAndOpen(accessor: Accessor, kind: OpenKind) !void {
         .either => "Open",
         .workspace => "Open Workspace from File",
     };
-    try dialog.input.showSession(.{ .title = title, .placeholder = "Enter a path or choose an entry", .free_input = true, .items = try dialog.list("") }, .{ .context = dialog, .on_hide = PathDialog.hidden, .on_value = PathDialog.changed, .on_accept = PathDialog.accept });
+    try dialog.input.showSession(.{ .title = title, .placeholder = "Enter a path or choose an entry", .free_input = true, .items = try dialog.list(dialog.entries.allocator(), "") }, .{ .context = dialog, .on_hide = PathDialog.hidden, .on_value = PathDialog.changed, .on_accept = PathDialog.accept });
 }
 
 const PathDialog = struct {
     refs: usize = 1,
+    pending_listing: ?*std.heap.ArenaAllocator = null,
+    accept_pending: bool = false,
     arena: std.heap.ArenaAllocator,
     entries: std.heap.ArenaAllocator,
     services: OpenServices,
@@ -126,8 +130,7 @@ const PathDialog = struct {
     kind: OpenKind,
     base: []const u8,
 
-    fn list(self: *PathDialog, value: []const u8) ![]const quick.QuickPickItem {
-        const a = self.entries.allocator();
+    fn list(self: *PathDialog, a: std.mem.Allocator, value: []const u8) ![]const quick.QuickPickItem {
         const dir = if (value.len > 0 and std.fs.path.isSep(value[value.len - 1])) value else std.fs.path.dirname(value) orelse "";
         const filter = if (dir.len == value.len) "" else std.fs.path.basename(value);
         const path = try std.fs.path.resolve(a, &.{ self.base, dir });
@@ -161,22 +164,38 @@ const PathDialog = struct {
         const self: *PathDialog = @ptrCast(@alignCast(ctx));
         self.refs += 1;
         defer self.release();
-        var old = self.entries;
-        self.entries = .init(old.child_allocator);
-        const items = self.list(value) catch {
-            self.entries.deinit();
-            self.entries = old;
+        // Each suspended read owns its query and result storage. A newer edit
+        // or closing the picker supersedes this request before it can publish.
+        var listing = std.heap.ArenaAllocator.init(self.arena.child_allocator);
+        defer listing.deinit();
+        self.pending_listing = &listing;
+        defer if (self.pending_listing == &listing) {
+            self.pending_listing = null;
+            self.accept_pending = false;
+        };
+        const query = listing.allocator().dupe(u8, value) catch return;
+        const items = self.list(listing.allocator(), query) catch return;
+        if (self.pending_listing != &listing) return;
+        self.pending_listing = null;
+        const accept_requested = self.accept_pending;
+        self.accept_pending = false;
+
+        // The picker borrows its rows until updateSession replaces them.
+        std.mem.swap(std.heap.ArenaAllocator, &self.entries, &listing);
+        const visible = self.input.updateSession(self, .{ .items = items, .active_id = "", .validation_message = "" }) catch {
+            self.input.hideSession(self);
             return;
         };
-        _ = self.input.updateSession(self, .{ .items = items, .active_id = "", .validation_message = "" }) catch {
-            self.input.hideSession(self);
-        };
-        old.deinit();
+        if (visible and accept_requested) accept(self, query, &.{});
     }
     fn accept(ctx: *anyopaque, value: []const u8, selection: []const []const u8) void {
         const self: *PathDialog = @ptrCast(@alignCast(ctx));
         self.refs += 1;
         defer self.release();
+        if (self.pending_listing != null) {
+            self.accept_pending = true;
+            return;
+        }
         var temp = std.heap.ArenaAllocator.init(self.arena.child_allocator);
         defer temp.deinit();
         const open_here = selection.len != 0 and std.mem.eql(u8, selection[0], "open-current-folder");
@@ -197,6 +216,8 @@ const PathDialog = struct {
     }
     fn hidden(ctx: *anyopaque) void {
         const self: *PathDialog = @ptrCast(@alignCast(ctx));
+        self.pending_listing = null;
+        self.accept_pending = false;
         self.release();
     }
     fn release(self: *PathDialog) void {
