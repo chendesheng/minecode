@@ -2094,6 +2094,7 @@ pub const Extensions = struct {
         const workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
         const init_data = try manager.buildInitData(arena, .{
             .host_script = "",
+            .log_level = self.services.log_level,
             .extensions = self.extension_ptrs,
             .proposal_policy = self.proposal_policy,
             .workspace_data = workspace,
@@ -2179,6 +2180,7 @@ pub const Extensions = struct {
         const workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
         const init_data = try manager.buildInitData(arena, .{
             .host_script = "",
+            .log_level = self.services.log_level,
             .extensions = self.extension_ptrs,
             .proposal_policy = self.proposal_policy,
             .workspace_data = workspace,
@@ -9049,7 +9051,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.enableLanguageFeatures();
             try workbench.registerThemeSources(&.{.{ .root = root, .id = "LSP Semantic Fixture", .settings_id = "LSP Semantic Fixture", .label = "LSP Semantic Fixture", .ui_theme = "vs-dark", .path = "theme.json" }});
             workbench.applyThemeSettings();
-            const extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension_path }}, if (workspace_activation) ".cache-ext/data-zig-workspace-test" else ".cache-ext/data-zig-test", "host/dist");
+            var services = workbench.extensionHostServices();
+            services.log_level = .trace;
+            const extension_host = try Extensions.init(allocator, io, services, &.{.{ .path = extension_path }}, if (workspace_activation) ".cache-ext/data-zig-workspace-test" else ".cache-ext/data-zig-test", "host/dist");
             defer extension_host.deinit();
             try std.testing.expectEqualStrings("ziglang.vscode-zig", extension_host.descriptions[0].identifier);
             if (workspace_activation) {

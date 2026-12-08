@@ -17,6 +17,7 @@ const IViewsService = @import("../../services/views/common/viewsService.zig").IV
 const WindowQueue = @import("../../../base/common/windowDispatch.zig").Queue;
 const secrets = @import("../../../platform/secrets/common/secrets.zig");
 const storage = @import("../../../platform/storage/common/storage.zig");
+const log = @import("../../../platform/log/common/log.zig");
 
 pub const Services = struct {
     common: common.Services,
@@ -26,6 +27,7 @@ pub const Services = struct {
     testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
     scm_service: @import("../../contrib/scm/common/scm.zig").ISCMService,
     scm_view_service: @import("../../contrib/scm/common/scm.zig").ISCMViewService,
+    log_level: log.LogLevel = log.DEFAULT_LOG_LEVEL,
     logger_service: *@import("../../../platform/log/common/fileLog.zig").FileLoggerService,
     progress_service: *@import("../../services/progress/browser/progressService.zig").ProgressService,
     file_service: @import("../../../platform/files/common/files.zig").IFileService,

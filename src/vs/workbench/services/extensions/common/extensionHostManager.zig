@@ -89,6 +89,7 @@ pub const Options = struct {
     host_script: []const u8,
     extensions: []const *const ExtensionDescription,
     proposal_policy: ProposalPolicy = .{},
+    log_level: log.LogLevel = log.DEFAULT_LOG_LEVEL,
     workspace_path: ?[]const u8 = null,
     workspace_data: ?std.json.Value = null,
     workspace_name: []const u8 = "workspace",
@@ -885,7 +886,7 @@ pub fn buildInitData(
         try telemetry.put(arena, key, .{ .string = "" });
     }
     try root.put(arena, "telemetryInfo", .{ .object = telemetry });
-    try root.put(arena, "logLevel", .{ .integer = @backingInt(log.DEFAULT_LOG_LEVEL) });
+    try root.put(arena, "logLevel", .{ .integer = @backingInt(options.log_level) });
     try root.put(arena, "loggers", .{ .array = std.json.Array.init(arena) });
     try root.put(arena, "logsLocation", try fileUri(arena, try std.fs.path.resolve(arena, &.{ options.user_data_dir, "logs" })));
     try root.put(arena, "autoStart", .{ .bool = false });
