@@ -48,14 +48,14 @@ pub const Part = struct {
     }
 
     pub fn layout(self: *Part, width: f64, height: f64, top: f64, left: f64) void {
-        self.bounds = .{ .w = width, .h = height, .y = top, .x = left };
+        self.bounds = ui.Rect.fromFloats(left, top, width, height);
         if (self.parent) |container| {
             const style = ui.Style{
                 .position = .absolute,
-                .left = .{ .cells = left },
-                .top = .{ .cells = top },
-                .width = .{ .cells = width },
-                .height = .{ .cells = height },
+                .left = .{ .cells = @floatCast(left) },
+                .top = .{ .cells = @floatCast(top) },
+                .width = .{ .cells = @floatCast(width) },
+                .height = .{ .cells = @floatCast(height) },
             };
             if (!std.meta.eql(container.style().*, style)) container.setStyle(style) catch {};
         }

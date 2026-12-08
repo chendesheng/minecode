@@ -193,8 +193,8 @@ pub const CodeActionController = struct {
     pub fn anchorForHoverTarget(self: *const CodeActionController, target: *@import("ui").Node) menu.Anchor {
         const view = self.view orelse return .{ .x = 0, .y = 0 };
         const mount = view.surfaceContext();
-        const rect = target.asElement().rect;
-        return .{ .x = mount.x + @as(usize, @intFromFloat(@max(0, rect.x))), .y = mount.y + @as(usize, @intFromFloat(@max(0, rect.bottom()))) };
+        const rect = target.boundingRect();
+        return .{ .x = mount.x + @as(usize, @intFromFloat(@max(0, rect.floatX()))), .y = mount.y + @as(usize, @intFromFloat(@max(0, rect.floatBottom()))) };
     }
 
     pub fn applyHoverCodeAction(self: *CodeActionController, actions: *codeAction.ManagedCodeActionSet, index: usize) void {

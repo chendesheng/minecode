@@ -1,8 +1,6 @@
 //! Whole-cell layout over the derived box tree.
 //!
-//! The solver never touches the DOM. It computes `LayoutBox` geometry and
-//! copies the border box back to the DOM nodes only for the measurement
-//! boundary.
+//! The solver never touches DOM geometry. LayoutBox owns all geometry.
 //!
 //! Supported box model: content box (`width`/`height`, bounded by
 //! `min_width`/`max_width`), padding, border and margin, with absolute
@@ -36,6 +34,8 @@ const style_mod = @import("../style/style.zig");
 const text_layout = @import("text_layout.zig");
 
 pub const Rect = style_mod.Rect;
+const Unit = style_mod.LayoutUnit;
+
 pub const Style = style_mod.ComputedStyle;
 pub const Dimension = style_mod.Dimension;
 pub const Edges = style_mod.Edges;
@@ -45,13 +45,14 @@ pub const BoxTree = box.BoxTree;
 /// The solver only allocates temporary flex lists.
 const LayoutError = error{OutOfMemory};
 
-/// Convenience for tests and one-shot callers: build a box tree, solve it and
-/// copy the geometry back to the DOM nodes.
-pub fn layoutDocument(doc: *dom.Document) !void {
+/// Convenience for one-shot measurements. The caller owns the returned tree
+/// and must deinitialize it before the document.
+pub fn layoutDocument(doc: *dom.Document) !BoxTree {
     var tree = try BoxTree.init(doc.allocator);
-    defer tree.deinit();
+    errdefer tree.deinit();
     try tree.rebuild(doc);
     try layoutTree(&tree, doc);
+    return tree;
 }
 
 pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
@@ -69,17 +70,15 @@ pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
     defer ctx.tables.deinit();
 
     const viewport = Rect{
-        .x = 0,
-        .y = 0,
-        .w = @floatFromInt(doc.cols),
-        .h = @floatFromInt(doc.rows),
+        .w = Unit.fromUsize(doc.cols),
+        .h = Unit.fromUsize(doc.rows),
     };
     tree.root.rect = viewport;
     tree.root.padding_rect = viewport;
     tree.root.content_rect = viewport;
     _ = try layoutBlockChildren(&ctx, tree.root, viewport, null);
     try layoutOutOfFlow(&ctx, tree.root, viewport);
-    copyRects(tree.root);
+    clearNeedsLayoutSubtree(tree.root);
     tree.clearNeedsLayout();
 }
 
@@ -96,14 +95,12 @@ pub fn layoutSubtree(tree: *BoxTree, doc: *dom.Document, target: *LayoutBox) Lay
         .intrinsic_epoch = tree.intrinsic_epoch,
     };
     const containing = containingBlockRect(target) orelse Rect{
-        .x = 0,
-        .y = 0,
-        .w = @floatFromInt(doc.cols),
-        .h = @floatFromInt(doc.rows),
+        .w = Unit.fromUsize(doc.cols),
+        .h = Unit.fromUsize(doc.rows),
     };
     try layoutAbsolute(&ctx, target, containing);
     try layoutOutOfFlow(&ctx, target, target.padding_rect);
-    copyRects(target);
+    clearNeedsLayoutSubtree(target);
     // `layoutSubtree` intentionally keeps scratch alive for clean boxes, so
     // growth is bounded here instead: crossing the budget schedules the full
     // rebuild that resets both arenas on the next ensureLayout.
@@ -124,24 +121,24 @@ const Sizing = enum { definite, shrink_to_fit, indefinite };
 
 const Constraints = struct {
     /// Space available to the margin box.
-    width: f64 = 0,
+    width: Unit = Unit.zero,
     width_sizing: Sizing = .indefinite,
-    height: f64 = 0,
+    height: Unit = Unit.zero,
     height_sizing: Sizing = .indefinite,
     /// Containing block content sizes, for percentage resolution.
-    owner_width: f64 = 0,
-    owner_height: ?f64 = null,
+    owner_width: Unit = Unit.zero,
+    owner_height: ?Unit = null,
 };
 
 /// Content-box sizes imposed by a flex container or an explicit caller.
 const Forced = struct {
-    width: ?f64 = null,
-    height: ?f64 = null,
+    width: ?Unit = null,
+    height: ?Unit = null,
 };
 
 const Size = struct {
-    width: f64 = 0,
-    height: f64 = 0,
+    width: Unit = Unit.zero,
+    height: Unit = Unit.zero,
 };
 
 const LayoutContext = struct {
@@ -155,44 +152,44 @@ const LayoutContext = struct {
 };
 
 const ResolvedMargins = struct {
-    top: f64,
-    right: f64,
-    bottom: f64,
-    left: f64,
+    top: Unit,
+    right: Unit,
+    bottom: Unit,
+    left: Unit,
     top_auto: bool,
     right_auto: bool,
     bottom_auto: bool,
     left_auto: bool,
 
-    fn horizontal(self: ResolvedMargins) f64 {
-        return self.left + self.right;
+    fn horizontal(self: ResolvedMargins) Unit {
+        return self.left.add(self.right);
     }
 
-    fn vertical(self: ResolvedMargins) f64 {
-        return self.top + self.bottom;
+    fn vertical(self: ResolvedMargins) Unit {
+        return self.top.add(self.bottom);
     }
 
-    fn main(self: ResolvedMargins, row: bool) f64 {
+    fn main(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.horizontal() else self.vertical();
     }
 
-    fn cross(self: ResolvedMargins, row: bool) f64 {
+    fn cross(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.vertical() else self.horizontal();
     }
 
-    fn mainLead(self: ResolvedMargins, row: bool) f64 {
+    fn mainLead(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.left else self.top;
     }
 
-    fn mainTrail(self: ResolvedMargins, row: bool) f64 {
+    fn mainTrail(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.right else self.bottom;
     }
 
-    fn crossLead(self: ResolvedMargins, row: bool) f64 {
+    fn crossLead(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.top else self.left;
     }
 
-    fn crossTrail(self: ResolvedMargins, row: bool) f64 {
+    fn crossTrail(self: ResolvedMargins, row: bool) Unit {
         return if (row) self.bottom else self.right;
     }
 
@@ -213,38 +210,38 @@ const ResolvedMargins = struct {
     }
 };
 
-fn resolveDimension(dimension: Dimension, base: ?f64) ?f64 {
+fn resolveDimension(dimension: Dimension, base: ?Unit) ?Unit {
     return switch (dimension) {
         .auto => null,
-        .cells => |value| value,
-        .percent => |percent| if (base) |value| value * percent / 100.0 else null,
+        .cells => |value| Unit.fromFloat(value),
+        .percent => |percent| if (base) |value| value.mulFloat(@as(f64, percent) / 100.0) else null,
     };
 }
 
-pub fn resolve(dimension: Dimension, base: f64) ?f64 {
+pub fn resolve(dimension: Dimension, base: Unit) ?Unit {
     return resolveDimension(dimension, base);
 }
 
 /// Clamps a content-box width by the style's min/max bounds. The minimum wins
 /// when both resolve. `base == null` means percentages are unresolved, which is
 /// the case during intrinsic measurement.
-fn constrainContentWidth(style: Style, value: f64, base: ?f64) f64 {
-    var width = @max(0, value);
+fn constrainContentWidth(style: Style, value: Unit, base: ?Unit) Unit {
+    var width = value.max(Unit.zero);
     if (resolveDimension(style.max_width, base)) |maximum| {
-        width = @min(width, @max(0, maximum));
+        width = width.min(maximum.max(Unit.zero));
     }
     if (resolveDimension(style.min_width, base)) |minimum| {
-        width = @max(width, @max(0, minimum));
+        width = width.max(minimum.max(Unit.zero));
     }
     return width;
 }
 
 fn resolveMargins(margin: style_mod.Margin) ResolvedMargins {
     return .{
-        .top = margin.top.resolve(),
-        .right = margin.right.resolve(),
-        .bottom = margin.bottom.resolve(),
-        .left = margin.left.resolve(),
+        .top = margin.top.unit(),
+        .right = margin.right.unit(),
+        .bottom = margin.bottom.unit(),
+        .left = margin.left.unit(),
         .top_auto = margin.top.isAuto(),
         .right_auto = margin.right.isAuto(),
         .bottom_auto = margin.bottom.isAuto(),
@@ -269,20 +266,12 @@ fn axisIsReverse(style: Style) bool {
         style.flex_direction == .column_reverse;
 }
 
-fn mainGap(style: Style) f64 {
-    return @max(0, if (axisIsRow(style)) style.gap.column else style.gap.row);
+fn mainGap(style: Style) Unit {
+    return (if (axisIsRow(style)) style.gap.column else style.gap.row).max(Unit.zero);
 }
 
-fn crossGap(style: Style) f64 {
-    return @max(0, if (axisIsRow(style)) style.gap.row else style.gap.column);
-}
-
-fn alignOffset(alignment: style_mod.TextAlign, container_width: f64, content_width: f64) f64 {
-    return switch (alignment) {
-        .left => 0,
-        .center => @max(0, (container_width - content_width) / 2),
-        .right => @max(0, container_width - content_width),
-    };
+fn crossGap(style: Style) Unit {
+    return (if (axisIsRow(style)) style.gap.row else style.gap.column).max(Unit.zero);
 }
 
 fn clearLineEllipses(ctx: *LayoutContext, current: *const LayoutBox) void {
@@ -314,10 +303,10 @@ fn replacedCells(current: *const LayoutBox) ?ImageCells {
 /// Scales one axis of a replaced box from its intrinsic ratio, rounding up to
 /// whole cells. A zero used size stays zero, as CSS gives a zero-size replaced
 /// box a zero other axis.
-fn scaledCells(value: usize, used: f64, base: usize) f64 {
-    if (!(used > 0) or value == 0 or base == 0) return 0;
-    const ratio = @as(f64, @floatFromInt(value)) * used / @as(f64, @floatFromInt(base));
-    return @max(1, @ceil(ratio));
+fn scaledCells(value: usize, used: Unit, base: usize) Unit {
+    if (used.raw <= 0 or value == 0 or base == 0) return Unit.zero;
+    const ratio = @as(f64, @floatFromInt(value)) * used.toFloat() / @as(f64, @floatFromInt(base));
+    return Unit.fromFloat(@max(1, @ceil(ratio)));
 }
 
 const LeafList = std.ArrayList(text_layout.Leaf);
@@ -341,21 +330,21 @@ fn appendTextLeaf(ctx: *LayoutContext, current: *LayoutBox, leaves: *LeafList) !
 fn measureAtomic(
     ctx: *LayoutContext,
     child: *LayoutBox,
-    available_width: f64,
-    owner_height: ?f64,
+    available_width: Unit,
+    owner_height: ?Unit,
 ) LayoutError!text_layout.AtomicLeaf {
     const margin = resolveMargins(child.style.margin);
     const padding = child.style.padding.nonNegative();
     const border = style_mod.borderWidths(child.style);
-    const extra_width = padding.horizontal() + border.horizontal();
-    const inner = @max(0, available_width - margin.horizontal() - extra_width);
+    const extra_width = padding.horizontal().add(border.horizontal());
+    const inner = available_width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
     const content = resolveDimension(child.style.width, available_width) orelse
-        @max(0, @min(contentMaxWidth(ctx, child), inner));
+        contentMaxWidth(ctx, child).min(inner).max(Unit.zero);
     const size = try layoutElement(
         ctx,
         child,
-        0,
-        0,
+        Unit.zero,
+        Unit.zero,
         .{
             .width = inner,
             .width_sizing = .shrink_to_fit,
@@ -367,7 +356,7 @@ fn measureAtomic(
     );
     return .{
         .box = child,
-        .width = size.width + margin.horizontal(),
+        .width = size.width.add(margin.horizontal()),
         .height = size.height,
         .baseline = firstBaseline(child),
         .margin_left = margin.left,
@@ -375,13 +364,13 @@ fn measureAtomic(
     };
 }
 
-fn edgeWidth(style: style_mod.ComputedStyle, side: text_layout.EdgeSide) f64 {
+fn edgeWidth(style: style_mod.ComputedStyle, side: text_layout.EdgeSide) Unit {
     const margin = resolveMargins(style.margin);
     const padding = style.padding.nonNegative();
     const border = style_mod.borderWidths(style);
     return switch (side) {
-        .start => @max(0, margin.left + padding.left + border.left),
-        .end => @max(0, margin.right + padding.right + border.right),
+        .start => margin.left.add(padding.left).add(border.left).max(Unit.zero),
+        .end => margin.right.add(padding.right).add(border.right).max(Unit.zero),
     };
 }
 
@@ -392,8 +381,8 @@ fn edgeWidth(style: style_mod.ComputedStyle, side: text_layout.EdgeSide) f64 {
 fn collectInlineLeaves(
     ctx: *LayoutContext,
     parent: *LayoutBox,
-    available_width: f64,
-    owner_height: ?f64,
+    available_width: Unit,
+    owner_height: ?Unit,
     leaves: *LeafList,
     has_inline_element: *bool,
 ) LayoutError!void {
@@ -430,8 +419,8 @@ fn collectInlineLeaves(
                     const start_width = if (child.style.display == .inline_)
                         edgeWidth(child.style, .start)
                     else
-                        0;
-                    if (start_width > 0) {
+                        Unit.zero;
+                    if (start_width.raw > 0) {
                         try leaves.append(ctx.allocator, .{ .edge = .{
                             .box = child,
                             .margin = resolveMargins(child.style.margin).left,
@@ -444,8 +433,8 @@ fn collectInlineLeaves(
                     const end_width = if (child.style.display == .inline_)
                         edgeWidth(child.style, .end)
                     else
-                        0;
-                    if (end_width > 0) {
+                        Unit.zero;
+                    if (end_width.raw > 0) {
                         try leaves.append(ctx.allocator, .{ .edge = .{
                             .box = child,
                             .margin = resolveMargins(child.style.margin).right,
@@ -482,8 +471,8 @@ fn addInlineFragment(ctx: *LayoutContext, node_box: *LayoutBox, fragment: box.In
 
 const InlineExtent = struct {
     box: *LayoutBox,
-    min_x: f64,
-    max_x: f64,
+    min_x: Unit,
+    max_x: Unit,
 };
 
 fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layout.Wrapped) !void {
@@ -501,26 +490,26 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
         for (line.segments) |segment| {
             if (segment.kind == .edge) continue;
             const left = segment.x;
-            const right = segment.x + segment.width;
+            const right = segment.x.add(segment.width);
             var ancestor = segment.box.parent;
             while (ancestor) |current| : (ancestor = current.parent) {
                 if (current == run) break;
                 // Fragmented wrappers (including anonymous runs inside an
                 // inline element) still need a non-empty box so the painter
                 // descends into their fragments.
-                current.rect = unionRect(current.rect, .{
+                current.rect = Rect.unite(current.rect, .{
                     .x = segment.x,
                     .y = segment.y,
                     .w = segment.width,
-                    .h = 1,
+                    .h = Unit.one,
                 });
                 if (current.kind != .element or current.style.display != .inline_) continue;
                 if (use_map) {
                     const gop = try extent_index.getOrPut(ctx.allocator, current);
                     if (gop.found_existing) {
                         const extent = &extents.items[gop.value_ptr.*];
-                        extent.min_x = @min(extent.min_x, left);
-                        extent.max_x = @max(extent.max_x, right);
+                        extent.min_x = extent.min_x.min(left);
+                        extent.max_x = extent.max_x.max(right);
                     } else {
                         gop.value_ptr.* = extents.items.len;
                         try extents.append(ctx.allocator, .{
@@ -533,8 +522,8 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
                     var found = false;
                     for (extents.items) |*extent| {
                         if (extent.box != current) continue;
-                        extent.min_x = @min(extent.min_x, left);
-                        extent.max_x = @max(extent.max_x, right);
+                        extent.min_x = extent.min_x.min(left);
+                        extent.max_x = extent.max_x.max(right);
                         found = true;
                         break;
                     }
@@ -551,19 +540,20 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
         for (extents.items) |extent| {
             const padding = extent.box.style.padding.nonNegative();
             const border = style_mod.borderWidthsPtr(&extent.box.style);
-            const rect = style_mod.Rect{
-                .x = extent.min_x - padding.left - border.left,
-                .y = line.y - padding.top - border.top,
-                .w = @max(0, extent.max_x - extent.min_x) + padding.horizontal() + border.horizontal(),
-                .h = line.height + padding.vertical() + border.vertical(),
+            const rect = Rect{
+                .x = extent.min_x.sub(padding.left).sub(border.left),
+                .y = line.y.sub(padding.top).sub(border.top),
+                .w = extent.max_x.sub(extent.min_x).max(Unit.zero).add(padding.horizontal()).add(border.horizontal()),
+                .h = line.height.add(padding.vertical()).add(border.vertical()),
             };
+
             try addInlineFragment(ctx, extent.box, .{
                 .x = rect.x,
                 .y = rect.y,
                 .w = rect.w,
                 .h = rect.h,
             });
-            extent.box.rect = unionRect(extent.box.rect, rect);
+            extent.box.rect = Rect.unite(extent.box.rect, rect);
             extent.box.padding_rect = extent.box.rect.inset(border);
             extent.box.content_rect = extent.box.padding_rect.inset(padding);
         }
@@ -574,11 +564,11 @@ fn applyWrapped(
     ctx: *LayoutContext,
     run: *LayoutBox,
     wrapped: text_layout.Wrapped,
-    x: f64,
-    y: f64,
-    available_width: f64,
+    x: Unit,
+    y: Unit,
+    available_width: Unit,
     has_inline_element: bool,
-) LayoutError!f64 {
+) LayoutError!Unit {
     // The block's text-overflow property applies to its inline formatting
     // context, not to descendant block/flex items and not to layout sizing.
     clearLineEllipses(ctx, run);
@@ -636,11 +626,11 @@ fn applyWrapped(
                         try addTextFragment(ctx, segment.box, frag);
                     }
                     const current = segment.box;
-                    current.rect = unionRect(current.rect, .{
+                    current.rect = Rect.unite(current.rect, .{
                         .x = segment.x,
                         .y = segment.y,
                         .w = segment.width,
-                        .h = 1,
+                        .h = Unit.one,
                     });
                     current.padding_rect = current.rect;
                     current.content_rect = current.rect;
@@ -649,8 +639,7 @@ fn applyWrapped(
                     const child = segment.box;
                     const padding = child.style.padding.nonNegative();
                     const border = style_mod.borderWidthsPtr(&child.style);
-                    const content_width = @max(0, segment.width -
-                        padding.horizontal() - border.horizontal());
+                    const content_width = segment.width.sub(padding.horizontal()).sub(border.horizontal()).max(Unit.zero);
                     _ = try layoutElement(
                         ctx,
                         child,
@@ -689,18 +678,18 @@ fn applyWrapped(
 fn layoutInlineRun(
     ctx: *LayoutContext,
     run: *LayoutBox,
-    x: f64,
-    y: f64,
-    available_width: f64,
-    owner_height: ?f64,
-) LayoutError!f64 {
+    x: Unit,
+    y: Unit,
+    available_width: Unit,
+    owner_height: ?Unit,
+) LayoutError!Unit {
     var leaves: LeafList = .empty;
     defer leaves.deinit(ctx.allocator);
     var has_inline_element = false;
     try collectInlineLeaves(ctx, run, available_width, owner_height, &leaves, &has_inline_element);
     if (leaves.items.len == 0) {
         zeroBox(ctx, run);
-        return 0;
+        return Unit.zero;
     }
     const wrapped = try text_layout.layoutRun(.{
         .allocator = ctx.allocator,
@@ -719,12 +708,12 @@ fn layoutInlineRun(
 fn layoutTextContent(
     ctx: *LayoutContext,
     current: *LayoutBox,
-    x: f64,
-    y: f64,
-    available_width: f64,
-    owner_height: ?f64,
+    x: Unit,
+    y: Unit,
+    available_width: Unit,
+    owner_height: ?Unit,
     text_align: style_mod.TextAlign,
-) LayoutError!f64 {
+) LayoutError!Unit {
     var leaves: LeafList = .empty;
     defer leaves.deinit(ctx.allocator);
     _ = owner_height;
@@ -743,16 +732,6 @@ fn layoutTextContent(
     return applyWrapped(ctx, current, wrapped, x, y, available_width, false);
 }
 
-fn unionRect(a: style_mod.Rect, b: style_mod.Rect) style_mod.Rect {
-    if (a.w <= 0 or a.h <= 0) return b;
-    if (b.w <= 0 or b.h <= 0) return a;
-    const left = @min(a.x, b.x);
-    const top = @min(a.y, b.y);
-    const right = @max(a.right(), b.right());
-    const bottom = @max(a.bottom(), b.bottom());
-    return .{ .x = left, .y = top, .w = right - left, .h = bottom - top };
-}
-
 /// Max-content width of the box's content (excluding padding, border and
 /// margins). Percentages are treated as auto during intrinsic measurement.
 /// Out-of-flow children do not contribute.
@@ -760,17 +739,17 @@ fn unionRect(a: style_mod.Rect, b: style_mod.Rect) style_mod.Rect {
 /// The value is independent of the containing block and is cached per box for
 /// the current intrinsic epoch. Any style/text/structure mutation clears the
 /// changed box and its ancestors; measurement-setting changes bump the epoch.
-fn contentMaxWidth(ctx: *const LayoutContext, current: *LayoutBox) f64 {
+fn contentMaxWidth(ctx: *const LayoutContext, current: *LayoutBox) Unit {
     if (current.max_content_epoch == ctx.intrinsic_epoch) return current.max_content_width;
     const value = computeContentMaxWidth(ctx, current);
     current.max_content_width = value;
     current.max_content_epoch = ctx.intrinsic_epoch;
-    return value;
+    return current.max_content_width;
 }
 
-fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) f64 {
+fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) Unit {
     const content = switch (current.kind) {
-        .initial_containing_block => return 0,
+        .initial_containing_block => return Unit.zero,
         .text => return text_layout.maxContentWidth(
             ctx.doc,
             current.text orelse "",
@@ -778,65 +757,65 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
             ctx.doc.tab_size,
         ),
         .anonymous_inline => blk: {
-            var total: f64 = 0;
+            var total: Unit = Unit.zero;
             for (current.children.items) |child| {
                 if (!contributesToFlow(child)) continue;
-                total += outerMaxWidth(ctx, child);
+                total = total.add(outerMaxWidth(ctx, child));
             }
             break :blk total;
         },
         .element, .anonymous_flex_item => blk: {
             if (current.style.width == .cells) {
-                break :blk current.style.width.cells;
+                break :blk Unit.fromFloat(current.style.width.cells);
             }
             // Replaced content contributes its intrinsic width; the style
             // width (if any) only affects the used size, not the content's
             // max-content contribution.
             if (replacedCells(current)) |cells| {
-                break :blk @as(f64, @floatFromInt(cells.width));
+                break :blk Unit.fromUsize(cells.width);
             }
             const style = current.style;
             if (isFlexContainer(style)) {
                 if (axisIsRow(style)) {
-                    var total: f64 = 0;
+                    var total: Unit = Unit.zero;
                     var count: usize = 0;
                     for (current.children.items) |child| {
                         if (!contributesToFlow(child)) continue;
-                        if (count > 0) total += mainGap(style);
-                        total += flexItemOuterWidth(ctx, child);
+                        if (count > 0) total = total.add(mainGap(style));
+                        total = total.add(flexItemOuterWidth(ctx, child));
                         count += 1;
                     }
                     break :blk total;
                 }
-                var widest: f64 = 0;
+                var widest: Unit = Unit.zero;
                 for (current.children.items) |child| {
                     if (!contributesToFlow(child)) continue;
-                    widest = @max(widest, outerMaxWidth(ctx, child));
+                    widest = widest.max(outerMaxWidth(ctx, child));
                 }
                 break :blk widest;
             }
             if (style.display == .inline_) {
-                var widest: f64 = 0;
-                var inline_total: f64 = 0;
+                var widest: Unit = Unit.zero;
+                var inline_total: Unit = Unit.zero;
                 for (current.children.items) |child| {
                     if (!contributesToFlow(child)) continue;
                     const is_inline_child = child.kind == .text or child.kind == .anonymous_inline or
                         child.style.display == .inline_ or child.style.display == .inline_block or
                         child.style.display == .inline_flex;
                     if (is_inline_child) {
-                        inline_total += outerMaxWidth(ctx, child);
+                        inline_total = inline_total.add(outerMaxWidth(ctx, child));
                     } else {
-                        widest = @max(widest, inline_total);
-                        inline_total = 0;
-                        widest = @max(widest, outerMaxWidth(ctx, child));
+                        widest = widest.max(inline_total);
+                        inline_total = Unit.zero;
+                        widest = widest.max(outerMaxWidth(ctx, child));
                     }
                 }
-                break :blk @max(widest, inline_total);
+                break :blk widest.max(inline_total);
             }
-            var widest: f64 = 0;
+            var widest: Unit = Unit.zero;
             for (current.children.items) |child| {
                 if (!contributesToFlow(child)) continue;
-                widest = @max(widest, outerMaxWidth(ctx, child));
+                widest = widest.max(outerMaxWidth(ctx, child));
             }
             break :blk widest;
         },
@@ -854,32 +833,31 @@ fn contributesToFlow(current: *const LayoutBox) bool {
 }
 
 /// Border-box plus margin width, used for intrinsic flex and block sizing.
-fn outerMaxWidth(ctx: *const LayoutContext, current: *LayoutBox) f64 {
+fn outerMaxWidth(ctx: *const LayoutContext, current: *LayoutBox) Unit {
     switch (current.kind) {
-        .initial_containing_block => return 0,
+        .initial_containing_block => return Unit.zero,
         .text => return contentMaxWidth(ctx, current),
         .anonymous_inline => return contentMaxWidth(ctx, current),
         .element, .anonymous_flex_item => {
             const padding = current.style.padding.nonNegative();
             const border = style_mod.borderWidths(current.style);
             const margin = resolveMargins(current.style.margin);
-            return contentMaxWidth(ctx, current) +
-                padding.horizontal() + border.horizontal() + margin.horizontal();
+            return contentMaxWidth(ctx, current).add(padding.horizontal()).add(border.horizontal()).add(margin.horizontal());
         },
     }
 }
 
 /// Max-content outer width of a flex item, honouring a cell-valued
 /// `flex_basis` the same way the flex pass does.
-fn flexItemOuterWidth(ctx: *const LayoutContext, current: *LayoutBox) f64 {
+fn flexItemOuterWidth(ctx: *const LayoutContext, current: *LayoutBox) Unit {
     const padding = current.style.padding.nonNegative();
     const border = style_mod.borderWidths(current.style);
     const margin = resolveMargins(current.style.margin);
     const content = switch (current.style.flex_basis) {
-        .cells => |value| constrainContentWidth(current.style, value, null),
+        .cells => |value| constrainContentWidth(current.style, Unit.fromFloat(value), null),
         else => contentMaxWidth(ctx, current),
     };
-    return content + padding.horizontal() + border.horizontal() + margin.horizontal();
+    return content.add(padding.horizontal()).add(border.horizontal()).add(margin.horizontal());
 }
 
 /// Content width that a block-level box would use for auto-margin centering.
@@ -887,15 +865,15 @@ fn flexItemOuterWidth(ctx: *const LayoutContext, current: *LayoutBox) f64 {
 /// `width:auto` fills the containing block, so auto margins resolve to zero).
 fn blockMarginedContentWidth(
     style: Style,
-    owner_width: f64,
+    owner_width: Unit,
     margin: ResolvedMargins,
-    extra_width: f64,
-) ?f64 {
+    extra_width: Unit,
+) ?Unit {
     if (resolveDimension(style.width, owner_width)) |width| {
         return constrainContentWidth(style, width, owner_width);
     }
     if (resolveDimension(style.max_width, owner_width) != null) {
-        const inner = @max(0, owner_width - margin.horizontal() - extra_width);
+        const inner = owner_width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
         return constrainContentWidth(style, inner, owner_width);
     }
     return null;
@@ -905,8 +883,8 @@ fn layoutBlockChildren(
     ctx: *LayoutContext,
     parent: *LayoutBox,
     content: Rect,
-    owner_height: ?f64,
-) LayoutError!f64 {
+    owner_height: ?Unit,
+) LayoutError!Unit {
     var block_y = content.y;
     for (parent.children.items) |child| {
         if (child.style.display == .none or child.style.display == .contents) {
@@ -917,17 +895,17 @@ fn layoutBlockChildren(
 
         switch (child.kind) {
             .anonymous_inline => {
-                block_y += try layoutInlineRun(
+                block_y = block_y.add(try layoutInlineRun(
                     ctx,
                     child,
                     content.x,
                     block_y,
                     content.w,
                     owner_height,
-                );
+                ));
             },
             .text => {
-                block_y += try layoutTextContent(
+                block_y = block_y.add(try layoutTextContent(
                     ctx,
                     child,
                     content.x,
@@ -935,27 +913,26 @@ fn layoutBlockChildren(
                     content.w,
                     owner_height,
                     child.text_style.text_align,
-                );
+                ));
             },
             .element, .anonymous_flex_item => {
                 const margin = resolveMargins(child.style.margin);
                 const padding = child.style.padding.nonNegative();
                 const border = style_mod.borderWidths(child.style);
 
-                var auto_offset: f64 = 0;
+                var auto_offset: Unit = Unit.zero;
                 if (margin.left_auto or margin.right_auto) {
                     if (blockMarginedContentWidth(
                         child.style,
                         content.w,
                         margin,
-                        padding.horizontal() + border.horizontal(),
+                        padding.horizontal().add(border.horizontal()),
                     )) |width| {
-                        const outer = width + padding.horizontal() +
-                            border.horizontal() + margin.horizontal();
-                        const free = content.w - outer;
-                        if (free > 0) {
+                        const outer = width.add(padding.horizontal()).add(border.horizontal()).add(margin.horizontal());
+                        const free = content.w.sub(outer);
+                        if (free.raw > 0) {
                             if (margin.left_auto and margin.right_auto) {
-                                auto_offset = free / 2;
+                                auto_offset = free.div(Unit.fromInt(2));
                             } else if (margin.left_auto) {
                                 auto_offset = free;
                             }
@@ -964,22 +941,22 @@ fn layoutBlockChildren(
                 }
 
                 const relative_x = if (child.style.position == .relative)
-                    resolveDimension(child.style.left, content.w) orelse 0
+                    resolveDimension(child.style.left, content.w) orelse Unit.zero
                 else
-                    0;
+                    Unit.zero;
                 const relative_y = if (child.style.position == .relative)
                     resolveDimension(
                         child.style.top,
                         owner_height orelse content.h,
-                    ) orelse 0
+                    ) orelse Unit.zero
                 else
-                    0;
-                const origin_y = block_y + margin.top;
+                    Unit.zero;
+                const origin_y = block_y.add(margin.top);
                 const size = try layoutElement(
                     ctx,
                     child,
-                    content.x + margin.left + auto_offset + relative_x + child.style.translate_x,
-                    origin_y + relative_y + child.style.translate_y,
+                    content.x.add(margin.left).add(auto_offset).add(relative_x).add(child.style.translate_x),
+                    origin_y.add(relative_y).add(child.style.translate_y),
                     .{
                         .width = content.w,
                         .width_sizing = .definite,
@@ -989,19 +966,19 @@ fn layoutBlockChildren(
                     },
                     .{},
                 );
-                block_y = origin_y + size.height + margin.bottom;
+                block_y = origin_y.add(size.height).add(margin.bottom);
             },
             .initial_containing_block => {},
         }
     }
-    return block_y - content.y;
+    return block_y.sub(content.y);
 }
 
 fn layoutElement(
     ctx: *LayoutContext,
     current: *LayoutBox,
-    x: f64,
-    y: f64,
+    x: Unit,
+    y: Unit,
     constraints: Constraints,
     forced: Forced,
 ) LayoutError!Size {
@@ -1014,54 +991,51 @@ fn layoutElement(
     const margin = resolveMargins(style.margin);
     const padding = style.padding.nonNegative();
     const border = style_mod.borderWidths(style);
-    const extra_width = padding.horizontal() + border.horizontal();
-    const extra_height = padding.vertical() + border.vertical();
+    const extra_width = padding.horizontal().add(border.horizontal());
+    const extra_height = padding.vertical().add(border.vertical());
 
-    var content_width: f64 = 0;
+    var content_width: Unit = Unit.zero;
     // True when neither the caller nor the style fixed the width, so a replaced
     // element falls back to its intrinsic width or its intrinsic ratio.
     var width_auto = false;
     if (forced.width) |width| {
-        content_width = @max(0, width);
+        content_width = width.max(Unit.zero);
     } else if (resolveDimension(style.width, constraints.owner_width)) |width| {
-        content_width = @max(0, width);
+        content_width = width.max(Unit.zero);
     } else if (replacedCells(current)) |cells| {
         // A replaced element with `width: auto` uses its intrinsic width; it
         // does not fill a definite containing block.
-        content_width = @floatFromInt(cells.width);
+        content_width = Unit.fromUsize(cells.width);
         width_auto = true;
     } else switch (constraints.width_sizing) {
         .definite => {
-            content_width = @max(0, constraints.width -
-                margin.horizontal() - extra_width);
+            content_width = constraints.width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
         },
         .shrink_to_fit => {
-            const inner = @max(0, constraints.width -
-                margin.horizontal() - extra_width);
-            content_width = @max(0, @min(contentMaxWidth(ctx, current), inner));
+            const inner = constraints.width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
+            content_width = contentMaxWidth(ctx, current).min(inner).max(Unit.zero);
         },
-        .indefinite => content_width = @max(0, contentMaxWidth(ctx, current)),
+        .indefinite => content_width = contentMaxWidth(ctx, current).max(Unit.zero),
     }
     if (replacedCells(current) == null) {
         content_width = constrainContentWidth(style, content_width, constraints.owner_width);
     }
 
-    var content_height: f64 = 0;
+    var content_height: Unit = Unit.zero;
     var height_auto = false;
     if (forced.height) |height| {
-        content_height = @max(0, height);
+        content_height = height.max(Unit.zero);
     } else if (resolveDimension(style.height, constraints.owner_height)) |height| {
-        content_height = @max(0, height);
+        content_height = height.max(Unit.zero);
     } else if (replacedCells(current)) |cells| {
         // Replaced content keeps its intrinsic height instead of filling a
         // definite containing block; an auto height is resolved from the used
         // width below.
-        content_height = @floatFromInt(cells.height);
+        content_height = Unit.fromUsize(cells.height);
         height_auto = true;
     } else switch (constraints.height_sizing) {
         .definite => {
-            content_height = @max(0, constraints.height -
-                margin.vertical() - extra_height);
+            content_height = constraints.height.sub(margin.vertical()).sub(extra_height).max(Unit.zero);
         },
         .shrink_to_fit, .indefinite => height_auto = true,
     }
@@ -1086,8 +1060,8 @@ fn layoutElement(
     current.rect = .{
         .x = x,
         .y = y,
-        .w = content_width + extra_width,
-        .h = content_height + extra_height,
+        .w = content_width.add(extra_width),
+        .h = content_height.add(extra_height),
     };
     current.padding_rect = current.rect.inset(border);
     current.content_rect = current.padding_rect.inset(padding);
@@ -1111,74 +1085,74 @@ fn layoutElement(
     }
 
     if (height_auto) {
-        current.rect.h = content_height + extra_height;
+        current.rect.h = content_height.add(extra_height);
         current.padding_rect = current.rect.inset(border);
         current.content_rect = current.padding_rect.inset(padding);
     }
 
-    return .{ .width = current.rect.w, .height = current.rect.h };
+    return .{ .width = content_width.add(extra_width), .height = content_height.add(extra_height) };
 }
 
 const FlexItem = struct {
     box: *LayoutBox,
     margin: ResolvedMargins,
-    extra_width: f64,
-    extra_height: f64,
+    extra_width: Unit,
+    extra_height: Unit,
     item_align: style_mod.AlignItems,
 
     /// Flex base and resolved target, both border-box main sizes.
-    base_main: f64,
-    target_main: f64,
+    base_main: Unit,
+    target_main: Unit,
     /// Border-box main-axis bounds. They default to unconstrained so the
     /// column main axis (height) keeps its existing behaviour.
-    main_min: f64 = 0,
-    main_max: f64 = std.math.inf(f64),
+    main_min: Unit = Unit.zero,
+    main_max: Unit = Unit.max_val,
     frozen: bool = false,
     clamp_dir: i8 = 0,
 
     /// Content-box cross size before stretching.
-    content_cross: f64 = 0,
+    content_cross: Unit = Unit.zero,
     /// Border-box cross size after stretching.
-    final_cross: f64 = 0,
+    final_cross: Unit = Unit.zero,
 
-    baseline: f64 = 0,
-    main_pos: f64 = 0,
-    cross_rel: f64 = 0,
+    baseline: Unit = Unit.zero,
+    main_pos: Unit = Unit.zero,
+    cross_rel: Unit = Unit.zero,
     /// True when Pass 1 (column base_main probe) already laid out `box` at (0, 0).
     laid_out_pass1: bool = false,
-    pass1_height: f64 = 0,
+    pass1_height: Unit = Unit.zero,
     /// True when Pass 2 already laid out `box` at (0, 0) with a definite height
     /// (or with no percentage-height descendants), so Pass 3 can translate in
     /// place when final dimensions match.
     pass2_reusable: bool = false,
 
-    fn extraMain(self: *const FlexItem, row: bool) f64 {
+    fn extraMain(self: *const FlexItem, row: bool) Unit {
         return if (row) self.extra_width else self.extra_height;
     }
 
-    fn extraCross(self: *const FlexItem, row: bool) f64 {
+    fn extraCross(self: *const FlexItem, row: bool) Unit {
         return if (row) self.extra_height else self.extra_width;
     }
 
     fn baseFactor(self: *const FlexItem, growing: bool) f64 {
         if (growing) return @max(0, self.box.style.flex_grow);
-        return @max(0, self.box.style.flex_shrink) * self.base_main;
+        return @as(f64, @max(0, self.box.style.flex_shrink)) * self.base_main.toFloat();
     }
 
-    fn clampMainSize(self: *const FlexItem, row: bool, value: f64) f64 {
-        const floor = @max(self.extraMain(row), self.main_min);
-        const ceiling = @max(floor, self.main_max);
-        return @max(floor, @min(value, ceiling));
+    fn clampMainSize(self: *const FlexItem, row: bool, value: Unit) Unit {
+        const floor = self.extraMain(row).max(self.main_min);
+        const ceiling = floor.max(self.main_max);
+        return value.min(ceiling).max(floor);
     }
 };
 
 const FlexLine = struct {
     start: usize,
     count: usize,
-    main: f64 = 0,
-    cross: f64 = 0,
-    extra: f64 = 0,
-    cross_start: f64 = 0,
+    main: Unit = Unit.zero,
+    cross: Unit = Unit.zero,
+    extra: Unit = Unit.zero,
+    cross_start: Unit = Unit.zero,
 };
 
 fn resolvedAlign(container: Style, item: Style) style_mod.AlignItems {
@@ -1192,17 +1166,17 @@ fn resolvedAlign(container: Style, item: Style) style_mod.AlignItems {
     };
 }
 
-fn firstBaseline(current: *const LayoutBox) f64 {
+fn firstBaseline(current: *const LayoutBox) Unit {
     switch (current.kind) {
-        .text => return 0,
+        .text => return Unit.zero,
         .anonymous_inline => {
             for (current.children.items) |child| {
                 if (child.style.display == .none or
                     child.style.display == .contents or
                     isOutOfFlow(child.style)) continue;
-                return child.rect.y - current.rect.y + firstBaseline(child);
+                return child.rect.y.sub(current.rect.y).add(firstBaseline(child));
             }
-            return 0;
+            return Unit.zero;
         },
         .element, .anonymous_flex_item, .initial_containing_block => {
             // The baseline of an inline replaced box is its bottom edge, so
@@ -1214,96 +1188,81 @@ fn firstBaseline(current: *const LayoutBox) f64 {
                 if (child.style.display == .none or
                     child.style.display == .contents or
                     isOutOfFlow(child.style)) continue;
-                return child.rect.y - current.rect.y + firstBaseline(child);
+                return child.rect.y.sub(current.rect.y).add(firstBaseline(child));
             }
-            return border.top + padding.top;
+            return border.top.add(padding.top);
         },
     }
 }
 
-fn itemCrossDefined(style: Style, row: bool, cross_owner: ?f64) bool {
+fn itemCrossDefined(style: Style, row: bool, cross_owner: ?Unit) bool {
     const dimension = if (row) style.height else style.width;
     return resolveDimension(dimension, cross_owner) != null;
 }
 
 fn resolveFlexibleLengths(
     items: []FlexItem,
-    inner_main: ?f64,
-    main_gap_value: f64,
+    inner_main: ?Unit,
+    main_gap_value: Unit,
     row: bool,
 ) void {
-    const gap_total = if (items.len > 0)
-        main_gap_value * @as(f64, @floatFromInt(items.len - 1))
-    else
-        0;
-
-    var hypothetical_total: f64 = 0;
+    const gap_total = main_gap_value.mul(Unit.fromUsize(items.len -| 1));
+    var hypothetical_total = Unit.zero;
     for (items) |item| {
-        hypothetical_total += item.base_main + item.margin.main(row);
+        hypothetical_total = hypothetical_total.add(item.base_main).add(item.margin.main(row));
     }
-    const inner = if (inner_main) |value| value - gap_total else null;
-    const growing = if (inner) |value|
-        value - hypothetical_total > 0
-    else
-        false;
+    const inner = if (inner_main) |value| value.sub(gap_total) else null;
+    const growing = if (inner) |value| value.raw > hypothetical_total.raw else false;
 
     for (items) |*item| {
         item.target_main = item.base_main;
         item.clamp_dir = 0;
-        const factor = item.baseFactor(growing);
-        item.frozen = inner == null or factor <= 0;
+        item.frozen = inner == null or item.baseFactor(growing) <= 0;
     }
     if (inner == null) return;
 
     var guard: usize = 0;
     while (guard <= items.len) : (guard += 1) {
         var unfrozen: usize = 0;
-        var used: f64 = 0;
+        var used = Unit.zero;
         for (items) |*item| {
             if (item.frozen) {
-                used += item.target_main + item.margin.main(row);
+                used = used.add(item.target_main).add(item.margin.main(row));
             } else {
-                used += item.base_main + item.margin.main(row);
+                used = used.add(item.base_main).add(item.margin.main(row));
                 unfrozen += 1;
             }
         }
         if (unfrozen == 0) break;
-
-        var remaining = inner.? - used;
+        var remaining = inner.?.sub(used);
         var total_factor: f64 = 0;
         for (items) |*item| {
             if (!item.frozen) total_factor += item.baseFactor(growing);
         }
         if (total_factor <= 0) break;
+        // css-flexbox-1 §9.7.1: a grow sum below one distributes only that
+        // fraction of the free space.
+        if (growing and total_factor < 1) remaining = remaining.mulFloat(total_factor);
 
-        // css-flexbox-1 §9.7.1: a grow factor sum below one distributes only
-        // that fraction of the free space; the rest stays unused.
-        if (growing and total_factor < 1) remaining *= total_factor;
-
-        var violation: f64 = 0;
+        // Round cumulative edges, not each individual share. A complete
+        // distribution then consumes exactly the available raw units.
+        var cumulative: f64 = 0;
+        var distributed = Unit.zero;
+        var violation = Unit.zero;
         for (items) |*item| {
             if (item.frozen) continue;
-            const factor = item.baseFactor(growing);
-            const unclamped = item.base_main + remaining * factor / total_factor;
+            cumulative += item.baseFactor(growing);
+            const edge = remaining.scaleByRatio(cumulative, total_factor);
+            const unclamped = item.base_main.add(edge.sub(distributed));
+            distributed = edge;
             const bounded = item.clampMainSize(row, unclamped);
             item.target_main = bounded;
-            item.clamp_dir = if (bounded > unclamped)
-                1
-            else if (bounded < unclamped)
-                -1
-            else
-                0;
-            violation += bounded - unclamped;
+            item.clamp_dir = if (bounded.raw > unclamped.raw) 1 else if (bounded.raw < unclamped.raw) -1 else 0;
+            violation = violation.add(bounded.sub(unclamped));
         }
 
-        const freeze_dir: i8 = if (violation > 0)
-            1
-        else if (violation < 0)
-            -1
-        else
-            0;
+        const freeze_dir: i8 = if (violation.raw > 0) 1 else if (violation.raw < 0) -1 else 0;
         if (freeze_dir == 0) break;
-
         var froze = false;
         for (items) |*item| {
             if (!item.frozen and item.clamp_dir == freeze_dir) {
@@ -1328,12 +1287,35 @@ fn hasPercentHeightDescendant(current: *const LayoutBox) bool {
     return false;
 }
 
+/// Cumulative distribution avoids accumulating rounded gaps/sizes when
+/// there are many items. Every share is the difference between two edges.
+fn distributionEdge(total: Unit, numerator: usize, denominator: usize) Unit {
+    std.debug.assert(denominator > 0);
+    return total.scaleByRatio(@floatFromInt(numerator), @floatFromInt(denominator));
+}
+
+fn distributionShare(total: Unit, index: usize, count: usize) Unit {
+    return distributionEdge(total, index + 1, count).sub(distributionEdge(total, index, count));
+}
+
+fn distributionOffset(alignment: style_mod.JustifyContent, free: Unit, index: usize, count: usize) Unit {
+    const positive = free.max(Unit.zero);
+    return switch (alignment) {
+        .flex_start => Unit.zero,
+        .flex_end => free,
+        .center => free.div(Unit.fromInt(2)),
+        .space_between => if (count > 1) distributionEdge(positive, index, count - 1) else Unit.zero,
+        .space_around => distributionEdge(positive, index * 2 + 1, count * 2),
+        .space_evenly => distributionEdge(positive, index + 1, count + 1),
+    };
+}
+
 fn layoutFlex(
     ctx: *LayoutContext,
     container: *LayoutBox,
     content: Rect,
-    height_defined: ?f64,
-) LayoutError!f64 {
+    height_defined: ?Unit,
+) LayoutError!Unit {
     const style = container.style;
     const row = axisIsRow(style);
     const main_reverse = axisIsReverse(style);
@@ -1342,7 +1324,7 @@ fn layoutFlex(
     const allocator = ctx.allocator;
     const main_gap_value = mainGap(style);
     const cross_gap_value = crossGap(style);
-    const inner_main_defined: ?f64 = if (row) content.w else height_defined;
+    const inner_main_defined: ?Unit = if (row) content.w else height_defined;
 
     var items: std.ArrayList(FlexItem) = .empty;
     for (container.children.items) |child| {
@@ -1355,8 +1337,8 @@ fn layoutFlex(
         const margin = resolveMargins(child.style.margin);
         const padding = child.style.padding.nonNegative();
         const border = style_mod.borderWidths(child.style);
-        const extra_width = padding.horizontal() + border.horizontal();
-        const extra_height = padding.vertical() + border.vertical();
+        const extra_width = padding.horizontal().add(border.horizontal());
+        const extra_height = padding.vertical().add(border.vertical());
         const item_align = resolvedAlign(style, child.style);
         const main_owner = inner_main_defined;
 
@@ -1366,16 +1348,16 @@ fn layoutFlex(
             .extra_width = extra_width,
             .extra_height = extra_height,
             .item_align = item_align,
-            .base_main = 0,
-            .target_main = 0,
+            .base_main = Unit.zero,
+            .target_main = Unit.zero,
         };
 
         if (row) {
-            const minimum = resolveDimension(child.style.min_width, content.w) orelse 0;
+            const minimum = resolveDimension(child.style.min_width, content.w) orelse Unit.zero;
             const maximum = resolveDimension(child.style.max_width, content.w) orelse
-                std.math.inf(f64);
-            item.main_min = extra_width + @max(0, minimum);
-            item.main_max = extra_width + @max(0, maximum);
+                Unit.max_val;
+            item.main_min = extra_width.add(minimum.max(Unit.zero));
+            item.main_max = extra_width.add(maximum.max(Unit.zero));
         }
 
         const extra_main = if (row) extra_width else extra_height;
@@ -1386,27 +1368,26 @@ fn layoutFlex(
         );
 
         if (basis_dimension) |basis| {
-            item.base_main = item.clampMainSize(row, basis + extra_main);
+            item.base_main = item.clampMainSize(row, basis.add(extra_main));
         } else if (main_dimension) |size| {
-            item.base_main = item.clampMainSize(row, size + extra_main);
+            item.base_main = item.clampMainSize(row, size.add(extra_main));
         } else if (row) {
             item.base_main = item.clampMainSize(
                 row,
-                contentMaxWidth(ctx, child) + extra_width,
+                contentMaxWidth(ctx, child).add(extra_width),
             );
         } else {
             const cross_content = if (resolveDimension(child.style.width, content.w)) |width|
-                @max(0, width)
+                width.max(Unit.zero)
             else blk: {
-                const inner = @max(0, content.w -
-                    margin.horizontal() - extra_width);
-                break :blk @max(0, @min(contentMaxWidth(ctx, child), inner));
+                const inner = content.w.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
+                break :blk contentMaxWidth(ctx, child).min(inner).max(Unit.zero);
             };
             const size = try layoutElement(
                 ctx,
                 child,
-                0,
-                0,
+                Unit.zero,
+                Unit.zero,
                 .{
                     .width_sizing = .indefinite,
                     .height_sizing = .indefinite,
@@ -1426,24 +1407,24 @@ fn layoutFlex(
     }
 
     if (items.items.len == 0) {
-        return if (row) 0 else height_defined orelse 0;
+        return if (row) Unit.zero else height_defined orelse Unit.zero;
     }
 
     var lines: std.ArrayList(FlexLine) = .empty;
     var index: usize = 0;
     while (index < items.items.len) {
         var line = FlexLine{ .start = index, .count = 0 };
-        var consumed: f64 = 0;
+        var consumed: Unit = Unit.zero;
         while (index < items.items.len) {
             const item = &items.items[index];
-            const outer = item.base_main + item.margin.main(row);
-            const preceding_gap = if (line.count > 0) main_gap_value else 0;
+            const outer = item.base_main.add(item.margin.main(row));
+            const preceding_gap = if (line.count > 0) main_gap_value else Unit.zero;
             if (wrap and inner_main_defined != null and line.count > 0 and
-                consumed + preceding_gap + outer > inner_main_defined.?)
+                consumed.add(preceding_gap).add(outer).raw > inner_main_defined.?.raw)
             {
                 break;
             }
-            consumed += preceding_gap + outer;
+            consumed = consumed.add(preceding_gap).add(outer);
             line.count += 1;
             index += 1;
         }
@@ -1453,10 +1434,10 @@ fn layoutFlex(
     for (lines.items) |*line| {
         const slice = items.items[line.start .. line.start + line.count];
         resolveFlexibleLengths(slice, inner_main_defined, main_gap_value, row);
-        var total: f64 = 0;
+        var total: Unit = Unit.zero;
         for (slice, 0..) |item, i| {
-            if (i > 0) total += main_gap_value;
-            total += item.target_main + item.margin.main(row);
+            if (i > 0) total = total.add(main_gap_value);
+            total = total.add(item.target_main).add(item.margin.main(row));
         }
         line.main = total;
     }
@@ -1464,20 +1445,20 @@ fn layoutFlex(
     // Measure every item at its resolved main size; its cross size comes from
     // the style, the content, or the line after wrapping.
     for (lines.items) |*line| {
-        var widest: f64 = 0;
+        var widest: Unit = Unit.zero;
         for (items.items[line.start .. line.start + line.count]) |*item| {
             const content_main = if (row)
-                @max(0, item.target_main - item.extra_width)
+                item.target_main.sub(item.extra_width).max(Unit.zero)
             else
-                @max(0, item.target_main - item.extra_height);
-            const size: Size = if (!row and item.laid_out_pass1 and content_main == item.pass1_height)
+                item.target_main.sub(item.extra_height).max(Unit.zero);
+            const size: Size = if (!row and item.laid_out_pass1 and content_main.raw == item.pass1_height.raw)
                 .{ .width = item.box.rect.w, .height = item.box.rect.h }
             else
                 try layoutElement(
                     ctx,
                     item.box,
-                    0,
-                    0,
+                    Unit.zero,
+                    Unit.zero,
                     .{
                         .width = content.w,
                         .width_sizing = .shrink_to_fit,
@@ -1494,15 +1475,15 @@ fn layoutFlex(
                 (resolveDimension(item.box.style.height, height_defined) != null) or
                 !hasPercentHeightDescendant(item.box);
             item.content_cross = if (row)
-                @max(0, size.height - item.extra_height)
+                size.height.sub(item.extra_height).max(Unit.zero)
             else
-                @max(0, size.width - item.extra_width);
+                size.width.sub(item.extra_width).max(Unit.zero);
             item.baseline = firstBaseline(item.box);
             const outer_cross = if (row)
-                size.height + item.margin.vertical()
+                size.height.add(item.margin.vertical())
             else
-                size.width + item.margin.horizontal();
-            widest = @max(widest, outer_cross);
+                size.width.add(item.margin.horizontal());
+            widest = widest.max(outer_cross);
         }
         const single_line_cross = !wrap and (if (row) height_defined != null else true);
         line.cross = if (single_line_cross)
@@ -1511,62 +1492,33 @@ fn layoutFlex(
             widest;
     }
 
-    var total_cross: f64 = 0;
+    var total_cross: Unit = Unit.zero;
     for (lines.items, 0..) |line, i| {
-        if (i > 0) total_cross += cross_gap_value;
-        total_cross += line.cross;
+        if (i > 0) total_cross = total_cross.add(cross_gap_value);
+        total_cross = total_cross.add(line.cross);
     }
-    const used_height: f64 = height_defined orelse if (row)
+    const used_height: Unit = height_defined orelse if (row)
         total_cross
     else
         lines.items[0].main;
-    const resolved_cross: f64 = if (row) used_height else content.w;
-    const resolved_main: f64 = if (row) content.w else used_height;
+    const resolved_cross: Unit = if (row) used_height else content.w;
+    const resolved_main: Unit = if (row) content.w else used_height;
 
-    const free_cross = resolved_cross - total_cross;
-    var line_leading: f64 = 0;
-    var line_between: f64 = 0;
-    var line_stretch: f64 = 0;
-    if (lines.items.len > 1) {
-        switch (style.align_content) {
-            .flex_end => line_leading = free_cross,
-            .center => line_leading = free_cross / 2,
-            .space_between => {
-                if (lines.items.len > 1) {
-                    line_between = @max(0, free_cross) /
-                        @as(f64, @floatFromInt(lines.items.len - 1));
-                }
-            },
-            .space_around => {
-                line_between = @max(0, free_cross) /
-                    @as(f64, @floatFromInt(lines.items.len));
-                line_leading = line_between / 2;
-            },
-            .space_evenly => {
-                line_between = @max(0, free_cross) /
-                    @as(f64, @floatFromInt(lines.items.len + 1));
-                line_leading = line_between;
-            },
-            .stretch => {
-                if (free_cross > 0) {
-                    line_stretch = free_cross / @as(f64, @floatFromInt(lines.items.len));
-                }
-            },
-            .flex_start => {},
-        }
-    }
-
+    const free_cross = resolved_cross.sub(total_cross);
     // Cross sizes after align-content's stretch is known.
-    for (lines.items) |*line| {
-        line.extra = line_stretch;
-        const line_cross_total = line.cross + line.extra;
+    for (lines.items, 0..) |*line, i| {
+        line.extra = if (lines.items.len > 1 and style.align_content == .stretch and free_cross.raw > 0)
+            distributionShare(free_cross, i, lines.items.len)
+        else
+            Unit.zero;
+        const line_cross_total = line.cross.add(line.extra);
         for (items.items[line.start .. line.start + line.count]) |*item| {
-            const cross_owner: ?f64 = if (row) height_defined else content.w;
+            const cross_owner: ?Unit = if (row) height_defined else content.w;
             const cross_defined = itemCrossDefined(item.box.style, row, cross_owner);
             const stretch = item.item_align == .stretch and !cross_defined and
                 !item.margin.crossLeadAuto(row) and !item.margin.crossTrailAuto(row);
             var content_cross = if (stretch)
-                @max(0, line_cross_total - item.margin.cross(row) - item.extraCross(row))
+                line_cross_total.sub(item.margin.cross(row)).sub(item.extraCross(row)).max(Unit.zero)
             else
                 item.content_cross;
             // Width is the cross axis in a column container, so its bounds
@@ -1578,7 +1530,7 @@ fn layoutFlex(
                     content.w,
                 );
             }
-            item.final_cross = content_cross + item.extraCross(row);
+            item.final_cross = content_cross.add(item.extraCross(row));
         }
     }
 
@@ -1586,19 +1538,19 @@ fn layoutFlex(
     // opposite edge in logical coordinates, so auto margins still refer to
     // their physical side.
     const main_start = if (row) content.x else content.y;
-    const main_end = main_start + resolved_main;
+    const main_end = main_start.add(resolved_main);
     const cross_start = if (row) content.y else content.x;
-    const cross_end = cross_start + resolved_cross;
+    const cross_end = cross_start.add(resolved_cross);
 
     for (lines.items) |*line| {
-        var content_main: f64 = 0;
+        var content_main: Unit = Unit.zero;
         for (items.items[line.start .. line.start + line.count]) |item| {
-            content_main += item.target_main + item.margin.main(row);
+            content_main = content_main.add(item.target_main).add(item.margin.main(row));
         }
         if (line.count > 1) {
-            content_main += main_gap_value * @as(f64, @floatFromInt(line.count - 1));
+            content_main = content_main.add(main_gap_value.mul(Unit.fromUsize(line.count - 1)));
         }
-        const free = resolved_main - content_main;
+        const free = resolved_main.sub(content_main);
 
         var auto_count: usize = 0;
         for (items.items[line.start .. line.start + line.count]) |item| {
@@ -1606,36 +1558,9 @@ fn layoutFlex(
             if (item.margin.mainTrailAuto(row)) auto_count += 1;
         }
 
-        var leading: f64 = 0;
-        var between: f64 = 0;
-        if (!(auto_count > 0 and free > 0)) {
-            switch (style.justify_content) {
-                .flex_start => {},
-                .center => leading = free / 2,
-                .flex_end => leading = free,
-                .space_between => {
-                    if (line.count > 1) {
-                        between = @max(0, free) /
-                            @as(f64, @floatFromInt(line.count - 1));
-                    }
-                },
-                .space_around => {
-                    between = @max(0, free) / @as(f64, @floatFromInt(line.count));
-                    leading = between / 2;
-                },
-                .space_evenly => {
-                    between = @max(0, free) /
-                        @as(f64, @floatFromInt(line.count + 1));
-                    leading = between;
-                },
-            }
-        }
-        const auto_share = if (auto_count > 0 and free > 0)
-            free / @as(f64, @floatFromInt(auto_count))
-        else
-            0;
-
-        var cursor = leading;
+        const auto_margins = auto_count > 0 and free.raw > 0;
+        var auto_index: usize = 0;
+        var cursor = Unit.zero;
         for (items.items[line.start .. line.start + line.count], 0..) |*item, i| {
             const lead_auto = if (main_reverse)
                 item.margin.mainTrailAuto(row)
@@ -1654,44 +1579,60 @@ fn layoutFlex(
             else
                 item.margin.mainTrail(row);
 
-            if (lead_auto) cursor += auto_share;
-            cursor += lead;
+            if (lead_auto and auto_margins) {
+                cursor = cursor.add(distributionShare(free, auto_index, auto_count));
+                auto_index += 1;
+            }
+            cursor = cursor.add(lead);
+            const placed = cursor.add(if (auto_margins) Unit.zero else distributionOffset(style.justify_content, free, i, line.count));
             item.main_pos = if (main_reverse)
-                main_end - cursor - item.target_main
+                main_end.sub(placed).sub(item.target_main)
             else
-                main_start + cursor;
-            cursor += item.target_main + trail;
-            if (trail_auto) cursor += auto_share;
-            if (i + 1 < line.count) cursor += between + main_gap_value;
+                main_start.add(placed);
+            cursor = cursor.add(item.target_main).add(trail);
+            if (trail_auto and auto_margins) {
+                cursor = cursor.add(distributionShare(free, auto_index, auto_count));
+                auto_index += 1;
+            }
+            if (i + 1 < line.count) cursor = cursor.add(main_gap_value);
         }
     }
 
     // Cross-axis line starts and per-item cross offsets. wrap-reverse places
     // lines and items from the opposite cross edge in logical coordinates.
-    var logical_cross = line_leading;
-    for (lines.items) |*line| {
-        const line_cross_total = line.cross + line.extra;
-        line.cross_start = if (cross_reverse)
-            cross_end - logical_cross - line_cross_total
+    var logical_cross = Unit.zero;
+    for (lines.items, 0..) |*line, line_index| {
+        const line_cross_total = line.cross.add(line.extra);
+        const alignment: style_mod.JustifyContent = switch (style.align_content) {
+            .stretch, .flex_start => .flex_start,
+            .flex_end => .flex_end,
+            .center => .center,
+            .space_between => .space_between,
+            .space_around => .space_around,
+            .space_evenly => .space_evenly,
+        };
+        const placed = logical_cross.add(if (lines.items.len > 1)
+            distributionOffset(alignment, free_cross, line_index, lines.items.len)
         else
-            cross_start + logical_cross;
+            Unit.zero);
+        line.cross_start = if (cross_reverse)
+            cross_end.sub(placed).sub(line_cross_total)
+        else
+            cross_start.add(placed);
 
-        var max_baseline: f64 = 0;
+        var max_baseline: Unit = Unit.zero;
         var has_baseline = false;
         if (row and !cross_reverse) {
             for (items.items[line.start .. line.start + line.count]) |item| {
                 if (item.item_align != .baseline) continue;
                 has_baseline = true;
-                max_baseline = @max(
-                    max_baseline,
-                    item.margin.crossLead(row) + item.baseline,
-                );
+                max_baseline = max_baseline.max(item.margin.crossLead(row).add(item.baseline));
             }
         }
 
         for (items.items[line.start .. line.start + line.count]) |*item| {
-            const outer_cross = item.final_cross + item.margin.cross(row);
-            const free = line_cross_total - outer_cross;
+            const outer_cross = item.final_cross.add(item.margin.cross(row));
+            const free = line_cross_total.sub(outer_cross);
             const lead_auto = if (cross_reverse)
                 item.margin.crossTrailAuto(row)
             else
@@ -1701,19 +1642,18 @@ fn layoutFlex(
             else
                 item.margin.crossTrailAuto(row);
 
-            var offset: f64 = 0;
+            var offset: Unit = Unit.zero;
             if (lead_auto and trail_auto) {
-                offset = @max(0, free) / 2;
+                offset = free.max(Unit.zero).div(Unit.fromInt(2));
             } else if (lead_auto) {
-                offset = @max(0, free);
+                offset = free.max(Unit.zero);
             } else if (!trail_auto) {
                 switch (item.item_align) {
-                    .center => offset = free / 2,
+                    .center => offset = free.div(Unit.fromInt(2)),
                     .flex_end => offset = free,
                     .baseline => {
                         if (has_baseline) {
-                            offset = max_baseline -
-                                (item.margin.crossLead(row) + item.baseline);
+                            offset = max_baseline.sub(item.margin.crossLead(row).add(item.baseline));
                         }
                     },
                     .stretch, .flex_start => {},
@@ -1726,14 +1666,14 @@ fn layoutFlex(
                 item.margin.crossTrail(row)
             else
                 item.margin.crossLead(row);
-            const logical_dist = logical_lead + offset;
+            const logical_dist = logical_lead.add(offset);
             item.cross_rel = if (cross_reverse)
-                line_cross_total - logical_dist - item.final_cross
+                line_cross_total.sub(logical_dist).sub(item.final_cross)
             else
                 logical_dist;
         }
 
-        logical_cross += line_cross_total + line_between + cross_gap_value;
+        logical_cross = logical_cross.add(line_cross_total).add(cross_gap_value);
     }
 
     // Final pass: lay each item out at its placed origin so descendants and
@@ -1741,31 +1681,29 @@ fn layoutFlex(
     for (lines.items) |line| {
         for (items.items[line.start .. line.start + line.count]) |item| {
             const content_width = if (row)
-                @max(0, item.target_main - item.extra_width)
+                item.target_main.sub(item.extra_width).max(Unit.zero)
             else
-                @max(0, item.final_cross - item.extra_width);
+                item.final_cross.sub(item.extra_width).max(Unit.zero);
             const content_height = if (row)
-                @max(0, item.final_cross - item.extra_height)
+                item.final_cross.sub(item.extra_height).max(Unit.zero)
             else
-                @max(0, item.target_main - item.extra_height);
+                item.target_main.sub(item.extra_height).max(Unit.zero);
 
-            const relative_x = resolveDimension(item.box.style.left, content.w) orelse 0;
-            const relative_y = resolveDimension(item.box.style.top, used_height) orelse 0;
+            const relative_x = resolveDimension(item.box.style.left, content.w) orelse Unit.zero;
+            const relative_y = resolveDimension(item.box.style.top, used_height) orelse Unit.zero;
 
-            const origin_x = (if (row) item.main_pos else line.cross_start + item.cross_rel) +
-                relative_x + item.box.style.translate_x;
-            const origin_y = (if (row) line.cross_start + item.cross_rel else item.main_pos) +
-                relative_y + item.box.style.translate_y;
+            const origin_x = (if (row) item.main_pos else line.cross_start.add(item.cross_rel)).add(relative_x).add(item.box.style.translate_x);
+            const origin_y = (if (row) line.cross_start.add(item.cross_rel) else item.main_pos).add(relative_y).add(item.box.style.translate_y);
 
             if (item.pass2_reusable and
-                item.box.content_rect.w == content_width and
-                item.box.content_rect.h == content_height)
+                item.box.content_rect.w.raw == content_width.raw and
+                item.box.content_rect.h.raw == content_height.raw)
             {
-                box.shiftBoxLayoutOnly(
+                box.shiftBox(
                     item.box,
                     ctx.line_ellipses,
-                    origin_x - item.box.rect.x,
-                    origin_y - item.box.rect.y,
+                    origin_x.sub(item.box.rect.x),
+                    origin_y.sub(item.box.rect.y),
                 );
             } else {
                 _ = try layoutElement(
@@ -1796,14 +1734,14 @@ fn layoutAbsolute(
 ) LayoutError!void {
     const style = current.style;
     const margin = resolveMargins(style.margin);
-    const left = resolveDimension(style.left, containing.w) orelse 0;
-    const top = resolveDimension(style.top, containing.h) orelse 0;
+    const left = resolveDimension(style.left, containing.w) orelse Unit.zero;
+    const top = resolveDimension(style.top, containing.h) orelse Unit.zero;
 
     _ = try layoutElement(
         ctx,
         current,
-        containing.x + margin.left + left + style.translate_x,
-        containing.y + margin.top + top + style.translate_y,
+        containing.x.add(margin.left).add(left).add(style.translate_x),
+        containing.y.add(margin.top).add(top).add(style.translate_y),
         .{
             .width = containing.w,
             .width_sizing = .definite,
@@ -1835,13 +1773,7 @@ fn layoutOutOfFlow(ctx: *LayoutContext, parent: *LayoutBox, containing: Rect) La
     }
 }
 
-fn copyRects(current: *LayoutBox) void {
+fn clearNeedsLayoutSubtree(current: *LayoutBox) void {
     current.needs_layout = false;
-    if (current.owner) |owner| {
-        switch (owner.kind) {
-            .element => owner.asElement().rect = current.rect,
-            .text => owner.asText().rect = current.rect,
-        }
-    }
-    for (current.children.items) |child| copyRects(child);
+    for (current.children.items) |child| clearNeedsLayoutSubtree(child);
 }

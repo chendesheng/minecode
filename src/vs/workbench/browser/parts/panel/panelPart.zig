@@ -363,14 +363,9 @@ pub const title_height: usize = 1;
 
 /// Content area below the panel title row.
 pub fn contentRect(rect: ui.Rect) ui.Rect {
-    const y = ui.cell.snap(rect.y);
-    const height = ui.cell.snap(rect.h);
-    return .{
-        .x = rect.x,
-        .y = @floatFromInt(y + title_height),
-        .w = rect.w,
-        .h = @floatFromInt(height -| title_height),
-    };
+    const y = rect.y.snap();
+    const height = rect.h.snap();
+    return ui.Rect.fromFloats(rect.floatX(), @floatFromInt(y + title_height), rect.floatW(), @floatFromInt(height -| title_height));
 }
 
 fn upperAscii(buf: []u8, text: []const u8) []const u8 {
@@ -398,10 +393,10 @@ pub fn renderTitle(
     badges: []const Badge,
     active_toolbar_width: usize,
 ) !void {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    if (!part.visible or width == 0 or ui.cell.snap(rect.h) == 0) return;
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    if (!part.visible or width == 0 or rect.h.snap() == 0) return;
 
     if (part.title_surface) |*surface| {
         if (surface.doc.cols != width or surface.doc.rows != 1) try surface.resize(width, 1);
@@ -415,7 +410,7 @@ pub fn renderTitle(
     hasher.update(std.mem.asBytes(&y));
     hasher.update(std.mem.asBytes(&width));
     hasher.update(std.mem.asBytes(&active_toolbar_width));
-    const height = ui.cell.snap(rect.h);
+    const height = rect.h.snap();
     hasher.update(std.mem.asBytes(&height));
     const palette_ptr: usize = if (palette) |p| @intFromPtr(p) else 0;
     hasher.update(std.mem.asBytes(&palette_ptr));
@@ -595,12 +590,12 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
 
 /// First column after the composite titles and their badges.
 pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
-    const x = ui.cell.snap(rect.x);
+    const x = rect.x.snap();
     const surface = &(part.title_surface orelse return x);
     const last = part.title_nodes.getLastOrNull() orelse return x;
     const box = surface.box_tree.find(last.node) orelse return x;
     const row = box.parent orelse return x;
-    return x + ui.cell.snap(@min(row.rect.right(), box.rect.right()));
+    return x + row.rect.right().min(box.rect.right()).snap();
 }
 
 const title_action_width = 3;
@@ -611,16 +606,16 @@ pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
     const groups = part.titleActionGroups();
     const count = groups[0].len + groups[1].len;
     const reserve = if (count == 0) 0 else count * title_action_width + 1;
-    return ui.cell.snap(rect.x) + (ui.cell.snap(rect.w) -| reserve);
+    return rect.x.snap() + (rect.w.snap() -| reserve);
 }
 
 pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
-    if (!part.visible or y != ui.cell.snap(rect.y) or x < titleActionsStart(part, rect) or x >= ui.cell.snap(rect.right())) return null;
+    if (!part.visible or y != rect.y.snap() or x < titleActionsStart(part, rect) or x >= rect.right().snap()) return null;
     const surface = &(part.title_surface orelse return null);
-    const local_x = @as(f64, @floatFromInt(x - ui.cell.snap(rect.x))) + 0.5;
+    const local_x = @as(f64, @floatFromInt(x - rect.x.snap())) + 0.5;
     for (part.title_action_nodes.items) |button| {
         const box = surface.box_tree.find(button.node) orelse continue;
-        if (local_x >= box.rect.x and local_x < box.rect.right()) return button.id;
+        if (local_x >= box.rect.floatX() and local_x < box.rect.right().toFloat()) return button.id;
     }
     return null;
 }
@@ -630,15 +625,15 @@ pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize)
 pub fn hitTest(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     if (!part.visible) return null;
     const surface = &(part.title_surface orelse return null);
-    const rect_x = ui.cell.snap(rect.x);
-    const rect_y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
+    const rect_x = rect.x.snap();
+    const rect_y = rect.y.snap();
+    const width = rect.w.snap();
     if (width == 0 or y != rect_y or x < rect_x or x >= titleContentEnd(part, rect)) return null;
 
     const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
     for (part.title_nodes.items) |tab| {
         const box = surface.box_tree.find(tab.node) orelse continue;
-        if (local_x >= box.rect.x and local_x < box.rect.x + box.rect.w) return tab.id;
+        if (local_x >= box.rect.floatX() and local_x < box.rect.floatX() + box.rect.floatW()) return tab.id;
     }
     return null;
 }
@@ -678,7 +673,7 @@ test "panelPart: title order, badges and hit testing" {
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 2);
     try renderTitle(&part, &grid, rect, true, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);

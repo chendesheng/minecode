@@ -645,17 +645,17 @@ pub const Select = struct {
         const root = doc.root orelse return false;
         if (!isInclusiveAncestor(root, element)) return false;
         if (self.items.items.len == 0) return false;
-        const rect = element.asElement().rect;
+        const rect = element.boundingRect();
         const cols = doc.cols;
         const rows = doc.rows;
         if (rows <= 2 * border_cells or cols == 0) return false;
-        if (cell.snap(rect.w) == 0) return false;
+        if (rect.w.snap() == 0) return false;
 
-        const width = @min(@max(cell.snap(rect.w), 1), cols);
+        const width = @min(@max(rect.w.snap(), 1), cols);
         if (width <= 2 * border_cells) return false;
-        const left = @min(cell.snap(rect.x), cols -| width);
-        const control_top = cell.snap(rect.y);
-        const control_height = @max(cell.snap(rect.h), 1);
+        const left = @min(rect.x.snap(), cols -| width);
+        const control_top = rect.y.snap();
+        const control_height = @max(rect.h.snap(), 1);
         // A native select opens below and flips above when there is no room,
         // shrinking the list to the room on that side rather than covering the
         // control.
@@ -842,10 +842,10 @@ pub const Select = struct {
 
     fn popupOptionAt(self: *const Select, x: usize, y: usize) ?usize {
         const popup = self.currentPopup() orelse return null;
-        const rect = popup.asElement().rect;
-        const left = cell.snap(rect.x);
-        const top = cell.snap(rect.y);
-        const width = cell.snap(rect.w);
+        const rect = popup.boundingRect();
+        const left = rect.x.snap();
+        const top = rect.y.snap();
+        const width = rect.w.snap();
         if (x <= left or x + 1 >= left + width) return null;
         const rows_top = top + border_cells;
         if (y < rows_top or y >= rows_top + self.visible_rows) return null;

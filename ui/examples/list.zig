@@ -84,7 +84,7 @@ fn build(
             _ = try common.addBox(doc, root, .{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
-                .top = .{ .cells = top },
+                .top = .{ .cells = @floatCast(top) },
                 .width = .{ .cells = 56 },
                 .height = .{ .cells = 1 },
                 .background = common.rgb(40, 44, 66),
@@ -94,7 +94,7 @@ fn build(
         _ = try common.addLabel(doc, root, file.name, .{
             .position = .absolute,
             .left = .{ .cells = 2 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 40 },
             .height = .{ .cells = 1 },
         }, .{
@@ -107,7 +107,7 @@ fn build(
         _ = try common.addLabel(doc, root, number, .{
             .position = .absolute,
             .left = .{ .cells = 44 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 12 },
             .height = .{ .cells = 1 },
             .text_align = .right,

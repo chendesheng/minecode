@@ -153,8 +153,8 @@ pub const ScrollView = struct {
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = options.left },
-            .top = .{ .cells = options.top },
+            .left = .{ .cells = @floatCast(options.left) },
+            .top = .{ .cells = @floatCast(options.top) },
             .width = .{ .cells = @floatFromInt(options.width) },
             .height = .{ .cells = @floatFromInt(options.height) },
             .background = options.background,
@@ -179,8 +179,8 @@ pub const ScrollView = struct {
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(content_width) },
             .height = .{ .cells = @floatFromInt(options.content_height) },
-            .translate_y = -@as(f64, @floatFromInt(scroll_y.offset)),
-            .translate_x = -@as(f64, @floatFromInt(scroll_x.offset)),
+            .translate_y = -@as(f32, @floatFromInt(scroll_y.offset)),
+            .translate_x = -@as(f32, @floatFromInt(scroll_x.offset)),
         });
         _ = try viewport.appendChild(content);
 
@@ -327,12 +327,12 @@ pub const ScrollView = struct {
         scroll_top: f64,
         colors: ScrollbarColors,
     ) void {
-        const total_width = cell_mod.snap(viewport.w);
-        const rows = cell_mod.snap(viewport.h);
+        const total_width = viewport.w.snap();
+        const rows = viewport.h.snap();
         if (!hasScrollbar(rows, content_rows) or total_width <= bar_width) return;
 
-        const x: f64 = @floatFromInt(cell_mod.snap(viewport.x) + total_width - bar_width);
-        const y: f64 = @floatFromInt(cell_mod.snap(viewport.y));
+        const x: f64 = @floatFromInt(viewport.x.snap() + total_width - bar_width);
+        const y: f64 = @floatFromInt(viewport.y.snap());
         const height: f64 = @floatFromInt(rows);
         const total: f64 = @floatFromInt(content_rows);
         const thumb_height = @max(@as(f64, 1), @round(height * height / total));
@@ -416,8 +416,8 @@ pub const ScrollView = struct {
         const viewport_height = @max(1, height -| horizontal_bar);
 
         var root_style = self.root.style().*;
-        root_style.left = .{ .cells = left };
-        root_style.top = .{ .cells = top };
+        root_style.left = .{ .cells = @floatCast(left) };
+        root_style.top = .{ .cells = @floatCast(top) };
         root_style.width = .{ .cells = @floatFromInt(width) };
         root_style.height = .{ .cells = @floatFromInt(height) };
         self.root.setStyle(root_style) catch {};
@@ -486,8 +486,8 @@ pub const ScrollView = struct {
 
     fn apply(self: *ScrollView) void {
         var content_style = self.content.style().*;
-        content_style.translate_x = -@as(f64, @floatFromInt(self.scroll_left));
-        content_style.translate_y = -@as(f64, @floatFromInt(self.scroll_top));
+        content_style.translate_x = -@as(f32, @floatFromInt(self.scroll_left));
+        content_style.translate_y = -@as(f32, @floatFromInt(self.scroll_top));
         self.content.setStyle(content_style) catch {};
 
         if (self.thumb) |thumb| {

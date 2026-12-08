@@ -807,13 +807,13 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn viewAt(self: *const Self, x: usize, y: usize) ?*GroupView {
             if (self.maximized_group) |view| {
                 const rect = view.rect;
-                if (x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right()) and y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom())) return view;
+                if (x >= rect.x.snap() and x < rect.right().snap() and y >= rect.y.snap() and y < rect.bottom().snap()) return view;
                 return null;
             }
             for (self.group_views.items) |view| {
                 const rect = view.rect;
-                if (x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right()) and
-                    y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom()))
+                if (x >= rect.x.snap() and x < rect.right().snap() and
+                    y >= rect.y.snap() and y < rect.bottom().snap())
                 {
                     return view;
                 }
@@ -841,7 +841,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         /// Upstream EditorPart.getSize/setSize for the terminal binary grid.
         pub fn getSize(_: *const Self, group: *GroupView) layout_service.IViewSize {
-            return .{ .width = ui.cell.snap(group.rect.w), .height = ui.cell.snap(group.rect.h) };
+            return .{ .width = group.rect.w.snap(), .height = group.rect.h.snap() };
         }
 
         pub fn setSize(self: *Self, group: *GroupView, desired: layout_service.IViewSize) void {
@@ -867,7 +867,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const branch = findResizeBranch(self.root, group, direction) orelse return;
             const split = branch.node.kind.split;
             const change = if (branch.first) delta else 0 -| delta;
-            const boundary = if (direction == .horizontal) ui.cell.snap(split.first.rect.right()) else ui.cell.snap(split.first.rect.bottom());
+            const boundary = if (direction == .horizontal) split.first.rect.right().snap() else split.first.rect.bottom().snap();
             const target: usize = @intCast(@max(@as(isize, @intCast(boundary)) +| change, 0));
             self.resizeSash(branch.node, if (direction == .horizontal) target else 0, if (direction == .vertical) target else 0);
         }
@@ -881,9 +881,9 @@ pub fn EditorPart(comptime GroupView: type) type {
             };
             const rect = node.rect;
             if (split.direction == .horizontal) {
-                const available = rect.w - self.gap(.horizontal, rect);
+                const available = rect.floatW() - self.gap(.horizontal, rect);
                 if (available < 2 * min_pane_width) return;
-                const target = @as(f64, @floatFromInt(x)) - rect.x;
+                const target = @as(f64, @floatFromInt(x)) - rect.floatX();
                 const clamped = std.math.clamp(
                     target,
                     @as(f64, @floatFromInt(min_pane_width)),
@@ -891,9 +891,9 @@ pub fn EditorPart(comptime GroupView: type) type {
                 );
                 split.ratio = clamped / available;
             } else {
-                const available = rect.h - self.gap(.vertical, rect);
+                const available = rect.floatH() - self.gap(.vertical, rect);
                 if (available < 2 * min_pane_height) return;
-                const target = @as(f64, @floatFromInt(y)) - rect.y;
+                const target = @as(f64, @floatFromInt(y)) - rect.floatY();
                 const clamped = std.math.clamp(
                     target,
                     @as(f64, @floatFromInt(min_pane_height)),
@@ -908,21 +908,21 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn gap(self: *const Self, direction: Orientation, rect: ui.Rect) f64 {
             if (self.cell_borders) return 0;
             return switch (direction) {
-                .horizontal => if (rect.w >= 6) 1 else 0,
-                .vertical => if (rect.h >= 6) 1 else 0,
+                .horizontal => if (rect.floatW() >= 6) 1 else 0,
+                .vertical => if (rect.floatH() >= 6) 1 else 0,
             };
         }
 
         /// Reserve edge cells only around the entire grid. Compact terminals
         /// keep those cells available for content.
         pub fn glyphFrame(self: *const Self) bool {
-            return !self.cell_borders and self.viewport.w >= 24 and self.viewport.h >= 14;
+            return !self.cell_borders and self.viewport.floatW() >= 24 and self.viewport.floatH() >= 14;
         }
 
         pub fn contentRect(self: *const Self) ui.Rect {
             const rect = self.viewport;
             if (!self.glyphFrame()) return rect;
-            return .{ .x = rect.x + 1, .y = rect.y + 1, .w = rect.w - 2, .h = rect.h - 2 };
+            return ui.Rect.fromFloats(rect.floatX() + 1, rect.floatY() + 1, rect.floatW() - 2, rect.floatH() - 2);
         }
 
         fn gapCallback(self: *const Self, direction: Orientation, rect: ui.Rect) f64 {
@@ -982,15 +982,15 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .split => |split| {
                     const rect = node.rect;
                     if (split.direction == .horizontal) {
-                        const edge = ui.cell.snap(split.first.rect.right());
+                        const edge = split.first.rect.right().snap();
                         const on_edge = x == edge or (self.gap(split.direction, rect) == 0 and x + 1 == edge);
-                        if (on_edge and y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom())) {
+                        if (on_edge and y >= rect.y.snap() and y < rect.bottom().snap()) {
                             return node;
                         }
                     } else {
-                        const edge = ui.cell.snap(split.first.rect.bottom());
+                        const edge = split.first.rect.bottom().snap();
                         const on_edge = y == edge or (self.gap(split.direction, rect) == 0 and y + 1 == edge);
-                        if (on_edge and x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right())) {
+                        if (on_edge and x >= rect.x.snap() and x < rect.right().snap()) {
                             return node;
                         }
                     }
@@ -1060,8 +1060,8 @@ test "EditorPart: creates the first group view and lays it out" {
     try std.testing.expectEqual(@as(usize, 1), part.count());
     try std.testing.expectEqual(part.group_views.items[0], part.activeView().?);
 
-    part.layout(.{ .x = 0, .y = 0, .w = 40, .h = 10 });
-    try std.testing.expectEqual(@as(usize, 40), ui.cell.snap(part.group_views.items[0].rect.w));
+    part.layout(ui.Rect.fromFloats(0, 0, 40, 10));
+    try std.testing.expectEqual(@as(usize, 40), ui.cell.snap(part.group_views.items[0].rect.floatW()));
     try std.testing.expectEqual(@as(usize, 1), part.group_views.items[0].layouts);
 }
 
@@ -1078,9 +1078,9 @@ test "EditorPart: splitGroup inserts a view and removeView demotes the branch" {
     try std.testing.expectEqual(@as(usize, 2), part.count());
     try std.testing.expectEqual(second, part.activeView().?);
 
-    part.layout(.{ .x = 0, .y = 0, .w = 50, .h = 10 });
-    try std.testing.expectEqual(@as(usize, 24), ui.cell.snap(first.rect.w));
-    try std.testing.expectEqual(ui.cell.snap(first.rect.right()) + 1, ui.cell.snap(second.rect.x));
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
+    try std.testing.expectEqual(@as(usize, 24), first.rect.w.snap());
+    try std.testing.expectEqual(first.rect.right().snap() + 1, second.rect.x.snap());
 
     // The empty second group collapses and the first view is promoted.
     try std.testing.expect(part.collapseView(second));
@@ -1089,7 +1089,7 @@ test "EditorPart: splitGroup inserts a view and removeView demotes the branch" {
         .leaf => |view| try std.testing.expectEqual(first, view),
         .split => return error.TestUnexpectedResult,
     }
-    try std.testing.expectEqual(@as(usize, 50), ui.cell.snap(first.rect.w));
+    try std.testing.expectEqual(@as(usize, 50), first.rect.w.snap());
 }
 
 test "EditorPart: directional focus prefers the most recently active adjoining group" {
@@ -1102,7 +1102,7 @@ test "EditorPart: directional focus prefers the most recently active adjoining g
     const left = part.activeView().?;
     const upper_right = try part.splitGroup(left, .horizontal, false);
     const lower_right = try part.splitGroup(upper_right, .vertical, false);
-    part.layout(.{ .x = 5, .y = 2, .w = 100, .h = 30 });
+    part.layout(ui.Rect.fromFloats(5, 2, 100, 30));
 
     service.activateGroup(upper_right.group);
     service.activateGroup(lower_right.group);
@@ -1144,11 +1144,11 @@ test "EditorPart: cell borders remove the gutter and expose both shared-edge cel
     const first = part.group_views.items[0];
     _ = try part.splitGroup(first, .horizontal, false);
     part.setCellBorders(true);
-    part.layout(.{ .x = 0, .y = 0, .w = 50, .h = 10 });
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
 
     const second = part.group_views.items[1];
-    try std.testing.expectEqual(ui.cell.snap(first.rect.right()), ui.cell.snap(second.rect.x));
-    const boundary = ui.cell.snap(first.rect.right());
+    try std.testing.expectEqual(first.rect.right().snap(), second.rect.x.snap());
+    const boundary = first.rect.right().snap();
     try std.testing.expectEqual(part.root, part.dividerAt(boundary, 2).?);
     try std.testing.expectEqual(part.root, part.dividerAt(boundary - 1, 2).?);
 }
@@ -1164,15 +1164,15 @@ test "EditorPart: sash drag clamps the split ratio to the pane minimums" {
     const first = part.group_views.items[0];
     _ = try part.splitGroup(first, .horizontal, false);
     part.setCellBorders(true);
-    part.layout(.{ .x = 0, .y = 0, .w = 50, .h = 10 });
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
 
     part.resizeSash(part.root, 30, 2);
     try std.testing.expectEqual(@as(f64, 0.6), part.root.kind.split.ratio);
-    try std.testing.expectEqual(@as(usize, 30), ui.cell.snap(first.rect.w));
+    try std.testing.expectEqual(@as(usize, 30), first.rect.w.snap());
 
     // Dragging past the minimum clamps to the minimum pane width.
     part.resizeSash(part.root, 1, 2);
-    try std.testing.expectEqual(@as(usize, min_pane_width), ui.cell.snap(first.rect.w));
+    try std.testing.expectEqual(@as(usize, min_pane_width), first.rect.w.snap());
 }
 
 test "EditorPart: a focused group becomes the active group" {

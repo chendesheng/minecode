@@ -1868,7 +1868,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     defer allocator.free(label_text);
     try std.testing.expectEqualStrings("alpha", label_text);
     // One-cell inset + one-cell row start + checkbox (4) + file icon (2).
-    try std.testing.expectEqual(@as(usize, 7), ui.cell.snap(label.asElement().rect.x));
+    try std.testing.expectEqual(@as(usize, 7), ui.cell.snap(label.boundingRect().floatX()));
 
     // Upstream flex tree: row > entry > label > rows; separator and action
     // bar are children of entry, not absolutely positioned row children.

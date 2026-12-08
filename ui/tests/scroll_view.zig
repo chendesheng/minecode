@@ -31,19 +31,19 @@ test "scroll view clamps, translates and tracks a thumb" {
     try testing.expectEqual(@as(usize, 19), view.viewportWidth());
     try testing.expectEqual(@as(usize, 22), view.maxScroll());
     try testing.expect(view.thumb != null);
-    try testing.expectEqual(@as(f64, 0), view.content.style().translate_y);
+    try testing.expectEqual(@as(f32, 0), view.content.style().translate_y);
 
     var wheel = dom.MouseEvent{ .kind = .wheel, .x = 2, .y = 2, .delta_y = 3 };
     doc.dispatchMouse(view.rootNode(), &wheel);
     try testing.expect(wheel.default_prevented);
     try testing.expectEqual(@as(usize, 3), view.scrollTop());
-    try testing.expectEqual(@as(f64, -3), view.content.style().translate_y);
+    try testing.expectEqual(@as(f32, -3), view.content.style().translate_y);
 
     _ = view.scrollBy(-100);
     try testing.expectEqual(@as(usize, 0), view.scrollTop());
     _ = view.scrollBy(1000);
     try testing.expectEqual(@as(usize, 22), view.scrollTop());
-    try testing.expectEqual(@as(f64, -22), view.content.style().translate_y);
+    try testing.expectEqual(@as(f32, -22), view.content.style().translate_y);
 
     const thumb_top = switch (view.thumb.?.style().top.?) {
         .cells => |value| value,
@@ -73,8 +73,8 @@ test "scroll view preserves offsets and recomputes thumbs across extent changes"
     view.setContentSize(30, 30);
     try testing.expectEqual(@as(usize, 10), view.scrollTop());
     try testing.expectEqual(@as(usize, 10), view.scrollLeft());
-    try testing.expectEqual(@as(f64, -10), view.content.style().translate_y);
-    try testing.expectEqual(@as(f64, -10), view.content.style().translate_x);
+    try testing.expectEqual(@as(f32, -10), view.content.style().translate_y);
+    try testing.expectEqual(@as(f32, -10), view.content.style().translate_x);
     try testing.expectEqual(@as(f64, 3), view.thumb.?.style().top.?.cells);
     try testing.expectEqual(@as(f64, 3), view.horizontal_thumb.?.style().left.?.cells);
 
@@ -87,8 +87,8 @@ test "scroll view preserves offsets and recomputes thumbs across extent changes"
     view.setContentSize(20, 20);
     try testing.expectEqual(@as(usize, 5), view.scrollTop());
     try testing.expectEqual(@as(usize, 5), view.scrollLeft());
-    try testing.expectEqual(@as(f64, -5), view.content.style().translate_y);
-    try testing.expectEqual(@as(f64, -5), view.content.style().translate_x);
+    try testing.expectEqual(@as(f32, -5), view.content.style().translate_y);
+    try testing.expectEqual(@as(f32, -5), view.content.style().translate_x);
     try testing.expectEqual(@as(f64, 4), view.thumb.?.style().top.?.cells);
     try testing.expectEqual(@as(f64, 4), view.horizontal_thumb.?.style().left.?.cells);
 }
@@ -257,14 +257,14 @@ test "scroll view scrolls horizontally with wheel and bar" {
     try testing.expectEqual(@as(usize, 7), view.viewport_height);
     try testing.expectEqual(@as(usize, 30), view.maxScrollX());
     try testing.expectEqual(@as(usize, 0), view.scrollLeft());
-    try testing.expectEqual(@as(f64, 0), view.content.style().translate_x);
+    try testing.expectEqual(@as(f32, 0), view.content.style().translate_x);
     try testing.expect(view.horizontal_thumb != null);
 
     var wheel = dom.MouseEvent{ .kind = .wheel, .x = 2, .y = 2, .delta_x = 4 };
     doc.dispatchMouse(view.rootNode(), &wheel);
     try testing.expect(wheel.default_prevented);
     try testing.expectEqual(@as(usize, 4), view.scrollLeft());
-    try testing.expectEqual(@as(f64, -4), view.content.style().translate_x);
+    try testing.expectEqual(@as(f32, -4), view.content.style().translate_x);
 
     _ = view.scrollToX(1000);
     try testing.expectEqual(@as(usize, 30), view.scrollLeft());

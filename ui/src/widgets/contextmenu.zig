@@ -397,12 +397,7 @@ pub const ContextMenu = struct {
         if (rect.x >= grid.cols or rect.y >= grid.rows) return;
         if (rect.x + rect.width > grid.cols or rect.y + rect.height > grid.rows) return;
 
-        const frame_rect: style.Rect = .{
-            .x = @floatFromInt(rect.x),
-            .y = @floatFromInt(rect.y),
-            .w = @floatFromInt(rect.width),
-            .h = @floatFromInt(rect.height),
-        };
+        const frame_rect: style.Rect = style.Rect.fromFloats(@floatFromInt(rect.x), @floatFromInt(rect.y), @floatFromInt(rect.width), @floatFromInt(rect.height));
         const native_frame = if (caps.has(.round))
             cell.RoundedCellFrame.capture(grid, frame_rect)
         else
@@ -412,12 +407,12 @@ pub const ContextMenu = struct {
             .fg = cell.packColor(self.options.theme.foreground),
             .bg = cell.packColor(self.options.theme.background),
         };
-        grid.clearBordersRect(frame_rect.x, frame_rect.y, frame_rect.w, frame_rect.h);
+        grid.clearLayoutBordersRect(frame_rect);
         grid.fillRect(
-            frame_rect.x,
-            frame_rect.y,
-            frame_rect.w,
-            frame_rect.h,
+            frame_rect.floatX(),
+            frame_rect.floatY(),
+            frame_rect.floatW(),
+            frame_rect.floatH(),
             bg_paint,
         );
 

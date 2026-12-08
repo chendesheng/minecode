@@ -324,20 +324,20 @@ pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     const pane = workbench.activePane() orelse return null;
     const active = pane.activeTab() orelse return null;
     const cell = active.cursorCell() orelse return null;
-    const row = ui.cell.snap(pane.rect.y) + pane.chromeHeight() + cell.row;
-    const col = ui.cell.snap(pane.rect.x) + cell.col;
+    const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
+    const col = pane.rect.x.snap() + cell.col;
     const rect = workbench.geometry().workbenchGridLayout().editor;
-    if (row < ui.cell.snap(rect.y) or row >= ui.cell.snap(rect.bottom()) or col >= workbench.cols) return null;
+    if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= workbench.cols) return null;
     return .{ .row = row, .col = col };
 }
 
 /// Caret cell for the `/` title-row input.
 fn listSearchCursor(workbench: *Workbench) ?@import("editorView.zig").Cell {
     const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
-    if (title.h == 0) return null;
-    const x = ui.cell.snap(title.x);
-    const y = ui.cell.snap(title.y);
-    const width = ui.cell.snap(title.w);
+    if (title.floatH() == 0) return null;
+    const x = title.x.snap();
+    const y = title.y.snap();
+    const width = title.w.snap();
     var col = x + 2;
     const query = workbench.list_search.query[0..workbench.list_search.query_len];
     var offset: usize = 0;
@@ -384,7 +384,7 @@ fn paintActivityBar(self: *Workbench) void {
     // The activity bar is a part of its own: it stays visible when the
     // side bar is hidden (default location) and moves into the side bar
     // title area for the top/bottom locations.
-    if (self.geometry().workbenchGridLayout().activity_bar.w > 0) {
+    if (self.geometry().workbenchGridLayout().activity_bar.floatW() > 0) {
         activity_bar_mod.renderDom(
             &self.activity_bar_part,
             &self.activity_service,
@@ -401,10 +401,10 @@ fn paintActivityBar(self: *Workbench) void {
 /// the input on top of the section header as requested.
 fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
     const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
-    if (title.h == 0) return;
-    const x = ui.cell.snap(title.x);
-    const y = ui.cell.snap(title.y);
-    const width = ui.cell.snap(title.w);
+    if (title.floatH() == 0) return;
+    const x = title.x.snap();
+    const y = title.y.snap();
+    const width = title.w.snap();
     if (width == 0) return;
     const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
     const background = self.themeColor("input.background", .{ 60, 60, 60 });
@@ -640,8 +640,8 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         const tab = pane.activeTab() orelse continue;
         const input = SearchEditorInput.fromBase(tab.input) orelse continue;
         const query = input.search_editor;
-        const width = ui.cell.snap(pane.rect.w);
-        const height = ui.cell.snap(pane.rect.h) -| pane.chromeHeight();
+        const width = pane.rect.w.snap();
+        const height = pane.rect.h.snap() -| pane.chromeHeight();
         if (width == 0 or height == 0) continue;
         query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
         if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
@@ -650,8 +650,8 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         try query.form.render(width);
         try self.frame.next.blit(
             query.form.grid(),
-            ui.cell.snap(pane.rect.x),
-            ui.cell.snap(pane.rect.y) + pane.chromeHeight(),
+            pane.rect.x.snap(),
+            pane.rect.y.snap() + pane.chromeHeight(),
             width,
             @min(height, query.headerRows()),
         );
@@ -659,10 +659,10 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
 }
 
 fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
-    const x = ui.cell.snap(pane.rect.x);
-    const y = ui.cell.snap(pane.rect.y);
-    const width = ui.cell.snap(pane.rect.w);
-    const height = ui.cell.snap(pane.rect.h);
+    const x = pane.rect.x.snap();
+    const y = pane.rect.y.snap();
+    const width = pane.rect.w.snap();
+    const height = pane.rect.h.snap();
     if (width == 0 or height == 0) return;
     // The tab strip draws its active/drop borders through the cell-border
     // protocol; the surface must paint borders the same way the frame grid did.
@@ -688,7 +688,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     const chrome = pane.chromeHeight();
     if (chrome > height) return;
     if (chrome > pane.titleHeight()) {
-        try self.breadcrumbs.drawDom(self.editor_surface.document(), pane, .{ .x = @floatFromInt(x), .y = @floatFromInt(y + pane.titleHeight()), .w = @floatFromInt(width), .h = 1 }, active_group);
+        try self.breadcrumbs.drawDom(self.editor_surface.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
     }
     if (pane.activeTab()) |active| {
         try active.paint(&self.frame, x, y + chrome, width, height -| chrome);
@@ -696,10 +696,10 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
 }
 
 fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) !void {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (width == 0 or height == 0) return;
 
     const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
@@ -768,23 +768,23 @@ fn renderCenteredLayoutMargins(workbench: *Workbench) void {
     if (!workbench.layout.isMainEditorCenteredEffective()) return;
     const area = workbench.geometry().workbenchGridLayout().editor;
     const centered = workbench.layout.centeredEditorRect(area);
-    if (centered.x <= area.x and centered.w >= area.w) return;
+    if (centered.floatX() <= area.floatX() and centered.floatW() >= area.floatW()) return;
     const editor_background = workbench.themeColor("editor.background", .{ 30, 30, 33 });
     const background = if (workbench.theme_palette) |palette|
         palette.colorOr("editorPane.background", editor_background)
     else
         editor_background;
     const style = ui.cell.PaintStyle{ .bg = ui.cell.packColor(background) };
-    const centered_left = ui.cell.snap(centered.x);
-    const area_left = ui.cell.snap(area.x);
-    const area_width = ui.cell.snap(area.w);
-    const centered_width = ui.cell.snap(centered.w);
+    const centered_left = centered.x.snap();
+    const area_left = area.x.snap();
+    const area_width = area.w.snap();
+    const centered_width = centered.w.snap();
     if (centered_left > area_left) {
         workbench.frame.next.fillRect(
             @floatFromInt(area_left),
-            area.y,
+            area.floatY(),
             @floatFromInt(centered_left - area_left),
-            area.h,
+            area.floatH(),
             style,
         );
     }
@@ -793,9 +793,9 @@ fn renderCenteredLayoutMargins(workbench: *Workbench) void {
     if (area_right > right_start) {
         workbench.frame.next.fillRect(
             @floatFromInt(right_start),
-            area.y,
+            area.floatY(),
             @floatFromInt(area_right - right_start),
-            area.h,
+            area.floatH(),
             style,
         );
     }
@@ -835,13 +835,13 @@ fn renderSash(workbench: *Workbench, node: *LayoutNode) void {
     };
     const edge = ui.cell_border.Segment;
     const cells = &workbench.frame.next;
-    const left = ui.cell.snap(node.rect.x);
-    const right = ui.cell.snap(node.rect.right());
-    const top = ui.cell.snap(node.rect.y);
-    const bottom = ui.cell.snap(node.rect.bottom());
+    const left = node.rect.x.snap();
+    const right = node.rect.right().snap();
+    const top = node.rect.y.snap();
+    const bottom = node.rect.bottom().snap();
     switch (split.direction) {
         .horizontal => {
-            const x = ui.cell.snap(split.first.rect.right());
+            const x = split.first.rect.right().snap();
             if (x <= left or x >= right or top == bottom) return;
             for (top..bottom) |y| {
                 if (cell_borders) {
@@ -858,7 +858,7 @@ fn renderSash(workbench: *Workbench, node: *LayoutNode) void {
             }
         },
         .vertical => {
-            const y = ui.cell.snap(split.first.rect.bottom());
+            const y = split.first.rect.bottom().snap();
             if (y <= top or y >= bottom or left == right) return;
             for (left..right) |x| {
                 if (cell_borders) {
@@ -881,8 +881,8 @@ fn renderSash(workbench: *Workbench, node: *LayoutNode) void {
 /// Add a stem at each end of a glyph sash that meets one of those lines.
 fn joinGlyphSash(workbench: *Workbench, x: usize, y: usize, stem: enum { up, right, down, left }) void {
     const cells = &workbench.frame.next;
-    if (x >= cells.cols or y >= ui.cell.snap(workbench.part.viewport.bottom())) return;
-    if (x < ui.cell.snap(workbench.part.viewport.x)) return;
+    if (x >= cells.cols or y >= workbench.part.viewport.bottom().snap()) return;
+    if (x < workbench.part.viewport.x.snap()) return;
     const at = cells.index(x, y);
     const junction: u32 = switch (cells.cluster[at]) {
         '─' => switch (stem) {
@@ -927,8 +927,8 @@ fn renderSidebarFrame(workbench: *Workbench) void {
     const color = workbench.themeColor("sideBar.border", .{ 70, 70, 70 });
     const cells = &workbench.frame.next;
     const edge = rects.sidebarSashCell();
-    const start = ui.cell.snap(rect.y);
-    const end = ui.cell.snap(rect.bottom());
+    const start = rect.y.snap();
+    const end = rect.bottom().snap();
     const highlighted = workbenchSashHighlighted(workbench, .sidebar);
     const sash_color = if (highlighted) sashHoverStyle(workbench).background.? else color;
     const sash_bg = ui.cell.packColor(sash_color);
@@ -972,7 +972,7 @@ fn renderPanelFrame(workbench: *Workbench) void {
     const rect = workbench.geometry().workbenchGridLayout().panel;
     const color = workbench.themeColor("panel.border", .{ 70, 70, 70 });
     if (workbench.part.cell_borders) {
-        if (rect.w >= 2 and rect.h >= 2) paintPaneCompositeCellFrame(workbench, rect, color);
+        if (rect.floatW() >= 2 and rect.floatH() >= 2) paintPaneCompositeCellFrame(workbench, rect, color);
     } else if (workbench.geometry().glyphPanelFrame(rect)) {
         workbench.frame.next.paintRoundedFrame(rect, .{
             .fg = ui.cell.packColor(color),
@@ -988,10 +988,10 @@ fn renderPanelFrame(workbench: *Workbench) void {
     const position = workbench.layout_api.getPanelPosition();
     const horizontal = layout_service_mod.isHorizontal(position);
     const edge = switch (position) {
-        .bottom => ui.cell.snap(rect.y),
-        .top => ui.cell.snap(rect.bottom()) -| 1,
-        .right => ui.cell.snap(rect.x),
-        .left => ui.cell.snap(rect.right()) -| 1,
+        .bottom => rect.y.snap(),
+        .top => rect.bottom().snap() -| 1,
+        .right => rect.x.snap(),
+        .left => rect.right().snap() -| 1,
     };
     const segment: u12 = switch (position) {
         .bottom => ui.cell_border.Segment.top,
@@ -999,8 +999,8 @@ fn renderPanelFrame(workbench: *Workbench) void {
         .right => ui.cell_border.Segment.left,
         .left => ui.cell_border.Segment.right,
     };
-    const start = ui.cell.snap(if (horizontal) rect.x else rect.y);
-    const end = ui.cell.snap(if (horizontal) rect.right() else rect.bottom());
+    const start = ui.cell.snap(if (horizontal) rect.floatX() else rect.floatY());
+    const end = ui.cell.snap(if (horizontal) rect.floatRight() else rect.floatBottom());
     const glyphs = workbench.geometry().glyphPanelFrame(rect);
     for (start..end) |along| {
         const x = if (horizontal) along else edge;
@@ -1048,10 +1048,10 @@ fn renderEditorFrame(workbench: *Workbench) void {
 }
 
 fn paintCellFrame(workbench: *Workbench, rect: ui.Rect, stroke: ui.cell_border.Stroke) void {
-    const x0 = ui.cell.snap(rect.x);
-    const y0 = ui.cell.snap(rect.y);
-    const x1 = ui.cell.snap(rect.right());
-    const y1 = ui.cell.snap(rect.bottom());
+    const x0 = rect.x.snap();
+    const y0 = rect.y.snap();
+    const x1 = rect.right().snap();
+    const y1 = rect.bottom().snap();
     if (x1 <= x0 or y1 <= y0) return;
 
     var col = x0;
@@ -1204,7 +1204,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         }
         return false;
     }
-    const pane_y = ui.cell.snap(pane.rect.y);
+    const pane_y = pane.rect.y.snap();
     const breadcrumb_y = pane_y + pane.titleHeight();
 
     // Hover tracking on the tab row and the breadcrumb row.
@@ -1261,12 +1261,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                 // Populate the hit rectangles before handling the click;
                 // the inactive pane's row was painted by a short-lived
                 // control whose hits are gone.
-                self.breadcrumbs.drawDom(self.editor_surface.document(), pane, .{
-                    .x = pane.rect.x,
-                    .y = @floatFromInt(breadcrumb_y),
-                    .w = pane.rect.w,
-                    .h = 1,
-                }, true) catch {};
+                self.breadcrumbs.drawDom(self.editor_surface.document(), pane, ui.Rect.fromFloats(pane.rect.floatX(), @floatFromInt(breadcrumb_y), pane.rect.floatW(), 1), true) catch {};
                 if (event.button == .left and control.hitEditorTypeAt(event.x)) {
                     _ = control.clickEditorType(event.x, true) catch {};
                     self.requestFrame();
@@ -1485,8 +1480,8 @@ pub fn updateMousePointer(self: *Workbench, event: ui.MouseEvent) void {
         self.pointer = .default;
         return;
     };
-    const pane_x = ui.cell.snap(pane.rect.x);
-    const pane_y = ui.cell.snap(pane.rect.y);
+    const pane_x = pane.rect.x.snap();
+    const pane_y = pane.rect.y.snap();
     if (event.x < pane_x or event.y < pane_y + pane.chromeHeight()) {
         self.pointer = .default;
         return;
@@ -1638,7 +1633,7 @@ pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const tab = pane.activeTab() orelse return false;
     const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse return false;
     const chrome: f64 = @floatFromInt(pane.chromeHeight());
-    const rect: ui.Rect = .{ .x = pane.rect.x, .y = pane.rect.y + chrome, .w = pane.rect.w, .h = @max(0, pane.rect.h - chrome) };
+    const rect: ui.Rect = ui.Rect.fromFloats(pane.rect.floatX(), pane.rect.floatY() + chrome, pane.rect.floatW(), @max(0, pane.rect.floatH() - chrome));
     if (!terminal_panel.contains(rect, event.x, event.y)) return false;
     if (left_press) {
         self.service.activateGroup(pane.group);
@@ -1678,8 +1673,8 @@ fn dispatchTerminalTabbedViewAction(context: *anyopaque, action: terminal_panel.
 fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.TerminalInstance, content: ui.Rect, event: *const ui.MouseEvent) bool {
     self.pointer = .text;
     var local = event.*;
-    local.x -= ui.cell.snap(content.x);
-    local.y -= ui.cell.snap(content.y);
+    local.x -= content.x.snap();
+    local.y -= content.y.snap();
     if ((event.kind == .wheel or event.kind == .down or event.kind == .up or event.kind == .move) and
         !instance.emulator.mouseReporting())
     {
@@ -1905,7 +1900,7 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
     if (!self.geometry().statusBarVisible()) return false;
     const rect = self.geometry().statusBarRect();
     const part = self.statusbar.main_part;
-    if (event.y != ui.cell.snap(rect.y)) {
+    if (event.y != rect.y.snap()) {
         if (event.kind == .move) part.clearHover();
         return false;
     }
@@ -2131,7 +2126,7 @@ pub fn handleSidebarPaneHeader(
 
 pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const action = self.titlebar_part.manageRect();
-    if (action.h == 0 or event.y != ui.cell.snap(action.y)) return false;
+    if (action.floatH() == 0 or event.y != action.y.snap()) return false;
     const on_manage = WorkbenchGrid.Rects.inColumn(action, event.x);
     self.pointer = if (on_manage) .pointer else .default;
     if (on_manage and event.kind == .down and event.button == .left) showManageMenu(self, event) catch {};
@@ -2196,8 +2191,8 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     // title actions and the composite bar items only exist there, so the
     // rest of the side bar keeps routing events to its view.
     const rect = self.geometry().sidebarRect();
-    if (event.x < ui.cell.snap(rect.x) or event.x >= ui.cell.snap(rect.right()) or
-        event.y < ui.cell.snap(rect.y) or event.y >= ui.cell.snap(rect.bottom()))
+    if (event.x < rect.x.snap() or event.x >= rect.right().snap() or
+        event.y < rect.y.snap() or event.y >= rect.bottom().snap())
     {
         if (event.kind == .move) {
             self.clearSidebarViewHover();
@@ -2206,8 +2201,8 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         return true;
     }
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
-    const content_top = ui.cell.snap(content.y);
-    const content_height = ui.cell.snap(content.h);
+    const content_top = content.y.snap();
+    const content_height = content.h.snap();
     const in_chrome = content_height == 0 or
         event.y < content_top or
         event.y >= content_top + content_height;
@@ -2349,10 +2344,10 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (handleTerminalMouse(self, event)) return true;
     }
     const rect = self.geometry().panelRect();
-    const rect_x = ui.cell.snap(rect.x);
-    const rect_y = ui.cell.snap(rect.y);
-    const rect_width = ui.cell.snap(rect.w);
-    const rect_height = ui.cell.snap(rect.h);
+    const rect_x = rect.x.snap();
+    const rect_y = rect.y.snap();
+    const rect_width = rect.w.snap();
+    const rect_height = rect.h.snap();
     if (rect_width == 0 or rect_height == 0) return false;
     if (event.x < rect_x or event.x >= rect_x + rect_width) {
         self.panel_part.setHovered(null);
@@ -2475,14 +2470,14 @@ pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bo
     const tab = pane.activeTab() orelse return false;
     const input = SearchEditorInput.fromBase(tab.input) orelse return false;
     const query = input.search_editor;
-    const top = ui.cell.snap(pane.rect.y) + pane.chromeHeight();
+    const top = pane.rect.y.snap() + pane.chromeHeight();
     if (event.y < top) return false;
     const activate = event.kind == .down and event.button == .left;
     if (event.y >= top + query.headerRows()) {
         query.form.clearHover();
         if (activate) {
             query.setQueryFocused(false);
-            if (event.x -| ui.cell.snap(pane.rect.x) < tab.editor.gutterWidth()) {
+            if (event.x -| pane.rect.x.snap() < tab.editor.gutterWidth()) {
                 query.last_result_click = null;
                 return false;
             }
@@ -2504,7 +2499,7 @@ pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bo
     }
     if (event.kind == .wheel) return false;
     var local = event.*;
-    local.x -|= ui.cell.snap(pane.rect.x);
+    local.x -|= pane.rect.x.snap();
     local.y -= top;
     if (activate) {
         self.service.activateGroup(pane.group);
@@ -2586,18 +2581,18 @@ pub fn handleTabDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {
     if (!self.layout.isVisible(.editor)) return null;
     const rect = self.geometry().workbenchGridLayout().editor;
-    if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < ui.cell.snap(rect.y) or event.y >= ui.cell.snap(rect.bottom())) return null;
+    if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return null;
     const surface = synchronizeEditorDom(self) catch return null;
     const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
     const pane = editorGroupAtNode(self, target) orelse return null;
     if (event.kind != .wheel and pane.group != self.service.activeGroup()) return null;
-    const y = ui.cell.snap(pane.rect.y);
+    const y = pane.rect.y.snap();
     const chrome = pane.chromeHeight();
     if (event.y >= y and event.y < y + chrome) return null;
     const tab = pane.activeTab() orelse return null;
 
     var adjusted = event;
-    adjusted.x -|= ui.cell.snap(pane.rect.x);
+    adjusted.x -|= pane.rect.x.snap();
     adjusted.y -|= y + chrome;
     return .{ .tab = tab, .event = adjusted };
 }
@@ -2658,11 +2653,11 @@ fn panelSashAt(self: *const Workbench, x: usize, y: usize) bool {
     if (position != .bottom) {
         if (position == .top) {
             if (!WorkbenchGrid.Rects.inColumn(frame, x)) return false;
-            const bottom = ui.cell.snap(frame.bottom());
+            const bottom = frame.bottom().snap();
             return y == bottom -| 1 or ((self.part.cell_borders or self.part.glyphFrame()) and y == bottom);
         }
-        if (y < ui.cell.snap(frame.y) or y >= ui.cell.snap(frame.bottom())) return false;
-        const boundary = ui.cell.snap(if (position == .left) frame.right() else frame.x);
+        if (y < frame.y.snap() or y >= frame.bottom().snap()) return false;
+        const boundary = ui.cell.snap(if (position == .left) frame.floatRight() else frame.floatX());
         const edge = if (position == .left) boundary -| 1 else boundary;
         const adjacent = if (position == .left) boundary else boundary -| 1;
         if (x != edge and !((self.part.cell_borders or self.part.glyphFrame()) and x == adjacent)) return false;
@@ -2670,8 +2665,8 @@ fn panelSashAt(self: *const Workbench, x: usize, y: usize) bool {
         if (panel_part_mod.hitTitleAction(&self.panel_part, title, x, y) != null or panel_part_mod.hitTest(&self.panel_part, title, x, y) != null) return false;
         return true;
     }
-    const top = ui.cell.snap(frame.y);
-    if (x < ui.cell.snap(frame.x) or x >= ui.cell.snap(frame.right())) return false;
+    const top = frame.y.snap();
+    if (x < frame.x.snap() or x >= frame.right().snap()) return false;
     if (top > 0 and y == top - 1) {
         const editor = self.part.viewport;
         return (self.part.cell_borders or self.part.glyphFrame()) and

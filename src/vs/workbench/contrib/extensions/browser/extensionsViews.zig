@@ -567,13 +567,13 @@ pub const ExtensionsListView = struct {
     }
 
     pub fn handleSearchMouse(self: *ExtensionsListView, event: *const ui.MouseEvent, rect: ui.Rect) bool {
-        const width = ui.cell.snap(rect.w);
-        if (width >= 6 and event.x >= ui.cell.snap(rect.x) + width - 3 and event.kind == .down and event.button == .left) {
+        const width = rect.w.snap();
+        if (width >= 6 and event.x >= rect.x.snap() + width - 3 and event.kind == .down and event.button == .left) {
             self.showSuggestions() catch {};
             return true;
         }
         var local = event.*;
-        local.x -|= ui.cell.snap(rect.x);
+        local.x -|= rect.x.snap();
         local.y = 0;
         const handled = self.input_box.handleMouse(&local);
         if (handled) self.requestFrame();
@@ -581,9 +581,9 @@ pub const ExtensionsListView = struct {
     }
 
     pub fn renderSearch(self: *ExtensionsListView, grid: *ui.CellGrid, rect: ui.Rect) !void {
-        const width = ui.cell.snap(rect.w);
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
+        const width = rect.w.snap();
+        const x = rect.x.snap();
+        const y = rect.y.snap();
         const palette = list_renderer.colors(self.theme());
         try self.renderInput(grid, x, y, width, palette);
     }
@@ -691,10 +691,10 @@ pub const ExtensionsListView = struct {
     }
 
     pub fn handleMouse(self: *ExtensionsListView, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return false;
         if (event.x < x or event.x >= x + width or event.y < y or event.y >= y + height) {
             self.list.clearHover();
@@ -829,10 +829,10 @@ pub const ExtensionsListView = struct {
 
     pub fn render(self: *ExtensionsListView, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         _ = focused;
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         const palette = list_renderer.colors(self.theme());
 
@@ -907,12 +907,7 @@ pub const ExtensionsListView = struct {
         height: usize,
         palette: list_renderer.Colors,
     ) !void {
-        self.list.prepareRender(.{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(height),
-        });
+        self.list.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const surface = try self.ensureListSurface(width, height);
         const doc = surface.document();
         if (self.list_root == null or self.list_doc != doc) {
@@ -939,12 +934,7 @@ pub const ExtensionsListView = struct {
             .background = palette.background,
         });
         self.list.view.setDomRenderer(extensionDomRenderer(self));
-        try self.list.view.renderDom(doc, root, .{
-            .x = 0,
-            .y = 0,
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(height),
-        }, palette.background);
+        try self.list.view.renderDom(doc, root, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), palette.background);
         try surface.paintFrame();
         try grid.blit(surface.grid(), x, y, width, height);
     }

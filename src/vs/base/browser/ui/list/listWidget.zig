@@ -90,7 +90,7 @@ pub const ListWidget = struct {
     /// hosts call this before building their own row nodes.
     pub fn prepareRender(self: *ListWidget, rect: ui.Rect) void {
         self.last_rect = rect;
-        self.view.setViewportHeight(@floatFromInt(ui.cell.snap(rect.h)));
+        self.view.setViewportHeight(@floatFromInt(rect.h.snap()));
     }
 
     pub fn render(self: *ListWidget, grid: *ui.CellGrid, rect: ui.Rect) void {
@@ -149,9 +149,9 @@ pub const ListWidget = struct {
     /// menu and checkbox consumers use the same coordinate path as selection.
     pub fn indexAt(self: *const ListWidget, x: usize, y: usize) ?usize {
         const rect = self.last_rect;
-        const left = ui.cell.snap(rect.x);
-        const top = ui.cell.snap(rect.y);
-        if (x < left or x >= left + ui.cell.snap(rect.w) or y < top or y >= top + ui.cell.snap(rect.h)) return null;
+        const left = rect.x.snap();
+        const top = rect.y.snap();
+        if (x < left or x >= left + rect.w.snap() or y < top or y >= top + rect.h.snap()) return null;
         const position = self.view.scroll_top + @as(f64, @floatFromInt(y - top));
         const index = self.view.range_map.indexAt(position);
         if (index < 0 or index >= @as(i64, @intCast(self.view.count()))) return null;
@@ -162,10 +162,10 @@ pub const ListWidget = struct {
     /// selects the row under the pointer. Coordinates are viewport cells.
     pub fn handleMouse(self: *ListWidget, event: *const ui.MouseEvent) bool {
         const rect = self.last_rect;
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         const inside = event.x >= x and event.x < x + width and
             event.y >= y and event.y < y + height;
         self.view.mouse_inside = inside;

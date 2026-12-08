@@ -182,20 +182,20 @@ const SashEndpointHarness = struct {
     alignment_events: usize = 0,
 
     fn changed(_: void, self: *@This()) !void {
-        self.rects = Grid.layout(.{ .x = 0, .y = 0, .w = 80, .h = 23 }, self.activity_width, self.layout.size(.sidebar), self.layout.size(.panel), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
-        self.layout.layout(80, 24, self.rects, .{ .x = 0, .y = 23, .w = 80, .h = 1 });
+        self.rects = Grid.layout(ui.Rect.fromFloats(0, 0, 80, 23), self.activity_width, self.layout.size(.sidebar), self.layout.size(.panel), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
+        self.layout.layout(80, 24, self.rects, ui.Rect.fromFloats(0, 23, 80, 1));
     }
 
     fn assertEndpoints(self: *@This()) !void {
         const rects = self.rects;
         try std.testing.expectEqual(rects.panel, self.panel.base.bounds.?);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(self.activity_width)), rects.activity_bar.w);
-        try std.testing.expectEqual(ui.cell.snap(rects.sidebar.right()) - 1, rects.sidebarSashCell());
+        try std.testing.expectEqual(@as(f64, @floatFromInt(self.activity_width)), rects.activity_bar.floatW());
+        try std.testing.expectEqual(rects.sidebar.right().snap() - 1, rects.sidebarSashCell());
         switch (rects.panel_position) {
-            .top => try std.testing.expectEqual(rects.panel.bottom(), rects.editor.y),
-            .bottom => try std.testing.expectEqual(rects.editor.bottom(), rects.panel.y),
-            .left => try std.testing.expectEqual(rects.panel.right(), rects.editor.x),
-            .right => try std.testing.expectEqual(rects.editor.right(), rects.panel.x),
+            .top => try std.testing.expectEqual(rects.panel.floatBottom(), rects.editor.floatY()),
+            .bottom => try std.testing.expectEqual(rects.editor.floatBottom(), rects.panel.floatY()),
+            .left => try std.testing.expectEqual(rects.panel.floatRight(), rects.editor.floatX()),
+            .right => try std.testing.expectEqual(rects.editor.floatRight(), rects.panel.floatX()),
         }
     }
 
@@ -212,10 +212,10 @@ const SashEndpointHarness = struct {
         try std.testing.expectEqual(alignment, self.rects.panel_alignment);
         try self.assertEndpoints();
         if (alignment == .justify) {
-            try std.testing.expectEqual(self.rects.activity_bar.right(), self.rects.panel.x);
-            try std.testing.expectEqual(@as(f64, 80), self.rects.panel.right());
+            try std.testing.expectEqual(self.rects.activity_bar.floatRight(), self.rects.panel.floatX());
+            try std.testing.expectEqual(@as(f64, 80), self.rects.panel.floatRight());
         } else {
-            try std.testing.expectEqual(self.rects.editor_column.x, self.rects.panel.x);
+            try std.testing.expectEqual(self.rects.editor_column.floatX(), self.rects.panel.floatX());
         }
         self.alignment_events += 1;
     }

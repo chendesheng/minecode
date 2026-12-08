@@ -535,10 +535,10 @@ pub const OutlinePane = struct {
 
     pub fn render(self: *OutlinePane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         self.setFocused(focused);
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         try self.renderDomBody(grid, x, y, width, height, rect);
     }
@@ -814,8 +814,8 @@ pub const OutlinePane = struct {
     }
 
     pub fn handleMouse(self: *OutlinePane, event: *const ui.MouseEvent, rect: ui.Rect) bool {
-        const inside = event.x >= ui.cell.snap(rect.x) and event.x < ui.cell.snap(rect.right()) and
-            event.y >= ui.cell.snap(rect.y) and event.y < ui.cell.snap(rect.bottom());
+        const inside = event.x >= rect.x.snap() and event.x < rect.right().snap() and
+            event.y >= rect.y.snap() and event.y < rect.bottom().snap();
         if (!inside) {
             self.tree.tree.view.clearHover();
             return false;
@@ -824,7 +824,7 @@ pub const OutlinePane = struct {
         if ((event.kind == .down or event.kind == .click) and handled) {
             const element = self.selectionElement() orelse return true;
             const node = self.selectionNode() orelse return true;
-            const twistie_x = ui.cell.snap(rect.x) + 2 + node.depth * 2;
+            const twistie_x = rect.x.snap() + 2 + node.depth * 2;
             if (element.children.len > 0 and event.x == twistie_x) {
                 _ = self.tree.tree.setCollapsed(element, !self.tree.tree.isCollapsed(element), false) catch {};
             } else if (element.children.len == 0 or event.x != twistie_x) {
@@ -1179,7 +1179,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     var grid = try ui.CellGrid.init(allocator, 20, 5);
     defer grid.deinit();
     pane.tree.tree.view.options.render_indent_guides = .always;
-    try pane.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 5 }, true);
+    try pane.render(&grid, ui.Rect.fromFloats(0, 0, 20, 5), true);
     try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(2, 1)]);
     try std.testing.expect(grid.cluster[grid.index(1, 1)] != 0x2502);
     const child_text = try grid.rowText(allocator, 1);
@@ -1208,8 +1208,8 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
 
     // Hover repaints the row with the list hover background and the row node
     // reports the clickable pointer shape through the surface hit test.
-    try std.testing.expect(pane.handleMouse(&.{ .kind = .move, .x = 4, .y = 1, .button = .left }, .{ .x = 0, .y = 0, .w = 20, .h = 5 }));
-    try pane.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 5 }, true);
+    try std.testing.expect(pane.handleMouse(&.{ .kind = .move, .x = 4, .y = 1, .button = .left }, ui.Rect.fromFloats(0, 0, 20, 5)));
+    try pane.render(&grid, ui.Rect.fromFloats(0, 0, 20, 5), true);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[grid.index(6, 1)]);
     try std.testing.expectEqual(ui.Pointer.pointer, (try pane.dom_body.?.surface.?.pointerAt(6, 1)).?);
 

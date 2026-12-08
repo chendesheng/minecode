@@ -27,7 +27,7 @@ test "Surface: resize replaces the frame and re-solves layout" {
     try surface.render(&first.writer, .{});
     try std.testing.expectEqual(@as(usize, 4), surface.grid().cols);
     try std.testing.expectEqual(@as(usize, 2), surface.grid().rows);
-    try std.testing.expectEqual(@as(f64, 4), root.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 4), root.boundingRect().w.toFloat());
     try std.testing.expect(!surface.first_frame);
 
     // Same size is a no-op.
@@ -45,8 +45,8 @@ test "Surface: resize replaces the frame and re-solves layout" {
     defer second.deinit();
     try surface.render(&second.writer, .{});
     try std.testing.expect(std.mem.startsWith(u8, second.written(), "\x1b[2J\x1b[H"));
-    try std.testing.expectEqual(@as(f64, 8), root.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 8), root.boundingRect().w.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), root.boundingRect().h.toFloat());
 
     const row = try surface.grid().rowText(allocator, 0);
     defer allocator.free(row);
@@ -774,4 +774,55 @@ test "Surface: hover updates are paint-only" {
     _ = surface.clearHover();
     try std.testing.expect(!surface.box_tree.needs_rebuild);
     try std.testing.expect(!surface.box_tree.needs_layout);
+}
+
+test "Surface: bounding geometry follows attached box lifetime" {
+    var surface = try Surface.init(std.testing.allocator, .{ .cols = 10, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const child = try doc.createElement(.div);
+    try child.setStyle(.{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(child);
+    const label = try child.appendText("hi");
+
+    try std.testing.expectEqual(ui.Rect{}, child.boundingRect());
+    try surface.ensureLayout();
+    try std.testing.expectEqual(@as(f64, 3), child.boundingRect().w.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), label.boundingRect().w.toFloat());
+
+    try child.setStyle(.{ .display = .none });
+    try surface.ensureLayout();
+    try std.testing.expectEqual(ui.Rect{}, child.boundingRect());
+    try std.testing.expectEqual(ui.Rect{}, label.boundingRect());
+
+    try child.setStyle(.{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    try surface.ensureLayout();
+    const detached = root.removeChild(child);
+    defer detached.release();
+    try std.testing.expectEqual(ui.Rect{}, detached.boundingRect());
+    try std.testing.expectEqual(ui.Rect{}, label.boundingRect());
+
+    _ = try root.appendChild(child);
+    try surface.ensureLayout();
+    try std.testing.expect(surface.box_tree.translateSubtree(child, ui.LayoutUnit.fromInt(2), ui.LayoutUnit.one));
+    try std.testing.expectEqual(@as(f64, 2), child.boundingRect().x.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), label.boundingRect().y.toFloat());
+}
+
+test "Surface: bounding geometry does not survive document reset or provider removal" {
+    var surface = try Surface.init(std.testing.allocator, .{ .cols = 8, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
+    try surface.ensureLayout();
+    doc.clear();
+    const replacement = try doc.createElement(.div);
+    doc.setRoot(replacement);
+    try std.testing.expectEqual(ui.Rect{}, replacement.boundingRect());
+    try surface.ensureLayout();
+    try std.testing.expectEqual(@as(f64, 8), replacement.boundingRect().w.toFloat());
+    doc.setGeometryProvider(null);
+    try std.testing.expectEqual(ui.Rect{}, replacement.boundingRect());
 }

@@ -170,12 +170,12 @@ pub const SidebarPart = struct {
     }
 
     pub fn dropDestination(self: *const SidebarPart, sidebar_rect: ui.Rect, activity_rect: ui.Rect, x: usize, y: usize) ?DropDestination {
-        if (x >= ui.cell.snap(activity_rect.x) and x < ui.cell.snap(activity_rect.right())) if (self.activity_bar) |bar| {
+        if (x >= activity_rect.x.snap() and x < activity_rect.right().snap()) if (self.activity_bar) |bar| {
             if (activity_bar_mod.hitAt(bar, x, y, activity_rect)) |index| {
                 const activity = bar.activityAtVisibleIndex(index) orelse return null;
                 return .{
                     .container = self.getViewPaneContainer(activity.id) orelse return null,
-                    .rect = .{ .x = activity_rect.x, .y = @floatFromInt(y), .w = activity_rect.w, .h = 1 },
+                    .rect = ui.Rect.fromFloats(activity_rect.floatX(), @floatFromInt(y), activity_rect.floatW(), 1),
                 };
             }
         };
@@ -247,8 +247,8 @@ pub const SidebarPart = struct {
     /// Glyph borders reserve space inside the sidebar's grid rectangle.
     pub fn innerRect(frame: ui.Rect, cell_borders: bool, position: layout_service.Position) ui.Rect {
         if (cell_borders) return frame;
-        if (frame.h >= 14) return .{ .x = frame.x + 1, .y = frame.y + 1, .w = frame.w - 2, .h = frame.h - 2 };
-        return .{ .x = frame.x + @as(f64, if (position == .right) 1 else 0), .y = frame.y, .w = frame.w - 1, .h = frame.h };
+        if (frame.floatH() >= 14) return ui.Rect.fromFloats(frame.floatX() + 1, frame.floatY() + 1, frame.floatW() - 2, frame.floatH() - 2);
+        return ui.Rect.fromFloats(frame.floatX() + @as(f64, if (position == .right) 1 else 0), frame.floatY(), frame.floatW() - 1, frame.floatH());
     }
 
     pub fn setWidth(self: *SidebarPart, width: usize) !void {
@@ -432,22 +432,22 @@ pub const Layout = struct {
 };
 
 pub fn layout(part: *const SidebarPart, rect: ui.Rect) Layout {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     const position = part.pane.getCompositeBarPosition();
 
     var top = y;
     var header: ?ui.Rect = null;
     if (position == .top and height > 0) {
-        header = .{ .x = @floatFromInt(x), .y = @floatFromInt(top), .w = @floatFromInt(width), .h = @floatFromInt(SidebarPart.bar_height) };
+        header = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(top), @floatFromInt(width), @floatFromInt(SidebarPart.bar_height));
         top += SidebarPart.bar_height;
     }
 
-    var title = ui.Rect{ .x = @floatFromInt(x), .y = @floatFromInt(top), .w = @floatFromInt(width), .h = 0 };
+    var title = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(top), @floatFromInt(width), 0);
     if (part.pane.has_title and top < y + height) {
-        title.h = @floatFromInt(SidebarPart.title_height);
+        title.h = ui.LayoutUnit.fromUsize(SidebarPart.title_height);
         top += SidebarPart.title_height;
     }
 
@@ -455,18 +455,13 @@ pub fn layout(part: *const SidebarPart, rect: ui.Rect) Layout {
     var footer: ?ui.Rect = null;
     if (position == .bottom and bottom > top) {
         bottom -= SidebarPart.bar_height;
-        footer = .{ .x = @floatFromInt(x), .y = @floatFromInt(bottom), .w = @floatFromInt(width), .h = @floatFromInt(SidebarPart.bar_height) };
+        footer = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(bottom), @floatFromInt(width), @floatFromInt(SidebarPart.bar_height));
     }
 
     return .{
         .header = header,
         .title = title,
-        .content = .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(top),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(bottom -| top),
-        },
+        .content = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(top), @floatFromInt(width), @floatFromInt(bottom -| top)),
         .footer = footer,
     };
 }
@@ -562,10 +557,10 @@ pub fn renderTitle(
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
 ) !void {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (!part.visible or width == 0 or height == 0 or !part.pane.has_title) return;
 
     const new_surface = part.title_surface == null;
@@ -660,10 +655,10 @@ pub fn renderCompositeBar(
     palette: ?*const theme_colors_mod.ThemeColors,
     badges: []const pane.Badge,
 ) !void {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (!part.visible or width == 0 or height == 0 or !part.pane.shouldShowCompositeBar()) return;
 
     const surface = try prepareSurface(part, &part.bar_surface, width);
@@ -758,10 +753,10 @@ pub fn render(
     badges: []const pane.Badge,
 ) !void {
     if (!part.visible) return;
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (width == 0 or height == 0) return;
 
     const colors = sidebarColors(palette);
@@ -788,14 +783,14 @@ fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
 }
 
 fn hitSurface(surface: *const ui.Surface, nodes: []const SidebarPart.TitleNode, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
-    const rect_x = ui.cell.snap(rect.x);
-    const rect_y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
+    const rect_x = rect.x.snap();
+    const rect_y = rect.y.snap();
+    const width = rect.w.snap();
     if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
     const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
     for (nodes) |node| {
         const box = surface.box_tree.find(node.node) orelse continue;
-        if (local_x >= box.rect.x and local_x < box.rect.x + box.rect.w) return node.id;
+        if (local_x >= box.rect.floatX() and local_x < box.rect.floatX() + box.rect.floatW()) return node.id;
     }
     return null;
 }
@@ -827,8 +822,8 @@ pub fn compositeItemRect(part: *const SidebarPart, rect: ui.Rect, id: []const u8
     for (part.bar_nodes.items) |entry| {
         if (!std.mem.eql(u8, entry.id, id)) continue;
         const box = surface.box_tree.find(entry.node) orelse continue;
-        const width = @min(box.rect.w, bar.w - box.rect.x);
-        return .{ .x = bar.x + box.rect.x, .y = bar.y, .w = width, .h = 1 };
+        const width = @min(box.rect.floatW(), bar.floatW() - box.rect.floatX());
+        return ui.Rect.fromFloats(bar.floatX() + box.rect.floatX(), bar.floatY(), width, 1);
     }
     return null;
 }
@@ -932,7 +927,7 @@ test "sidebarPart: title label, actions and hit testing" {
         .{ .id = "workbench.action.search.toggleQueryDetails", .label = "Toggle Search Details", .glyph = 0x2026 },
     });
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 30, .h = 3 };
+    const rect = ui.Rect.fromFloats(0, 0, 30, 3);
     try renderTitle(&part, &grid, layout(&part, rect).title, null);
 
     const row = try grid.rowText(allocator, 0);
@@ -954,9 +949,9 @@ test "sidebarPart: title label, actions and hit testing" {
     try std.testing.expect(grid.bg[grid.index(28, 0)] != background);
     try std.testing.expect(hitTest(&part, rect, 2, 0) == null);
     try std.testing.expect(hitTest(&part, rect, 2, 1) == null);
-    try std.testing.expectEqual(@as(usize, 1), title.h);
+    try std.testing.expectEqual(@as(usize, 1), title.floatH());
 
-    const narrow: ui.Rect = .{ .w = 12, .h = 3 };
+    const narrow: ui.Rect = ui.Rect.fromFloats(0, 0, 12, 3);
     try renderTitle(&part, &grid, layout(&part, narrow).title, null);
     try std.testing.expectEqual(@as(u32, '…'), grid.cluster[4]);
     for (5..8) |col| try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, narrow, col, 0).?.action);
@@ -976,11 +971,11 @@ test "sidebarPart: composite bar header and footer layout" {
     _ = try part.pane.openPaneComposite("search", true);
     try part.setLayoutSettings(.{ .activity_bar_location = .top });
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 30, .h = 3 };
+    const rect = ui.Rect.fromFloats(0, 0, 30, 3);
     const chrome = layout(&part, rect);
     try std.testing.expectEqual(@as(usize, 0), ui.cell.snap(chrome.header.?.y));
-    try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(chrome.title.y));
-    try std.testing.expectEqual(@as(usize, 2), ui.cell.snap(chrome.content.y));
+    try std.testing.expectEqual(@as(usize, 1), chrome.title.y.snap());
+    try std.testing.expectEqual(@as(usize, 2), chrome.content.y.snap());
     try std.testing.expect(chrome.footer == null);
 
     try renderCompositeBar(&part, &grid, chrome.header.?, null, &.{});
@@ -1008,10 +1003,10 @@ test "sidebarPart: composite bar header and footer layout" {
     try part.setLayoutSettings(.{ .activity_bar_location = .bottom });
     const bottom = layout(&part, rect);
     try std.testing.expect(bottom.header == null);
-    try std.testing.expectEqual(@as(usize, 0), ui.cell.snap(bottom.title.y));
-    try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(bottom.content.y));
+    try std.testing.expectEqual(@as(usize, 0), bottom.title.y.snap());
+    try std.testing.expectEqual(@as(usize, 1), bottom.content.y.snap());
     try std.testing.expectEqual(@as(usize, 2), ui.cell.snap(bottom.footer.?.y));
-    try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(bottom.content.h));
+    try std.testing.expectEqual(@as(usize, 1), bottom.content.h.snap());
     _ = try part.pane.openPaneComposite("explorer", true);
     try renderCompositeBar(&part, &grid, bottom.footer.?, null, &.{});
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[grid.index(1, 2)]);

@@ -74,7 +74,7 @@ fn build(
         _ = try common.addLabel(doc, panel, line.text, .{
             .position = .absolute,
             .left = .{ .cells = 1 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 32 },
             .height = .{ .cells = 1 },
         }, .{

@@ -49,19 +49,19 @@ pub const WorkbenchGrid = struct {
         panel: ui.Rect,
 
         pub fn inColumn(rect: ui.Rect, x: usize) bool {
-            return x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right());
+            return x >= rect.x.snap() and x < rect.right().snap();
         }
 
         pub fn sidebarSashCell(self: Rects) usize {
             const left = self.sidebar_position == .left;
-            if (self.sidebar.w == 0) return if (left) ui.cell.snap(self.editor_column.x) else ui.cell.snap(self.editor_column.right()) -| 1;
-            return if (left) ui.cell.snap(self.sidebar.right()) - 1 else ui.cell.snap(self.sidebar.x);
+            if (self.sidebar.floatW() == 0) return if (left) self.editor_column.x.snap() else self.editor_column.right().snap() -| 1;
+            return if (left) self.sidebar.right().snap() - 1 else self.sidebar.x.snap();
         }
 
         pub fn hitsSidebarSash(self: Rects, x: usize, include_editor_edge: bool) bool {
             const edge = self.sidebarSashCell();
             if (x == edge) return true;
-            if (self.sidebar.w == 0 or !include_editor_edge) return false;
+            if (self.sidebar.floatW() == 0 or !include_editor_edge) return false;
             return if (self.sidebar_position == .left) x == edge + 1 else edge != 0 and x == edge - 1;
         }
     };
@@ -83,7 +83,7 @@ pub const WorkbenchGrid = struct {
         var side = parts.first;
         var rest = parts.second;
         if (position == .right) {
-            side.x = rect.right() - side.w;
+            side.x = rect.right().sub(side.w);
             rest.x = rect.x;
         }
         return .{ .side = side, .rest = rest };
@@ -92,7 +92,7 @@ pub const WorkbenchGrid = struct {
     fn splitPanel(rect: ui.Rect, size: usize, position: Position) struct { panel: ui.Rect, editor: ui.Rect } {
         const axis: grid.Orientation = if (isHorizontal(position)) .vertical else .horizontal;
         const first = position == .top or position == .left;
-        const total = if (isHorizontal(position)) rect.h else rect.w;
+        const total = if (isHorizontal(position)) rect.floatH() else rect.floatW();
         const fixed = @min(total, @as(f64, @floatFromInt(size)));
         const parts = grid.splitRectsAt(rect, axis, if (first) fixed else total - fixed, 0);
         return .{ .panel = if (first) parts.first else parts.second, .editor = if (first) parts.second else parts.first };
@@ -139,12 +139,12 @@ pub const WorkbenchGrid = struct {
     /// Its sibling takes the rest of the available space.
     pub fn onSashStart(self: *WorkbenchGrid, sash: Sash, start: usize, rects: Rects, limits: Limits, sibling_minimum: usize, alt: bool) void {
         const side = switch (sash) {
-            .sidebar => ui.cell.snap(rects.sidebar.w),
-            .panel => ui.cell.snap(if (isHorizontal(rects.panel_position)) rects.panel.h else rects.panel.w),
+            .sidebar => rects.sidebar.w.snap(),
+            .panel => ui.cell.snap(if (isHorizontal(rects.panel_position)) rects.panel.floatH() else rects.panel.floatW()),
         };
         const remaining = switch (sash) {
-            .sidebar => ui.cell.snap(rects.editor_column.w),
-            .panel => ui.cell.snap(if (isHorizontal(rects.panel_position)) rects.editor.h else rects.editor.w),
+            .sidebar => rects.editor_column.w.snap(),
+            .panel => ui.cell.snap(if (isHorizontal(rects.panel_position)) rects.editor.floatH() else rects.editor.floatW()),
         };
         const fixed: split_view.ViewSize = .{ .size = side, .minimum = limits.minimum, .maximum = limits.maximum, .snap = sash == .sidebar };
         const flexible: split_view.ViewSize = .{ .size = remaining, .minimum = sibling_minimum, .maximum = std.math.maxInt(usize) };
@@ -341,7 +341,7 @@ pub const Layout = struct {
         for ([_]Parts{ .activitybar, .editor, .panel, .auxiliarybar, .sidebar, .statusbar, .titlebar }) |candidate| {
             if (candidate == part or !self.isVisible(candidate)) continue;
             const target = (self.getPart(candidate) catch continue).bounds orelse continue;
-            if (target.w == 0 or target.h == 0) continue;
+            if (target.floatW() == 0 or target.floatH() == 0) continue;
             if (grid.boxesAdjacent(source, target, direction)) return candidate;
         }
         return null;
@@ -477,12 +477,7 @@ pub const Layout = struct {
     /// including under the sidebar and activity bar.
     pub fn statusBarRect(self: *const Layout, cols: usize, rows: usize) ui.Rect {
         if (!self.statusBarVisible(rows)) return .{};
-        return .{
-            .x = 0,
-            .y = @floatFromInt(rows - 1),
-            .w = @floatFromInt(cols),
-            .h = 1,
-        };
+        return ui.Rect.fromFloats(0, @floatFromInt(rows - 1), @floatFromInt(cols), 1);
     }
 
     pub fn workbenchRows(self: *const Layout, rows: usize) usize {
@@ -522,7 +517,7 @@ pub const Layout = struct {
 
     fn layoutPart(self: *Layout, id: Parts, rect: ui.Rect) void {
         const binding = self.parts.get(id) orelse return;
-        binding.part.layout(rect.w, rect.h, rect.y, rect.x);
+        binding.part.layout(rect.floatW(), rect.floatH(), rect.floatY(), rect.floatX());
     }
 
     pub fn setStatusBarConfiguration(self: *Layout, visible: bool) !void {
@@ -693,7 +688,7 @@ pub const Layout = struct {
     pub fn getSize(self: *const Layout, part: Parts) layout_service.IViewSize {
         const binding = self.parts.get(part) orelse return .{};
         const rect = binding.part.bounds orelse return .{};
-        return .{ .width = ui.cell.snap(rect.w), .height = ui.cell.snap(rect.h) };
+        return .{ .width = rect.w.snap(), .height = rect.h.snap() };
     }
 
     /// Upstream setSize resizes the corresponding registered grid view. This
@@ -1175,15 +1170,10 @@ pub const Layout = struct {
 
     pub fn centeredEditorRect(self: *const Layout, base: ui.Rect) ui.Rect {
         if (!self.isMainEditorCenteredEffective()) return base;
-        const width = ui.cell.snap(base.w);
+        const width = base.w.snap();
         const margin = @as(usize, @intFromFloat(@floor(@as(f64, @floatFromInt(width)) * centered_layout_margin_ratio)));
         if (width <= margin * 2 + centered_layout_min_width) return base;
-        return .{
-            .x = base.x + @as(f64, @floatFromInt(margin)),
-            .y = base.y,
-            .w = base.w - @as(f64, @floatFromInt(margin * 2)),
-            .h = base.h,
-        };
+        return ui.Rect.fromFloats(base.floatX() + @as(f64, @floatFromInt(margin)), base.floatY(), base.floatW() - @as(f64, @floatFromInt(margin * 2)), base.floatH());
     }
 };
 
@@ -1224,11 +1214,11 @@ pub const TerminalGeometry = struct {
 
     pub fn titlebarRect(self: *const TerminalGeometry) ui.Rect {
         if (!self.layout.isVisible(.titlebar) or self.layout.isZenModeActive() or self.workbenchRows() < 2) return .{};
-        return .{ .w = @floatFromInt(self.cols), .h = 1 };
+        return ui.Rect.fromFloats(0, 0, @floatFromInt(self.cols), 1);
     }
 
     fn contentHeight(self: *const TerminalGeometry) usize {
-        return self.workbenchRows() - ui.cell.snap(self.titlebarRect().h);
+        return self.workbenchRows() - ui.cell.snap(self.titlebarRect().floatH());
     }
 
     /// The panel is visible with an active container. `hideIfEmpty`
@@ -1281,15 +1271,11 @@ pub const TerminalGeometry = struct {
     }
 
     pub fn workbenchGridLayout(self: *const TerminalGeometry) WorkbenchGrid.Rects {
-        return WorkbenchGrid.layout(.{
-            .y = self.titlebarRect().h,
-            .w = @floatFromInt(self.cols),
-            .h = @floatFromInt(self.contentHeight()),
-        }, self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
+        return WorkbenchGrid.layout(ui.Rect.fromFloats(0, self.titlebarRect().floatH(), @floatFromInt(self.cols), @floatFromInt(self.contentHeight())), self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
     }
 
     pub fn editorRows(self: *const TerminalGeometry) usize {
-        return ui.cell.snap(self.workbenchGridLayout().editor.h);
+        return ui.cell.snap(self.workbenchGridLayout().editor.floatH());
     }
 
     pub fn panelFrameRect(self: *const TerminalGeometry) ui.Rect {
@@ -1300,12 +1286,12 @@ pub const TerminalGeometry = struct {
     pub fn panelRect(self: *const TerminalGeometry) ui.Rect {
         const rect = self.panelFrameRect();
         if (!self.glyphPanelFrame(rect)) return rect;
-        return .{ .x = rect.x + 1, .y = rect.y + 1, .w = rect.w - 2, .h = rect.h - 2 };
+        return ui.Rect.fromFloats(rect.floatX() + 1, rect.floatY() + 1, rect.floatW() - 2, rect.floatH() - 2);
     }
 
     pub fn glyphPanelFrame(self: *const TerminalGeometry, rect: ui.Rect) bool {
         // Keep space for a title and a content row inside the border.
-        return !self.part.cell_borders and rect.w >= 3 and rect.h >= panel_part_mod.title_height + 3;
+        return !self.part.cell_borders and rect.floatW() >= 3 and rect.floatH() >= panel_part_mod.title_height + 3;
     }
 
     /// Panel content below the one-row title (composite bar).

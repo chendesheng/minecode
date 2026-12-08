@@ -156,7 +156,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     search_view.controller.viewer.refreshView();
     try std.testing.expectEqual(@as(usize, 2), search_view.rows.items.len);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 60, .h = 20 };
+    const rect = ui.Rect.fromFloats(0, 0, 60, 20);
     var grid = try ui.CellGrid.init(allocator, 60, 20);
     defer grid.deinit();
     try search_view.render(&grid, rect, .{ .show_header = false });
@@ -204,9 +204,9 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     try search_view.render(&grid, rect, .{ .show_header = false });
     const selected_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 65, .b = 80 });
     try std.testing.expectEqual(selected_bg, grid.bg[grid.index(2, search_view.results_y)]);
-    try std.testing.expectEqual(@as(f64, "Open in editor".len), search_view.open_in_editor_rect.w);
+    try std.testing.expectEqual(@as(f64, "Open in editor".len), search_view.open_in_editor_rect.floatW());
     try std.testing.expectEqual(ui.Pointer.pointer, search_view.pointerAt(
-        ui.cell.snap(search_view.open_in_editor_rect.x),
-        ui.cell.snap(search_view.open_in_editor_rect.y),
+        search_view.open_in_editor_rect.x.snap(),
+        search_view.open_in_editor_rect.y.snap(),
     ));
 }

@@ -101,7 +101,9 @@ terminal cells (ANSI)
 4. **Terminal cells are the unit.** `1` style unit = `1` terminal cell. The
    editor configures `lineHeight = 1`, `charWidth = 1`,
    `typicalHalfwidthCharacterWidth = 1`, `spaceWidth = 1`; fractional layout
-   results are rounded to whole cells.
+   results use signed 32-bit Q25.6 `LayoutUnit` values (64 units per cell,
+   approximately ±33.5 million cells). Layout preserves fractional positions;
+   paint snaps shared edges to whole cells, not each width independently.
 
 5. **The renderer is a double-buffered cell grid with a frame diff.** Painting
    writes cells; presenting compares the frame with the previous one and emits
@@ -210,7 +212,6 @@ pub const Node = struct {
 };
 
 pub const Element = struct {
-    rect: Rect = .{},
     inline_style: ?*Style = null,        // pooled in Document.style_pool
     inline_classes: [4]u16 = undefined,    // spills past 4 into rare.extra_classes
     tab_index: i32 = 0,
@@ -220,13 +221,15 @@ pub const Element = struct {
 };
 
 pub const Text = struct {
-    rect: Rect = .{},
     data: []const u8,
     inline_buf: [24]u8 = undefined,        // SSO; 25..512 B pooled; >512 B heap
     ...
 };
 ```
 
+- On 64-bit targets the DOM header remains 56 bytes; element and text wrappers
+  no longer embed 32-byte layout rectangles: measured element/text wrappers
+  are 88/136 bytes (previously 120/168).
 - **Tags are enum values**, not Zig types: only the tags the UI actually uses
   (`div`, `span`, `img`, `select`, `option`, ...) plus `.generic`. Tags carry
   behavior only where the port needs it: `img` is the replaced element and
@@ -410,7 +413,7 @@ BoxTree (box.zig)
    ↓ layoutTree
 formatting contexts (layout.zig): block, inline, flex, absolute
    ↓
-paint (paint.zig) + geometry copied back to DOM rects
+paint (paint.zig); on-demand geometry readback from boxes
 ```
 
 ### 5.1 Box kinds
@@ -425,7 +428,8 @@ paint (paint.zig) + geometry copied back to DOM rects
 | `anonymous_flex_item` | null | bare text run in a flex container |
 | `text` | `*Node` | text content box; WebKit's `Layout::InlineTextBox` |
 
-Each box has `parent`, `children`, `style`, `needs_layout`, and three rects:
+Each box has `parent`, `children`, `style`, `needs_layout`, and three 16-byte
+fixed-point rects:
 `rect` (border box), `padding_rect` (border box inset by the border) and
 `content_rect` (padding box inset by the padding). Text boxes also hold their
 content. `node_boxes` maps DOM nodes to principal/text boxes. `display: none`
@@ -443,9 +447,16 @@ their children are promoted into the parent's formatting context.
   become `anonymous_flex_item` boxes;
 - `display: none` is skipped; `display: contents` is promoted.
 
-`layoutTree(tree, doc)` sets the viewport, solves the box tree, and copies the
-rects back to DOM `Element.rect`/`Text.rect` for the measurement boundary. The
-solver is a two-pass whole-tree layout: in-flow block, inline and flex boxes are
+`layoutTree(tree, doc)` sets the viewport and solves the box tree. Geometry lives
+only on boxes. `Node.boundingRect()` queries the document's attached
+`GeometryProvider` without solving layout; callers needing current geometry
+first call `Surface.ensureLayout()`. Detached nodes and nodes without a box
+return an empty rectangle. One-shot measurements retain the tree returned by
+`layoutDocument` until the measurement is finished. The provider returns a
+`style.Rect` (exported as `ui.Rect`), the single fixed-point rectangle
+used by layout, editor and workbench. Floating scalar boundaries use
+`Rect.fromFloats` and the `floatX()/floatY()/floatW()/floatH()` accessors.
+The solver is a two-pass whole-tree layout: in-flow block, inline and flex boxes are
 solved first, then every out-of-flow box is placed once its containing block has
 final geometry.
 
@@ -512,7 +523,7 @@ the way WebKit dirties a layout subtree:
 ```zig
 tree.setAutoInvalidate(false);
 _ = try tree.addSubtree(node);       // a newly attached line/part node
-_ = tree.translateSubtree(node, 0, dy); // a moved line: shift rects/fragments
+_ = tree.translateSubtree(node, ui.LayoutUnit.zero, ui.LayoutUnit.fromFloat(dy)); // a moved line: shift rects/fragments
 _ = try tree.rebuildSubtree(node);   // a line whose text children changed
 tree.removeSubtree(node);            // a detached line/part
 try layout.layoutSubtree(tree, doc, box); // solve one out-of-flow subtree
@@ -1283,8 +1294,10 @@ Public surface for the POC:
   (through `contentWidth`/`optimalWidth`/`paintBar`), so editor/workbench
   sizing never computes the bar width. The quick pick is the deliberate
   exception: its auto-hiding bar overlays the list's existing right margin.
-- Measurement: not implemented yet; tests read `Surface.grid()` directly. The
-  `getBoundingClientRect`/`offsetWidth` boundary comes with the view parts.
+- Measurement: `Node.boundingRect()` reads the last completed layout; use
+  `Surface.ensureLayout()` first when fresh geometry is needed. Paint tests
+  read `Surface.grid()` directly. Full browser `getBoundingClientRect` /
+  `offsetWidth` DOM APIs are not implemented.
 - Layout: absolute positioning against the nearest positioned ancestor using
   `left`/`top`, with the margin box anchored there (right/bottom anchoring and
   absolute auto margins are not implemented); block flow with content-derived

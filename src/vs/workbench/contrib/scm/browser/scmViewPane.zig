@@ -1113,10 +1113,10 @@ pub const SCMViewPane = struct {
     /// Mouse handling for the view body. A move tracks the hovered row, a
     /// wheel scrolls the list, and a press selects the row it lands on.
     pub fn handleMouse(self: *SCMViewPane, event: *ui.MouseEvent, rect: ui.Rect) !bool {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
         const list_top = y + self.header_rows;
@@ -1295,10 +1295,10 @@ pub const SCMViewPane = struct {
     }
 
     pub fn pointerAt(self: *const SCMViewPane, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
-        const col = event.x -| ui.cell.snap(rect.x);
-        const width = ui.cell.snap(rect.w);
+        const col = event.x -| rect.x.snap();
+        const width = rect.w.snap();
         const list_width = ui.ScrollView.contentWidth(width, self.visible_rows, self.contentRowCount());
-        const top = ui.cell.snap(rect.y) + self.header_rows;
+        const top = rect.y.snap() + self.header_rows;
         if (event.y < top or col >= list_width) return .default;
         const row = self.scroll + event.y - top;
         if (row < self.input_rows) {
@@ -1497,10 +1497,10 @@ pub const SCMViewPane = struct {
     };
 
     pub fn render(self: *SCMViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         self.ensureInputConfigured();
@@ -1826,12 +1826,7 @@ pub const SCMViewPane = struct {
             try grid.blit(surface.grid(), x, list_top + visible_input_rows, list_width, body_rows);
         }
 
-        ui.ScrollView.paintBar(grid, .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(list_top),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(list_height),
-        }, total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
+        ui.ScrollView.paintBar(grid, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(list_top), @floatFromInt(width), @floatFromInt(list_height)), total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
     }
 
     const DomEllipsis = struct {
@@ -2658,7 +2653,7 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     defer fixture.deinit();
     const view = &fixture.view;
     view.host.resource_action = TestHost.runAction;
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 30, .h = 5 };
+    const rect = ui.Rect.fromFloats(0, 0, 30, 5);
     var grid = try ui.CellGrid.init(allocator, 30, 5);
     defer grid.deinit();
     try view.render(&grid, rect, false, .{ .show_header = false });
@@ -2703,7 +2698,7 @@ test "scmView: welcome text without providers" {
 
     var grid = try ui.CellGrid.init(allocator, 30, 6);
     defer grid.deinit();
-    try view.render(&grid, .{ .x = 0, .y = 0, .w = 30, .h = 6 }, true, .{ .show_header = false });
+    try view.render(&grid, ui.Rect.fromFloats(0, 0, 30, 6), true, .{ .show_header = false });
     const text = try rowText(allocator, &grid, 0);
     defer allocator.free(text);
     try testing.expect(std.mem.indexOf(u8, text, "No source control providers") != null);
@@ -2747,7 +2742,7 @@ test "scmView: list rows, labels, badges and file decorations" {
     try testing.expectEqual(@as(usize, 4), view.resourceCount());
     try testing.expect(view.selection == null);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
     try view.render(&grid, rect, true, .{ .show_header = false });
@@ -2829,7 +2824,7 @@ test "scmView: C# resource follows the active file icon theme" {
     var icons = file_icon.FileIconThemeData.load(arena.allocator(), testing.io, &catalog, "vs-seti", "", .{ .r = 0, .g = 0, .b = 0 });
 
     fixture.view.file_icons = &icons;
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 4 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 4);
     var grid = try ui.CellGrid.init(allocator, 40, 4);
     defer grid.deinit();
     try fixture.view.render(&grid, rect, true, .{ .show_header = false });
@@ -2909,7 +2904,7 @@ test "scmView: tree mode groups folders, compacts chains and sorts folders first
     try testing.expectEqual(@as(usize, 3), view.rows.items[3].depth);
     try testing.expectEqualStrings("b.zig", view.rows.items[4].label);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
     try view.render(&grid, rect, true, .{ .show_header = false });
@@ -2972,7 +2967,7 @@ test "scmView: repository header and provider count badges" {
     try testing.expectEqual(RowKind.resource, view.rows.items[2].kind);
     try testing.expectEqual(@as(usize, 2), view.rows.items[2].depth);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
     try view.render(&grid, rect, true, .{ .show_header = false });
@@ -3011,7 +3006,7 @@ test "scmView: hover, selection colors, wheel scrolling and paging" {
     }, .{});
     defer fixture.deinit();
     const view = &fixture.view;
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 30, .h = 4 };
+    const rect = ui.Rect.fromFloats(0, 0, 30, 4);
 
     var grid = try ui.CellGrid.init(allocator, 30, 4);
     defer grid.deinit();
@@ -3110,7 +3105,7 @@ test "scmView: long and wide labels are clipped with an ellipsis" {
 
     var grid = try ui.CellGrid.init(allocator, 20, 6);
     defer grid.deinit();
-    try view.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 6 }, true, .{ .show_header = false });
+    try view.render(&grid, ui.Rect.fromFloats(0, 0, 20, 6), true, .{ .show_header = false });
 
     var truncated = false;
     var saw_wide = false;
@@ -3142,7 +3137,7 @@ test "scmView: the message and commit rows are part of the scroll range" {
     input.setVisible(true);
     input.setPlaceholder("Message");
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 30, .h = 4 };
+    const rect = ui.Rect.fromFloats(0, 0, 30, 4);
     var grid = try ui.CellGrid.init(allocator, 30, 4);
     defer grid.deinit();
     try view.render(&grid, rect, true, .{ .show_header = false });
@@ -3193,7 +3188,7 @@ test "scmView: commit message input and commit button" {
     input.setPlaceholder("Message (Enter to commit on \"main\")");
     view.refresh();
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 8 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 8);
     var grid = try ui.CellGrid.init(allocator, 40, 8);
     defer grid.deinit();
     try view.render(&grid, rect, true, .{ .show_header = false });

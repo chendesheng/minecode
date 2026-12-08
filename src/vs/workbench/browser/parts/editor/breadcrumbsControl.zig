@@ -881,7 +881,7 @@ pub const BreadcrumbsControlCollection = struct {
         });
         self.picker = picker;
         picker.setThemeColors(self.theme);
-        const anchor_y = ui.cell.snap(pane.rect.y) + pane.titleHeight();
+        const anchor_y = pane.rect.y.snap() + pane.titleHeight();
         switch (selection) {
             .file => |file| if (file.kind == .ROOT_FOLDER) {
                 var folders = std.array_list.Managed(picker_mod.FolderRef).init(arena);
@@ -1000,24 +1000,24 @@ pub const BreadcrumbsControlCollection = struct {
         );
         try menu.appendActions(actions);
 
-        const anchor_y = ui.cell.snap(pane.rect.y) + pane.titleHeight() + 1;
+        const anchor_y = pane.rect.y.snap() + pane.titleHeight() + 1;
         try context_menu.showContextMenu(menu, .{ .x = anchor_x, .y = anchor_y, .opening_press = opening_press });
     }
 
     pub fn drawDom(self: *const BreadcrumbsControlCollection, doc: *ui.Document, pane: *GroupPane, rect: ui.Rect, active_group: bool) !void {
-        if (!self.settings.enabled or rect.w == 0) return;
+        if (!self.settings.enabled or rect.floatW() == 0) return;
         const dom = pane.dom orelse return;
         const background = if (self.theme) |theme| theme.color("breadcrumb.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-        const top = ui.cell.snap(rect.y) -| ui.cell.snap(pane.rect.y);
+        const top = rect.y.snap() -| pane.rect.y.snap();
         if (self.getControl(pane)) |control| {
-            try control.drawDom(doc, dom.title, top, ui.cell.snap(rect.x), ui.cell.snap(rect.w), active_group);
+            try control.drawDom(doc, dom.title, top, rect.x.snap(), rect.w.snap(), active_group);
         } else {
             const row = try doc.createElement(.div);
             try row.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(top) },
-                .width = .{ .cells = @floatFromInt(ui.cell.snap(rect.w)) },
+                .width = .{ .cells = @floatFromInt(rect.w.snap()) },
                 .height = .{ .cells = 1 },
                 .background = background,
             });

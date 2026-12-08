@@ -35,7 +35,7 @@ test "CellGrid drag overlays preserve wide text and clip the image" {
         .bg = packColor(.{ .r = 20, .g = 20, .b = 20 }),
     };
     grid.putCodepoint(1, 0, '界', 2, defaults);
-    grid.tintRect(.{ .x = 2, .y = 0, .w = 2, .h = 1 }, .{ .r = 100, .g = 100, .b = 100 }, 0.5, defaults);
+    grid.tintRect(ui.Rect.fromFloats(2, 0, 2, 1), .{ .r = 100, .g = 100, .b = 100 }, 0.5, defaults);
     try std.testing.expectEqual(@as(u32, '界'), grid.cluster[grid.index(1, 0)]);
     try std.testing.expectEqual(@as(usize, 2), grid.widthAt(1, 0));
     try std.testing.expectEqual(@as(usize, 0), grid.widthAt(2, 0));

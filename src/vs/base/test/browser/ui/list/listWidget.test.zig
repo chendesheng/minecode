@@ -97,7 +97,7 @@ test "ListWidget: wheel scrolls independently and click selects" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    widget.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    widget.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(f64, 0), widget.view.scroll_top);
 
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 1, .delta_y = 1 };

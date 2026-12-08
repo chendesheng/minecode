@@ -92,7 +92,7 @@ pub const AccessibleView = struct {
     }
 
     fn actionColumn(self: *const AccessibleView, index: usize) usize {
-        return ui.cell.snap(self.bounds.w) -| (2 + 4 * (self.actionCount() - index));
+        return self.bounds.w.snap() -| (2 + 4 * (self.actionCount() - index));
     }
 
     fn runAction(self: *AccessibleView, index: usize) void {
@@ -128,7 +128,7 @@ pub const AccessibleView = struct {
         const height = @min(@as(usize, 20), grid.rows - 3);
         const x = (grid.cols - width) / 2;
         const y: usize = 1;
-        self.bounds = .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) };
+        self.bounds = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
         if (self.editor.screen_width != width or self.editor.screen_height != height - 1) self.editor.setViewport(width, height - 1);
         try self.view.paint();
         const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -168,7 +168,7 @@ pub const AccessibleView = struct {
     fn cursorCell(self: *AccessibleView) ?views.Cell {
         if (self.focused_action != null) return null;
         const cursor = self.view.cursorCell() orelse return null;
-        return .{ .row = ui.cell.snap(self.bounds.y) + 1 + cursor.row, .col = ui.cell.snap(self.bounds.x) + cursor.col };
+        return .{ .row = self.bounds.y.snap() + 1 + cursor.row, .col = self.bounds.x.snap() + cursor.col };
     }
 };
 
@@ -430,15 +430,15 @@ pub const AccessibleViewService = struct {
     pub fn handleMouse(self: *AccessibleViewService, event: *const ui.MouseEvent, pointer: *ui.Pointer) !bool {
         const view = if (self.current) |*value| value else return false;
         const bounds = view.bounds;
-        if (event.x < ui.cell.snap(bounds.x) or event.x >= ui.cell.snap(bounds.right()) or event.y < ui.cell.snap(bounds.y) or event.y >= ui.cell.snap(bounds.bottom())) {
+        if (event.x < bounds.x.snap() or event.x >= bounds.right().snap() or event.y < bounds.y.snap() or event.y >= bounds.bottom().snap()) {
             pointer.* = .default;
             if (event.kind == .down) self.close(true);
             return true;
         }
-        const x = event.x -| ui.cell.snap(bounds.x);
-        const y = event.y -| ui.cell.snap(bounds.y);
+        const x = event.x -| bounds.x.snap();
+        const y = event.y -| bounds.y.snap();
         if (y == 0) {
-            const close_button = x + 1 >= ui.cell.snap(bounds.w);
+            const close_button = x + 1 >= bounds.w.snap();
             pointer.* = if (close_button) .pointer else .default;
             if (close_button and event.kind == .down and event.button == .left) self.close(true);
             if (!close_button) for (0..view.actionCount()) |index| {

@@ -85,22 +85,22 @@ pub const TerminalTabbedView = struct {
 
     pub fn layout(self: *const TerminalTabbedView, rect: ui.Rect, config: Config, instances: usize, groups: usize) Layout {
         var result: Layout = .{ .terminal = panel_part.contentRect(rect) };
-        const width = ui.cell.snap(result.terminal.w);
+        const width = result.terminal.w.snap();
         if (width < tabs.narrow_view_width + 2 or !shouldShowTabs(config, instances, groups)) return result;
         const list_width = @min(self.tab_list.width, width - tabs.narrow_view_width - 1);
-        const cells: f64 = @floatFromInt(list_width);
+        const cells = ui.LayoutUnit.fromUsize(list_width);
         result.tabs = result.terminal;
         result.tabs.w = cells;
-        result.terminal.w -= cells + 1;
+        result.terminal.w = result.terminal.w.sub(cells.add(ui.LayoutUnit.one));
         if (config.tabs_location == .left) {
-            result.terminal.x += cells + 1;
+            result.terminal.x = result.terminal.x.add(cells.add(ui.LayoutUnit.one));
         } else {
-            result.tabs.x += result.terminal.w + 1;
+            result.tabs.x = result.tabs.x.add(result.terminal.w).add(ui.LayoutUnit.one);
         }
         result.sash_x = if (config.tabs_location == .left)
-            ui.cell.snap(result.tabs.x + result.tabs.w)
+            ui.cell.snap(result.tabs.floatX() + result.tabs.floatW())
         else
-            ui.cell.snap(result.tabs.x) - 1;
+            result.tabs.x.snap() - 1;
         return result;
     }
 
@@ -151,9 +151,9 @@ pub const TerminalTabbedView = struct {
             }
             if (event.kind == .move) {
                 const width = if (config.tabs_location == .left)
-                    event.x -| ui.cell.snap(rect.x)
+                    event.x -| rect.x.snap()
                 else
-                    ui.cell.snap(rect.x + rect.w) -| event.x -| 1;
+                    ui.cell.snap(rect.floatX() + rect.floatW()) -| event.x -| 1;
                 list.resize(width);
                 _ = host.dispatch(host.context, .sync_size, event);
             }
@@ -181,12 +181,12 @@ pub const TerminalTabbedView = struct {
         }
         if (event.kind == .move) {
             list.hovered = switch (hit) {
-                .tab, .split, .kill => |index| if (event.y > ui.cell.snap(rect.y)) index else null,
+                .tab, .split, .kill => |index| if (event.y > rect.y.snap()) index else null,
                 else => null,
             };
         }
         if (event.kind == .wheel and contains(geometry.tabs, event.x, event.y)) {
-            list.scroll(event.delta_y, service.count(), ui.cell.snap(geometry.tabs.h));
+            list.scroll(event.delta_y, service.count(), geometry.tabs.h.snap());
             return true;
         }
         switch (hit) {
@@ -212,7 +212,7 @@ pub const TerminalTabbedView = struct {
             },
             .new_terminal, .profiles, .terminal_picker, .split, .kill => {
                 host.pointer.* = .pointer;
-                if (event.y > ui.cell.snap(rect.y) and event.kind == .down) {
+                if (event.y > rect.y.snap() and event.kind == .down) {
                     switch (hit) {
                         .split, .kill => |index| {
                             if (event.button == .middle) _ = host.dispatch(host.context, .{ .kill_panel = index }, event);
@@ -293,7 +293,7 @@ pub const TerminalTabbedView = struct {
 
     pub fn revealActive(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect) void {
         const l = self.layoutForService(rect, service);
-        self.tab_list.reveal(service.group.active, service.count(), ui.cell.snap(l.tabs.h));
+        self.tab_list.reveal(service.group.active, service.count(), l.tabs.h.snap());
     }
 
     pub fn focusedInstance(self: *const TerminalTabbedView, service: *TerminalService) ?*@import("terminalInstance.zig").TerminalInstance {
@@ -339,12 +339,12 @@ pub const TerminalTabbedView = struct {
         const l = self.layoutForService(rect, service);
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
-        grid.fillRect(l.terminal.x, l.terminal.y, l.terminal.w, l.terminal.h, .{ .bg = ui.cell.packColor(terminal_bg) });
+        grid.fillLayoutRect(l.terminal, .{ .bg = ui.cell.packColor(terminal_bg) });
         if (service.active() != null) {
             const group = service.group.groupRange(service.group.active);
             for (group.first..group.end) |index| {
                 const pane = service.group.paneRect(l.terminal, index);
-                if (pane.w > 0 and pane.h > 0) {
+                if (pane.floatW() > 0 and pane.floatH() > 0) {
                     try terminal_view.paint(&service.at(index).?.emulator, grid, pane);
                 }
             }
@@ -364,8 +364,8 @@ pub const TerminalTabbedView = struct {
         panel_bg: ui.Color,
         terminal_bg: ui.Color,
     ) !void {
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         const chrome_toolbar = toolbar(rect, title_end, title_right, toolbarItems(service, l));
         const active_title = if (service.active()) |instance| instance.displayTitle() else null;
@@ -394,22 +394,17 @@ pub const TerminalTabbedView = struct {
             doc.setRoot(root);
             self.dom_root = root;
 
-            const origin_x = ui.cell.snap(rect.x);
-            const origin_y = ui.cell.snap(rect.y);
+            const origin_x = rect.x.snap();
+            const origin_y = rect.y.snap();
             if (l.sash_x) |sash| {
-                const tabs_left = ui.cell.snap(l.tabs.x) -| origin_x;
-                const tabs_top = ui.cell.snap(l.tabs.y) -| origin_y;
-                const tabs_width = ui.cell.snap(l.tabs.w);
-                const tabs_height = ui.cell.snap(l.tabs.h);
+                const tabs_left = l.tabs.x.snap() -| origin_x;
+                const tabs_top = l.tabs.y.snap() -| origin_y;
+                const tabs_width = l.tabs.w.snap();
+                const tabs_height = l.tabs.h.snap();
                 try tabs.renderDom(doc, root, service, &self.tab_list, tabs_left, tabs_top, tabs_width, tabs_height, palette);
                 self.pushBlit(l.tabs);
                 try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette);
-                self.pushBlit(.{
-                    .x = @floatFromInt(sash),
-                    .y = l.tabs.y,
-                    .w = 1,
-                    .h = l.tabs.h,
-                });
+                self.pushBlit(ui.Rect.fromFloats(@floatFromInt(sash), l.tabs.floatY(), 1, l.tabs.floatH()));
             }
             if (chrome_toolbar) |t| {
                 try self.appendToolbarDom(doc, root, t, active_title, rect, palette);
@@ -419,23 +414,18 @@ pub const TerminalTabbedView = struct {
                 for (group.first + 1..group.end) |index| {
                     const pane = service.group.paneRect(l.terminal, index);
                     const previous = service.group.paneRect(l.terminal, index - 1);
-                    if (pane.x <= previous.x + previous.w) continue;
-                    const divider_x = ui.cell.snap(pane.x) - 1;
-                    try appendDivider(doc, root, divider_x -| origin_x, ui.cell.snap(pane.y) -| origin_y, ui.cell.snap(pane.h), terminal_bg, palette);
-                    self.pushBlit(.{
-                        .x = @floatFromInt(divider_x),
-                        .y = pane.y,
-                        .w = 1,
-                        .h = pane.h,
-                    });
+                    if (pane.floatX() <= previous.floatX() + previous.floatW()) continue;
+                    const divider_x = pane.x.snap() - 1;
+                    try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette);
+                    self.pushBlit(ui.Rect.fromFloats(@floatFromInt(divider_x), pane.floatY(), 1, pane.floatH()));
                 }
             }
             try self.dom_surface.?.paintFrame();
             self.dom_signature = signature;
         }
         const surface = &self.dom_surface.?;
-        const origin_x = ui.cell.snap(rect.x);
-        const origin_y = ui.cell.snap(rect.y);
+        const origin_x = rect.x.snap();
+        const origin_y = rect.y.snap();
         for (self.dom_blits[0..self.dom_blit_count]) |blit| {
             // The chrome surface is panel-sized, so each blit copies the cells
             // from its own source rectangle instead of the top-left corner.
@@ -463,7 +453,7 @@ pub const TerminalTabbedView = struct {
         const row = try doc.createElement(.div);
         try row.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(t.left - ui.cell.snap(rect.x)) },
+            .left = .{ .cells = @floatFromInt(t.left - rect.x.snap()) },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(t.right - t.left) },
             .height = .{ .cells = 1 },
@@ -490,7 +480,7 @@ pub const TerminalTabbedView = struct {
             try appendToolbarIcon(doc, row, tabs.splitIcon(palette), action_width);
             try appendToolbarIcon(doc, row, tabs.killIcon(palette), action_width);
         }
-        self.pushBlit(.{ .x = @floatFromInt(t.left), .y = rect.y, .w = @floatFromInt(t.right - t.left), .h = 1 });
+        self.pushBlit(ui.Rect.fromFloats(@floatFromInt(t.left), rect.floatY(), @floatFromInt(t.right - t.left), 1));
     }
 
     fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize) !void {
@@ -514,12 +504,12 @@ pub const TerminalTabbedView = struct {
     ) u64 {
         var hasher = std.hash.Wyhash.init(0);
         const geometry = [_]usize{
-            ui.cell.snap(rect.x),                   ui.cell.snap(rect.y),
-            ui.cell.snap(rect.w),                   ui.cell.snap(rect.h),
-            ui.cell.snap(l.terminal.x),             ui.cell.snap(l.terminal.y),
-            ui.cell.snap(l.terminal.w),             ui.cell.snap(l.terminal.h),
-            ui.cell.snap(l.tabs.x),                 ui.cell.snap(l.tabs.y),
-            ui.cell.snap(l.tabs.w),                 ui.cell.snap(l.tabs.h),
+            rect.x.snap(),                          rect.y.snap(),
+            rect.w.snap(),                          rect.h.snap(),
+            l.terminal.x.snap(),                    l.terminal.y.snap(),
+            l.terminal.w.snap(),                    l.terminal.h.snap(),
+            l.tabs.x.snap(),                        l.tabs.y.snap(),
+            l.tabs.w.snap(),                        l.tabs.h.snap(),
             l.sash_x orelse std.math.maxInt(usize),
         };
         hasher.update(std.mem.asBytes(&geometry));
@@ -566,7 +556,7 @@ pub const TerminalTabbedView = struct {
 
     pub fn hitTest(self: *const TerminalTabbedView, service: *const TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, x: usize, y: usize) Hit {
         const l = self.layoutForService(rect, service);
-        if (y == ui.cell.snap(rect.y)) {
+        if (y == rect.y.snap()) {
             if (toolbar(rect, title_end, title_right, toolbarItems(service, l))) |t| {
                 if (x < t.left or x >= t.right) return .none;
                 const start = t.newStart();
@@ -578,14 +568,14 @@ pub const TerminalTabbedView = struct {
             }
             return .none;
         }
-        if (l.sash_x == x and y >= ui.cell.snap(l.tabs.y) and y < ui.cell.snap(l.tabs.y + l.tabs.h)) return .sash;
+        if (l.sash_x == x and y >= l.tabs.y.snap() and y < ui.cell.snap(l.tabs.floatY() + l.tabs.floatH())) return .sash;
         if (contains(l.tabs, x, y)) {
-            const first = @min(self.tab_list.first_visible, service.count() -| ui.cell.snap(l.tabs.h));
-            const index = first + y - ui.cell.snap(l.tabs.y);
+            const first = @min(self.tab_list.first_visible, service.count() -| l.tabs.h.snap());
+            const index = first + y - l.tabs.y.snap();
             if (index >= service.count()) return .empty_tabs;
-            const width = ui.cell.snap(l.tabs.w);
+            const width = l.tabs.w.snap();
             if (tabs.TerminalTabList.hasActionBar(width)) {
-                const end = ui.cell.snap(l.tabs.x) + width;
+                const end = l.tabs.x.snap() + width;
                 if (x == end - 4) return .{ .split = index };
                 if (x == end - 2) return .{ .kill = index };
             }
@@ -595,7 +585,7 @@ pub const TerminalTabbedView = struct {
             const group = service.group.groupRange(service.group.active);
             for (group.first..group.end) |index| {
                 const pane = service.group.paneRect(l.terminal, index);
-                if (index > group.first and x + 1 == ui.cell.snap(pane.x)) return .{ .pane_sash = index };
+                if (index > group.first and x + 1 == pane.x.snap()) return .{ .pane_sash = index };
                 if (contains(pane, x, y)) return .{ .content = .{ .index = index, .rect = pane } };
             }
         }
@@ -605,7 +595,7 @@ pub const TerminalTabbedView = struct {
     fn toolbarItems(service: *const TerminalService, l: Layout) ToolbarItems {
         const config = Config.load(service.options.configuration);
         const count = service.count();
-        const narrow = l.sash_x != null and ui.cell.snap(l.tabs.w) < tabs.midpoint_view_width;
+        const narrow = l.sash_x != null and l.tabs.w.snap() < tabs.midpoint_view_width;
         const active = service.active();
         return .{
             .split = count > 0 and show(config.tabs_show_actions, count, narrow),
@@ -624,9 +614,9 @@ pub const TerminalTabbedView = struct {
     }
 
     fn toolbar(rect: ui.Rect, title_end: usize, title_right: usize, items: ToolbarItems) ?Toolbar {
-        const right = @min(ui.cell.snap(rect.right()), title_right) -| 1;
+        const right = @min(rect.right().snap(), title_right) -| 1;
         const left = @max(title_end + 1, right -| (items.picker_width + items.buttonsWidth()));
-        if (right <= left or ui.cell.snap(rect.h) == 0) return null;
+        if (right <= left or rect.h.snap() == 0) return null;
         return .{ .left = left, .right = right, .items = items };
     }
 };

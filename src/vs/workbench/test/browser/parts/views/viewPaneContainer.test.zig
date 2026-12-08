@@ -50,23 +50,23 @@ test "ViewPaneContainer: splits rows by weight and collapses to a header" {
         allocator.destroy(container);
     }
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 20, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 20, 10);
     try container.layout(rect);
     try testing.expectEqual(@as(usize, 2), container.sections.items.len);
-    try testing.expectEqual(@as(f64, 1), container.sections.items[0].header_rect.h);
-    try testing.expectEqual(@as(f64, 4), container.sections.items[0].body_rect.h);
-    try testing.expectEqual(@as(f64, 3), container.sections.items[1].body_rect.h);
-    const changes_body = container.sections.items[0].body_rect.h;
-    const graph_body = container.sections.items[1].body_rect.h;
+    try testing.expectEqual(@as(f64, 1), container.sections.items[0].header_rect.floatH());
+    try testing.expectEqual(@as(f64, 4), container.sections.items[0].body_rect.floatH());
+    try testing.expectEqual(@as(f64, 3), container.sections.items[1].body_rect.floatH());
+    const changes_body = container.sections.items[0].body_rect.floatH();
+    const graph_body = container.sections.items[1].body_rect.floatH();
 
     model.setCollapsed("graph", true);
     try container.layout(rect);
-    try testing.expectEqual(@as(f64, 0), container.sections.items[1].body_rect.h);
-    try testing.expect(container.sections.items[0].body_rect.h > changes_body);
-    try testing.expect(container.sections.items[0].body_rect.h >= changes_body + graph_body - 1);
+    try testing.expectEqual(@as(f64, 0), container.sections.items[1].body_rect.floatH());
+    try testing.expect(container.sections.items[0].body_rect.floatH() > changes_body);
+    try testing.expect(container.sections.items[0].body_rect.floatH() >= changes_body + graph_body - 1);
 
     // Clicking the (now bottom) Graph header toggles it.
-    const graph_header_y = ui.cell.snap(container.sections.items[1].header_rect.y);
+    const graph_header_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     const header_hit = container.hitTest(rect, 1, graph_header_y);
     try testing.expect(header_hit != null);
     var click = ui.MouseEvent{ .kind = .click, .x = 1, .y = graph_header_y, .button = .left };
@@ -96,12 +96,12 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
         allocator.destroy(container);
     }
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 20, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 20, 10);
     var grid = try ui.CellGrid.init(allocator, 20, 10);
     defer grid.deinit();
     try container.render(&grid, rect, false, null);
 
-    const header_y = ui.cell.snap(container.sections.items[1].header_rect.y);
+    const header_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     const action_node = blk: {
         for (container.headers.items[1].nodes.items) |entry| {
             if (entry.id.len != 0) break :blk entry.node;
@@ -187,11 +187,11 @@ test "ViewPaneContainer: a single visible view merges into the container" {
         allocator.destroy(container);
     }
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 20, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 20, 10);
     try container.layout(rect);
     try testing.expectEqual(@as(usize, 1), container.sections.items.len);
-    try testing.expectEqual(@as(f64, 0), container.sections.items[0].header_rect.h);
-    try testing.expectEqual(@as(f64, 10), container.sections.items[0].body_rect.h);
+    try testing.expectEqual(@as(f64, 0), container.sections.items[0].header_rect.floatH());
+    try testing.expectEqual(@as(f64, 10), container.sections.items[0].body_rect.floatH());
     try testing.expectEqualStrings("changes", container.sections.items[0].id);
 }
 
@@ -212,7 +212,7 @@ test "ViewPaneContainer: CSS action visibility and keyboard focus follow pane st
         container.deinit();
         allocator.destroy(container);
     }
-    const rect: ui.Rect = .{ .x = 0, .y = 0, .w = 20, .h = 12 };
+    const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 20, 12);
     var grid = try ui.CellGrid.init(allocator, 20, 12);
     defer grid.deinit();
     try container.render(&grid, rect, false, null);
@@ -275,29 +275,29 @@ test "ViewPaneContainer: a sash resizes the nearest expanded panes and dragging 
         allocator.destroy(container);
     }
 
-    const rect: ui.Rect = .{ .x = 0, .y = 0, .w = 20, .h = 20 };
+    const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 20, 20);
     try container.layout(rect);
     try testing.expectEqual(@as(usize, 2), container.sashes.items.len);
     const first_size = container.bodyRect("a").?.h;
     const middle_size = container.bodyRect("b").?.h;
-    var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = ui.cell.snap(container.sashes.items[1].rect.y) };
+    var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = ui.cell.snap(container.sashes.items[1].rect.floatY()) };
     try testing.expect(container.handleSashMouse(&event));
     event.kind = .up;
     event.y += 2;
     try testing.expect(container.handleSashMouse(&event));
     try container.layout(rect);
     try testing.expectEqual(first_size, container.bodyRect("a").?.h);
-    try testing.expectEqual(middle_size + 2, container.bodyRect("b").?.h);
+    try testing.expectEqual(middle_size.add(ui.LayoutUnit.fromInt(2)), container.bodyRect("b").?.h);
 
     var grid = try ui.CellGrid.init(allocator, 20, 20);
     defer grid.deinit();
     event.kind = .down;
-    event.y = ui.cell.snap(container.sections.items[2].header_rect.y);
+    event.y = ui.cell.snap(container.sections.items[2].header_rect.floatY());
     try testing.expect(try container.handleMouse(&event, rect));
     const source_y = event.y;
     try container.render(&grid, rect, true, null);
     const upper_body_y: usize = 1;
-    const lower_body_y = ui.cell.snap(container.sections.items[0].body_rect.bottom()) - 1;
+    const lower_body_y = ui.cell.snap(container.sections.items[0].body_rect.floatBottom()) - 1;
     const upper_bg = grid.bg[grid.index(event.x, upper_body_y)];
     const lower_bg = grid.bg[grid.index(event.x, lower_body_y)];
     const header_bg = grid.bg[grid.index(event.x, 0)];
@@ -325,7 +325,7 @@ test "ViewPaneContainer: a sash resizes the nearest expanded panes and dragging 
     try testing.expect(container.drop_target == null);
 
     event.kind = .down;
-    event.y = ui.cell.snap(container.sections.items[1].header_rect.y);
+    event.y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     try testing.expect(try container.handleMouse(&event, rect));
     event.kind = .move;
     event.y = 0;
@@ -392,7 +392,7 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
     container.setVisible(false);
     try testing.expect(!second.visible and !second.body);
     const changes = second.changes;
-    try container.layout(.{ .x = 0, .y = 0, .w = 20, .h = 10 });
+    try container.layout(ui.Rect.fromFloats(0, 0, 20, 10));
     try testing.expectEqual(changes, second.changes);
     container.setVisible(true);
     try testing.expect(second.visible and second.body);
@@ -477,7 +477,7 @@ test "ViewPaneContainer: late descriptor mounts and removes a pane before render
     try testing.expect(probe.visible);
     try testing.expect(container.isBodyVisible("late"));
     try testing.expectEqual(@as(usize, 1), probe.events);
-    try container.layout(.{ .x = 0, .y = 0, .w = 25, .h = 10 });
+    try container.layout(ui.Rect.fromFloats(0, 0, 25, 10));
     model.removeView("late");
     container.removePane("late");
     try testing.expect(!probe.visible);
@@ -549,7 +549,7 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     view.tree.setFocus(true);
 
     const pane = view.pane();
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 6 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 6);
     var grid = try ui.CellGrid.init(allocator, 40, 6);
     defer grid.deinit();
     try pane.render_body(pane.context, &grid, rect, true);

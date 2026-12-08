@@ -595,7 +595,7 @@ pub const StickyScrollWidget = struct {
                 const layer = try doc.createElement(.div);
                 try layer.setStyle(.{
                     .position = .absolute,
-                    .left = .{ .cells = -@as(f64, @floatFromInt(scroll_left)) },
+                    .left = .{ .cells = @floatCast(-@as(f64, @floatFromInt(scroll_left))) },
                     .top = .{ .cells = 0 },
                     .width = .{ .cells = @floatFromInt(content_width + scroll_left) },
                     .height = .{ .cells = 1 },
@@ -794,7 +794,7 @@ pub const StickyScrollWidget = struct {
             if (candidate == row) break;
             if (candidate.getAttribute("data-sticky-content") != null) {
                 if (target.kind == .text) {
-                    const offset = @max(0, target.asText().rect.x - candidate.asElement().rect.x);
+                    const offset = @max(0, target.boundingRect().floatX() - candidate.boundingRect().floatX());
                     return self.host.position_at_cell(self.host.context, model_line, @intFromFloat(@round(offset))) orelse Position.init(model_line, 1);
                 }
                 return Position.init(model_line, 1);
@@ -807,14 +807,14 @@ pub const StickyScrollWidget = struct {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
         const row = event.current_target orelse return;
         const index = self.rowIndex(row) orelse return;
-        const rect = row.parent.?.asElement().rect;
+        const rect = row.parent.?.boundingRect();
         const model_line = self.line_numbers.items[index];
         const host = self.host;
         const fold_column = host.fold_cell_column(host.context);
         event.preventDefault();
         event.stopPropagation();
         const position = self.getEditorPositionFromNode(event.target, row, model_line);
-        const folding_icon = event.x -| ui.cell.snap(rect.x) == fold_column and self.foldingIcon(model_line, true) != null;
+        const folding_icon = event.x -| rect.x.snap() == fold_column and self.foldingIcon(model_line, true) != null;
         host.on_sticky_click(host.context, .{
             .model_line = model_line,
             .position = position,

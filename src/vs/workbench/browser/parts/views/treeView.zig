@@ -464,10 +464,10 @@ pub const CustomTreeView = struct {
     /// the host grid. Tree/list state and input stay in the ported tree; this
     /// method replaces only the cell-row painting path.
     fn renderDomBody(self: *CustomTreeView, grid: *ui.CellGrid, rect: ui.Rect) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         const message = if (self.message.len > 0)
@@ -488,12 +488,7 @@ pub const CustomTreeView = struct {
 
         const rows = height -| message_rows;
         if (rows > 0) {
-            const list_rect = ui.Rect{
-                .x = rect.x,
-                .y = rect.y + @as(f64, @floatFromInt(message_rows)),
-                .w = rect.w,
-                .h = @floatFromInt(rows),
-            };
+            const list_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY() + @as(f64, @floatFromInt(message_rows)), rect.floatW(), @floatFromInt(rows));
             self.tree.tree.view.prepareRender(list_rect);
 
             const total = self.tree.count();
@@ -579,9 +574,9 @@ pub const CustomTreeView = struct {
                     try sticky_row.setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = 0 },
-                        .top = .{ .cells = clipped_top },
+                        .top = .{ .cells = @floatCast(clipped_top) },
                         .width = .{ .cells = @floatFromInt(width) },
-                        .height = .{ .cells = clipped_bottom - clipped_top },
+                        .height = .{ .cells = @floatCast(clipped_bottom - clipped_top) },
                         .overflow = .hidden,
                         .background = if (sticky_hovered == sticky_index) tree_hover_background else tree_row_background,
                     });

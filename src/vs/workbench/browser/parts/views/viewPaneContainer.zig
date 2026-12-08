@@ -70,15 +70,10 @@ const DropTarget = struct {
     position: model_mod.ViewContainerModel.DropPosition,
 
     fn previewRect(self: DropTarget, section: Section) ui.Rect {
-        const top = if (section.merged) section.body_rect.y else section.header_rect.y;
-        const height = section.header_rect.h + section.body_rect.h;
+        const top = if (section.merged) section.body_rect.floatY() else section.header_rect.floatY();
+        const height = section.header_rect.floatH() + section.body_rect.floatH();
         const first_half = @ceil(height / 2);
-        return .{
-            .x = section.header_rect.x,
-            .y = if (self.position == .before or height == 1) top else top + first_half,
-            .w = section.header_rect.w,
-            .h = if (self.position == .before or height == 1) first_half else height - first_half,
-        };
+        return ui.Rect.fromFloats(section.header_rect.floatX(), if (self.position == .before or height == 1) top else top + first_half, section.header_rect.floatW(), if (self.position == .before or height == 1) first_half else height - first_half);
     }
 };
 
@@ -361,10 +356,10 @@ pub const ViewPaneContainer = struct {
     pub fn layout(self: *ViewPaneContainer, bounds: ui.Rect) !void {
         var content = bounds;
         self.fixed_header_rect = .{};
-        if (self.fixed_header != null and content.h > 0) {
-            self.fixed_header_rect = .{ .x = content.x, .y = content.y, .w = content.w, .h = 1 };
-            content.y += 1;
-            content.h -= 1;
+        if (self.fixed_header != null and content.floatH() > 0) {
+            self.fixed_header_rect = ui.Rect.fromFloats(content.floatX(), content.floatY(), content.floatW(), 1);
+            content.y = content.y.add(ui.LayoutUnit.one);
+            content.h = content.h.sub(ui.LayoutUnit.one);
         }
         self.sections.clearRetainingCapacity();
         self.sashes.clearRetainingCapacity();
@@ -372,12 +367,12 @@ pub const ViewPaneContainer = struct {
         defer self.allocator.free(visible);
         if (visible.len == 0) return;
 
-        const height = ui.cell.snap(content.h);
-        if (ui.cell.snap(content.w) == 0 or height == 0) return;
+        const height = content.h.snap();
+        if (content.w.snap() == 0 or height == 0) return;
         if (visible.len == 1 and self.merge_view_with_container_when_single_view) {
             try self.sections.append(self.allocator, .{
                 .id = visible[0].id,
-                .header_rect = .{ .x = content.x, .y = content.y, .w = content.w, .h = 0 },
+                .header_rect = ui.Rect.fromFloats(content.floatX(), content.floatY(), content.floatW(), 0),
                 .body_rect = content,
                 .collapsed = false,
                 .merged = true,
@@ -420,7 +415,7 @@ pub const ViewPaneContainer = struct {
             remaining -= size;
         }
 
-        var cursor = ui.cell.snap(content.y);
+        var cursor = content.y.snap();
         var headers_left = @min(visible.len, height);
         var preceding_body: ?usize = null;
         for (visible, 0..) |descriptor, index| {
@@ -428,7 +423,7 @@ pub const ViewPaneContainer = struct {
                 var following_body = index;
                 while (self.body_rows.items[following_body] == 0) : (following_body += 1) {}
                 try self.sashes.append(self.allocator, .{
-                    .rect = .{ .x = content.x, .y = @floatFromInt(cursor), .w = content.w, .h = 1 },
+                    .rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), 1),
                     .first = preceding_body.?,
                     .second = following_body,
                 });
@@ -436,10 +431,10 @@ pub const ViewPaneContainer = struct {
             }
             const header_h: usize = if (headers_left > 0) 1 else 0;
             headers_left -|= header_h;
-            const header_rect: ui.Rect = .{ .x = content.x, .y = @floatFromInt(cursor), .w = content.w, .h = @floatFromInt(header_h) };
+            const header_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(header_h));
             cursor += header_h;
             const body_h = self.body_rows.items[index];
-            const body_rect: ui.Rect = .{ .x = content.x, .y = @floatFromInt(cursor), .w = content.w, .h = @floatFromInt(body_h) };
+            const body_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(body_h));
             cursor += body_h;
             if (body_h > 0) preceding_body = index;
             try self.sections.append(self.allocator, .{
@@ -459,7 +454,7 @@ pub const ViewPaneContainer = struct {
 
     fn sashAt(self: *const ViewPaneContainer, x: usize, y: usize) ?usize {
         for (self.sashes.items, 0..) |sash, index| {
-            if (y == ui.cell.snap(sash.rect.y) and x >= ui.cell.snap(sash.rect.x) and x < ui.cell.snap(sash.rect.right())) return index;
+            if (y == sash.rect.y.snap() and x >= sash.rect.x.snap() and x < sash.rect.right().snap()) return index;
         }
         return null;
     }
@@ -536,16 +531,16 @@ pub const ViewPaneContainer = struct {
         try self.layout(content);
         var background = ui.Color{ .r = 30, .g = 30, .b = 33 };
         if (palette) |colors| background = colors.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 });
-        grid.fillRect(content.x, content.y, content.w, content.h, .{
+        grid.fillLayoutRect(content, .{
             .bg = ui.cell.packColor(background),
         });
-        if (self.fixed_header) |header| if (self.fixed_header_rect.h > 0) try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
+        if (self.fixed_header) |header| if (self.fixed_header_rect.floatH() > 0) try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
         for (self.sections.items) |section| {
             const index = self.paneIndex(section.id) orelse continue;
             const pane = self.panes.items[index];
             const pane_focused = focused and !self.fixed_header_focused and idEquals(self.active_id, section.id);
             const header_focused = focused and idEquals(self.focused_header, section.id);
-            if (section.header_rect.h > 0) {
+            if (section.header_rect.floatH() > 0) {
                 const header = &self.headers.items[index];
                 header.collapsed = section.collapsed;
                 const show = pane.show_actions.visible(!section.collapsed, idEquals(self.hovered_pane, section.id), pane_focused, self.always_show_header_actions);
@@ -554,7 +549,7 @@ pub const ViewPaneContainer = struct {
                 header.native_outline = self.native_outline;
                 try header.render(grid, section.header_rect, palette, header_focused and self.focused_action == null);
             }
-            if (section.body_rect.h > 0) {
+            if (section.body_rect.floatH() > 0) {
                 if (pane.set_icon_presenter) |setIcons| setIcons(pane.context, if (palette) |colors| colors.icons else null);
                 try pane.render_body(pane.context, grid, section.body_rect, pane_focused and !header_focused);
             }
@@ -580,8 +575,8 @@ pub const ViewPaneContainer = struct {
     /// treatment as the pane headers: a one-row retained surface blitted at the
     /// sash rect.
     fn renderSash(self: *ViewPaneContainer, grid: *ui.CellGrid, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
-        const left = ui.cell.snap(sash.x) + 1;
-        const right = ui.cell.snap(sash.right()) -| 1;
+        const left = sash.x.snap() + 1;
+        const right = sash.right().snap() -| 1;
         const width = right -| left;
         if (width == 0) return;
         if (self.sash_surface == null) {
@@ -620,7 +615,7 @@ pub const ViewPaneContainer = struct {
         _ = try root.appendChild(span);
         doc.setRoot(root);
         try surface.paintFrame();
-        try grid.blit(surface.grid(), left, ui.cell.snap(sash.y), width, 1);
+        try grid.blit(surface.grid(), left, sash.y.snap(), width, 1);
     }
 
     pub fn paintDropOverlay(grid: *ui.CellGrid, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -653,15 +648,15 @@ pub const ViewPaneContainer = struct {
     /// Screen-space bounds of the rendered toolbar button for keyboard invocation.
     pub fn titleActionRect(self: *const ViewPaneContainer, id: []const u8) ?ui.Rect {
         for (self.sections.items) |section| {
-            if (section.header_rect.h == 0) continue;
+            if (section.header_rect.floatH() == 0) continue;
             const index = self.paneIndex(section.id) orelse continue;
             const header = &self.headers.items[index];
             const surface = header.surface orelse continue;
             for (header.nodes.items) |entry| {
                 if (entry.toggle or !std.mem.eql(u8, entry.id, id)) continue;
                 const box = surface.box_tree.find(entry.node) orelse continue;
-                const visible = section.header_rect.intersect(.{ .x = section.header_rect.x + box.rect.x, .y = section.header_rect.y, .w = box.rect.w, .h = section.header_rect.h });
-                if (visible.w > 0) return visible;
+                const visible = section.header_rect.intersect(ui.Rect.fromFloats(section.header_rect.floatX() + box.rect.floatX(), section.header_rect.floatY(), box.rect.floatW(), section.header_rect.floatH()));
+                if (visible.w.raw > 0) return visible;
             }
         }
         return null;
@@ -671,14 +666,14 @@ pub const ViewPaneContainer = struct {
         _ = content;
         if (self.fixed_header) |header| {
             const rect = self.fixed_header_rect;
-            if (rect.h > 0 and x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right()) and y == ui.cell.snap(rect.y)) return .{ .body = header.id };
+            if (rect.floatH() > 0 and x >= rect.x.snap() and x < rect.right().snap() and y == rect.y.snap()) return .{ .body = header.id };
         }
         for (self.sections.items) |section| {
             const index = self.paneIndex(section.id) orelse continue;
-            if (section.header_rect.h > 0 and
-                x >= ui.cell.snap(section.header_rect.x) and
-                x < ui.cell.snap(section.header_rect.x) + ui.cell.snap(section.header_rect.w) and
-                y == ui.cell.snap(section.header_rect.y))
+            if (section.header_rect.floatH() > 0 and
+                x >= section.header_rect.x.snap() and
+                x < section.header_rect.x.snap() + section.header_rect.w.snap() and
+                y == section.header_rect.y.snap())
             {
                 if (self.headers.items[index].hitTest(section.header_rect, x, y)) |hit| {
                     return switch (hit) {
@@ -688,11 +683,11 @@ pub const ViewPaneContainer = struct {
                 }
                 return .{ .toggle = section.id };
             }
-            if (section.body_rect.h > 0 and
-                x >= ui.cell.snap(section.body_rect.x) and
-                x < ui.cell.snap(section.body_rect.x) + ui.cell.snap(section.body_rect.w) and
-                y >= ui.cell.snap(section.body_rect.y) and
-                y < ui.cell.snap(section.body_rect.y) + ui.cell.snap(section.body_rect.h))
+            if (section.body_rect.floatH() > 0 and
+                x >= section.body_rect.x.snap() and
+                x < section.body_rect.x.snap() + section.body_rect.w.snap() and
+                y >= section.body_rect.y.snap() and
+                y < section.body_rect.y.snap() + section.body_rect.h.snap())
             {
                 return .{ .body = section.id };
             }
@@ -742,7 +737,7 @@ pub const ViewPaneContainer = struct {
         const index = self.paneIndex(id) orelse return false;
         const pane = self.panes.items[index];
         for (self.sections.items, 0..) |section, section_index| {
-            if (!std.mem.eql(u8, section.id, id) or section.header_rect.h == 0) continue;
+            if (!std.mem.eql(u8, section.id, id) or section.header_rect.floatH() == 0) continue;
             if (!event.mods.alt and !event.mods.ctrl) {
                 if (idEquals(self.focused_header, id)) {
                     const reverse_tab = event.key == .backtab or (event.key == .tab and event.mods.shift);
@@ -818,7 +813,7 @@ pub const ViewPaneContainer = struct {
 
     fn focusNextHeader(self: *ViewPaneContainer, section_index: usize) void {
         const next = self.sections.items[@min(section_index + 1, self.sections.items.len - 1)];
-        if (next.header_rect.h > 0) self.focusHeader(next.id);
+        if (next.header_rect.floatH() > 0) self.focusHeader(next.id);
     }
 
     fn focusAfterHeader(self: *ViewPaneContainer, section: Section, section_index: usize) void {
@@ -843,8 +838,8 @@ pub const ViewPaneContainer = struct {
         if (std.mem.eql(u8, id, source.id) or !self.model.canMoveView(source.id)) return null;
         for (self.sections.items) |section| {
             if (!std.mem.eql(u8, section.id, id)) continue;
-            const top = ui.cell.snap(section.header_rect.y);
-            const height = ui.cell.snap(section.header_rect.h + section.body_rect.h);
+            const top = section.header_rect.y.snap();
+            const height = ui.cell.snap(section.header_rect.floatH() + section.body_rect.floatH());
             // A collapsed header has a single terminal row. Allow inserting
             // across it from either direction.
             const before = if (height == 1) source.y > top else row -| top < (height + 1) / 2;
@@ -944,13 +939,13 @@ pub const ViewPaneContainer = struct {
         for (self.sections.items) |section| {
             const index = self.paneIndex(section.id) orelse continue;
             const header = &self.headers.items[index];
-            if (section.header_rect.h == 0) {
+            if (section.header_rect.floatH() == 0) {
                 header.clearHover();
                 continue;
             }
-            const header_x = ui.cell.snap(section.header_rect.x);
-            const header_y = ui.cell.snap(section.header_rect.y);
-            const header_w = ui.cell.snap(section.header_rect.w);
+            const header_x = section.header_rect.x.snap();
+            const header_y = section.header_rect.y.snap();
+            const header_w = section.header_rect.w.snap();
             if (x >= header_x and x < header_x + header_w and y == header_y) {
                 header.setHoveredAt(x - header_x, y - header_y);
             } else {

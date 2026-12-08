@@ -298,15 +298,10 @@ pub const Dialog = struct {
         if (layout.width == 0 or layout.height == 0) return;
 
         self.dimBackdrop(grid, layout);
-        const rect: style.Rect = .{
-            .x = @floatFromInt(layout.x),
-            .y = @floatFromInt(layout.y),
-            .w = @floatFromInt(layout.width),
-            .h = @floatFromInt(layout.height),
-        };
+        const rect: style.Rect = style.Rect.fromFloats(@floatFromInt(layout.x), @floatFromInt(layout.y), @floatFromInt(layout.width), @floatFromInt(layout.height));
         const frame = if (frame_cells == 0) cell.RoundedCellFrame.capture(grid, rect) else null;
-        grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, self.backgroundPaint());
+        grid.clearLayoutBordersRect(rect);
+        grid.fillLayoutRect(rect, self.backgroundPaint());
 
         self.renderContent(grid, layout);
         if (frame) |native| {

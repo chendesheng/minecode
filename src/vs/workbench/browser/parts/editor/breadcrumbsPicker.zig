@@ -422,8 +422,8 @@ pub const FilePicker = struct {
             return;
         }
         self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows, self.tree.count());
-        const width = ui.cell.snap(self.rect.w);
-        const height = ui.cell.snap(self.rect.h);
+        const width = self.rect.w.snap();
+        const height = self.rect.h.snap();
         if (width < 3 or height < 3) {
             self.dom.hide(doc);
             return;
@@ -441,8 +441,8 @@ pub const FilePicker = struct {
         height: usize,
         cell_borders: bool,
     ) !void {
-        const x = ui.cell.snap(self.rect.x);
-        const y = ui.cell.snap(self.rect.y);
+        const x = self.rect.x.snap();
+        const y = self.rect.y.snap();
         const colors = frameColors(self.theme);
         const frame = try doc.createElement(.div);
         var frame_style = frameStyle(x, y, width, height, colors.background);
@@ -459,12 +459,7 @@ pub const FilePicker = struct {
         const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
         const inner_height = height -| 2;
         if (inner_width == 0 or inner_height == 0) return;
-        self.tree.tree.view.prepareRender(.{
-            .x = @floatFromInt(x + 1),
-            .y = @floatFromInt(y + 1),
-            .w = @floatFromInt(inner_width),
-            .h = @floatFromInt(inner_height),
-        });
+        self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(inner_width), @floatFromInt(inner_height)));
         const view = &self.tree.tree.view.widget.view;
         const scroll_top = view.scroll_top;
         const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
@@ -582,10 +577,10 @@ pub const FilePicker = struct {
         self.dom.dirty = true;
         const widget = &self.tree.tree.view.widget;
         if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
-        const x = ui.cell.snap(self.rect.x);
-        const y = ui.cell.snap(self.rect.y);
-        const width = ui.cell.snap(self.rect.w);
-        const height = ui.cell.snap(self.rect.h);
+        const x = self.rect.x.snap();
+        const y = self.rect.y.snap();
+        const width = self.rect.w.snap();
+        const height = self.rect.h.snap();
         const inside = event.x >= x and event.x < x + width and event.y >= y and event.y < y + height;
         if (!inside) {
             if (event.kind == .down or event.kind == .click) self.close();
@@ -729,8 +724,8 @@ pub const OutlinePicker = struct {
             return;
         }
         self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows, self.tree.count());
-        const width = ui.cell.snap(self.rect.w);
-        const height = ui.cell.snap(self.rect.h);
+        const width = self.rect.w.snap();
+        const height = self.rect.h.snap();
         if (width < 3 or height < 3) {
             self.dom.hide(doc);
             return;
@@ -748,8 +743,8 @@ pub const OutlinePicker = struct {
         height: usize,
         cell_borders: bool,
     ) !void {
-        const x = ui.cell.snap(self.rect.x);
-        const y = ui.cell.snap(self.rect.y);
+        const x = self.rect.x.snap();
+        const y = self.rect.y.snap();
         const colors = frameColors(self.theme);
         const frame = try doc.createElement(.div);
         var frame_style = frameStyle(x, y, width, height, colors.background);
@@ -766,12 +761,7 @@ pub const OutlinePicker = struct {
         const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
         const inner_height = height -| 2;
         if (inner_width == 0 or inner_height == 0) return;
-        self.tree.tree.view.prepareRender(.{
-            .x = @floatFromInt(x + 1),
-            .y = @floatFromInt(y + 1),
-            .w = @floatFromInt(inner_width),
-            .h = @floatFromInt(inner_height),
-        });
+        self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(inner_width), @floatFromInt(inner_height)));
         const view = &self.tree.tree.view.widget.view;
         const scroll_top = view.scroll_top;
         const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
@@ -903,10 +893,10 @@ pub const OutlinePicker = struct {
         self.dom.dirty = true;
         const widget = &self.tree.tree.view.widget;
         if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
-        const x = ui.cell.snap(self.rect.x);
-        const y = ui.cell.snap(self.rect.y);
-        const width = ui.cell.snap(self.rect.w);
-        const height = ui.cell.snap(self.rect.h);
+        const x = self.rect.x.snap();
+        const y = self.rect.y.snap();
+        const width = self.rect.w.snap();
+        const height = self.rect.h.snap();
         const inside = event.x >= x and event.x < x + width and event.y >= y and event.y < y + height;
         if (!inside) {
             if (event.kind == .down or event.kind == .click) self.close();
@@ -1264,14 +1254,14 @@ fn handleScrollbar(dom: *DomLayer, rect: ui.Rect, view: *list_view_mod.ListView,
         if (event.kind == .up) {
             dom.scrollbar_grab = null;
         } else if (event.kind == .move) {
-            scroll.scrollThumbTo(event.y -| (ui.cell.snap(rect.y) + 1), grab);
+            scroll.scrollThumbTo(event.y -| (rect.y.snap() + 1), grab);
             view.setScrollTop(@floatFromInt(scroll.scrollTop()));
         }
         return true;
     }
     if (!scroll.hasVerticalScrollbar()) return false;
-    const top = ui.cell.snap(rect.y) + 1;
-    const bar_x = ui.cell.snap(rect.right()) -| 2;
+    const top = rect.y.snap() + 1;
+    const bar_x = rect.right().snap() -| 2;
     if (event.x != bar_x or event.y < top or event.y >= top + scroll.viewport_height) return false;
     if (event.kind == .wheel) {
         view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
@@ -1301,12 +1291,7 @@ fn overlayLayout(anchor: Anchor, anchor_y: usize, cols: usize, rows: usize, coun
     var y = anchor_y + 1;
     if (y + height > rows) y = anchor_y -| height;
     if (y + height > rows) y = rows -| height;
-    return .{
-        .x = @floatFromInt(x),
-        .y = @floatFromInt(y),
-        .w = @floatFromInt(width),
-        .h = @floatFromInt(height),
-    };
+    return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
 }
 
 fn findElementInTree(roots: []const outline_mod.TreeElement, element: *anyopaque) ?outline_mod.TreeElement {

@@ -295,7 +295,7 @@ pub const default_activities = [_]Activity{
 /// The visible activity at a terminal row. Rows start under the top padding
 /// row, matching the painted layout.
 pub fn visibleCapacity(rect: ui.Rect) usize {
-    const height = ui.cell.snap(rect.h);
+    const height = rect.h.snap();
     return height -| 1;
 }
 
@@ -306,7 +306,7 @@ pub fn overflowVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
 pub fn overflowHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
     _ = x;
     if (!overflowVisible(part, rect)) return false;
-    const row = ui.cell.snap(rect.y) + ui.cell.snap(rect.h) - 1;
+    const row = rect.y.snap() + rect.h.snap() - 1;
     return y == row;
 }
 
@@ -321,15 +321,15 @@ pub fn gearVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
 
 pub fn gearHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
     _ = x;
-    if (ui.cell.snap(rect.w) == 0 or ui.cell.snap(rect.h) == 0) return false;
+    if (rect.w.snap() == 0 or rect.h.snap() == 0) return false;
     if (!gearVisible(part, rect)) return false;
-    return y == ui.cell.snap(rect.y) + ui.cell.snap(rect.h) - 1;
+    return y == rect.y.snap() + rect.h.snap() - 1;
 }
 
 pub fn hitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) ?usize {
     _ = x;
-    if (y <= ui.cell.snap(rect.y)) return null;
-    const index = y - ui.cell.snap(rect.y) - 1;
+    if (y <= rect.y.snap()) return null;
+    const index = y - rect.y.snap() - 1;
     const capacity = visibleCapacity(rect);
     const entries = if (overflowVisible(part, rect)) capacity -| 1 else capacity;
     if (index >= entries) return null;
@@ -347,8 +347,8 @@ pub fn renderDom(
     palette: ?*const theme_colors_mod.ThemeColors,
 ) !void {
     const container = part.base.parent orelse return;
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (!part.visible or width == 0 or height == 0) {
         if (part.dom_root) |root| {
             if (part.dom_doc == doc and part.dom_visible) {
@@ -450,8 +450,8 @@ fn buildActivityRows(
     palette: ?*const theme_colors_mod.ThemeColors,
     overflow: bool,
 ) !void {
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     const capacity = visibleCapacity(rect);
     const entry_capacity = if (overflow) capacity -| 1 else capacity;
     var visible_index: usize = 0;
@@ -592,7 +592,7 @@ test "activityBar: hit testing and cycling use the ported model" {
     for (default_activities) |activity| try part.addActivity(activity);
     try part.setVisible(true);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 3, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 3, 10);
     try std.testing.expectEqual(@as(?usize, 0), hitAt(&part, 1, 1, rect));
     try std.testing.expectEqual(@as(?usize, 2), hitAt(&part, 1, 3, rect));
     try std.testing.expectEqual(@as(?usize, 3), hitAt(&part, 1, 4, rect));
@@ -622,7 +622,7 @@ test "activityBar: draws the active entry from the model" {
     try part.setVisible(true);
     part.base.parent = root;
 
-    try renderDom(&part, null, doc, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
+    try renderDom(&part, null, doc, ui.Rect.fromFloats(0, 0, 3, 4), 1, true, null);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 'F'), surface.grid().cluster[surface.grid().index(1, 2)]);
     try std.testing.expectEqual(@as(u32, '▎'), surface.grid().cluster[surface.grid().index(0, 2)]);
@@ -634,7 +634,7 @@ test "activityBar: draws the active entry from the model" {
         .badge = .{ .description = "572" },
     });
     part.markDirty();
-    try renderDom(&part, &service, doc, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
+    try renderDom(&part, &service, doc, ui.Rect.fromFloats(0, 0, 3, 4), 1, true, null);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, '•'), surface.grid().cluster[surface.grid().index(2, 2)]);
 }
@@ -647,7 +647,7 @@ test "activityBar: overflow row lists hidden entries" {
         try part.addActivity(.{ .id = ids[index], .name = "Activity", .icon = .{ .theme_icon = .{ .id = "test" }, .fallback = "A" }, .order = index });
     }
     try part.setVisible(true);
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 3, .h = 4 };
+    const rect = ui.Rect.fromFloats(0, 0, 3, 4);
     try std.testing.expect(overflowVisible(&part, rect));
     try std.testing.expectEqual(@as(usize, 3), visibleCapacity(rect));
 

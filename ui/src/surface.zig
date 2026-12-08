@@ -100,6 +100,8 @@ pub const Surface = struct {
         box_tree.cell_borders = options.cell_borders;
         doc.setObserver(box_tree.observer());
         errdefer doc.setObserver(null);
+        doc.setGeometryProvider(box_tree.geometryProvider());
+        errdefer doc.setGeometryProvider(null);
         doc.images.setLayoutInvalidator(.{ .context = box_tree, .notify = invalidateLoadedImages });
 
         return .{
@@ -117,6 +119,7 @@ pub const Surface = struct {
         self.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
+        self.doc.setGeometryProvider(null);
         self.doc.deinit();
         self.box_tree.destroy();
         self.frame.deinit();
@@ -287,8 +290,8 @@ pub const Surface = struct {
     /// center is the point tested.
     pub fn elementFromPoint(self: *Surface, col: usize, row: usize) !?*dom.Node {
         try self.ensureLayout();
-        const x = @as(f64, @floatFromInt(col)) + 0.5;
-        const y = @as(f64, @floatFromInt(row)) + 0.5;
+        const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
+        const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
         return self.box_tree.elementFromPoint(x, y);
     }
 
@@ -363,8 +366,8 @@ pub const Surface = struct {
     /// `elementFromPoint`; text nodes report the container's shape.
     pub fn pointerAt(self: *Surface, col: usize, row: usize) !?Pointer {
         try self.ensureLayout();
-        const x = @as(f64, @floatFromInt(col)) + 0.5;
-        const y = @as(f64, @floatFromInt(row)) + 0.5;
+        const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
+        const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
         return self.box_tree.pointerAt(x, y);
     }
 
@@ -379,8 +382,8 @@ pub const Surface = struct {
             return self.doc.clearHover();
         }
         self.hover_cell = .{ col, row };
-        const x = @as(f64, @floatFromInt(col)) + 0.5;
-        const y = @as(f64, @floatFromInt(row)) + 0.5;
+        const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
+        const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
         return self.doc.setHoverTarget(self.box_tree.elementFromPoint(x, y));
     }
 
@@ -401,12 +404,12 @@ pub const Surface = struct {
             _ = self.doc.clearHover();
             return;
         }
-        const x = @as(f64, @floatFromInt(point[0])) + 0.5;
-        const y = @as(f64, @floatFromInt(point[1])) + 0.5;
+        const x = style.LayoutUnit.fromUsize(point[0]).add(style.LayoutUnit.half);
+        const y = style.LayoutUnit.fromUsize(point[1]).add(style.LayoutUnit.half);
         _ = self.doc.setHoverTarget(self.box_tree.elementFromPoint(x, y));
     }
 
-    fn ensureLayout(self: *Surface) !void {
+    pub fn ensureLayout(self: *Surface) !void {
         if (self.box_tree.needs_rebuild) {
             try self.box_tree.rebuild(&self.doc);
         }

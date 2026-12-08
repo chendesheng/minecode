@@ -98,10 +98,10 @@ pub const OutputViewPane = struct {
     }
 
     pub fn render(self: *OutputViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         const fg = if (theme) |p| p.colorOr("editor.foreground", .{ .r = 210, .g = 210, .b = 210 }) else ui.Color{ .r = 210, .g = 210, .b = 210 };
         const bg = if (theme) |p| p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
@@ -127,7 +127,7 @@ pub const OutputViewPane = struct {
         const active = self.service.active;
         try renderBodyDom(
             doc,
-            .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) },
+            ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)),
             if (active) |channel| channel.descriptor.label else null,
             if (active) |channel| channel.model.content else "",
             &self.scroll,
@@ -154,10 +154,10 @@ fn renderBodyDom(
     fg: ui.Color,
 ) !void {
     const root = doc.root orelse return;
-    const left = ui.cell.snap(rect.x);
-    const top = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const left = rect.x.snap();
+    const top = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (width == 0 or height == 0) return;
     const label = title orelse {
         try appendTextSpan(doc, root, left, top, width, "No output channels", fg, false);
@@ -240,7 +240,7 @@ test "View: output body builds the title, lines and no-channel message" {
 
     var scroll: usize = 0;
     var page_rows: usize = 0;
-    try renderBodyDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg);
+    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg);
     try std.testing.expectEqual(@as(usize, 3), page_rows);
     // Bottom-anchored: scroll 0 shows the tail, so "two", "three" and "four".
     const title = root.firstChild().?;
@@ -266,12 +266,12 @@ test "View: output body builds the title, lines and no-channel message" {
     // Scrolling up keeps the existing offset semantics: one line per unit.
     scroll = 1;
     root.clearChildren();
-    try renderBodyDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
     try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
 
     // Without an active channel the body is the no-channel message only.
     root.clearChildren();
-    try renderBodyDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, null, "", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg);
     try std.testing.expect(root.firstChild() != null);
     try std.testing.expect(root.firstChild().?.nextSibling() == null);
     try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.asText().data);

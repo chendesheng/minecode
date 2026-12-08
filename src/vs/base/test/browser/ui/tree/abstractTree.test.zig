@@ -58,7 +58,7 @@ test "AbstractTree: renders the initial projection" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, '0'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(0, 2)]);
@@ -159,7 +159,7 @@ test "AbstractTree: identity view state restores collapsed nodes, selected eleme
     try fixture.tree.refresh();
     var grid = try ui.CellGrid.init(a, 10, 2);
     defer grid.deinit();
-    fixture.tree.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 2 });
+    fixture.tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 2));
     fixture.tree.setSelectionNode(try fixture.model.getNode(3));
     fixture.tree.widget.view.setScrollTop(1);
     var state = try fixture.tree.getViewState(identity);

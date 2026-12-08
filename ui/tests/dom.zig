@@ -469,8 +469,8 @@ test "Node: input listener removes its target before change dispatch" {
 
 test "Node: compact struct sizes stay bounded" {
     try std.testing.expect(@sizeOf(Node) <= 64);
-    try std.testing.expect(@sizeOf(ui.dom.ElementNode) <= 128);
-    try std.testing.expect(@sizeOf(ui.dom.TextNode) <= 176);
+    try std.testing.expect(@sizeOf(ui.dom.ElementNode) <= 96);
+    try std.testing.expect(@sizeOf(ui.dom.TextNode) <= 136);
 }
 
 test "Node: SSO, pooled and heap text storage with repeated updates and self-aliasing" {

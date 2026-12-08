@@ -31,7 +31,7 @@ test "StatusbarPart: horizontal padding stays outside entry hit and hover areas"
     for ([_]usize{ 24, 5, 2, 1 }) |width| {
         for ([_]@TypeOf(left.handle){ left.handle, right.handle }) |handle| {
             part.setHovered(handle);
-            try part.render(&grid, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = 1 }, .{});
+            try part.render(&grid, ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1), .{});
             const row = try rowText(&grid, 0);
             defer std.testing.allocator.free(row);
             for ([_]usize{ 0, width - 1 }) |column| {
@@ -68,7 +68,7 @@ test "StatusbarPart: left/right order, compact location and hit testing" {
 
     var grid = try ui.CellGrid.init(std.testing.allocator, 24, 1);
     defer grid.deinit();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 24, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 24, 1), .{});
 
     const row = try rowText(&grid, 0);
     defer std.testing.allocator.free(row);
@@ -92,14 +92,14 @@ test "StatusbarPart: visibility, overrides and duplicate-id disposal" {
     var grid = try ui.CellGrid.init(std.testing.allocator, 16, 1);
     defer grid.deinit();
 
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 16, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
     var row = try rowText(&grid, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "A") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "B") != null);
 
     part.updateEntryVisibility("same", false);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 16, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
     std.testing.allocator.free(row);
     row = try rowText(&grid, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "A") == null);
@@ -108,13 +108,13 @@ test "StatusbarPart: visibility, overrides and duplicate-id disposal" {
     part.updateEntryVisibility("same", true);
     const override = try part.overrideEntry("same", .{ .text = "OVR" });
     defer override.dispose();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 16, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
     std.testing.allocator.free(row);
     row = try rowText(&grid, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "OVR") != null);
 
     second.dispose();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 16, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
     std.testing.allocator.free(row);
     row = try rowText(&grid, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "OVR") != null);
@@ -140,7 +140,7 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     var grid = try ui.CellGrid.init(std.testing.allocator, 24, 2);
     defer grid.deinit();
     part.setHovered(first.handle);
-    try part.render(&grid, .{ .x = 0, .y = 1, .w = 24, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 1, 24, 1), .{});
     const tooltip = try rowText(&grid, 0);
     defer std.testing.allocator.free(tooltip);
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "first tooltip") != null);
@@ -195,7 +195,7 @@ test "StatusbarPart: multiple right entries stay on the row" {
 
     var grid = try ui.CellGrid.init(std.testing.allocator, 30, 1);
     defer grid.deinit();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 30, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 30, 1), .{});
     const row = try rowText(&grid, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "R1") != null);
@@ -213,7 +213,7 @@ test "StatusbarPart: hover background covers only the hovered item" {
     var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
     defer grid.deinit();
     part.setHovered(middle.handle);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
 
     const row = try rowText(&grid, 0);
     defer std.testing.allocator.free(row);
@@ -273,7 +273,7 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     // partners ("repo" and "S") with standard_hover_background, leaving
     // "Problems" at the base bar background.
     part.setHovered(branch.handle);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
 
     const row = try rowText(&grid, 0);
     defer std.testing.allocator.free(row);
@@ -309,7 +309,7 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
 
     // Transitive compact group: hovering "repo" also lights "S".
     part.setHovered(provider.handle);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
     try std.testing.expectEqual(compact_hover, grid.bg[grid.index(repo_col, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(main_col, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
@@ -318,7 +318,7 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     // Hovering "Problems" (last left-aligned item) highlights symmetrically
     // on both sides without bleeding into "S".
     part.setHovered(problems.handle);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
     try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col - 1, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col, 0)]);

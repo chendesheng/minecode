@@ -176,15 +176,15 @@ pub const TerminalScrollbar = struct {
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(gutter) },
             .top = .{ .cells = @floatFromInt(layout.getCurrentViewport().height) },
-            .width = .{ .cells = state_x.getRectangleLargeSize() },
+            .width = .{ .cells = @floatCast(state_x.getRectangleLargeSize()) },
             .height = .{ .cells = 1 },
             .background = self.theme.track,
         };
         const thumb_style: ui.Style = .{
             .position = .absolute,
-            .left = .{ .cells = state_x.getSliderPosition() },
+            .left = .{ .cells = @floatCast(state_x.getSliderPosition()) },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = state_x.getSliderSize() },
+            .width = .{ .cells = @floatCast(state_x.getSliderSize()) },
             .height = .{ .cells = 1 },
             .background = if (self.horizontal.drag != null) self.theme.thumb_active else if (self.horizontal.hovered) self.theme.thumb_hover else self.theme.thumb,
         };

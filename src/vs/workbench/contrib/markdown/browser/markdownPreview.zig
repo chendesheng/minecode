@@ -922,7 +922,7 @@ pub const MarkdownPreview = struct {
                 // is a block in the preview's row layout.
                 .display = .block,
                 .left = .{ .cells = @floatFromInt(1 + placement.col) },
-                .top = .{ .cells = @as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll)) },
+                .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll))) },
                 .width = .{ .cells = @floatFromInt(placement.cols) },
                 .height = .{ .cells = @floatFromInt(placement.rows) },
             });

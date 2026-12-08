@@ -206,7 +206,7 @@ fn renderSingleRow(view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *
     const elements = [_]list_mod.Element{@ptrCast(entry)};
     try view.list.replaceAll(&elements);
     view.list.setSelection(0);
-    try view.render(grid, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
+    try view.render(grid, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), true);
 }
 
 test "Extension list pre-release bookmark does not replace the extension icon" {

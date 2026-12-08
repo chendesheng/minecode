@@ -354,8 +354,8 @@ test "InputBox: framed style draws a border and insets the text" {
     try surface.render(&out.writer, .{});
 
     // `width` is the outer width: border, padding and eight content cells.
-    try std.testing.expectEqual(@as(f64, 12), root.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 12), root.boundingRect().floatW());
+    try std.testing.expectEqual(@as(f64, 3), root.boundingRect().floatH());
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, '┌'), grid.cluster[grid.index(0, 0)]);
     try std.testing.expectEqual(@as(u32, '┐'), grid.cluster[grid.index(11, 0)]);
@@ -403,7 +403,7 @@ test "InputBox: dense style stays one row with a focus background" {
     defer out.deinit();
     try surface.render(&out.writer, .{});
 
-    try std.testing.expectEqual(@as(f64, 1), root.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 1), root.boundingRect().floatH());
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, 'h'), grid.cluster[grid.index(0, 0)]);
     try std.testing.expectEqual(@as(u32, 'i'), grid.cluster[grid.index(1, 0)]);

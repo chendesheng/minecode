@@ -250,3 +250,15 @@ and has no three-pane merge view, gutter or conflict-action widgets yet. No
 class-ID range is allocated in this document. A future merge view port must
 assign a disjoint `u16` range, add a `view/media/mergeEditor_css.zig` sheet, and
 record the omitted selectors here.
+
+Layout geometry is owned by the derived box tree, not style declarations or DOM
+node payloads. Measure a laid-out node through `Node.boundingRect()` after
+`Surface.ensureLayout()`, or query a caller-owned layout tree directly.
+Authored cell lengths, percentages, edge/gap declarations, translations and
+flex factors use compact `f32` fields. The cascade converts padding, borders,
+margins, gaps and translations to signed Q25.6 `LayoutUnit`; cell/percentage
+dimensions resolve at layout time. Keep existing literal syntax and use
+`@floatCast` at dynamic `f64` host authoring boundaries. Box geometry and inline
+layout operate in fixed-point units; only dimensionless scaling ratios use
+floating-point arithmetic. Paint snaps edges to cells. The CSS subset still
+has no parser or general `calc()` expression support.

@@ -41,7 +41,7 @@ test "Testing output does not paint terminal marker sequences as text" {
     var body = domViewSurface.BodySurface.init(a);
     defer body.deinit();
     const doc = (try body.begin(48, 8, background)).?;
-    try output.renderDom(doc, .{ .x = 0, .y = 0, .w = 48, .h = 8 }, "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
+    try output.renderDom(doc, ui.Rect.fromFloats(0, 0, 48, 8), "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
     try body.finish(&grid, 0, 0, 48, 8);
     const first = try grid.rowText(a, 1);
     defer a.free(first);
@@ -56,7 +56,7 @@ test "Testing output builds absolute title and line spans and focuses the title"
     defer body.deinit();
     const doc = (try body.begin(20, 4, background)).?;
     var scroll: usize = 0;
-    try output.renderDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, "task", "one\ntwo\nthree\nfour\n", &scroll, true);
+    try output.renderDom(doc, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour\n", &scroll, true);
     const root = doc.root.?;
 
     var count: usize = 0;

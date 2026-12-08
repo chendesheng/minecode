@@ -112,6 +112,7 @@ pub const Position = style.Position;
 pub const Display = style.Display;
 pub const Visibility = style.Visibility;
 pub const Rect = style.Rect;
+pub const LayoutUnit = style.LayoutUnit;
 pub const Style = style.Style;
 pub const TextAlign = style.TextAlign;
 pub const TextOverflow = style.TextOverflow;

@@ -58,7 +58,7 @@ test "ListView: empty viewport" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    view.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    view.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
 }
 
 test "ListView: renders visible rows and clips the viewport" {
@@ -83,7 +83,7 @@ test "ListView: renders visible rows and clips the viewport" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    view.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    view.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'b'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 2)]);
@@ -91,7 +91,7 @@ test "ListView: renders visible rows and clips the viewport" {
     view.scrollBy(1);
     var grid2 = try ui.CellGrid.init(allocator, 10, 3);
     defer grid2.deinit();
-    view.render(&grid2, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    view.render(&grid2, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, 'b'), grid2.cluster[grid2.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'c'), grid2.cluster[grid2.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'd'), grid2.cluster[grid2.index(0, 2)]);
@@ -115,7 +115,7 @@ test "ListView: selection reveals the row" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    view.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    view.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(f64, 0), view.scroll_top);
 
     view.setSelection(4);
@@ -124,7 +124,7 @@ test "ListView: selection reveals the row" {
 
     var grid2 = try ui.CellGrid.init(allocator, 10, 3);
     defer grid2.deinit();
-    view.render(&grid2, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    view.render(&grid2, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, 'c'), grid2.cluster[grid2.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'e'), grid2.cluster[grid2.index(0, 2)]);
 }
@@ -147,7 +147,7 @@ test "ListView: dynamic row heights participate in geometry" {
     try testing.expectEqual(@as(f64, 1), view.maxScroll());
     var grid = try ui.CellGrid.init(allocator, 10, 5);
     defer grid.deinit();
-    view.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 5 });
+    view.render(&grid, ui.Rect.fromFloats(0, 0, 10, 5));
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'b'), grid.cluster[grid.index(0, 2)]);
     try testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 4)]);
@@ -156,7 +156,7 @@ test "ListView: dynamic row heights participate in geometry" {
     try testing.expectEqual(@as(f64, 1), view.scroll_top);
     var grid2 = try ui.CellGrid.init(allocator, 10, 5);
     defer grid2.deinit();
-    view.render(&grid2, .{ .x = 0, .y = 0, .w = 10, .h = 5 });
+    view.render(&grid2, ui.Rect.fromFloats(0, 0, 10, 5));
     try testing.expectEqual(@as(u32, 'b'), grid2.cluster[grid2.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'c'), grid2.cluster[grid2.index(0, 3)]);
 }
@@ -254,13 +254,13 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     });
     doc.setRoot(root);
 
-    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
     try testing.expectEqual(@as(usize, 3), counter.templates);
     try testing.expectEqual(@as(usize, 3), counter.elements);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
     // A repaint over the same window reuses every row template.
-    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
     try testing.expectEqual(@as(usize, 3), counter.templates);
     try testing.expectEqual(@as(usize, 6), counter.elements);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
@@ -268,7 +268,7 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     // Scrolling removes the row that left the window and creates only the
     // entering row; the shared rows keep their templates.
     view.scrollBy(1);
-    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
     try testing.expectEqual(@as(usize, 4), counter.templates);
     try testing.expectEqual(@as(usize, 1), counter.disposed);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
@@ -278,7 +278,7 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     counter.disposed_elements = 0;
     var replacement = Item{ .label = 'f' };
     try view.splice(2, 1, &.{@ptrCast(&replacement)});
-    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
     try testing.expectEqual(@as(usize, 1), counter.disposed_elements);
     try testing.expectEqual(@as(usize, 5), counter.templates);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());

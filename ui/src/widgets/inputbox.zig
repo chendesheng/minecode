@@ -421,7 +421,7 @@ pub const InputBox = struct {
             },
             .down, .move => {
                 if (event.button != .left) return false;
-                const left = cell.snap(root.asElement().rect.x);
+                const left = root.boundingRect().x.snap();
                 // The text starts after the border and left padding.
                 const local = event.x -| (left + self.textInset());
 

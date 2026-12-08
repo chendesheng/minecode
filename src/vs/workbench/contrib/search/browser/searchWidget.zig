@@ -517,8 +517,8 @@ pub const SearchWidget = struct {
 
     pub fn controlRect(self: *const SearchWidget, control: Control) ?ui.Rect {
         const node = self.controls[@backingInt(control)] orelse return null;
-        const rect = node.asElement().rect;
-        return if (rect.w > 0 and rect.h > 0) rect else null;
+        const rect = node.boundingRect();
+        return if (rect.floatW() > 0 and rect.floatH() > 0) rect else null;
     }
 
     pub fn clearHover(self: *SearchWidget) void {
@@ -644,9 +644,9 @@ fn appendElement(doc: *ui.Document, parent: ?*ui.Node, class: ?css.Class, style:
 }
 
 fn contains(node: *ui.Node, x: usize, y: usize) bool {
-    const rect = node.asElement().rect;
-    return x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right()) and
-        y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom());
+    const rect = node.boundingRect();
+    return x >= rect.x.snap() and x < rect.right().snap() and
+        y >= rect.y.snap() and y < rect.bottom().snap();
 }
 
 test "SearchWidget: renders search row and toggle controls" {
@@ -695,9 +695,9 @@ test "SearchWidget: centers and aligns Search Editor icon buttons" {
     };
     for (buttons) |button| {
         const rect = widget.controlRect(button.control).?;
-        const left = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        try std.testing.expectEqual(right, ui.cell.snap(rect.right()));
+        const left = rect.x.snap();
+        const y = rect.y.snap();
+        try std.testing.expectEqual(right, rect.right().snap());
         try std.testing.expectEqual(@as(usize, 3), right - left);
         try std.testing.expectEqual(button.icon, grid.cluster[grid.index(left + 1, y)]);
     }
@@ -718,7 +718,7 @@ test "SearchWidget: mouse clicks toggle options and place the caret" {
     }.callback };
     try widget.render(28);
     const rect = widget.controlRect(.regex).?;
-    var event = ui.MouseEvent{ .kind = .down, .x = ui.cell.snap(rect.x), .y = ui.cell.snap(rect.y), .button = .left };
+    var event = ui.MouseEvent{ .kind = .down, .x = rect.x.snap(), .y = rect.y.snap(), .button = .left };
     try std.testing.expect(widget.handleMouse(event.x, event.y, &event));
     try std.testing.expectEqual(Option.regex, state.option.?);
 }
@@ -789,9 +789,9 @@ test "SearchWidget: narrow toolbar gives the input the remaining columns" {
         const first = widget.controlRect(.match_case).?;
         const second = widget.controlRect(.whole_word).?;
         const third = widget.controlRect(.regex).?;
-        try std.testing.expectEqual(@as(f64, 3), second.x - first.x);
-        try std.testing.expectEqual(@as(f64, 3), third.x - second.x);
-        try std.testing.expectEqual(@as(f64, 2), first.w);
-        try std.testing.expectEqual(@as(f64, 2), widget.controlRect(.replace_all).?.w);
+        try std.testing.expectEqual(@as(f64, 3), second.floatX() - first.floatX());
+        try std.testing.expectEqual(@as(f64, 3), third.floatX() - second.floatX());
+        try std.testing.expectEqual(@as(f64, 2), first.floatW());
+        try std.testing.expectEqual(@as(f64, 2), widget.controlRect(.replace_all).?.floatW());
     }
 }

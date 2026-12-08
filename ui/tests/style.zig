@@ -15,13 +15,13 @@ const Rect = ui.style.Rect;
 
 test "Rect intersects and clamps" {
     const r = Rect.intersect(
-        .{ .x = 0, .y = 0, .w = 10, .h = 5 },
-        .{ .x = 5, .y = 3, .w = 10, .h = 5 },
+        ui.Rect.fromFloats(0, 0, 10, 5),
+        ui.Rect.fromFloats(5, 3, 10, 5),
     );
-    try std.testing.expectEqual(@as(f64, 5), r.x);
-    try std.testing.expectEqual(@as(f64, 3), r.y);
-    try std.testing.expectEqual(@as(f64, 5), r.w);
-    try std.testing.expectEqual(@as(f64, 2), r.h);
+    try std.testing.expectEqual(@as(f64, 5), r.floatX());
+    try std.testing.expectEqual(@as(f64, 3), r.floatY());
+    try std.testing.expectEqual(@as(f64, 5), r.floatW());
+    try std.testing.expectEqual(@as(f64, 2), r.floatH());
 }
 
 test "Margin and Gap helpers" {
@@ -35,8 +35,8 @@ test "Margin and Gap helpers" {
     try std.testing.expectEqual(@as(f64, 0), auto_margin.left.resolve());
 
     const gap = Gap.all(1);
-    try std.testing.expectEqual(@as(f64, 1), gap.row);
-    try std.testing.expectEqual(@as(f64, 1), gap.column);
+    try std.testing.expectEqual(@as(f64, 1), gap.row.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), gap.column.toFloat());
 }
 
 test "Style.merge: later class wins and unset fields keep the base" {
@@ -94,9 +94,57 @@ test "Style.resolve: per-side box declarations" {
     }).resolve(ComputedStyle.initial(.block), .block);
     try std.testing.expectEqual(@as(f64, 2), child.margin.left.resolve());
     try std.testing.expectEqual(@as(f64, 0), child.margin.top.resolve());
-    try std.testing.expectEqual(@as(f64, 1), child.padding.top);
-    try std.testing.expectEqual(@as(f64, 0), child.padding.left);
-    try std.testing.expectEqual(@as(f64, 3), child.border.bottom);
-    try std.testing.expectEqual(@as(f64, 4), child.gap.column);
-    try std.testing.expectEqual(@as(f64, 0), child.gap.row);
+    try std.testing.expectEqual(@as(f64, 1), child.padding.top.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), child.padding.left.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), child.border.bottom.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), child.gap.column.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), child.gap.row.toFloat());
+}
+
+test "compact layout and style payloads" {
+    try std.testing.expectEqual(@as(usize, 16), @sizeOf(ui.Rect));
+    try std.testing.expectEqual(@as(usize, 16), @sizeOf(ui.style.Edges));
+    try std.testing.expectEqual(@as(usize, 8), @sizeOf(Dimension));
+    try std.testing.expectEqual(@as(usize, 32), @sizeOf(Margin));
+    try std.testing.expectEqual(@as(usize, 8), @sizeOf(Gap));
+    try std.testing.expectEqual(@as(usize, 32), @sizeOf(ui.box.TextFragment));
+    try std.testing.expectEqual(@as(usize, 16), @sizeOf(ui.box.InlineFragment));
+    try std.testing.expectEqual(@as(usize, 20), @sizeOf(ui.box.LineEllipsis));
+    try std.testing.expect(@sizeOf(Style) <= 360);
+    try std.testing.expect(@sizeOf(ComputedStyle) <= 216);
+    try std.testing.expect(@sizeOf(ui.LayoutBox) <= 480);
+}
+
+test "Style.applyToMasked converts authored lengths without losing cascade" {
+    const unit = ui.LayoutUnit;
+    const base = Style{ .padding = .{ .left = 1.25, .top = 1 }, .margin = .{ .right = .auto }, .translate_x = -0.5 };
+    const override = Style{ .padding = .{ .top = 2.5 }, .margin = .{ .left = .{ .cells = 0.5 } }, .gap = .{ .row = 0.25 } };
+    var resolved = ComputedStyle.initial(.block);
+    base.applyToMasked(base.computeMask(), &resolved);
+    override.applyToMasked(override.computeMask(), &resolved);
+    try std.testing.expectEqual(unit.fromFloat(1.25), resolved.padding.left);
+    try std.testing.expectEqual(unit.fromFloat(2.5), resolved.padding.top);
+    try std.testing.expectEqual(unit.fromFloat(-0.5), resolved.translate_x);
+    try std.testing.expectEqual(unit.fromFloat(0.25), resolved.gap.row);
+    try std.testing.expectEqual(unit.half, resolved.margin.left.cells);
+    try std.testing.expect(resolved.margin.right.isAuto());
+
+    var unmasked = ComputedStyle.initial(.block);
+    base.applyTo(&unmasked);
+    override.applyTo(&unmasked);
+    try std.testing.expectEqualDeep(resolved, unmasked);
+}
+
+test "Rect float convenience accessors preserve fixed geometry" {
+    const rect = ui.Rect.fromFloats(-0.5, 2.25, 3.5, 4.75);
+    try std.testing.expectEqual(@as(f64, -0.5), rect.floatX());
+    try std.testing.expectEqual(@as(f64, 2.25), rect.floatY());
+    try std.testing.expectEqual(@as(f64, 3.5), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 4.75), rect.floatH());
+    try std.testing.expectEqual(@as(f64, 3), rect.floatRight());
+    try std.testing.expectEqual(@as(f64, 7), rect.floatBottom());
+    const a = ui.Rect.fromFloats(0, 0, 100.0 / 3.0, 1);
+    const b = ui.Rect.fromFloats(100.0 / 3.0, 0, 100.0 / 3.0, 1);
+    try std.testing.expectEqual(a.right(), b.x);
+    try std.testing.expectEqual(@as(usize, 16), @sizeOf(ui.Rect));
 }

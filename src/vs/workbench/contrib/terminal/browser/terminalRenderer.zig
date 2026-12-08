@@ -14,10 +14,10 @@ const TerminalEmulator = emulator_mod.TerminalEmulator;
 pub fn paint(emulator: *TerminalEmulator, grid: *ui.CellGrid, rect: ui.Rect) !void {
     emulator.update() catch return;
     const state = &emulator.frame;
-    const origin_x = ui.cell.snap(rect.x);
-    const origin_y = ui.cell.snap(rect.y);
-    const width = @min(ui.cell.snap(rect.w), grid.cols -| origin_x);
-    const height = @min(ui.cell.snap(rect.h), grid.rows -| origin_y);
+    const origin_x = rect.x.snap();
+    const origin_y = rect.y.snap();
+    const width = @min(rect.w.snap(), grid.cols -| origin_x);
+    const height = @min(rect.h.snap(), grid.rows -| origin_y);
     if (width == 0 or height == 0) return;
 
     const rows = @min(@as(usize, state.rows), height);
@@ -63,10 +63,10 @@ pub const Cursor = struct {
 pub fn cursorCell(emulator: *const TerminalEmulator, rect: ui.Rect) ?Cursor {
     const state = &emulator.frame;
     if (!state.cursor_visible) return null;
-    const origin_x = ui.cell.snap(rect.x);
-    const origin_y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const origin_x = rect.x.snap();
+    const origin_y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (state.cursor_x >= width or state.cursor_y >= height) return null;
     return .{ .col = origin_x + state.cursor_x, .row = origin_y + state.cursor_y };
 }

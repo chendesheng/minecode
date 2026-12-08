@@ -7,6 +7,7 @@ const style = ui.style;
 const Leaf = ui.text_layout.Leaf;
 const Wrapped = ui.text_layout.Wrapped;
 const layoutRun = ui.text_layout.layoutRun;
+const Unit = ui.LayoutUnit;
 
 test "text_layout: normal wraps at UAX14 opportunities" {
     const allocator = std.testing.allocator;
@@ -39,10 +40,10 @@ test "text_layout: normal wraps at UAX14 opportunities" {
         .tables = &tables,
         .text_style = .{},
         .text_align = .left,
-        .max_width = 5,
+        .max_width = Unit.fromInt(5),
         .tab_size = 4,
-        .origin_x = 0,
-        .origin_y = 0,
+        .origin_x = Unit.fromInt(0),
+        .origin_y = Unit.fromInt(0),
     }, &leaves);
     try std.testing.expectEqual(@as(usize, 3), wrapped.lines.len);
     try std.testing.expectEqualStrings("one", wrapped.lines[0].segments[0].text);
@@ -71,10 +72,10 @@ fn testWrap(
         .tables = tables,
         .text_style = ts,
         .text_align = text_align,
-        .max_width = width,
+        .max_width = Unit.fromFloat(width),
         .tab_size = 4,
-        .origin_x = 0,
-        .origin_y = 0,
+        .origin_x = Unit.fromInt(0),
+        .origin_y = Unit.fromInt(0),
     }, &leaves);
 }
 
@@ -126,7 +127,7 @@ test "text_layout: last fitting break, otherwise the unbreakable word overflows"
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "abcdef ghi", .{}, 3, .left);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines.len);
     try std.testing.expectEqualStrings("abcdef", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 6), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 6), wrapped.lines[0].width.toFloat());
     try std.testing.expectEqualStrings("ghi", wrapped.lines[1].segments[0].text);
 }
 
@@ -181,8 +182,8 @@ test "text_layout: text-align offsets every line" {
     defer arena.deinit();
 
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "a bb", .{}, 3, .center);
-    try std.testing.expectEqual(@as(f64, 1), wrapped.lines[0].segments[0].x);
-    try std.testing.expectEqual(@as(f64, 0.5), wrapped.lines[1].segments[0].x);
+    try std.testing.expectEqual(@as(f64, 1), wrapped.lines[0].segments[0].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 0.5), wrapped.lines[1].segments[0].x.toFloat());
 }
 
 test "text_layout: pre-line keeps newlines but collapses spaces" {
@@ -226,7 +227,7 @@ test "text_layout: CJK opportunities break before a wide glyph" {
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "中中", .{}, 2, .left);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines.len);
     try std.testing.expectEqualStrings("中", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width.toFloat());
 }
 
 test "text_layout: pre keeps newlines and expands tabs" {
@@ -243,7 +244,7 @@ test "text_layout: pre keeps newlines and expands tabs" {
     }, 20, .left);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines.len);
     try std.testing.expectEqualStrings("a   b", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].width.toFloat());
     try std.testing.expectEqualStrings("c", wrapped.lines[1].segments[0].text);
 }
 
@@ -301,10 +302,10 @@ test "text_layout: a text leaf override adds break-anywhere candidates" {
         .tables = &tables,
         .text_style = .{},
         .text_align = .left,
-        .max_width = 3,
+        .max_width = Unit.fromInt(3),
         .tab_size = 4,
-        .origin_x = 0,
-        .origin_y = 0,
+        .origin_x = Unit.fromInt(0),
+        .origin_y = Unit.fromInt(0),
     }, &leaves);
     try std.testing.expectEqual(@as(usize, 3), wrapped.lines.len);
     try std.testing.expectEqualStrings("ab", wrapped.lines[0].segments[0].text);
@@ -325,7 +326,7 @@ test "text_layout: break-spaces keeps trailing spaces in the line width" {
         .white_space = .break_spaces,
     }, 10, .left);
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
-    try std.testing.expectEqual(@as(f64, 3), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 3), wrapped.lines[0].width.toFloat());
     try std.testing.expectEqualStrings("a  ", wrapped.lines[0].segments[0].text);
 }
 
@@ -376,10 +377,10 @@ fn testRun(
         .tables = tables,
         .text_style = ts,
         .text_align = text_align,
-        .max_width = width,
+        .max_width = Unit.fromFloat(width),
         .tab_size = 4,
-        .origin_x = 0,
-        .origin_y = 0,
+        .origin_x = Unit.fromInt(0),
+        .origin_y = Unit.fromInt(0),
     }, leaves);
 }
 
@@ -411,13 +412,13 @@ test "text_layout: single pre line bypasses wrapping with one segment" {
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines[0].segments.len);
     try std.testing.expectEqualStrings("hello world", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 11), wrapped.lines[0].segments[0].width);
-    try std.testing.expectEqual(@as(f64, 11), wrapped.lines[0].width);
-    try std.testing.expectEqual(@as(f64, 11), wrapped.max_line_width);
-    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].x);
-    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].y);
-    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].text_top);
-    try std.testing.expectEqual(@as(f64, 1), wrapped.height);
+    try std.testing.expectEqual(@as(f64, 11), wrapped.lines[0].segments[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 11), wrapped.lines[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 11), wrapped.max_line_width.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].text_top.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), wrapped.height.toFloat());
     try std.testing.expect(!wrapped.wrapped);
 }
 
@@ -447,7 +448,7 @@ test "text_layout: single line fast path covers nowrap and keep-all" {
     );
     try std.testing.expectEqual(@as(usize, 1), nowrap.lines.len);
     try std.testing.expectEqualStrings("one two three", nowrap.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 13), nowrap.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 13), nowrap.lines[0].width.toFloat());
 
     const keep_all_leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
@@ -465,7 +466,7 @@ test "text_layout: single line fast path covers nowrap and keep-all" {
     );
     try std.testing.expectEqual(@as(usize, 1), keep_all.lines.len);
     try std.testing.expectEqualStrings("one two three", keep_all.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 13), keep_all.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 13), keep_all.lines[0].width.toFloat());
 }
 
 test "text_layout: single line fast path measures wide glyphs from captured widths" {
@@ -507,8 +508,8 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
     );
     try std.testing.expectEqual(@as(usize, 1), wide.lines.len);
     try std.testing.expectEqualStrings("中中", wide.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 4), wide.lines[0].segments[0].width);
-    try std.testing.expectEqual(@as(f64, 4), wide.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 4), wide.lines[0].segments[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), wide.lines[0].width.toFloat());
 
     // The default terminal policy measures both glyphs as wide too; the fast
     // path must use the widths captured for the document, not re-measure.
@@ -522,7 +523,7 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
         .left,
     );
     try std.testing.expectEqual(@as(usize, 1), default_result.lines.len);
-    try std.testing.expectEqual(@as(f64, 4), default_result.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 4), default_result.lines[0].width.toFloat());
 
     // A host measurer that treats the glyphs as narrow is honored as-is.
     const flat = try testRun(
@@ -535,7 +536,7 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
         .left,
     );
     try std.testing.expectEqual(@as(usize, 1), flat.lines.len);
-    try std.testing.expectEqual(@as(f64, 2), flat.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 2), flat.lines[0].width.toFloat());
 }
 
 test "text_layout: preserving tabs expand and keep the run column across leaves" {
@@ -565,12 +566,12 @@ test "text_layout: preserving tabs expand and keep the run column across leaves"
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines[0].segments.len);
     try std.testing.expectEqualStrings("a   b", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].segments[0].width);
+    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].segments[0].width.toFloat());
     // Column 5 after the first leaf, so the second tab advances to stop 8.
     try std.testing.expectEqualStrings("   c", wrapped.lines[0].segments[1].text);
-    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].segments[1].x);
-    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].segments[1].width);
-    try std.testing.expectEqual(@as(f64, 9), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 5), wrapped.lines[0].segments[1].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].segments[1].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 9), wrapped.lines[0].width.toFloat());
 }
 
 test "text_layout: mixed pre and normal leaves keep the boundary collapse" {
@@ -594,13 +595,13 @@ test "text_layout: mixed pre and normal leaves keep the boundary collapse" {
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines[0].segments.len);
     try std.testing.expectEqualStrings("a ", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].segments[0].width);
-    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].x);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].segments[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 0), wrapped.lines[0].segments[0].x.toFloat());
     // The normal leaf's leading space collapses against the pre leaf's space.
     try std.testing.expectEqualStrings("b", wrapped.lines[0].segments[1].text);
-    try std.testing.expectEqual(@as(f64, 1), wrapped.lines[0].segments[1].width);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].segments[1].x);
-    try std.testing.expectEqual(@as(f64, 3), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 1), wrapped.lines[0].segments[1].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].segments[1].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), wrapped.lines[0].width.toFloat());
     try std.testing.expect(!wrapped.wrapped);
 }
 
@@ -619,14 +620,14 @@ test "text_layout: trailing spaces follow white-space at the run end" {
     }, 10, .left);
     try std.testing.expectEqual(@as(usize, 1), pre.lines.len);
     try std.testing.expectEqualStrings("a  ", pre.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 3), pre.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 3), pre.lines[0].width.toFloat());
 
     // `pre-wrap` hangs them from the line width but paints them.
     const pre_wrap = try testWrap(arena.allocator(), &doc, &tables, "a  ", .{
         .white_space = .pre_wrap,
     }, 10, .left);
     try std.testing.expectEqual(@as(usize, 1), pre_wrap.lines.len);
-    try std.testing.expectEqual(@as(f64, 1), pre_wrap.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 1), pre_wrap.lines[0].width.toFloat());
 
     // `break-spaces` keeps them like `pre`.
     const break_spaces = try testWrap(arena.allocator(), &doc, &tables, "a  ", .{
@@ -634,7 +635,7 @@ test "text_layout: trailing spaces follow white-space at the run end" {
     }, 10, .left);
     try std.testing.expectEqual(@as(usize, 1), break_spaces.lines.len);
     try std.testing.expectEqualStrings("a  ", break_spaces.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 3), break_spaces.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 3), break_spaces.lines[0].width.toFloat());
 
     // Collapsing white-space trims the run-edge space entirely.
     const nowrap = try testWrap(arena.allocator(), &doc, &tables, "a  ", .{
@@ -642,7 +643,7 @@ test "text_layout: trailing spaces follow white-space at the run end" {
     }, 10, .left);
     try std.testing.expectEqual(@as(usize, 1), nowrap.lines.len);
     try std.testing.expectEqualStrings("a", nowrap.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 1), nowrap.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 1), nowrap.lines[0].width.toFloat());
 }
 
 test "text_layout: single line fast path places atomic items" {
@@ -661,11 +662,11 @@ test "text_layout: single line fast path places atomic items" {
         .{ .text = .{ .box = &before, .data = "a", .text_style = .{ .white_space = .pre } } },
         .{ .atomic = .{
             .box = &atomic_box,
-            .width = 2,
-            .height = 1,
-            .baseline = 1,
-            .margin_left = 0,
-            .margin_right = 0,
+            .width = Unit.fromInt(2),
+            .height = Unit.fromInt(1),
+            .baseline = Unit.fromInt(1),
+            .margin_left = Unit.fromInt(0),
+            .margin_right = Unit.fromInt(0),
         } },
         .{ .text = .{ .box = &after, .data = "b", .text_style = .{ .white_space = .pre } } },
     };
@@ -682,14 +683,14 @@ test "text_layout: single line fast path places atomic items" {
     const segments = wrapped.lines[0].segments;
     try std.testing.expectEqual(@as(usize, 3), segments.len);
     try std.testing.expectEqualStrings("a", segments[0].text);
-    try std.testing.expectEqual(@as(f64, 0), segments[0].x);
-    try std.testing.expectEqual(@as(f64, 2), segments[1].width);
-    try std.testing.expectEqual(@as(f64, 1), segments[1].x);
-    try std.testing.expectEqual(@as(f64, 2), segments[1].advance);
+    try std.testing.expectEqual(@as(f64, 0), segments[0].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), segments[1].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), segments[1].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), segments[1].advance.toFloat());
     try std.testing.expectEqualStrings("b", segments[2].text);
-    try std.testing.expectEqual(@as(f64, 3), segments[2].x);
-    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].width);
-    try std.testing.expectEqual(@as(f64, 1), wrapped.height);
+    try std.testing.expectEqual(@as(f64, 3), segments[2].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), wrapped.height.toFloat());
 }
 
 test "text_layout: a many-line paragraph keeps line and segment output" {
@@ -720,14 +721,14 @@ test "text_layout: a many-line paragraph keeps line and segment output" {
         try std.testing.expectEqualStrings(words[line_index], line.segments[0].text);
         try std.testing.expectEqual(
             @as(f64, @floatFromInt(words[line_index].len)),
-            line.segments[0].width,
+            line.segments[0].width.toFloat(),
         );
-        try std.testing.expectEqual(@as(f64, 0), line.segments[0].x);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(line_index)), line.y);
-        try std.testing.expectEqual(@as(f64, 1), line.height);
+        try std.testing.expectEqual(@as(f64, 0), line.segments[0].x.toFloat());
+        try std.testing.expectEqual(@as(f64, @floatFromInt(line_index)), line.y.toFloat());
+        try std.testing.expectEqual(@as(f64, 1), line.height.toFloat());
     }
-    try std.testing.expectEqual(@as(f64, 5), wrapped.max_line_width);
-    try std.testing.expectEqual(@as(f64, 10), wrapped.height);
+    try std.testing.expectEqual(@as(f64, 5), wrapped.max_line_width.toFloat());
+    try std.testing.expectEqual(@as(f64, 10), wrapped.height.toFloat());
     try std.testing.expect(wrapped.wrapped);
 }
 
@@ -857,9 +858,9 @@ test "text_layout: default measure wraps CJK at wide-glyph boundaries" {
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "中中中", .{}, 4, .left);
     try std.testing.expectEqual(@as(usize, 2), wrapped.lines.len);
     try std.testing.expectEqualStrings("中中", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].width.toFloat());
     try std.testing.expectEqualStrings("中", wrapped.lines[1].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[1].width);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[1].width.toFloat());
 }
 
 test "text_layout: default measure keeps emoji clusters unbroken" {
@@ -875,7 +876,7 @@ test "text_layout: default measure keeps emoji clusters unbroken" {
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, family, .{}, 2, .left);
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqualStrings(family, wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width.toFloat());
 }
 
 test "text_layout: default measure counts a combining sequence as one column" {
@@ -889,7 +890,7 @@ test "text_layout: default measure counts a combining sequence as one column" {
 
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "e\u{0301}e\u{0301}", .{}, 2, .left);
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
-    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width.toFloat());
 }
 
 test "text_layout: mixed ASCII and Unicode preserve whitespace collapsing" {
@@ -904,5 +905,5 @@ test "text_layout: mixed ASCII and Unicode preserve whitespace collapsing" {
     const wrapped = try testWrap(arena.allocator(), &doc, &tables, "ab  e\u{0301}  中  cd", .{}, 30, .left);
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqualStrings("ab e\u{0301} 中 cd", wrapped.lines[0].segments[0].text);
-    try std.testing.expectEqual(@as(f64, 10), wrapped.lines[0].width);
+    try std.testing.expectEqual(@as(f64, 10), wrapped.lines[0].width.toFloat());
 }

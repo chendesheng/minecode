@@ -47,7 +47,7 @@ fn step(state: *State, _: usize) !void {
     // Scroll every remaining row up one cell.
     for (state.lines, 0..) |line, index| {
         if (index == state.head) continue;
-        if (!state.surface.box_tree.translateSubtree(line, 0, -1)) return error.MissingBox;
+        if (!state.surface.box_tree.translateSubtree(line, ui.LayoutUnit.zero, ui.LayoutUnit.fromInt(-1))) return error.MissingBox;
     }
 
     // Recycle the row that left the viewport and append the entering row.

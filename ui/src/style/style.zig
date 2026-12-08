@@ -11,6 +11,8 @@
 
 const std = @import("std");
 
+pub const LayoutUnit = @import("layout_unit.zig").LayoutUnit;
+
 pub const Color = struct {
     r: u8,
     g: u8,
@@ -24,34 +26,35 @@ pub const Color = struct {
 /// A length in layout units (terminal cells).
 pub const Dimension = union(enum) {
     auto,
-    cells: f64,
-    percent: f64,
+    cells: f32,
+    percent: f32,
 };
 
 pub const Edges = struct {
-    top: f64 = 0,
-    right: f64 = 0,
-    bottom: f64 = 0,
-    left: f64 = 0,
+    top: LayoutUnit = LayoutUnit.zero,
+    right: LayoutUnit = LayoutUnit.zero,
+    bottom: LayoutUnit = LayoutUnit.zero,
+    left: LayoutUnit = LayoutUnit.zero,
 
     pub fn all(value: f64) Edges {
-        return .{ .top = value, .right = value, .bottom = value, .left = value };
+        const unit = LayoutUnit.fromFloat(value);
+        return .{ .top = unit, .right = unit, .bottom = unit, .left = unit };
     }
 
-    pub fn horizontal(self: Edges) f64 {
-        return self.left + self.right;
+    pub fn horizontal(self: Edges) LayoutUnit {
+        return self.left.add(self.right);
     }
 
-    pub fn vertical(self: Edges) f64 {
-        return self.top + self.bottom;
+    pub fn vertical(self: Edges) LayoutUnit {
+        return self.top.add(self.bottom);
     }
 
     pub fn nonNegative(self: Edges) Edges {
         return .{
-            .top = @max(0, self.top),
-            .right = @max(0, self.right),
-            .bottom = @max(0, self.bottom),
-            .left = @max(0, self.left),
+            .top = self.top.max(LayoutUnit.zero),
+            .right = self.right.max(LayoutUnit.zero),
+            .bottom = self.bottom.max(LayoutUnit.zero),
+            .left = self.left.max(LayoutUnit.zero),
         };
     }
 };
@@ -59,13 +62,13 @@ pub const Edges = struct {
 /// Per-side declaration for padding and border widths. Sides left unset keep
 /// the value contributed by an earlier class (or the initial zero).
 pub const EdgeDecl = struct {
-    top: ?f64 = null,
-    right: ?f64 = null,
-    bottom: ?f64 = null,
-    left: ?f64 = null,
+    top: ?f32 = null,
+    right: ?f32 = null,
+    bottom: ?f32 = null,
+    left: ?f32 = null,
 
     pub fn all(value: f64) EdgeDecl {
-        return .{ .top = value, .right = value, .bottom = value, .left = value };
+        return .{ .top = @floatCast(value), .right = @floatCast(value), .bottom = @floatCast(value), .left = @floatCast(value) };
     }
 };
 
@@ -183,7 +186,7 @@ pub const TextStyle = struct {
 /// free space in a flex line (css-flexbox-1 §8.1) and center a definite-width
 /// block horizontally.
 pub const MarginEdge = union(enum) {
-    cells: f64,
+    cells: f32,
     auto,
 
     /// The numeric value, with `auto` resolved to zero. Callers that care
@@ -200,19 +203,50 @@ pub const MarginEdge = union(enum) {
     }
 };
 
+/// Resolved margin edge retains the auto marker until layout distributes free space.
+pub const ComputedMarginEdge = union(enum) {
+    cells: LayoutUnit,
+    auto,
+
+    pub fn fromDecl(decl: MarginEdge) ComputedMarginEdge {
+        return switch (decl) {
+            .auto => .auto,
+            .cells => |value| .{ .cells = LayoutUnit.fromFloat(value) },
+        };
+    }
+
+    pub fn unit(self: ComputedMarginEdge) LayoutUnit {
+        return switch (self) {
+            .auto => LayoutUnit.zero,
+            .cells => |value| value,
+        };
+    }
+
+    pub fn resolve(self: ComputedMarginEdge) f64 {
+        return switch (self) {
+            .auto => 0,
+            .cells => |value| value.toFloat(),
+        };
+    }
+
+    pub fn isAuto(self: ComputedMarginEdge) bool {
+        return self == .auto;
+    }
+};
+
 /// Space outside the border box. Unlike `Edges`, each side can be `auto`.
 pub const Margin = struct {
-    top: MarginEdge = .{ .cells = 0 },
-    right: MarginEdge = .{ .cells = 0 },
-    bottom: MarginEdge = .{ .cells = 0 },
-    left: MarginEdge = .{ .cells = 0 },
+    top: ComputedMarginEdge = .{ .cells = LayoutUnit.zero },
+    right: ComputedMarginEdge = .{ .cells = LayoutUnit.zero },
+    bottom: ComputedMarginEdge = .{ .cells = LayoutUnit.zero },
+    left: ComputedMarginEdge = .{ .cells = LayoutUnit.zero },
 
     pub fn all(value: f64) Margin {
         return .{
-            .top = .{ .cells = value },
-            .right = .{ .cells = value },
-            .bottom = .{ .cells = value },
-            .left = .{ .cells = value },
+            .top = .{ .cells = LayoutUnit.fromFloat(value) },
+            .right = .{ .cells = LayoutUnit.fromFloat(value) },
+            .bottom = .{ .cells = LayoutUnit.fromFloat(value) },
+            .left = .{ .cells = LayoutUnit.fromFloat(value) },
         };
     }
 
@@ -241,31 +275,31 @@ pub const MarginDecl = struct {
 
     pub fn all(value: f64) MarginDecl {
         return .{
-            .top = .{ .cells = value },
-            .right = .{ .cells = value },
-            .bottom = .{ .cells = value },
-            .left = .{ .cells = value },
+            .top = .{ .cells = @floatCast(value) },
+            .right = .{ .cells = @floatCast(value) },
+            .bottom = .{ .cells = @floatCast(value) },
+            .left = .{ .cells = @floatCast(value) },
         };
     }
 };
 
 /// Row and column gaps between flex lines and flex items, in cells.
 pub const Gap = struct {
-    row: f64 = 0,
-    column: f64 = 0,
+    row: LayoutUnit = LayoutUnit.zero,
+    column: LayoutUnit = LayoutUnit.zero,
 
     pub fn all(value: f64) Gap {
-        return .{ .row = value, .column = value };
+        return .{ .row = LayoutUnit.fromFloat(value), .column = LayoutUnit.fromFloat(value) };
     }
 };
 
 /// Per-axis gap declaration for class merging.
 pub const GapDecl = struct {
-    row: ?f64 = null,
-    column: ?f64 = null,
+    row: ?f32 = null,
+    column: ?f32 = null,
 
     pub fn all(value: f64) GapDecl {
-        return .{ .row = value, .column = value };
+        return .{ .row = @floatCast(value), .column = @floatCast(value) };
     }
 };
 
@@ -356,8 +390,8 @@ pub const Style = struct {
     align_items: ?AlignItems = null,
     align_self: ?AlignSelf = null,
     align_content: ?AlignContent = null,
-    flex_grow: ?f64 = null,
-    flex_shrink: ?f64 = null,
+    flex_grow: ?f32 = null,
+    flex_shrink: ?f32 = null,
     flex_basis: ?Dimension = null,
     order: ?i32 = null,
     gap: ?GapDecl = null,
@@ -374,8 +408,8 @@ pub const Style = struct {
     pointer: ?Pointer = null,
 
     z_index: ?i32 = null,
-    translate_x: ?f64 = null,
-    translate_y: ?f64 = null,
+    translate_x: ?f32 = null,
+    translate_y: ?f32 = null,
 
     /// Merge `over` on top of `base`: later non-null declarations win, and
     /// per-side box declarations merge side by side.
@@ -405,33 +439,33 @@ pub const Style = struct {
     /// merging box declarations side by side without intermediate `Style` copies.
     pub fn applyTo(self: *const Style, result: *ComputedStyle) void {
         if (self.margin) |decl| {
-            if (decl.top) |v| result.margin.top = v;
-            if (decl.right) |v| result.margin.right = v;
-            if (decl.bottom) |v| result.margin.bottom = v;
-            if (decl.left) |v| result.margin.left = v;
+            if (decl.top) |v| result.margin.top = ComputedMarginEdge.fromDecl(v);
+            if (decl.right) |v| result.margin.right = ComputedMarginEdge.fromDecl(v);
+            if (decl.bottom) |v| result.margin.bottom = ComputedMarginEdge.fromDecl(v);
+            if (decl.left) |v| result.margin.left = ComputedMarginEdge.fromDecl(v);
         }
         if (self.padding) |decl| {
-            if (decl.top) |v| result.padding.top = v;
-            if (decl.right) |v| result.padding.right = v;
-            if (decl.bottom) |v| result.padding.bottom = v;
-            if (decl.left) |v| result.padding.left = v;
+            if (decl.top) |v| result.padding.top = LayoutUnit.fromFloat(v);
+            if (decl.right) |v| result.padding.right = LayoutUnit.fromFloat(v);
+            if (decl.bottom) |v| result.padding.bottom = LayoutUnit.fromFloat(v);
+            if (decl.left) |v| result.padding.left = LayoutUnit.fromFloat(v);
         }
         if (self.border) |decl| {
-            if (decl.top) |v| result.border.top = v;
-            if (decl.right) |v| result.border.right = v;
-            if (decl.bottom) |v| result.border.bottom = v;
-            if (decl.left) |v| result.border.left = v;
+            if (decl.top) |v| result.border.top = LayoutUnit.fromFloat(v);
+            if (decl.right) |v| result.border.right = LayoutUnit.fromFloat(v);
+            if (decl.bottom) |v| result.border.bottom = LayoutUnit.fromFloat(v);
+            if (decl.left) |v| result.border.left = LayoutUnit.fromFloat(v);
         }
         if (self.gap) |decl| {
-            if (decl.row) |v| result.gap.row = v;
-            if (decl.column) |v| result.gap.column = v;
+            if (decl.row) |v| result.gap.row = LayoutUnit.fromFloat(v);
+            if (decl.column) |v| result.gap.column = LayoutUnit.fromFloat(v);
         }
 
         const info = @typeInfo(ComputedStyle).@"struct";
         inline for (info.field_names) |name| {
             if (comptime isBoxField(name)) continue;
             if (@field(self, name)) |value| {
-                @field(result, name) = value;
+                @field(result, name) = if (comptime std.mem.eql(u8, name, "translate_x") or std.mem.eql(u8, name, "translate_y")) LayoutUnit.fromFloat(value) else value;
             }
         }
     }
@@ -467,22 +501,22 @@ pub const Style = struct {
         }
         if (mask.edges) {
             if (self.margin) |decl| {
-                if (decl.top) |v| result.margin.top = v;
-                if (decl.right) |v| result.margin.right = v;
-                if (decl.bottom) |v| result.margin.bottom = v;
-                if (decl.left) |v| result.margin.left = v;
+                if (decl.top) |v| result.margin.top = ComputedMarginEdge.fromDecl(v);
+                if (decl.right) |v| result.margin.right = ComputedMarginEdge.fromDecl(v);
+                if (decl.bottom) |v| result.margin.bottom = ComputedMarginEdge.fromDecl(v);
+                if (decl.left) |v| result.margin.left = ComputedMarginEdge.fromDecl(v);
             }
             if (self.padding) |decl| {
-                if (decl.top) |v| result.padding.top = v;
-                if (decl.right) |v| result.padding.right = v;
-                if (decl.bottom) |v| result.padding.bottom = v;
-                if (decl.left) |v| result.padding.left = v;
+                if (decl.top) |v| result.padding.top = LayoutUnit.fromFloat(v);
+                if (decl.right) |v| result.padding.right = LayoutUnit.fromFloat(v);
+                if (decl.bottom) |v| result.padding.bottom = LayoutUnit.fromFloat(v);
+                if (decl.left) |v| result.padding.left = LayoutUnit.fromFloat(v);
             }
             if (self.border) |decl| {
-                if (decl.top) |v| result.border.top = v;
-                if (decl.right) |v| result.border.right = v;
-                if (decl.bottom) |v| result.border.bottom = v;
-                if (decl.left) |v| result.border.left = v;
+                if (decl.top) |v| result.border.top = LayoutUnit.fromFloat(v);
+                if (decl.right) |v| result.border.right = LayoutUnit.fromFloat(v);
+                if (decl.bottom) |v| result.border.bottom = LayoutUnit.fromFloat(v);
+                if (decl.left) |v| result.border.left = LayoutUnit.fromFloat(v);
             }
             if (self.border_style) |v| result.border_style = v;
             if (self.border_color) |v| result.border_color = v;
@@ -511,8 +545,8 @@ pub const Style = struct {
             if (self.flex_basis) |v| result.flex_basis = v;
             if (self.order) |v| result.order = v;
             if (self.gap) |decl| {
-                if (decl.row) |v| result.gap.row = v;
-                if (decl.column) |v| result.gap.column = v;
+                if (decl.row) |v| result.gap.row = LayoutUnit.fromFloat(v);
+                if (decl.column) |v| result.gap.column = LayoutUnit.fromFloat(v);
             }
         }
         if (mask.paint) {
@@ -529,8 +563,8 @@ pub const Style = struct {
         if (mask.other) {
             if (self.pointer) |v| result.pointer = v;
             if (self.z_index) |v| result.z_index = v;
-            if (self.translate_x) |v| result.translate_x = v;
-            if (self.translate_y) |v| result.translate_y = v;
+            if (self.translate_x) |v| result.translate_x = LayoutUnit.fromFloat(v);
+            if (self.translate_y) |v| result.translate_y = LayoutUnit.fromFloat(v);
         }
     }
 
@@ -599,8 +633,8 @@ pub const ComputedStyle = struct {
     align_items: AlignItems = .stretch,
     align_self: AlignSelf = .auto,
     align_content: AlignContent = .stretch,
-    flex_grow: f64 = 0,
-    flex_shrink: f64 = 1,
+    flex_grow: f32 = 0,
+    flex_shrink: f32 = 1,
     flex_basis: Dimension = .auto,
     order: i32 = 0,
     gap: Gap = .{},
@@ -618,8 +652,8 @@ pub const ComputedStyle = struct {
     pointer: Pointer = .default,
 
     z_index: i32 = 0,
-    translate_x: f64 = 0,
-    translate_y: f64 = 0,
+    translate_x: LayoutUnit = LayoutUnit.zero,
+    translate_y: LayoutUnit = LayoutUnit.zero,
 
     pub fn initial(display: Display) ComputedStyle {
         var result = ComputedStyle{};
@@ -779,43 +813,91 @@ pub fn borderWidthsPtr(style: *const ComputedStyle) Edges {
     return style.border.nonNegative();
 }
 
+/// A rectangle in signed Q25.6 layout units.
 pub const Rect = struct {
-    x: f64 = 0,
-    y: f64 = 0,
-    w: f64 = 0,
-    h: f64 = 0,
+    x: LayoutUnit = LayoutUnit.zero,
+    y: LayoutUnit = LayoutUnit.zero,
+    w: LayoutUnit = LayoutUnit.zero,
+    h: LayoutUnit = LayoutUnit.zero,
 
-    pub fn right(self: Rect) f64 {
-        return self.x + self.w;
+    /// Quantize edges rather than independent extents, preserving shared
+    /// boundaries between neighboring boxes.
+    pub fn fromFloats(x: f64, y: f64, w: f64, h: f64) Rect {
+        const fixed_x = LayoutUnit.fromFloat(x);
+        const fixed_y = LayoutUnit.fromFloat(y);
+        return .{
+            .x = fixed_x,
+            .y = fixed_y,
+            .w = LayoutUnit.fromFloat(x + w).sub(fixed_x),
+            .h = LayoutUnit.fromFloat(y + h).sub(fixed_y),
+        };
     }
 
-    pub fn bottom(self: Rect) f64 {
-        return self.y + self.h;
+    pub fn floatX(self: Rect) f64 {
+        return self.x.toFloat();
+    }
+    pub fn floatY(self: Rect) f64 {
+        return self.y.toFloat();
+    }
+    pub fn floatW(self: Rect) f64 {
+        return self.w.toFloat();
+    }
+    pub fn floatH(self: Rect) f64 {
+        return self.h.toFloat();
+    }
+    pub fn floatRight(self: Rect) f64 {
+        return self.right().toFloat();
+    }
+    pub fn floatBottom(self: Rect) f64 {
+        return self.bottom().toFloat();
+    }
+
+    pub fn right(self: Rect) LayoutUnit {
+        return self.x.add(self.w);
+    }
+
+    pub fn bottom(self: Rect) LayoutUnit {
+        return self.y.add(self.h);
     }
 
     pub fn isEmpty(self: Rect) bool {
-        return self.w <= 0 or self.h <= 0;
+        return self.w.raw <= 0 or self.h.raw <= 0;
     }
 
     pub fn inset(self: Rect, edges: Edges) Rect {
+        const left = edges.left;
+        const right_edge = edges.right;
+        const top = edges.top;
+        const bottom_edge = edges.bottom;
         return .{
-            .x = self.x + edges.left,
-            .y = self.y + edges.top,
-            .w = @max(0, self.w - edges.left - edges.right),
-            .h = @max(0, self.h - edges.top - edges.bottom),
+            .x = self.x.add(left),
+            .y = self.y.add(top),
+            .w = self.w.sub(left).sub(right_edge).max(LayoutUnit.zero),
+            .h = self.h.sub(top).sub(bottom_edge).max(LayoutUnit.zero),
         };
     }
 
     pub fn intersect(a: Rect, b: Rect) Rect {
-        const x0 = @max(a.x, b.x);
-        const y0 = @max(a.y, b.y);
-        const x1 = @min(a.right(), b.right());
-        const y1 = @min(a.bottom(), b.bottom());
+        const x = a.x.max(b.x);
+        const y = a.y.max(b.y);
         return .{
-            .x = x0,
-            .y = y0,
-            .w = @max(0, x1 - x0),
-            .h = @max(0, y1 - y0),
+            .x = x,
+            .y = y,
+            .w = a.right().min(b.right()).sub(x).max(LayoutUnit.zero),
+            .h = a.bottom().min(b.bottom()).sub(y).max(LayoutUnit.zero),
+        };
+    }
+
+    pub fn unite(a: Rect, b: Rect) Rect {
+        if (a.isEmpty()) return b;
+        if (b.isEmpty()) return a;
+        const x = a.x.min(b.x);
+        const y = a.y.min(b.y);
+        return .{
+            .x = x,
+            .y = y,
+            .w = a.right().max(b.right()).sub(x),
+            .h = a.bottom().max(b.bottom()).sub(y),
         };
     }
 };

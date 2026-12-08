@@ -771,7 +771,7 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
     const id_provider = ids.provider();
 
     var grid = try ui.CellGrid.init(fa, 40, 30);
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 30 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 30);
 
     // 1. ObjectTree: setChildren + refresh, setCollapsed + refresh, steady-state render, sticky scroll render
     {
@@ -884,7 +884,7 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
         try comp_tree.setChildren(null, &.{
             .{ .element = 1, .children = &lvl1, .collapsible = true },
         });
-        comp_tree.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 10 }); // warmup
+        comp_tree.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10)); // warmup
 
         const ops: usize = 500;
         var sink: usize = 0;
@@ -892,7 +892,7 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
         const t0 = nowNs(std.testing.io);
         for (0..ops) |i| {
             comp_tree.view.widget.view.setScrollTop(@floatFromInt(5 + (i % 15)));
-            comp_tree.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 10 });
+            comp_tree.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10));
             sink +%= comp_tree.stickyScrollNodes().len;
         }
         const elapsed = nowNs(std.testing.io) - t0;

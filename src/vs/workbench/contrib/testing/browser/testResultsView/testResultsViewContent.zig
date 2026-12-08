@@ -114,15 +114,15 @@ pub const TestResultsViewContent = struct {
     }
 
     pub fn render(self: *TestResultsViewContent, grid: *ui.CellGrid, rect: ui.Rect) !void {
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width < 3 or height == 0) return;
         // The upstream default is tree-right. A single cell separates the
         // subject from its history; no browser pixel/subpixel geometry.
         const history_width = @max(@as(usize, 1), width / 2);
         const output_width = width -| history_width -| 1;
-        self.output_rect = .{ .x = rect.x, .y = rect.y, .w = @floatFromInt(output_width), .h = rect.h };
-        self.history_rect = .{ .x = rect.x + @as(f64, @floatFromInt(output_width + 1)), .y = rect.y, .w = @floatFromInt(history_width), .h = rect.h };
+        self.output_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY(), @floatFromInt(output_width), rect.floatH());
+        self.history_rect = ui.Rect.fromFloats(rect.floatX() + @as(f64, @floatFromInt(output_width + 1)), rect.floatY(), @floatFromInt(history_width), rect.floatH());
         try self.renderContentDom(grid, rect, output_width, width, height);
         try self.history.renderDom(grid, self.history_rect);
     }
@@ -143,12 +143,7 @@ pub const TestResultsViewContent = struct {
         const root = doc.root.?;
 
         const title = if (self.current) |value| value.title() else "Test Output";
-        try output.renderDom(doc, .{
-            .x = 0,
-            .y = 0,
-            .w = @floatFromInt(output_width),
-            .h = @floatFromInt(height),
-        }, title, self.text, &self.scroll, self.focused and !self.tree_focused);
+        try output.renderDom(doc, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
 
         // The one-cell split divider between the subject and the history.
         for (0..height) |row| {
@@ -167,7 +162,7 @@ pub const TestResultsViewContent = struct {
             _ = try root.appendChild(divider);
         }
 
-        try body.finish(grid, ui.cell.snap(rect.x), ui.cell.snap(rect.y), width, height);
+        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
     }
 
     pub fn handleKey(self: *TestResultsViewContent, event: *ui.KeyEvent) !bool {
@@ -185,8 +180,8 @@ pub const TestResultsViewContent = struct {
         switch (event.key) {
             .up => self.scroll -|= 1,
             .down => self.scroll +|= 1,
-            .page_up => self.scroll -|= ui.cell.snap(self.output_rect.h) -| 1,
-            .page_down => self.scroll +|= ui.cell.snap(self.output_rect.h) -| 1,
+            .page_up => self.scroll -|= self.output_rect.h.snap() -| 1,
+            .page_down => self.scroll +|= self.output_rect.h.snap() -| 1,
             .home => self.scroll = 0,
             .end => self.scroll = std.math.maxInt(usize),
             else => return false,
@@ -196,7 +191,7 @@ pub const TestResultsViewContent = struct {
     }
 
     pub fn handleMouse(self: *TestResultsViewContent, event: *const ui.MouseEvent) bool {
-        const in_history = event.x >= ui.cell.snap(self.history_rect.x);
+        const in_history = event.x >= self.history_rect.x.snap();
         if (event.kind == .down and event.button == .left) {
             self.tree_focused = in_history;
             self.history.tree.setFocus(self.focused and self.tree_focused);
@@ -240,7 +235,7 @@ test "View: test results content paints output, divider and history DOM" {
     content.setVisible(true);
     content.setFocused(true);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 8 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 8);
     var grid = try ui.CellGrid.init(allocator, 40, 8);
     defer grid.deinit();
     try content.render(&grid, rect);

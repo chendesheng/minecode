@@ -72,7 +72,7 @@ pub const NotificationsList = struct {
         self.focused_before_frame = null;
     }
     fn add(self: *NotificationsList, item: ?*Item, action: Action, bounds: ui.Rect) !void {
-        if (bounds.w > 0 and bounds.h > 0) try self.hits.append(self.allocator, .{ .rect = bounds, .item = item, .action = action });
+        if (bounds.floatW() > 0 and bounds.floatH() > 0) try self.hits.append(self.allocator, .{ .rect = bounds, .item = item, .action = action });
     }
     pub fn hitAt(self: *const NotificationsList, x: usize, y: usize) ?Hit {
         var i = self.hits.items.len;
@@ -81,7 +81,7 @@ pub const NotificationsList = struct {
             const hit = self.hits.items[i];
             const xx: f64 = @floatFromInt(x);
             const yy: f64 = @floatFromInt(y);
-            if (xx >= hit.rect.x and xx < hit.rect.right() and yy >= hit.rect.y and yy < hit.rect.bottom()) return hit;
+            if (xx >= hit.rect.floatX() and xx < hit.rect.floatRight() and yy >= hit.rect.floatY() and yy < hit.rect.floatBottom()) return hit;
         }
         return null;
     }
@@ -111,7 +111,7 @@ pub const NotificationsList = struct {
         return if (theme) |palette| palette.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
     }
     fn rect(x: usize, y: usize, width: usize, height: usize) ui.Rect {
-        return .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) };
+        return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
     }
 
     /// Opens a render pass: clears the widget document, installs the frame
@@ -153,12 +153,12 @@ pub const NotificationsList = struct {
         for (self.links.items) |link| {
             const text_box = surface.box_tree.find(link.node) orelse continue;
             for (text_box.text_fragments) |fragment| {
-                const x = fragment.x + @as(f64, @floatFromInt(self.frame_origin_x));
-                const y = fragment.y + @as(f64, @floatFromInt(self.frame_origin_y));
-                const right = @min(x + fragment.width, link.clip.right());
-                if (y < link.clip.y or y >= link.clip.bottom() or right <= x) continue;
+                const x = fragment.x.toFloat() + @as(f64, @floatFromInt(self.frame_origin_x));
+                const y = fragment.y.toFloat() + @as(f64, @floatFromInt(self.frame_origin_y));
+                const right = @min(x + fragment.width.toFloat(), link.clip.floatRight());
+                if (y < link.clip.floatY() or y >= link.clip.floatBottom() or right <= x) continue;
                 try self.hits.insert(self.allocator, link.insertion_index + inserted, .{
-                    .rect = .{ .x = x, .y = y, .w = right - x, .h = 1 },
+                    .rect = ui.Rect.fromFloats(x, y, right - x, 1),
                     .item = link.item,
                     .action = .{ .link = link.index },
                 });
@@ -198,18 +198,18 @@ pub const NotificationsList = struct {
     /// Appends a filled box at `bounds` (absolute frame cells) and records it
     /// for compositing. Returns the box node in frame-local coordinates.
     fn appendBox(self: *NotificationsList, bounds: ui.Rect, background: ui.Color, foreground: ui.Color, bold: bool) !?*ui.Node {
-        if (bounds.w <= 0 or bounds.h <= 0) return null;
+        if (bounds.floatW() <= 0 or bounds.floatH() <= 0) return null;
         const surface = if (self.surface) |*value| value else return null;
         const doc = surface.document();
-        const left = ui.cell.snap(bounds.x) -| self.frame_origin_x;
-        const top = ui.cell.snap(bounds.y) -| self.frame_origin_y;
+        const left = bounds.x.snap() -| self.frame_origin_x;
+        const top = bounds.y.snap() -| self.frame_origin_y;
         const node = try doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = @floatFromInt(top) },
-            .width = .{ .cells = @floatFromInt(ui.cell.snap(bounds.w)) },
-            .height = .{ .cells = @floatFromInt(ui.cell.snap(bounds.h)) },
+            .width = .{ .cells = @floatFromInt(bounds.w.snap()) },
+            .height = .{ .cells = @floatFromInt(bounds.h.snap()) },
             .background = background,
             .color = foreground,
             .bold = bold,
@@ -258,8 +258,9 @@ pub const NotificationsList = struct {
         defer doc.deinit();
         const message = try createMessage(&doc, item, available, null);
         doc.setRoot(message);
-        try ui.layout.layoutDocument(&doc);
-        return @max(1, ui.cell.snap(message.asElement().rect.h));
+        var tree = try ui.layout.layoutDocument(&doc);
+        defer tree.deinit();
+        return @max(1, tree.find(message).?.rect.h.snap());
     }
 
     pub fn textRows(item: *const Item, width: usize) usize {
@@ -272,14 +273,14 @@ pub const NotificationsList = struct {
     /// Renders the notification-center header row. `bounds` is in frame cells;
     /// the header fills its row and records it for compositing.
     pub fn renderHeader(self: *NotificationsList, model: *const Model, bounds: ui.Rect, theme: ?*const ThemeColors) !void {
-        const width = ui.cell.snap(bounds.w);
+        const width = bounds.w.snap();
         if (width == 0) return;
         const fg = color(theme, "notificationCenterHeader.foreground", .{ 204, 204, 204 });
         const bg = color(theme, "notificationCenterHeader.background", .{ 48, 48, 48 });
         const row = (try self.appendBox(bounds, bg, fg, true)) orelse return;
         const doc = self.surface.?.document();
-        const x = ui.cell.snap(bounds.x);
-        const y = ui.cell.snap(bounds.y);
+        const x = bounds.x.snap();
+        const y = bounds.y.snap();
         const icons = [_]struct { icon: []const u8, action: Action }{
             .{ .icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.clearAll, "[Clear]")), .action = .clear_all },
             .{ .icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.bellSlash, "[D]")), .action = .filter },
@@ -309,10 +310,10 @@ pub const NotificationsList = struct {
     /// Renders one notification (toast or center item) into its cell bounds.
     /// The message uses normal inline layout; actions stay on the top row.
     pub fn renderItem(self: *NotificationsList, item: *Item, bounds: ui.Rect, theme: ?*const ThemeColors, focused: bool) !void {
-        const x = ui.cell.snap(bounds.x);
-        const y = ui.cell.snap(bounds.y);
-        const width = ui.cell.snap(bounds.w);
-        const height = ui.cell.snap(bounds.h);
+        const x = bounds.x.snap();
+        const y = bounds.y.snap();
+        const width = bounds.w.snap();
+        const height = bounds.h.snap();
         if (width < 6 or height == 0) return;
         const fg = color(theme, "notifications.foreground", .{ 204, 204, 204 });
         const bg = if (focused) color(theme, "list.focusBackground", .{ 41, 55, 69 }) else color(theme, "notifications.background", .{ 37, 37, 38 });

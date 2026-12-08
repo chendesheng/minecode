@@ -465,9 +465,9 @@ test "Select widget: clicking a popup row commits and clicking outside dismisses
     try render(&surface);
 
     const popup = select.popup.?;
-    const rect = popup.asElement().rect;
-    const x = @as(usize, @intFromFloat(rect.x)) + 3;
-    const y = @as(usize, @intFromFloat(rect.y)) + 1 + 1;
+    const rect = popup.boundingRect();
+    const x = @as(usize, @intFromFloat(rect.floatX())) + 3;
+    const y = @as(usize, @intFromFloat(rect.floatY())) + 1 + 1;
     const target = (try surface.elementFromPoint(x, y)) orelse return error.NoHitTarget;
     var hover = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
     doc.dispatchMouse(target, &hover);
@@ -596,10 +596,10 @@ test "Select widget: list windows to the space below and scrolls" {
     try std.testing.expectEqual(@as(usize, 4), select.visible_rows);
     try render(&surface);
 
-    const control_rect = element.asElement().rect;
-    const popup_rect = select.popup.?.asElement().rect;
-    try std.testing.expectEqual(ui.cell.snap(control_rect.w), ui.cell.snap(popup_rect.w));
-    try std.testing.expect(ui.cell.snap(popup_rect.y) >= ui.cell.snap(control_rect.y) + ui.cell.snap(control_rect.h));
+    const control_rect = element.boundingRect();
+    const popup_rect = select.popup.?.boundingRect();
+    try std.testing.expectEqual(ui.cell.snap(control_rect.floatW()), ui.cell.snap(popup_rect.floatW()));
+    try std.testing.expect(ui.cell.snap(popup_rect.floatY()) >= ui.cell.snap(control_rect.floatY()) + ui.cell.snap(control_rect.floatH()));
     try std.testing.expectEqual(@as(usize, 4), select.popup_rows.items.len);
     try std.testing.expect(try gridContains(&surface, allocator, "Option 3"));
     try std.testing.expect(!try gridContains(&surface, allocator, "Option 4"));
@@ -613,8 +613,8 @@ test "Select widget: list windows to the space below and scrolls" {
     try std.testing.expect(!try gridContains(&surface, allocator, "Option 5"));
 
     // A wheel notch moves the window without changing the committed value.
-    const wheel_x = ui.cell.snap(popup_rect.x) + 3;
-    const wheel_y = ui.cell.snap(popup_rect.y) + 2;
+    const wheel_x = ui.cell.snap(popup_rect.floatX()) + 3;
+    const wheel_y = ui.cell.snap(popup_rect.floatY()) + 2;
     const target = (try surface.elementFromPoint(wheel_x, wheel_y)) orelse return error.NoHitTarget;
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = wheel_x, .y = wheel_y, .delta_y = -1 };
     doc.dispatchMouse(target, &wheel);
@@ -672,13 +672,13 @@ test "Select widget: borderless style is one row high and focuses with a backgro
     try std.testing.expect(doc.focus(element));
     try render(&surface);
 
-    const rect = element.asElement().rect;
-    try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(rect.h));
+    const rect = element.boundingRect();
+    try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(rect.floatH()));
     try std.testing.expect(element.style().border == null);
     // The focus cue is the background rather than a border.
     try std.testing.expect(std.meta.eql(focus_background, element.style().background.?));
 
-    const row = try rowText(&surface, allocator, ui.cell.snap(rect.y));
+    const row = try rowText(&surface, allocator, ui.cell.snap(rect.floatY()));
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "Auto") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "\u{250c}") == null);
@@ -689,7 +689,7 @@ test "Select widget: borderless style is one row high and focuses with a backgro
 
     _ = doc.dispatchKey(.enter, .{});
     try render(&surface);
-    const popup_rect = select.popup.?.asElement().rect;
-    try std.testing.expectEqual(ui.cell.snap(rect.y) + 1, ui.cell.snap(popup_rect.y));
-    try std.testing.expectEqual(ui.cell.snap(rect.w), ui.cell.snap(popup_rect.w));
+    const popup_rect = select.popup.?.boundingRect();
+    try std.testing.expectEqual(ui.cell.snap(rect.floatY()) + 1, ui.cell.snap(popup_rect.floatY()));
+    try std.testing.expectEqual(ui.cell.snap(rect.floatW()), ui.cell.snap(popup_rect.floatW()));
 }

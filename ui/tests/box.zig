@@ -249,7 +249,7 @@ test "BoxTree: translateSubtree refreshes descendant pointers" {
     try std.testing.expectEqual(style_mod.Pointer.default, tree.find(text).?.pointer);
 
     try root.setStyle(.{ .pointer = .text });
-    try std.testing.expect(tree.translateSubtree(root, 0, 0));
+    try std.testing.expect(tree.translateSubtree(root, ui.LayoutUnit.zero, ui.LayoutUnit.zero));
     try std.testing.expectEqual(style_mod.Pointer.text, tree.find(text).?.pointer);
 }
 
@@ -340,7 +340,7 @@ test "BoxTree: class declarations cascade and inherit computed values" {
     const root_box = tree.find(root).?;
     try std.testing.expectEqual(style_mod.TextAlign.center, root_box.style.text_align);
     try std.testing.expectEqual(@as(f64, 10), root_box.style.width.cells);
-    try std.testing.expectEqual(@as(f64, 1), root_box.style.padding.left);
+    try std.testing.expectEqual(@as(f64, 1), root_box.style.padding.left.toFloat());
     try std.testing.expectEqual(@as(u8, 0), root_box.style.background.?.r);
     try std.testing.expectEqual(@as(?bool, false), root_box.style.bold);
     try std.testing.expectEqual(@as(u8, 200), root_box.style.color.?.r);

@@ -71,7 +71,7 @@ test "stress: 1000-row document solves and paints" {
 
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 'a'), surface.grid().cluster[0]);
-    try std.testing.expectEqual(@as(f64, 999), surface.box_tree.find(lines[999]).?.rect.y);
+    try std.testing.expectEqual(@as(f64, 999), surface.box_tree.find(lines[999]).?.rect.y.toFloat());
 
     // Edit a retained row in place and re-solve only that line.
     buffers[5][0] = 'Z';
@@ -105,7 +105,7 @@ test "stress: retained 200-step scroll window stays bounded" {
     for (0..200) |_| {
         for (lines, 0..) |line, index| {
             if (index == head) continue;
-            try std.testing.expect(surface.box_tree.translateSubtree(line, 0, -1));
+            try std.testing.expect(surface.box_tree.translateSubtree(line, ui.LayoutUnit.zero, ui.LayoutUnit.fromInt(-1)));
         }
         const leaving = lines[head];
         surface.box_tree.removeSubtree(leaving);
@@ -155,7 +155,7 @@ test "stress: 64-level nested boxes solve, hit test and resize" {
 
     try surface.resize(80, 30);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(f64, 80), root.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 80), root.boundingRect().floatW());
 }
 
 test "stress: 120-line wrapped paragraph produces linear fragments" {
@@ -188,7 +188,7 @@ test "stress: 120-line wrapped paragraph produces linear fragments" {
     const text_box = surface.box_tree.find(paragraph.firstChild().?).?;
     try std.testing.expect(text_box.text_fragments.len > 20);
     try std.testing.expectEqual(@as(usize, 1), surface.box_tree.find(paragraph).?.children.items.len);
-    try std.testing.expect(text_box.rect.h >= 20);
+    try std.testing.expect(text_box.rect.h.toFloat() >= 20);
 }
 
 test "stress: 500 bordered cells encode and diff" {

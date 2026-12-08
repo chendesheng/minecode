@@ -63,10 +63,10 @@ fn panel(
 ) !*ui.Node {
     return common.addBox(doc, root, .{
         .position = .absolute,
-        .left = .{ .cells = x },
-        .top = .{ .cells = y },
-        .width = .{ .cells = width },
-        .height = .{ .cells = height },
+        .left = .{ .cells = @floatCast(x) },
+        .top = .{ .cells = @floatCast(y) },
+        .width = .{ .cells = @floatCast(width) },
+        .height = .{ .cells = @floatCast(height) },
         .padding = ui.EdgeDecl.all(1),
         .background = panel_background,
         .overflow = .hidden,

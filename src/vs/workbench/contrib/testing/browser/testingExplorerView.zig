@@ -388,8 +388,8 @@ pub const TestingExplorerView = struct {
     /// blits the surface into `grid`. Selection, focus, hover, scrolling and
     /// hit testing stay in the ported tree/list model.
     fn renderDomBody(self: *TestingExplorerView, grid: *ui.CellGrid, rect: ui.Rect) !void {
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         const view = self.tree.view;
@@ -466,7 +466,7 @@ pub const TestingExplorerView = struct {
             }
         }
 
-        try body.finish(grid, ui.cell.snap(rect.x), ui.cell.snap(rect.y), width, height);
+        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
     }
 
     /// Builds one tree row: indent guides, twistie, result glyph and label.
@@ -503,9 +503,9 @@ pub const TestingExplorerView = struct {
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = height },
+            .height = .{ .cells = @floatCast(height) },
             .overflow = .hidden,
             .background = background,
             .color = text_foreground,
@@ -654,7 +654,7 @@ test "View: test explorer sidebar toolbar retains valid actions in every state" 
                 try std.testing.expect(action.icon != null);
             }
             try bar.pane.setTitleActions(actions, &.{});
-            try sidebar.renderTitle(bar, cells, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, null);
+            try sidebar.renderTitle(bar, cells, ui.Rect.fromFloats(0, 0, 40, 1), null);
             for (bar.pane.primary_actions.items, expected) |action, id| {
                 try std.testing.expectEqualStrings(id, action.id);
             }
@@ -694,7 +694,7 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     try service.collection.publishDiff("fixture", additions.array.items);
     view.tree.setFocus(true);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 32, .h = 6 };
+    const rect = ui.Rect.fromFloats(0, 0, 32, 6);
     var grid = try ui.CellGrid.init(allocator, 32, 6);
     defer grid.deinit();
     try TestingExplorerView.renderBody(view, &grid, rect, true);

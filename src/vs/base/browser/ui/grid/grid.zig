@@ -176,7 +176,7 @@ pub const Direction = enum {
     }
 };
 
-const Boundary = struct { offset: f64, start: f64, end: f64 };
+const Boundary = struct { offset: ui.LayoutUnit, start: ui.LayoutUnit, end: ui.LayoutUnit };
 
 fn getBoxBoundary(box: ui.Rect, direction: Direction) Boundary {
     return switch (direction) {
@@ -190,7 +190,7 @@ fn getBoxBoundary(box: ui.Rect, direction: Direction) Boundary {
 pub fn boxesAdjacent(source: ui.Rect, target: ui.Rect, direction: Direction) bool {
     const boundary = getBoxBoundary(source, direction);
     const edge = getBoxBoundary(target, direction.opposite());
-    return edge.offset == boundary.offset and edge.start < boundary.end and boundary.start < edge.end;
+    return edge.offset.raw == boundary.offset.raw and edge.start.raw < boundary.end.raw and boundary.start.raw < edge.end.raw;
 }
 
 /// The glyph fallback reserves a cell for a sash. Extend its first child to the
@@ -202,13 +202,13 @@ fn childBoxes(box: ui.Rect, split: anytype) [2]ui.Rect {
     switch (split.direction) {
         .horizontal => {
             second.x = split.second.rect.x;
-            first.w = second.x - box.x;
-            second.w = box.right() - second.x;
+            first.w = second.x.sub(box.x);
+            second.w = box.right().sub(second.x);
         },
         .vertical => {
             second.y = split.second.rect.y;
-            first.h = second.y - box.y;
-            second.h = box.bottom() - second.y;
+            first.h = second.y.sub(box.y);
+            second.h = box.bottom().sub(second.y);
         },
     }
     return .{ first, second };
@@ -233,7 +233,7 @@ fn findAdjacentBoxLeafNodes(comptime T: type, node: *const Node(T), box: ui.Rect
         },
         .leaf => |view| {
             const edge = getBoxBoundary(box, direction);
-            if (edge.offset == boundary.offset and edge.start < boundary.end and boundary.start < edge.end)
+            if (edge.offset.raw == boundary.offset.raw and edge.start.raw < boundary.end.raw and boundary.start.raw < edge.end.raw)
                 try result.append(allocator, view);
         },
     }
@@ -243,7 +243,7 @@ pub fn getNeighborViews(comptime T: type, allocator: Allocator, root: *const Nod
     if (!root.did_layout) return error.GridNotLaidOut;
     const box = getViewBox(T, root, root.rect, view) orelse return error.ViewNotFound;
     var boundary = getBoxBoundary(box, direction);
-    if (wrap and boundary.offset == getBoxBoundary(root.rect, direction).offset)
+    if (wrap and boundary.offset.raw == getBoxBoundary(root.rect, direction).offset.raw)
         boundary.offset = getBoxBoundary(root.rect, direction.opposite()).offset;
 
     var result: std.ArrayList(T) = .empty;
@@ -260,8 +260,8 @@ pub fn SerializableGrid(comptime View: type, comptime Data: type) type {
         pub fn serialize(allocator: Allocator, root: *const Tree, maximized: ?View, context: anytype, comptime toJSON: anytype) !SerializedGrid(Data) {
             const orientation = if (root.kind == .split) root.kind.split.direction else .vertical;
             return .{
-                .width = root.rect.w,
-                .height = root.rect.h,
+                .width = root.rect.floatW(),
+                .height = root.rect.floatH(),
                 .orientation = @intFromBool(orientation == .horizontal),
                 .root = try serializeBranch(allocator, root, orientation, maximized, context, toJSON),
             };
@@ -303,7 +303,7 @@ pub fn SerializableGrid(comptime View: type, comptime Data: type) type {
         pub fn deserialize(allocator: Allocator, saved: SerializedGrid(Data), context: anytype, comptime fromJSON: anytype) !*Tree {
             if (saved.root.data != .branch or !std.math.isFinite(saved.width) or !std.math.isFinite(saved.height) or saved.width < 0 or saved.height < 0)
                 return error.InvalidGrid;
-            const rect: ui.Rect = .{ .w = saved.width, .h = saved.height };
+            const rect: ui.Rect = ui.Rect.fromFloats(0, 0, saved.width, saved.height);
             return restoreNode(allocator, saved.root, if (saved.orientation == 1) .horizontal else .vertical, rect, context, fromJSON);
         }
 
@@ -337,11 +337,11 @@ pub fn SerializableGrid(comptime View: type, comptime Data: type) type {
         }
 
         fn extent(rect: ui.Rect, axis: Orientation) f64 {
-            return if (axis == .horizontal) rect.w else rect.h;
+            return if (axis == .horizontal) rect.floatW() else rect.floatH();
         }
 
         fn resized(rect: ui.Rect, axis: Orientation, size: f64) ui.Rect {
-            return if (axis == .horizontal) .{ .w = size, .h = rect.h } else .{ .w = rect.w, .h = size };
+            return if (axis == .horizontal) ui.Rect.fromFloats(0, 0, size, rect.floatH()) else ui.Rect.fromFloats(0, 0, rect.floatW(), size);
         }
 
         fn orthogonal(axis: Orientation) Orientation {
@@ -607,27 +607,30 @@ fn removeFrom(comptime T: type, allocator: Allocator, node: *Node(T), target: T)
 const SplitRects = struct { first: ui.Rect, second: ui.Rect };
 
 pub fn splitRects(rect: ui.Rect, direction: Orientation, ratio: f64, gutter: f64) SplitRects {
-    const extent = if (direction == .horizontal) rect.w else rect.h;
+    const extent = if (direction == .horizontal) rect.floatW() else rect.floatH();
     return splitRectsAt(rect, direction, @floor(@max(extent - gutter, 0) * ratio), gutter);
 }
 
 /// Assigns the two adjacent grid views using the first view's SplitView size.
 pub fn splitRectsAt(rect: ui.Rect, direction: Orientation, first_size: f64, gutter: f64) SplitRects {
+    const Unit = ui.LayoutUnit;
+    const gap = Unit.fromFloat(gutter);
+    const requested = Unit.fromFloat(first_size);
     switch (direction) {
         .horizontal => {
-            const available = @max(rect.w - gutter, 0);
-            const first_width = std.math.clamp(first_size, 0, available);
+            const available = rect.w.sub(gap).max(Unit.zero);
+            const first_width = requested.clamp(Unit.zero, available);
             return .{
                 .first = .{ .x = rect.x, .y = rect.y, .w = first_width, .h = rect.h },
-                .second = .{ .x = rect.x + first_width + gutter, .y = rect.y, .w = available - first_width, .h = rect.h },
+                .second = .{ .x = rect.x.add(first_width).add(gap), .y = rect.y, .w = available.sub(first_width), .h = rect.h },
             };
         },
         .vertical => {
-            const available = @max(rect.h - gutter, 0);
-            const first_height = std.math.clamp(first_size, 0, available);
+            const available = rect.h.sub(gap).max(Unit.zero);
+            const first_height = requested.clamp(Unit.zero, available);
             return .{
                 .first = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = first_height },
-                .second = .{ .x = rect.x, .y = rect.y + first_height + gutter, .w = rect.w, .h = available - first_height },
+                .second = .{ .x = rect.x, .y = rect.y.add(first_height).add(gap), .w = rect.w, .h = available.sub(first_height) },
             };
         },
     }
@@ -647,14 +650,14 @@ pub fn layoutNode(
         .leaf => {},
         .split => |split| {
             const gutter = gap(gap_context, split.direction, rect);
-            const extent = if (split.direction == .horizontal) rect.w else rect.h;
+            const extent = if (split.direction == .horizontal) rect.floatW() else rect.floatH();
             const share = @max(extent - gutter, 0) * split.ratio;
             var positions = splitRectsAt(rect, split.direction, if (split.proportional_layout) @round(share) else @floor(share), gutter);
             if (leaf_minimum_width != 0 and split.direction == .horizontal) {
                 const first: f64 = @floatFromInt(split.first.minimumWidth(leaf_minimum_width, @intFromFloat(gutter)));
                 const second: f64 = @floatFromInt(split.second.minimumWidth(leaf_minimum_width, @intFromFloat(gutter)));
-                if (rect.w >= first + gutter + second) {
-                    positions = splitRectsAt(rect, .horizontal, std.math.clamp(positions.first.w, first, rect.w - gutter - second), gutter);
+                if (rect.floatW() >= first + gutter + second) {
+                    positions = splitRectsAt(rect, .horizontal, std.math.clamp(positions.first.floatW(), first, rect.floatW() - gutter - second), gutter);
                 }
             }
             layoutNode(T, split.first, positions.first, gap_context, gap, leaf_minimum_width);

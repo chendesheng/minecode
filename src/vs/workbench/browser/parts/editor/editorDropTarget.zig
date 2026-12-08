@@ -90,12 +90,7 @@ pub fn DropOverlay(comptime Pane: type) type {
 
         fn rectangle(self: Self, now: i64) ui.Rect {
             const fraction = easeOut(now, self.move_start, move_duration);
-            return .{
-                .x = self.from.x + (self.rect.x - self.from.x) * fraction,
-                .y = self.from.y + (self.rect.y - self.from.y) * fraction,
-                .w = self.from.w + (self.rect.w - self.from.w) * fraction,
-                .h = self.from.h + (self.rect.h - self.from.h) * fraction,
-            };
+            return ui.Rect.fromFloats(self.from.floatX() + (self.rect.floatX() - self.from.floatX()) * fraction, self.from.floatY() + (self.rect.floatY() - self.from.floatY()) * fraction, self.from.floatW() + (self.rect.floatW() - self.from.floatW()) * fraction, self.from.floatH() + (self.rect.floatH() - self.from.floatH()) * fraction);
         }
 
         /// Port of updateStyles and the overlay's CSS fade and move. Cells
@@ -133,10 +128,10 @@ pub fn DropOverlay(comptime Pane: type) type {
             }
             var style: ui.Style = .{
                 .position = .absolute,
-                .left = .{ .cells = rect.x },
-                .top = .{ .cells = rect.y },
-                .width = .{ .cells = rect.w },
-                .height = .{ .cells = rect.h },
+                .left = .{ .cells = @floatCast(rect.floatX()) },
+                .top = .{ .cells = @floatCast(rect.floatY()) },
+                .width = .{ .cells = @floatCast(rect.floatW()) },
+                .height = .{ .cells = @floatCast(rect.floatH()) },
                 .overflow = .hidden,
                 .background = fill,
             };
@@ -175,8 +170,8 @@ fn mix(background: u8, foreground: u8, alpha: f32) u8 {
 }
 
 pub fn dropArea(rect: ui.Rect, tab_offset: usize) ui.Rect {
-    const offset = @min(rect.h, @as(f64, @floatFromInt(tab_offset)));
-    return .{ .x = rect.x, .y = rect.y + offset, .w = rect.w, .h = rect.h - offset };
+    const offset = @min(rect.floatH(), @as(f64, @floatFromInt(tab_offset)));
+    return ui.Rect.fromFloats(rect.floatX(), rect.floatY() + offset, rect.floatW(), rect.floatH() - offset);
 }
 
 pub const Options = struct {
@@ -188,10 +183,10 @@ pub const Options = struct {
 
 /// Upstream getSplitDirection, projected onto terminal-cell coordinates.
 pub fn zoneAt(rect: ui.Rect, x: usize, y: usize, options: Options) ?Zone {
-    const x0 = ui.cell.snap(rect.x);
-    const y0 = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.right()) -| x0;
-    const height = ui.cell.snap(rect.bottom()) -| y0;
+    const x0 = rect.x.snap();
+    const y0 = rect.y.snap();
+    const width = rect.right().snap() -| x0;
+    const height = rect.bottom().snap() -| y0;
     if (width == 0 or height == 0) return null;
     if (x < x0 or x >= x0 + width or y < y0 or y >= y0 + height) return null;
 
@@ -228,8 +223,8 @@ pub fn positionOverlay(rect: ui.Rect, area: ui.Rect, zone: Zone, gap: f64) ui.Re
     if (zone == .center) return area;
     const split = grid.splitRects(rect, orientation(zone), 0.5, gap);
     const destination = if (newFirst(zone)) split.first else split.second;
-    const y = @max(destination.y, area.y);
-    return .{ .x = destination.x, .y = y, .w = destination.w, .h = @max(destination.bottom() - y, 0) };
+    const y = @max(destination.floatY(), area.floatY());
+    return ui.Rect.fromFloats(destination.floatX(), y, destination.floatW(), @max(destination.floatBottom() - y, 0));
 }
 
 pub fn orientation(zone: Zone) grid.Orientation {
@@ -245,7 +240,7 @@ pub fn newFirst(zone: Zone) bool {
 }
 
 test "editorDropTarget: upstream edge and center zones" {
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 100, .h = 40 };
+    const rect = ui.Rect.fromFloats(0, 0, 100, 40);
     try std.testing.expectEqual(Zone.top, zoneAt(rect, 50, 1, .{}).?);
     try std.testing.expectEqual(Zone.bottom, zoneAt(rect, 50, 38, .{}).?);
     try std.testing.expectEqual(Zone.left, zoneAt(rect, 1, 20, .{}).?);
@@ -410,7 +405,7 @@ pub const EditorDropTarget = struct {
                 return .terminal_panel;
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;
-        if (!pane.isEmpty() and pane.tabs_visible and mouse.y == ui.cell.snap(pane.rect.y)) {
+        if (!pane.isEmpty() and pane.tabs_visible and mouse.y == pane.rect.y.snap()) {
             if (pane.title_action_hit) |hit| {
                 if (mouse.x >= hit.start and mouse.x < hit.end) return null;
             }
@@ -630,7 +625,7 @@ pub const EditorDropTarget = struct {
                 if (!canTransferTabs(source, tabs, if (zone == .center) pane else null, copy)) return;
                 const gap = self.part.gap(orientation(zone), pane.rect);
                 const rect = positionOverlay(pane.rect, area, zone, gap);
-                if (rect.w <= 0 or rect.h <= 0) return;
+                if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
                 self.drag_target = EditorOverlay.position(previous_overlay, pane, zone, rect, now);
             },
         }

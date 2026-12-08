@@ -1,6 +1,6 @@
 # UI DOM Geometry Readback and Fixed-Point LayoutUnit Plan
 
-**Status:** proposed plan.
+**Status:** implemented; standalone UI tests and integration compile checks passed. See §7 for measured sizes, benchmark results and full-suite status.
 
 ## 1. Context & Problem
 
@@ -209,9 +209,82 @@ Run the full test and boundary suite after each phase (per `AGENTS.md`, `ui-benc
 3. **Benchmarks:**
    - Capture a same-machine baseline before Phase 1 and compare after each phase using:
      ```sh
-     zig build --build-file ui/build.zig ui-bench -Doptimize=ReleaseFast -Dmagickwand=false -- --runs 5 --allocated --save <baseline>
-     zig build --build-file ui/build.zig ui-bench -Doptimize=ReleaseFast -Dmagickwand=false -- --runs 5 --allocated --check <baseline>
+     zig build --build-file ui/build.zig bench -Doptimize=ReleaseFast -Dmagickwand=false \
+       '-Dbench-args=--runs 5 --allocated --only calibration,dom_ops,startup,scroll,flex,editor --write-baseline /tmp/ui-baseline.json'
+     zig build --build-file ui/build.zig bench -Doptimize=ReleaseFast -Dmagickwand=false \
+       '-Dbench-args=--runs 5 --allocated --only calibration,dom_ops,startup,scroll,flex,editor --baseline /tmp/ui-baseline.json --check'
      ```
    - Track RSS / peak allocated bytes and per-frame latency in `dom_ops`, `startup`, `scroll`, `flex`, and `editor` scenarios.
 4. **Documentation Sync:**
    - Update `docs/terminal-ui.md` (§4.3 node sizes, §5 DOM/box geometry boundary, §2 whole-cell / Q25.6 unit note), `docs/css.md`, and `ui/README.md` as each phase lands.
+
+
+## 7. Implementation results
+
+All three phases use the derived box tree as the sole geometry owner.
+`Node.boundingRect()` is a non-mutating read of the last completed solve;
+call `Surface.ensureLayout()` before a fresh measurement. One-shot callers
+own the `BoxTree` returned by `layoutDocument`. The solver, text layout,
+intrinsic caches, retained translations and box paint/hit testing now hold
+Q25.6 `LayoutUnit` values. Float arithmetic in the solver is restricted to
+percentage, flex weight and image ratio calculations; flex distribution
+rounds cumulative edges so repeated fractional shares do not leave gaps.
+
+`style.Rect` / `ui.Rect` are the single fixed-point rectangle type across
+layout, editor and workbench. `Rect.fromFloats` quantizes floating-point
+inputs; `floatX()/floatY()/floatW()/floatH()` and edge accessors expose scalar
+floating-point values where needed without a second rectangle type. Authored styles use option 3a (f32), including
+cell-valued dimensions which resolve to `LayoutUnit` at layout time. The
+computed margin edge retains its auto tag separately from its resolved cell
+length. `calc()` is still a future extension, not an implemented parser.
+
+Measured on the same 64-bit machine, against starting commit
+`c96aa018c7bd388e6d3f2a11074db3909a3bf2a2` (the estimates in §3 were approximate):
+
+| Type | Before (B) | After (B) | Reduction |
+| --- | ---: | ---: | ---: |
+| Node | 56 | 56 | 0% |
+| ElementNode | 120 | 88 | 26.7% |
+| TextNode | 168 | 136 | 19.0% |
+| Rect | 32 | 16 | 50.0% |
+| Style | 648 | 360 | 44.4% |
+| ComputedStyle | 376 | 212 | 43.6% |
+| LayoutBox | 712 | 480 | 32.6% |
+
+The five-scenario ReleaseFast comparison (five runs of 20 steps, plus
+calibration, with ImageMagick disabled) passed the harness's configured
+regression limits. Requested allocation bytes per step, not allocator peak:
+
+| Scenario | Before p50 | After p50 | Before bytes | After bytes |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 299.0 µs | 315.9 µs | 585,588 | 493,750 |
+| dom_ops | 7.45 ms | 6.23 ms | 22,890,464 | 12,400,160 |
+| scroll | 31.0 µs | 27.9 µs | 0 | 0 |
+| editor | 23.8 µs | 22.5 µs | 0 | 0 |
+| flex | 257.4 µs | 316.4 µs | 0 | 0 |
+
+Process peak RSS across the selected scenarios fell from 17,432,576 to
+12,894,208 bytes (26.0%). Timing varies with machine load: a prior comparison
+had a startup timing outlier, while the paired calibrated comparison passed.
+The benchmark tracks requested allocation bytes, not peak live allocations.
+
+The unit tests cover geometry-provider lifetimes, hidden/detached nodes,
+fixed-point conversions/arithmetic, compact representation, masked cascade,
+and gapless fractional flex painting with cell-center hit testing. Standalone
+UI tests and semantic integration checks passed.
+
+Final repository validation (single-Rect migration included):
+
+- Standalone `ui` tests and check, root `check`, `check-tests` and
+  `check-workbench`: passed. The fixed-point rectangle accessors and
+  fractional grid split tests passed.
+- Full root `zig build test -Dmagickwand=false -Dfast-dev` outside the
+  sandbox: 10,183 tests passed, 142 skipped, 4 failed. Three failures (the
+  coloured breadcrumbs glyph and two workbench chrome golden frames)
+  reproduced with identical expected/actual differences on a clean archive
+  of the starting commit. The FileSearchWorker cancellation test timed out
+  waiting for its shell fixture's readiness file under full-suite load and
+  passed when rerun in isolation. No baseline golden fixtures were changed.
+- Rechecked the five benchmark scenarios against the same saved baseline
+  after consolidating the rectangle API; the calibrated regression gate
+  passed and requested allocation counts were unchanged from the table.

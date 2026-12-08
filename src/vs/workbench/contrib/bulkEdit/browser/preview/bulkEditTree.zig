@@ -332,7 +332,7 @@ pub const BulkEditTree = struct {
             if (self.tree.selection()) |node| {
                 // Tree/list hit testing owns the selected row. The checkbox is
                 // at the same depth-relative coordinate as the row renderer.
-                const relative_x = event.x -| ui.cell.snap(self.tree.view.widget.last_rect.x);
+                const relative_x = event.x -| self.tree.view.widget.last_rect.x.snap();
                 const twisty = 1 + (node.depth -| 1) * 2;
                 const checkbox = twisty + 2;
                 if (relative_x == twisty and node.collapsible) {
@@ -349,10 +349,10 @@ pub const BulkEditTree = struct {
     pub fn render(self: *BulkEditTree, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) !void {
         self.theme = theme;
         _ = focused; // focus transitions are delivered before input/render
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         try self.renderDomBody(grid, x, y, width, height);
     }
@@ -363,12 +363,7 @@ pub const BulkEditTree = struct {
     }
 
     fn renderDomBody(self: *BulkEditTree, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize) !void {
-        self.tree.view.prepareRender(.{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(height),
-        });
+        self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const background = self.color("editor.background", .{ 30, 30, 33 });
         const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
         const view = &self.tree.view.widget.view;
