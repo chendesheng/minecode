@@ -299,7 +299,7 @@ class DSLTests(unittest.TestCase):
                 "   ╰" + "─" * width + "╯╰" + "─" * (right - 1) + "╯",
             ], 1):
                 terminal.feed(f"\x1b[{y};1H{line}".encode())
-            terminal.feed(b"\x1b[2;7H\x1b[48;2;18;86;171mhit\x1b[0m ")
+            terminal.feed(b"\x1b[2;7H\x1b[48;2;18;86;171m\x1b[38;2;255;0;0mhit\x1b[0m ")
             terminal.feed(b"\x1b[48;2;18;86;171mhi\x1b[0mt")
 
         for width, columns in [(10, 36), (16, 56)]:
@@ -310,6 +310,8 @@ class DSLTests(unittest.TestCase):
             for step in self.parse(
                     'launch\nexpect screen(.sidebar) "hit" --count 2\n'
                     'expect screen(.sidebar) "hit" --bg "#1256AB" --count 1\n'
+                    'expect screen(.sidebar) "hit" --fg "#ff0000" --bg "#1256ab" --count 1\n'
+                    'expect-not screen(.editor) "hit" --fg "#ff0000"\n'
                     'expect-not screen(.editor) "hit" --bg "#1256ab"\n'
                     'expect-not screen(.editor, on-row="界") "hit"\n')[1:]:
                 self.assertTrue(interpreter.predicate(step), step.source)

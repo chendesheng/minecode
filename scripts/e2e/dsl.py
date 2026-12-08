@@ -232,7 +232,7 @@ def ltrb(value):
 # a fixture or terminal is launched.
 TIMEOUT = {"timeout": number}
 REGION = {"ltrb": ltrb, "on-row": str, "exclude-row": str}
-SCREEN = {**TIMEOUT, "bg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
+SCREEN = {**TIMEOUT, "bg": rgb, "fg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
 SCROLL_DIRECTIONS = {"up", "down", "left", "right"}
 SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}),
@@ -606,12 +606,18 @@ class Interpreter:
         observed = []
         for y, x in step.locator.occurrences(rows, text):
             row = self.app.screen.buffer[y]
-            cells = (row[col] for col in range(x, x + width))
-            backgrounds = {cell.fg if cell.reverse else cell.bg for cell in cells}
-            if backgrounds == {step.options["bg"]}:
+            cells = [row[col] for col in range(x, x + width)]
+            colors = {
+                "bg": {cell.fg if cell.reverse else cell.bg for cell in cells},
+                "fg": {cell.bg if cell.reverse else cell.fg for cell in cells},
+            }
+            if all(colors[channel] == {step.options[channel]}
+                   for channel in ("bg", "fg") if channel in step.options):
                 locations.append((y, x))
             elif len(observed) < 4:
-                observed.append(f"row {y + 1}, col {x + 1}: {', '.join(sorted(backgrounds))}")
+                detail = "; ".join(f"{channel}: {', '.join(sorted(colors[channel]))}"
+                                   for channel in ("bg", "fg") if channel in step.options)
+                observed.append(f"row {y + 1}, col {x + 1}: {detail}")
         self.observations[step.line] = "; ".join(observed) or f"{len(locations)} matching spans"
         return locations
 
@@ -621,7 +627,7 @@ class Interpreter:
             rows = list(step.locator.rows(self.app))
             if not rows:
                 return False
-            if "bg" in options:
+            if "bg" in options or "fg" in options:
                 locations = self.styled_occurrences(step, rows)
                 count = len(locations)
                 target = next(iter(locations), None)

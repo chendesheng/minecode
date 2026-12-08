@@ -211,6 +211,8 @@ Comparison and wait options follow the target text:
 - `--bg "#RRGGBB"` counts only occurrences whose entire visible span has that
   background in the completed frame. Set an opaque fixture theme color to assert
   a specific highlight, e.g. `expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"`.
+- `--fg "#RRGGBB"` matches the visible foreground using the same rules; it
+  can be combined with `--bg`.
 - `--timeout N`: override the wait deadline.
 
 For example:

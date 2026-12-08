@@ -1,0 +1,62 @@
+file guides.zig "fn root() {\n    if (foo) {\n        while (bar) {\n            baz();\n        }\n    }\n}\n"
+file .minecode/settings.json "{}\n"
+settings {"workbench.colorCustomizations":{"editorBracketPairGuide.background1":"#ab0000","editorBracketPairGuide.activeBackground1":"#ab0000","editorBracketPairGuide.background2":"#00ab00","editorBracketPairGuide.activeBackground2":"#00ab00","editorBracketPairGuide.background3":"#0000ab","editorBracketPairGuide.activeBackground3":"#0000ab","editorIndentGuide.background1":"#444444","editorIndentGuide.activeBackground1":"#777777"}}
+launch guides.zig
+expect screen(.editor,on-row="baz();") "│" --fg "#444444"
+expect-not screen(.editor,on-row="baz();") "│" --fg "#ab0000"
+type Ctrl+P ">Preferences: Open Settings (UI)"
+expect screen(.picker) "Open Settings (UI)"
+type Enter
+expect screen(.editor) "Settings"
+click text="Workspace"
+type Ctrl+F "bracket"
+expect screen(.editor) "Guides: Bracket Pairs"
+type Ctrl+A "@id:editor.guides.bracketPairs" Enter
+expect screen(.editor) "Guides: Bracket Pairs"
+type Enter
+expect screen(.editor) "active"
+type Home Enter
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": true\n}\n"
+click text="guides.zig"
+expect screen(.editor,on-row="baz();") "│" --fg "#ab0000"
+expect screen(.editor,on-row="baz();") "│" --fg "#00ab00"
+expect screen(.editor,on-row="baz();") "│" --fg "#0000ab"
+click text="Settings"
+type Ctrl+F Ctrl+A "@id:editor.guides.bracketPairs" Enter
+expect screen(.editor) "Guides: Bracket Pairs"
+type Enter
+expect screen(.editor) "active"
+type Home Down Enter
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": \"active\"\n}\n"
+click text="guides.zig"
+expect-not screen(.editor,on-row="baz();") "│" --fg "#ab0000"
+click .editor, text="baz();"
+expect screen(.editor,on-row="baz();") "│" --fg "#0000ab"
+expect-not screen(.editor,on-row="baz();") "│" --fg "#ab0000"
+type Alt+Q
+expect app() stopped
+launch guides.zig
+expect screen(.editor,on-row="baz();") "│" --fg "#444444"
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": \"active\"\n}\n"
+click .editor, text="baz();"
+expect screen(.editor,on-row="baz();") "│" --fg "#0000ab"
+expect-not screen(.editor,on-row="baz();") "│" --fg "#ab0000"
+type Ctrl+P ">Preferences: Open Settings (UI)"
+expect screen(.picker) "Open Settings (UI)"
+type Enter
+click text="Workspace"
+type Ctrl+F Ctrl+A "@id:editor.guides.bracketPairs" Enter
+expect screen(.editor) "active"
+type Enter
+expect screen(.editor) "true"
+type End Enter
+expect screen(.editor) "false"
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": false\n}\n"
+type Shift+F9
+expect screen() "Reset Setting"
+click text="Reset Setting"
+expect file(".minecode/settings.json") equals "{\n}\n"
+click text="guides.zig"
+expect screen(.editor,on-row="baz();") "│" --fg "#444444"
+type Alt+Q
+expect app() stopped
