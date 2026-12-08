@@ -8705,11 +8705,33 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var scratch = std.heap.ArenaAllocator.init(allocator);
             defer scratch.deinit();
             const a = scratch.allocator();
-            const repo = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", a);
+            const checkout = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", a);
+            // ZLS skips hidden directory components when indexing workspace symbols.
+            // Expose the same checkout through a visible path for the duration of the test.
+            const alias = alias: {
+                var parts = std.fs.path.componentIterator(checkout);
+                while (parts.next()) |part| {
+                    if (!std.mem.startsWith(u8, part.name, ".")) continue;
+                    var random: [12]u8 = undefined;
+                    io.random(&random);
+                    const path = try std.fs.path.join(a, &.{ try zlsTestTempRoot(), &std.fmt.bytesToHex(random, .lower) });
+                    try std.Io.Dir.symLinkAbsolute(io, checkout, path, .{ .is_directory = true });
+                    break :alias @as(?[]const u8, path);
+                }
+                break :alias null;
+            };
+            defer if (alias) |path| {
+                if (@import("builtin").os.tag == .windows) {
+                    std.Io.Dir.deleteDirAbsolute(io, path) catch {};
+                } else {
+                    std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+                }
+            };
+            const repo = alias orelse checkout;
             try std.Io.Dir.cwd().access(io, "build.zig", .{});
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
-            const source_path = try std.Io.Dir.cwd().realPathFileAlloc(io, "src/vs/editor/common/core/range.zig", a);
-            const definition_path = try std.Io.Dir.cwd().realPathFileAlloc(io, "src/vs/editor/common/core/position.zig", a);
+            const source_path = try std.fs.path.join(a, &.{ repo, "src/vs/editor/common/core/range.zig" });
+            const definition_path = try std.fs.path.join(a, &.{ repo, "src/vs/editor/common/core/position.zig" });
             const theme_root = try std.Io.Dir.cwd().realPathFileAlloc(io, "vscode/extensions/theme-defaults", a);
             const original_source = try std.Io.Dir.cwd().readFileAlloc(io, source_path, a, .limited(1024 * 1024));
             const original_definition = try std.Io.Dir.cwd().readFileAlloc(io, definition_path, a, .limited(1024 * 1024));
@@ -8911,7 +8933,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             picker.accept();
             try std.testing.expect(!workbench.quick_access.isOpen());
             const selected_path = try std_uri.fsPath(workbench.activeTab().?.editor.model.uri(), a);
-            try std.testing.expectEqualStrings(source_path, try std.Io.Dir.cwd().realPathFileAlloc(io, selected_path, a));
+            try std.testing.expectEqualStrings(try std.Io.Dir.cwd().realPathFileAlloc(io, source_path, a), try std.Io.Dir.cwd().realPathFileAlloc(io, selected_path, a));
             const strict_contains = try repositorySourcePosition(model, "pub fn strictContainsRange(");
             try std.testing.expectEqual(strict_contains.lineNumber, editor.modelCursorPosition().lineNumber);
 
@@ -8939,7 +8961,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try waitNavigation(workbench);
             const opened = workbench.activeTab().?.editor;
             const actual_path = try std_uri.fsPath(opened.model.uri(), a);
-            try std.testing.expectEqualStrings(definition_path, try std.Io.Dir.cwd().realPathFileAlloc(io, actual_path, a));
+            try std.testing.expectEqualStrings(try std.Io.Dir.cwd().realPathFileAlloc(io, definition_path, a), try std.Io.Dir.cwd().realPathFileAlloc(io, actual_path, a));
             const definition = try repositorySourcePosition(opened.model, "pub fn init(line:");
             try std.testing.expectEqual(definition.lineNumber, opened.modelCursorPosition().lineNumber);
 
@@ -8947,7 +8969,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // updated semantic tokens and inlay hints. Mount and paint before
             // those requests complete, then keep painting the retained view
             // as callbacks arrive and change wrapping/visible rows.
-            const wake_path = try std.Io.Dir.cwd().realPathFileAlloc(io, "src/tui/wakeSignal.zig", a);
+            const wake_path = try std.fs.path.join(a, &.{ repo, "src/tui/wakeSignal.zig" });
             const original_wake = try std.Io.Dir.cwd().readFileAlloc(io, wake_path, a, .limited(1024 * 1024));
             try workbench.openPath(wake_path);
             const wake_editor = workbench.activeTab().?.editor;
@@ -9000,6 +9022,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return error.RepositorySourceAnchorMissing;
         }
 
+        fn zlsTestTempRoot() ![]const u8 {
+            if (std.c.getenv("TMPDIR") orelse std.c.getenv("TEMP") orelse std.c.getenv("TMP")) |path| return std.mem.span(path);
+            if (@import("builtin").os.tag == .windows) return error.TempDirectoryUnavailable;
+            return "/tmp";
+        }
+
         fn verifyRealZig(extension_path: []const u8, zig_path: []const u8, zls_path: []const u8, workspace_activation: bool) !void {
             const io = std.testing.io;
             const allocator = std.testing.allocator;
@@ -9009,8 +9037,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // ZLS excludes all hidden/zig-cache path components from workspace
             // symbol indexing. std.testing.tmpDir lives under .zig-cache, so
             // use a normal directory in the platform's temporary directory.
-            const temp_root = if (std.c.getenv("TMPDIR") orelse std.c.getenv("TEMP") orelse std.c.getenv("TMP")) |value| std.mem.span(value) else if (@import("builtin").os.tag == .windows) return error.TempDirectoryUnavailable else "/tmp";
-            const parent = try std.Io.Dir.openDirAbsolute(io, temp_root, .{});
+            const parent = try std.Io.Dir.openDirAbsolute(io, try zlsTestTempRoot(), .{});
             defer parent.close(io);
             var random: [12]u8 = undefined;
             io.random(&random);
