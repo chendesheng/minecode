@@ -110,6 +110,8 @@ jobs:
             process.stdout.write(await fetchDistro("alpine"));
           ' > /tmp/unkernel-alpine-path
           node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION" /tmp/zls-guest.tar.xz "$ZLS_VERSION"
+          node web/split-distro.mjs "$demo/alpine.erofs" "$demo/alpine.json"
+          rm "$demo/alpine.erofs"
           ls -lh "$demo"
       - name: Fetch Zig extension for offline LSP smoke test
         run: |

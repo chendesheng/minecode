@@ -50,9 +50,11 @@ pinned npm tarball and every extracted file against
 [`ghostty-web.lock.json`](ghostty-web.lock.json). All page URLs are relative,
 so the same assets work under a GitHub Pages project path.
 
-The Alpine image is fetched as a complete, revalidated HTTP response
-and exposed to unkernel as a read-only in-memory disk. This avoids depending
-on partial responses or stale Range-request ETags across Pages deployments.
+The Alpine image is split into 8 MiB content-addressed HTTP assets with a
+revalidated `alpine.json` manifest. Chunks are fetched and verified
+independently with bounded concurrency and retries; the browser exposes them
+to unkernel as a read-only in-memory disk. This avoids a large individual
+mobile download and stale HTTP Range-request ETags across deployments.
 
 The demo includes the native workbench shell, tabs, quick open, file watcher,
 threading, Git Source Control (via the preinstalled `git` binary), Open VSX

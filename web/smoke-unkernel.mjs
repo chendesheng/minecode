@@ -41,22 +41,30 @@ assert.equal(parseRepoSpec(new URLSearchParams("repo=owner/repo@--upload-pack=ev
 assert.equal(resolveInitialFile(new URLSearchParams("file=src/main.zig")), "src/main.zig");
 assert.equal(resolveInitialFile(new URLSearchParams("file=../etc/passwd")), null);
 
-// Model a server that returns a complete 200 response even for a Range
-// request, as GitHub Pages does when a previous ETag no longer matches.
-const image = await readFile(resolve(pages, "alpine.erofs"));
+// Serve the exact staged image manifest and chunk assets. No HTTP ranges are
+// needed, and the reader must reconstruct the same image for the guest.
+const manifest = await readFile(resolve(pages, "alpine.json"));
+const layout = JSON.parse(manifest);
 const requests = [];
-const server = createServer((request, response) => {
-  requests.push(request.headers);
-  response.writeHead(200, { "Content-Length": image.length, ETag: '"new-release"' });
-  response.end(image);
+const server = createServer(async (request, response) => {
+  requests.push({ url: request.url, range: request.headers.range });
+  try {
+    const asset = request.url === "/alpine.json" ? manifest :
+      /^\/alpine\/[a-f0-9]{64}\.bin$/.test(request.url) ? await readFile(resolve(pages, request.url.slice(1))) : null;
+    if (!asset) { response.writeHead(404).end(); return; }
+    response.writeHead(200, { "Content-Length": asset.length });
+    response.end(asset);
+  } catch (error) {
+    response.writeHead(500).end(String(error));
+  }
 });
 await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
 let distro;
 try {
-  distro = new BaseDisk(await fetchDistroBase(`http://127.0.0.1:${server.address().port}/alpine.erofs`));
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].range, undefined);
-  assert.equal(distro.size, image.length);
+  distro = new BaseDisk(await fetchDistroBase(`http://127.0.0.1:${server.address().port}/alpine.json`));
+  assert.equal(requests.length, 1 + layout.chunks.length);
+  assert.ok(requests.every(request => request.range === undefined));
+  assert.equal(distro.size, layout.size);
 } finally {
   await new Promise((done) => server.close(done));
 }

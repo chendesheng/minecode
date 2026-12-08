@@ -2,7 +2,7 @@
 // and Ghostty (ghostty-web) is the terminal frontend.
 import { Ghostty, Terminal } from "./vendor/ghostty-web/ghostty-web.js";
 import { BaseDisk, createKernel, checkSupport, wispBackend } from "./vendor/unkernel/web.mjs";
-import { fetchDistroBase } from "./distro.mjs";
+import { fetchAssetBytes, fetchDistroBase } from "./distro.mjs";
 import { parseRepoSpec, resolveInitialFile, resolveWispUrl } from "./repo.mjs";
 import { installWorkbench, MINECODE_PATH } from "./workbench.mjs";
 import { installMouseAdapter } from "./mouse.mjs";
@@ -78,14 +78,8 @@ function showStatus(message, isError = false) {
   if (isError) console.error(message);
 }
 
-async function fetchBytes(url) {
-  const response = await fetch(url, { cache: "no-cache" });
-  if (!response.ok) throw new Error(`failed to fetch ${url}: ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
 async function loadGhostty() {
-  const bytes = await fetchBytes("./vendor/ghostty-web/ghostty-vt.wasm");
+  const bytes = await fetchAssetBytes("./vendor/ghostty-web/ghostty-vt.wasm");
   let memory = null;
   const { instance } = await WebAssembly.instantiate(bytes, {
     env: {
@@ -323,13 +317,18 @@ async function start() {
   };
   fitGrid();
 
-  showStatus("Booting Linux…");
+  showStatus("Downloading Linux image…");
   const [binary, extensions, extensionHost, distro] = await Promise.all([
-    fetchBytes("./minecode"),
-    fetchBytes("./builtin-extensions.tar.gz"),
-    fetchBytes("./extension-host.tar.gz"),
-    fetchDistroBase("./alpine.erofs"),
+    fetchAssetBytes("./minecode"),
+    fetchAssetBytes("./builtin-extensions.tar.gz"),
+    fetchAssetBytes("./extension-host.tar.gz"),
+    fetchDistroBase("./alpine.json", {
+      onProgress: (downloaded, total) => {
+        if (!statusElement.classList.contains("error")) showStatus(`Downloading Linux image… ${Math.floor(downloaded * 100 / total)}%`);
+      },
+    }),
   ]);
+  showStatus("Booting Linux…");
   const net = wispUrl ? wispBackend(wispUrl) : undefined;
   const vm = await createKernel({
     kernel: "./vendor/unkernel/unkernel.wasm",
@@ -423,5 +422,6 @@ async function start() {
 
 start().catch((error) => {
   console.error(error);
-  showStatus(error?.message ?? String(error), true);
+  const stage = statusElement.textContent;
+  showStatus(`${stage} ${error?.message ?? String(error)}`, true);
 });

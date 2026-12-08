@@ -1025,7 +1025,9 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 The Pages workflow then downloads the pinned unkernel SDK and base Alpine image,
 runs `web/build-alpine-git.mjs` to repack the EROFS image with `git`, Alpine
 Node.js 24, and checksum-verified Zig and ZLS releases installed under
-`/opt/zig` and `/opt/zls` (both on PATH). It stages the binary, catalog and
+`/opt/zig` and `/opt/zls` (both on PATH). The EROFS image is split into
+independently retryable, checksum-addressed HTTP assets so mobile browsers do
+not have to fetch one large response. It stages the binary, catalog and
 ARM64 extension host runtime in `zig-out/pages/` and deploys the full
 workbench at the Pages root.
 File and text search use the native Zig and PCRE2 implementation without
