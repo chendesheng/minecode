@@ -77,6 +77,12 @@ pub const preferences_actions = [_]actions.Action2{
         .context = @constCast(&{}),
         .run_fn = openGlobalKeybindingsFile,
     },
+    .{
+        .command = .{ .id = "workbench.action.openDefaultKeybindingsFile", .title = "Open Default Keyboard Shortcuts (JSON)", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openDefaultKeybindingsFile,
+    },
 };
 
 fn service(accessor: ServicesAccessor) !*preferences.IPreferencesService {
@@ -166,6 +172,11 @@ fn openWorkspaceSettingsJson(_: *anyopaque, accessor: ServicesAccessor) !void {
 fn openGlobalKeybindingsFile(_: *anyopaque, accessor: ServicesAccessor) !void {
     const preferences_service = try service(accessor);
     try preferences_service.openGlobalKeybindingSettings(true);
+}
+
+fn openDefaultKeybindingsFile(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openDefaultKeybindingsFile();
 }
 
 test "settingKeyAtLine: finds keys and ignores values/comments" {

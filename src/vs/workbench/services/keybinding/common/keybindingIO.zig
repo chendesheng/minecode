@@ -1,14 +1,16 @@
 // Port of the user-file subset of
 // `src/vs/workbench/services/keybinding/common/keybindingIO.ts`.
 //
-// The keybinding editor and its serializer (`writeKeybindingItem`,
-// `OutputBuilder`) are not ported: the terminal has no Keyboard Shortcuts
-// editor. Reading `keybindings.json` items is all the workbench needs.
+// The Keyboard Shortcuts editor is not ported. The serializer is ported for
+// the read-only "Default Keyboard Shortcuts (JSON)" view; command `args` are
+// opaque in the port and are not emitted (built-in defaults carry none).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const key_bindings = @import("../../../../base/common/keybindings.zig");
 const keybinding_parser = @import("../../../../base/common/keybindingParser.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const resolved_item = @import("../../../../platform/keybinding/common/resolvedKeybindingItem.zig");
+const ResolvedKeybindingItem = resolved_item.ResolvedKeybindingItem;
 
 pub const UserKeybindingItem = struct {
     keybinding: ?key_bindings.Keybinding,
@@ -132,4 +134,125 @@ test "keybindingIO: systemWide defaults to false and accepts a boolean" {
         \\{ "key": "ctrl+cmd+a", "command": "firstcommand", "systemWide": true }
     , .{}));
     try std.testing.expect(present.system_wide);
+}
+
+/// Port of upstream `OutputBuilder`.
+pub const OutputBuilder = struct {
+    allocator: Allocator,
+    lines: std.ArrayList([]u8) = .empty,
+    current: std.ArrayList(u8) = .empty,
+
+    pub fn init(allocator: Allocator) OutputBuilder {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *OutputBuilder) void {
+        for (self.lines.items) |line| self.allocator.free(line);
+        self.lines.deinit(self.allocator);
+        self.current.deinit(self.allocator);
+    }
+
+    pub fn write(self: *OutputBuilder, text: []const u8) !void {
+        try self.current.appendSlice(self.allocator, text);
+    }
+
+    pub fn writeLine(self: *OutputBuilder, text: []const u8) !void {
+        try self.current.appendSlice(self.allocator, text);
+        try self.lines.append(self.allocator, try self.current.toOwnedSlice(self.allocator));
+        self.current = .empty;
+    }
+
+    pub fn toString(self: *OutputBuilder) ![]u8 {
+        try self.writeLine("");
+        var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(self.allocator);
+        for (self.lines.items, 0..) |line, index| {
+            if (index > 0) try output.append(self.allocator, '\n');
+            try output.appendSlice(self.allocator, line);
+        }
+        return output.toOwnedSlice(self.allocator);
+    }
+};
+
+fn appendJsonString(list: *std.ArrayList(u8), allocator: Allocator, value: []const u8) !void {
+    try list.append(allocator, '"');
+    for (value) |byte| {
+        switch (byte) {
+            '"' => try list.appendSlice(allocator, "\\\""),
+            '\\' => try list.appendSlice(allocator, "\\\\"),
+            '\n' => try list.appendSlice(allocator, "\\n"),
+            '\r' => try list.appendSlice(allocator, "\\r"),
+            '\t' => try list.appendSlice(allocator, "\\t"),
+            else => {
+                if (byte < 0x20) {
+                    const escaped = try std.fmt.allocPrint(allocator, "\\u{x:0>4}", .{byte});
+                    defer allocator.free(escaped);
+                    try list.appendSlice(allocator, escaped);
+                } else {
+                    try list.append(allocator, byte);
+                }
+            },
+        }
+    }
+    try list.append(allocator, '"');
+}
+
+/// Port of `KeybindingIO.writeKeybindingItem`. `args` are opaque in the port's
+/// command registry and are therefore not serialized; built-in defaults do not
+/// carry command arguments.
+pub fn writeKeybindingItem(out: *OutputBuilder, allocator: Allocator, item: *const ResolvedKeybindingItem) !void {
+    const resolved = item.resolvedKeybinding orelse return;
+    const label = resolved.getUserSettingsLabel() orelse return;
+
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(allocator);
+    try line.appendSlice(allocator, "{ \"key\": ");
+    const quoted = try std.fmt.allocPrint(allocator, "\"{s}\",", .{label});
+    defer allocator.free(quoted);
+    try appendJsonString(&line, allocator, label);
+    // Upstream right-pads the key field to 25 characters for readability.
+    try line.append(allocator, ',');
+    if (quoted.len < 25) try line.appendNTimes(allocator, ' ', 25 - quoted.len);
+    try line.appendSlice(allocator, " \"command\": ");
+    if (item.command) |command| {
+        try appendJsonString(&line, allocator, command);
+    } else {
+        try line.appendSlice(allocator, "null");
+    }
+    if (item.when) |when_expr| {
+        const serialized = try when_expr.serialize(allocator);
+        defer allocator.free(serialized);
+        try line.appendSlice(allocator, ",\n                                     \"when\": ");
+        try appendJsonString(&line, allocator, serialized);
+    }
+    if (item.systemWide) {
+        try line.appendSlice(allocator, ",\n                                     \"systemWide\": true");
+    }
+    try line.appendSlice(allocator, " }");
+    const owned = try line.toOwnedSlice(allocator);
+    defer allocator.free(owned);
+    try out.write(owned);
+}
+
+/// Serialize every default item as the upstream "Default Keyboard Shortcuts
+/// (JSON)" array. Items without a resolved keybinding (for example removals)
+/// are skipped.
+pub fn writeDefaultKeybindings(allocator: Allocator, items: []const *ResolvedKeybindingItem) ![]u8 {
+    var out = OutputBuilder.init(allocator);
+    defer out.deinit();
+    try out.writeLine("[");
+    var written: usize = 0;
+    for (items) |item| {
+        const resolved = item.resolvedKeybinding orelse continue;
+        if (resolved.getUserSettingsLabel() == null) continue;
+        if (written > 0) {
+            try out.write(",");
+            try out.writeLine("");
+        }
+        try writeKeybindingItem(&out, allocator, item);
+        written += 1;
+    }
+    try out.writeLine("");
+    try out.writeLine("]");
+    return out.toString();
 }

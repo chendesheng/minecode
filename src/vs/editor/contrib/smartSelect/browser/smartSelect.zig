@@ -583,6 +583,11 @@ fn shrinkSelection(editor: ICodeEditor) !void {
     try growSelection(contribution.editor, false);
 }
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.smartSelect.expand", .title = "Expand Selection", .category = "Selection" }, false, expandSelection),
     ActionCommand.action(.{ .id = "editor.action.smartSelect.grow", .title = "Expand Selection", .category = "Selection" }, false, expandSelection),
@@ -677,6 +682,10 @@ fn applySmartSelection(context: *anyopaque, selections: []const Selection) !void
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.smartSelect.expand", expandSelection),
-    ActionEditor.ShortcutAction.init("editor.action.smartSelect.shrink", shrinkSelection),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.smartSelect.expand", expandSelection, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.RightArrow) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.smartSelect.shrink", shrinkSelection, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.LeftArrow) } },
+    }),
 };

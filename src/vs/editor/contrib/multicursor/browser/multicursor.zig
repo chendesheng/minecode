@@ -394,6 +394,12 @@ const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidge
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+const editor_focus = contextkey.Expr{ .Defined = "editorFocus" };
+
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.insertCursorAbove", .title = "Add Cursor Above", .category = "Editor" }, false, addCursorAbove),
     ActionCommand.action(.{ .id = "editor.action.insertCursorBelow", .title = "Add Cursor Below", .category = "Editor" }, false, addCursorBelow),
@@ -542,8 +548,19 @@ pub fn selectAllOccurrencesInEditor(self: ICodeEditor) !void {
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.insertCursorAbove", addCursorAbove),
-    ActionEditor.ShortcutAction.init("editor.action.insertCursorBelow", addCursorBelow),
-    ActionEditor.ShortcutAction.init("editor.action.selectNextOccurrence", selectNextOccurrence),
-    ActionEditor.ShortcutAction.init("editor.action.selectAllOccurrences", selectAllOccurrencesInEditor),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.insertCursorAbove", addCursorAbove, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.UpArrow) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.insertCursorBelow", addCursorBelow, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.DownArrow) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.selectNextOccurrence", selectNextOccurrence, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_focus, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.selectAllOccurrences", selectAllOccurrencesInEditor, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_focus, .bindings = .{
+            .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyL),
+            .secondary = &.{key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyD)},
+        } },
+    }),
 };

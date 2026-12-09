@@ -1,0 +1,20 @@
+file first.txt "alpha\n"
+launch first.txt
+expect screen() "alpha"
+
+# The read-only defaults view is generated from the registered defaults, not
+# from an empty user keybindings.json.
+type Ctrl+P ">Open Default Keyboard Shortcuts (JSON)"
+expect screen(.picker) "Open Default Keyboard Shortcuts (JSON)"
+type Enter
+expect screen(.editor) "Default Keybindings"
+expect screen(.editor) "["
+
+# The clip defaults resolved by the editor dispatch path are at the end of the
+# array; jump there instead of relying on the first viewport.
+type Ctrl+End
+expect screen(.editor) "\"editor.action.clipboardCopyAction\""
+expect screen(.editor) "\"key\": \"ctrl+c\""
+
+type Alt+Q
+expect app() stopped

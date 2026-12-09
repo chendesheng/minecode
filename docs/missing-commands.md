@@ -164,7 +164,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - `workbench.action.selectProductIconTheme` (*Preferences: Product Icon Theme*)
 - `workbench.action.toggleLightDarkThemes` (*Preferences: Toggle between Light/Dark Themes*)
 - `workbench.action.openGlobalKeybindings` (*Preferences: Open Keyboard Shortcuts* UI; JSON file command is ported)
-- `workbench.action.openDefaultKeybindingsFile` (*Preferences: Open Default Keyboard Shortcuts (JSON)*)
 - `workbench.action.openRawDefaultSettings` (*Preferences: Open Default Settings (JSON)*)
 - `workbench.action.configureLanguageBasedSettings` (*Preferences: Configure Language Specific Settings...*)
 - `editor.action.defineKeybinding`

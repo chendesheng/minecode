@@ -14,11 +14,11 @@
 // - synthetic drops call `DropIntoEditorController.onDropIntoEditor` with a
 //   `VSDataTransfer` (there is no terminal drag source yet).
 //
-// Keybindings (installed in `shortcut_keybinding_rules` in
-// `codeEditorWidgetTerminal.zig`): `Ctrl+Insert` copy, `Ctrl+X`/`Shift+Delete`
-// cut, `Ctrl+V`/`Shift+Insert` paste. Ctrl+C is deliberately untouched: when
-// the terminal has focus it stays the pty interrupt, and this host is scoped to
-// the editor's keybindings.
+// Keybindings (declared by the clipboard contribution and registered in the
+// editor keybinding host): `Ctrl+C`/`Ctrl+Insert` copy, `Ctrl+X`/`Shift+Delete`
+// cut, `Ctrl+V`/`Shift+Insert` paste. Terminal focus routes keys to the pty
+// first, so `Ctrl+C` stays the shell interrupt while this host owns the editor
+// copy path.
 //
 // The post-edit picker is rendered with the window's quick-input service: the
 // manager's `Picker` contract becomes a quick pick whose active item preserves

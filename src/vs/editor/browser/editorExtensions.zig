@@ -5,7 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
-
+const platform_actions = @import("../../platform/actions/common/actions.zig");
 /// Upstream contribution registration policy. The factory is invoked on
 /// demand or by the code editor's instantiation lifecycle, not at binding.
 pub const EditorContributionInstantiation = enum(u8) {
@@ -55,7 +55,6 @@ pub const EditorCommand = struct {
     const ICodeEditor = @import("editorBrowser.zig").ICodeEditor;
     const Accessor = @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
-    const platform_actions = @import("../../platform/actions/common/actions.zig");
     const contextkey = @import("../../platform/contextkey/common/contextkey.zig");
     pub const writable = contextkey.Expr{ .Not = "editorReadonly" };
 

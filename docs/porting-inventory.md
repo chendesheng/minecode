@@ -6,6 +6,11 @@
 > 19,012 lines). The current file-by-file verdict and roadmap are in
 > [`tui-review.md`](tui-review.md); use this document for the subsystem notes
 > and test map, not for line numbers or "remaining" status.
+> Keybinding update: the hand-written editor shortcut table described below was
+> removed. Editor default keybindings are now declared next to their commands
+> (`kbOpts`) and resolved through the ported `KeybindingsRegistry` and
+> `KeybindingService`; the snapshot manifest lives in
+> `src/vs/editor/test/browser/defaultKeybindings.jsonl`.
 > The [workbench port audit](workbench-audit.md) tracks the later browser-shell
 > extraction and the live terminal host. The notification model, service, center,
 > toast/status parts, modal/nonmodal extension message bridge and file-dialog

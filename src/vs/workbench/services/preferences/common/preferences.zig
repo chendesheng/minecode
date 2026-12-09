@@ -211,6 +211,7 @@ pub const IPreferencesService = struct {
     open_settings_fn: ?*const fn (*anyopaque, ISettingsEditorOptions) anyerror!void = null,
     open_settings_json_fn: ?*const fn (*anyopaque) anyerror!void = null,
     open_default_settings_fn: ?*const fn (*anyopaque) anyerror!void = null,
+    open_default_keybindings_file_fn: ?*const fn (*anyopaque) anyerror!void = null,
 
     pub fn openUserSettings(self: IPreferencesService) !void {
         try self.open_user_settings_fn(self.context);
@@ -232,6 +233,11 @@ pub const IPreferencesService = struct {
 
     pub fn openDefaultSettings(self: IPreferencesService) !void {
         const open = self.open_default_settings_fn orelse return error.SettingsEditorUnavailable;
+        try open(self.context);
+    }
+
+    pub fn openDefaultKeybindingsFile(self: IPreferencesService) !void {
+        const open = self.open_default_keybindings_file_fn orelse return error.DefaultKeybindingsUnavailable;
         try open(self.context);
     }
 };

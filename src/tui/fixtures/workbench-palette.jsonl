@@ -63,6 +63,7 @@
 ["workbench.action.openWorkspaceSettings","Open Workspace Settings","Preferences","",true,false,false,true,true]
 ["workbench.action.openWorkspaceSettingsFile","Open Workspace Settings (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.openGlobalKeybindingsFile","Open Keyboard Shortcuts (JSON)","Preferences","",true,false,false,true,true]
+["workbench.action.openDefaultKeybindingsFile","Open Default Keyboard Shortcuts (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.closeActiveEditor","Close Editor","View","",true,false,false,true,true]
 ["workbench.action.closeEditorsAndGroup","Close Editors and Group","View","",false,false,false,false,false]
 ["workbench.action.reopenClosedEditor","Reopen Closed Editor","View","",true,false,false,true,true]

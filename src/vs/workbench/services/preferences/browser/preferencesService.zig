@@ -21,9 +21,15 @@ const registry_mod = @import("../../../../platform/configuration/common/configur
 const workspace_context = @import("../../workspaces/common/workspaceContextService.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const text_resource_input = @import("../../../common/editor/textResourceEditorInput.zig");
 
 const empty_editable_settings_content = "{\n}\n";
 const empty_keybindings_content = "[\n]\n";
+
+pub const DefaultKeybindingsContent = struct {
+    context: *anyopaque,
+    get: *const fn (*anyopaque, std.mem.Allocator) anyerror![]u8,
+};
 
 pub const PreferencesService = struct {
     allocator: std.mem.Allocator,
@@ -36,9 +42,17 @@ pub const PreferencesService = struct {
     workspace: ?*workspace_context.WorkspaceContextService = null,
     clipboard: ?clipboard.IClipboardService = null,
     context_menu: ?context_menu.IContextMenuService = null,
+    /// Host capability: the workbench serializes its two keybinding hosts.
+    default_keybindings_content: ?DefaultKeybindingsContent = null,
+    io: ?std.Io = null,
     cached_defaults: ?*preferencesModels.DefaultSettings = null,
     cached_model: ?*preferencesModels.Settings2EditorModel = null,
     cached_input: ?*preferencesInput.SettingsEditor2Input = null,
+    /// The generated defaults are a stable, read-only virtual resource. Cache
+    /// the input so reopening the command focuses the existing model instead
+    /// of registering the same resource twice (the settings input does the
+    /// same).
+    cached_default_keybindings_input: ?*text_resource_input.TextResourceEditorInput = null,
 
     pub fn interface(self: *PreferencesService) IPreferencesService {
         return .{
@@ -73,10 +87,18 @@ pub const PreferencesService = struct {
                     try service.openDefaultSettings();
                 }
             }.run,
+            .open_default_keybindings_file_fn = struct {
+                fn run(context: *anyopaque) !void {
+                    const service: *PreferencesService = @ptrCast(@alignCast(context));
+                    try service.openDefaultKeybindingsFile();
+                }
+            }.run,
         };
     }
 
     pub fn deinit(self: *PreferencesService) void {
+        if (self.cached_default_keybindings_input) |input| input.destroy();
+        self.cached_default_keybindings_input = null;
         if (self.cached_input) |input| input.deinit();
         if (self.cached_model) |model| model.deinit();
         if (self.cached_defaults) |defaults| defaults.deinit();
@@ -164,6 +186,30 @@ pub const PreferencesService = struct {
         const resource = try editableResource(self.settings_paths.*);
         try self.createIfNotExists(resource, empty_editable_settings_content);
         try self.editor_service.openEditor(resource, .{});
+    }
+
+    /// Opens the read-only defaults as a virtual `vscode://defaultsettings`
+    /// resource, mirroring upstream's resource-backed editor without porting
+    /// the browser content provider. The generated text is cached with the
+    /// input, so a window reload is required after user keybindings change;
+    /// upstream updates the open model on `onDidUpdateKeybindings`.
+    pub fn openDefaultKeybindingsFile(self: *PreferencesService) !void {
+        const source = self.default_keybindings_content orelse return error.DefaultKeybindingsUnavailable;
+        if (self.cached_default_keybindings_input == null) {
+            const io = self.io orelse return error.DefaultKeybindingsUnavailable;
+            const content = try source.get(source.context, self.allocator);
+            defer self.allocator.free(content);
+            const resource = try std.Uri.parse("vscode://defaultsettings/keybindings.json");
+            self.cached_default_keybindings_input = try text_resource_input.TextResourceEditorInput.init(
+                self.allocator,
+                io,
+                "keybindings.json",
+                "Default Keybindings",
+                content,
+                resource,
+            );
+        }
+        try self.editor_service.openTextResource(self.cached_default_keybindings_input.?, .active);
     }
 
     pub fn openGlobalKeybindingSettings(self: *PreferencesService, textual: bool) !void {

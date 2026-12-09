@@ -1,0 +1,66 @@
+{"id":"actions.find","weight":100,"when":null,"primary":"ctrl+f","secondary":[]}
+{"id":"cursorBottom","weight":0,"when":"textInputFocus","primary":"ctrl+end","secondary":[]}
+{"id":"cursorBottomSelect","weight":0,"when":"textInputFocus","primary":"ctrl+shift+end","secondary":[]}
+{"id":"cursorDown","weight":0,"when":"textInputFocus","primary":"down","secondary":[]}
+{"id":"cursorDownSelect","weight":0,"when":"textInputFocus","primary":"shift+down","secondary":[]}
+{"id":"cursorEnd","weight":0,"when":"textInputFocus","primary":"end","secondary":[]}
+{"id":"cursorEndSelect","weight":0,"when":"textInputFocus","primary":"shift+end","secondary":[]}
+{"id":"cursorHome","weight":0,"when":"textInputFocus","primary":"home","secondary":[]}
+{"id":"cursorHomeSelect","weight":0,"when":"textInputFocus","primary":"shift+home","secondary":[]}
+{"id":"cursorLeft","weight":0,"when":"textInputFocus","primary":"left","secondary":[]}
+{"id":"cursorLeftSelect","weight":0,"when":"textInputFocus","primary":"shift+left","secondary":[]}
+{"id":"cursorPageDown","weight":0,"when":"textInputFocus","primary":"pagedown","secondary":[]}
+{"id":"cursorPageDownSelect","weight":0,"when":"textInputFocus","primary":"shift+pagedown","secondary":[]}
+{"id":"cursorPageUp","weight":0,"when":"textInputFocus","primary":"pageup","secondary":[]}
+{"id":"cursorPageUpSelect","weight":0,"when":"textInputFocus","primary":"shift+pageup","secondary":[]}
+{"id":"cursorRight","weight":0,"when":"textInputFocus","primary":"right","secondary":[]}
+{"id":"cursorRightSelect","weight":0,"when":"textInputFocus","primary":"shift+right","secondary":[]}
+{"id":"cursorTop","weight":0,"when":"textInputFocus","primary":"ctrl+home","secondary":[]}
+{"id":"cursorTopSelect","weight":0,"when":"textInputFocus","primary":"ctrl+shift+home","secondary":[]}
+{"id":"cursorUp","weight":0,"when":"textInputFocus","primary":"up","secondary":[]}
+{"id":"cursorUpSelect","weight":0,"when":"textInputFocus","primary":"shift+up","secondary":[]}
+{"id":"cursorWordLeft","weight":100,"when":"textInputFocus","primary":"ctrl+left","secondary":[]}
+{"id":"cursorWordLeftSelect","weight":100,"when":"textInputFocus","primary":"ctrl+shift+left","secondary":[]}
+{"id":"cursorWordRight","weight":100,"when":"textInputFocus","primary":"ctrl+right","secondary":[]}
+{"id":"cursorWordRightSelect","weight":100,"when":"textInputFocus","primary":"ctrl+shift+right","secondary":[]}
+{"id":"deleteLeft","weight":0,"when":"textInputFocus","primary":"backspace","secondary":[]}
+{"id":"deleteRight","weight":0,"when":"textInputFocus","primary":"delete","secondary":[]}
+{"id":"editor.action.blockComment","weight":100,"when":"editorTextFocus","primary":"ctrl+shift+a","secondary":["alt+/"]}
+{"id":"editor.action.cancelSelection","weight":0,"when":"textInputFocus","primary":"escape","secondary":[]}
+{"id":"editor.action.clipboardCopyAction","weight":100,"when":null,"primary":"ctrl+c","secondary":["ctrl+insert"]}
+{"id":"editor.action.clipboardCutAction","weight":100,"when":null,"primary":"ctrl+x","secondary":["shift+delete"]}
+{"id":"editor.action.clipboardPasteAction","weight":100,"when":null,"primary":"ctrl+v","secondary":["shift+insert"]}
+{"id":"editor.action.commentLine","weight":100,"when":"editorTextFocus","primary":"ctrl+/","secondary":[]}
+{"id":"editor.action.copyLinesDown","weight":100,"when":"editorTextFocus","primary":"shift+alt+down","secondary":[]}
+{"id":"editor.action.copyLinesUp","weight":100,"when":"editorTextFocus","primary":"shift+alt+up","secondary":[]}
+{"id":"editor.action.inPlaceReplace.down","weight":100,"when":"editorTextFocus","primary":"alt+.","secondary":[]}
+{"id":"editor.action.inPlaceReplace.up","weight":100,"when":"editorTextFocus","primary":"alt+,","secondary":[]}
+{"id":"editor.action.indentLines","weight":100,"when":"textInputFocus","primary":"ctrl+]","secondary":[]}
+{"id":"editor.action.insertCursorAbove","weight":100,"when":"editorTextFocus","primary":"ctrl+alt+up","secondary":[]}
+{"id":"editor.action.insertCursorBelow","weight":100,"when":"editorTextFocus","primary":"ctrl+alt+down","secondary":[]}
+{"id":"editor.action.jumpToBracket","weight":100,"when":"editorTextFocus","primary":"ctrl+shift+\\","secondary":["ctrl+\\"]}
+{"id":"editor.action.moveLinesDown","weight":100,"when":"editorTextFocus","primary":"alt+down","secondary":[]}
+{"id":"editor.action.moveLinesUp","weight":100,"when":"editorTextFocus","primary":"alt+up","secondary":[]}
+{"id":"editor.action.reindentlines","weight":100,"when":"editorTextFocus","primary":"shift+alt+r","secondary":[]}
+{"id":"editor.action.reindentselectedlines","weight":100,"when":"editorTextFocus","primary":"alt+r","secondary":[]}
+{"id":"editor.action.removeBrackets","weight":100,"when":"editorTextFocus","primary":"ctrl+alt+backspace","secondary":["shift+alt+b"]}
+{"id":"editor.action.selectAll","weight":0,"when":null,"primary":"ctrl+a","secondary":[]}
+{"id":"editor.action.selectAllOccurrences","weight":100,"when":"editorFocus","primary":"ctrl+shift+l","secondary":["alt+d"]}
+{"id":"editor.action.selectNextOccurrence","weight":100,"when":"editorFocus","primary":"ctrl+d","secondary":[]}
+{"id":"editor.action.selectToBracket","weight":100,"when":"editorTextFocus","primary":"alt+b","secondary":[]}
+{"id":"editor.action.smartSelect.expand","weight":100,"when":"editorTextFocus","primary":"shift+alt+right","secondary":[]}
+{"id":"editor.action.smartSelect.shrink","weight":100,"when":"editorTextFocus","primary":"shift+alt+left","secondary":[]}
+{"id":"editor.action.startFindReplaceAction","weight":100,"when":null,"primary":"ctrl+r","secondary":[]}
+{"id":"editor.fold","weight":100,"when":"editorTextFocus","primary":"ctrl+shift+[","secondary":[]}
+{"id":"editor.foldAll","weight":100,"when":"editorTextFocus","primary":"ctrl+k ctrl+0","secondary":[]}
+{"id":"editor.foldRecursively","weight":100,"when":"editorTextFocus","primary":"ctrl+k ctrl+[","secondary":[]}
+{"id":"editor.toggleFold","weight":100,"when":"editorTextFocus","primary":"ctrl+k ctrl+l","secondary":[]}
+{"id":"editor.unfold","weight":100,"when":"editorTextFocus","primary":"ctrl+shift+]","secondary":[]}
+{"id":"editor.unfoldAll","weight":100,"when":"editorTextFocus","primary":"ctrl+k ctrl+j","secondary":[]}
+{"id":"editor.unfoldRecursively","weight":100,"when":"editorTextFocus","primary":"ctrl+k ctrl+]","secondary":[]}
+{"id":"expandLineSelection","weight":0,"when":"textInputFocus","primary":"ctrl+l","secondary":[]}
+{"id":"lineBreakInsert","weight":0,"when":"textInputFocus","primary":"enter","secondary":["shift+enter"]}
+{"id":"outdent","weight":0,"when":"textInputFocus","primary":"shift+tab","secondary":[]}
+{"id":"redo","weight":0,"when":null,"primary":"ctrl+y","secondary":["ctrl+shift+z"]}
+{"id":"tab","weight":0,"when":"textInputFocus","primary":"tab","secondary":[]}
+{"id":"undo","weight":0,"when":null,"primary":"ctrl+z","secondary":[]}

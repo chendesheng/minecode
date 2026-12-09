@@ -1159,6 +1159,29 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     }
 }
 
+test "Workbench: a split pane copies and flashes with Ctrl+C" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "split_copy.txt", "alpha\nbeta");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    _ = try workbench.commands.execute("workbench.action.splitEditorRight");
+    const tab = workbench.activeTab().?;
+    const editor = tab.editor;
+    workbench.focusEditor();
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 6 });
+    var pasting = false;
+    var copy = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    _ = try tab.handleEditorKey(&copy, &pasting, 0, null);
+    try std.testing.expectEqualStrings("alpha", workbench.clipboard_service.text.?);
+    try std.testing.expect(editor.range_flash.active());
+    try std.testing.expectEqual(@as(usize, 1), editor.flash_ranges.items.len);
+}
+
 test "Workbench: editor group focus stays put when wheeling over another pane" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -4582,6 +4605,40 @@ test "Workbench: settings row menu opens the edit-in-JSON target" {
     try chooseContextMenuItem(workbench, "Edit in settings.json");
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     try std.testing.expectEqualStrings(settings_path, workbench.activeTab().?.editor.path);
+}
+
+test "Workbench: openDefaultKeybindingsFile shows the generated defaults" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+
+    try wb.commands.execute("workbench.action.openDefaultKeybindingsFile");
+    const tab = wb.activeTab() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("keybindings.json", tab.input.getName());
+    try std.testing.expectEqualStrings("Default Keybindings", tab.input.getDescription(.SHORT) orelse "");
+    try std.testing.expect(tab.input.isReadonly());
+
+    var content = try tab.editor.model.getValue(.TextDefined, false);
+    defer content.deinit();
+    const text = content.items;
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.action.clipboardCopyAction\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"key\": \"ctrl+c\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.action.selectAll\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.action.commentLine\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"workbench.action.files.save\"") != null);
+    // The read-only view mirrors upstream's resource-backed editor: it has no
+    // dirty state and no save path.
+    try std.testing.expect(!tab.input.isDirty());
+
+    // Re-running the command focuses the same virtual resource instead of
+    // registering a second model for it.
+    const tabs_before = wb.tabCount();
+    try wb.commands.execute("workbench.action.openDefaultKeybindingsFile");
+    try std.testing.expectEqual(tabs_before, wb.tabCount());
 }
 
 test "Workbench: openDefaultSettings shows the read-only defaults" {
@@ -18129,6 +18186,77 @@ test "Remaining commands: clipboard and caret edits use model undo and UTF-8 ran
     try std.testing.expectEqual(@as(usize, 3), editor.model.getLineCount());
     try wb.commands.execute("undo");
     try std.testing.expectEqual(@as(usize, 2), editor.model.getLineCount());
+}
+
+test "Workbench: Ctrl+C copies the selection and flashes its range" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "copy-flash.txt", "alpha needle\nbravo needle");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const tab = wb.activeTab().?;
+    const editor = tab.editor;
+    wb.focusEditor();
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 6 });
+    // Dispatch through the editor shortcut path; this is the chord the window
+    // resolves before the editor's own `dispatchShortcut` fallback.
+    var pasting = false;
+    var copy = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    _ = try tab.handleEditorKey(&copy, &pasting, 0, null);
+    try std.testing.expectEqualStrings("alpha", wb.clipboard_service.text.?);
+    try std.testing.expect(editor.range_flash.active());
+    try std.testing.expectEqual(@as(usize, 1), editor.flash_ranges.items.len);
+    try std.testing.expectEqual(Range.init(1, 1, 1, 6), editor.flash_ranges.items[0]);
+}
+
+test "Workbench: default editor keybindings resolve through the ported registry" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "keybindings.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const KeybindingService = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService;
+    const Expect = struct {
+        fn binding(service: *KeybindingService, alloc: std.mem.Allocator, command_id: []const u8, expected: []const u8) !void {
+            const found = (try service.service.lookupKeybinding(alloc, command_id, false)) orelse
+                return error.MissingDefaultBinding;
+            const label = found.getUserSettingsLabel() orelse return error.MissingKeybindingLabel;
+            try std.testing.expectEqualStrings(expected, label);
+        }
+    };
+
+    // Upstream editor defaults: core commands and contribution kgOpts.
+    const editor = try wb.ensureEditorService();
+    try Expect.binding(editor, allocator, "editor.action.clipboardCopyAction", "ctrl+c");
+    try Expect.binding(editor, allocator, "editor.action.clipboardCutAction", "ctrl+x");
+    try Expect.binding(editor, allocator, "editor.action.clipboardPasteAction", "ctrl+v");
+    try Expect.binding(editor, allocator, "undo", "ctrl+z");
+    try Expect.binding(editor, allocator, "redo", "ctrl+y");
+    try Expect.binding(editor, allocator, "editor.action.selectAll", "ctrl+a");
+    try Expect.binding(editor, allocator, "editor.action.commentLine", "ctrl+/");
+    try Expect.binding(editor, allocator, "editor.fold", "ctrl+shift+[");
+    try Expect.binding(editor, allocator, "editor.action.jumpToBracket", "ctrl+shift+\\");
+    try Expect.binding(editor, allocator, "editor.action.removeBrackets", "ctrl+alt+backspace");
+    try Expect.binding(editor, allocator, "editor.action.selectNextOccurrence", "ctrl+d");
+    try Expect.binding(editor, allocator, "editor.action.selectAllOccurrences", "ctrl+shift+l");
+    try Expect.binding(editor, allocator, "cursorWordLeft", "ctrl+left");
+    try Expect.binding(editor, allocator, "actions.find", "ctrl+f");
+    try Expect.binding(editor, allocator, "editor.action.startFindReplaceAction", "ctrl+r");
+
+    // Workbench defaults stay in the workbench host; the clip chords are
+    // editor-owned so focused widgets keep precedence.
+    const global = try wb.ensureGlobalService();
+    try Expect.binding(global, allocator, "workbench.action.files.save", "ctrl+s");
+    try Expect.binding(global, allocator, "workbench.action.quickOpen", "ctrl+p");
+    try std.testing.expect((try global.service.lookupKeybinding(allocator, "editor.action.clipboardCopyAction", false)) == null);
 }
 
 test "Remaining commands: find navigation and replacement share the find controller" {

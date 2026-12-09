@@ -116,6 +116,7 @@ const keybinding_service = @import("../vs/workbench/services/keybinding/browser/
 const key_codes = @import("../vs/base/common/keyCodes.zig");
 const keybinding_registry = @import("../vs/platform/keybinding/common/keybindingsRegistry.zig");
 const resolved_keybinding_item = @import("../vs/platform/keybinding/common/resolvedKeybindingItem.zig");
+const keybinding_io = @import("../vs/workbench/services/keybinding/common/keybindingIO.zig");
 const context_key_mod = @import("../vs/platform/contextkey/common/contextkey.zig");
 const user_keybindings_mod = @import("../vs/workbench/services/keybinding/browser/userKeybindings.zig");
 const theme_service_mod = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig");
@@ -462,6 +463,10 @@ pub const TerminalWorkbench = struct {
     view_state_storage: ?view_container_model_mod.ViewDescriptorsState = null,
     sidebar_action_anchor: ?MenuAnchor = null,
     commands: CommandRegistry,
+    /// Editor-owned default keybindings (core commands, contribution
+    /// shortcuts and clip chords). The editor host resolves them after focused
+    /// widgets had their chance, preserving the terminal dispatch order.
+    editor_bindings: @import("../vs/platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry,
     working_copy_service: WorkingCopyService,
     /// Port of the native working-copy backup tracker's shutdown veto.
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
@@ -1743,7 +1748,7 @@ pub const TerminalWorkbench = struct {
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../vs/workbench/browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
-        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api };
+        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api, .default_keybindings_content = .{ .context = self, .get = defaultKeybindingsContent }, .io = self.io };
         self.preferences_api = self.preferences.interface();
         _ = try self.services.set(@import("../vs/workbench/services/preferences/common/preferences.zig").preferences_service_id, &self.preferences_api);
         self.dialog_api = self.dialog_service.interface();
@@ -2160,9 +2165,25 @@ pub const TerminalWorkbench = struct {
         self.history_initialized = true;
 
         self.commands = CommandRegistry.init(self.allocator);
+        errdefer self.commands.deinit();
+        self.editor_bindings = @import("../vs/platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry.init(self.allocator);
+        errdefer self.editor_bindings.deinit();
+        // Upstream registers every `kbOpts` with the KeybindingsRegistry when
+        // its command registers. The terminal's built-in editor commands are
+        // static, so register their declarations here, before any keybinding
+        // service or menu label lookup can capture a snapshot.
+        for (@import("../vs/editor/editor.all.zig").shortcut_commands) |action| {
+            for (action.keybindings) |rule| {
+                var keybinding = rule;
+                keybinding.id = action.id;
+                _ = try self.editor_bindings.registerKeybindingRule(keybinding);
+            }
+        }
+        for (@import("../vs/editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
+            _ = try self.editor_bindings.registerKeybindingRule(rule);
+        }
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
-        errdefer self.commands.deinit();
         self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, &self.commands.bindings);
         errdefer self.menu_service.deinit();
         self.commands.setEditorAvailability(self, hasActiveEditor);
@@ -2536,6 +2557,7 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
         self.menu_service.deinit();
+        self.editor_bindings.deinit();
         self.commands.deinit();
         self.allocator.free(self.environment_api.cwd);
         self.history.deinit();
@@ -5654,6 +5676,16 @@ pub const TerminalWorkbench = struct {
         self.editor_configuration.applyToTab(tab);
         self.attachLanguageContributionServices(tab);
         self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{tab.editor}) catch {};
+        // Copied panes are fresh editor views, not fresh inputs: they bypass
+        // `configure_editor`, so attach the per-editor paste/drop binding here
+        // as well. It is idempotent.
+        if (self.paste_drop) |paste_drop| {
+            paste_drop.attach(tab.editor) catch {};
+            if (tab.diff) |diff| {
+                paste_drop.attach(diff.widget.original_editor) catch {};
+                paste_drop.attach(diff.widget.modified_editor) catch {};
+            }
+        }
         if (tab.diff) |diff| {
             self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.original_editor}) catch {};
             self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.modified_editor}) catch {};
@@ -6101,8 +6133,14 @@ pub const TerminalWorkbench = struct {
     pub fn ensureEditorService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
         if (self.editor_service) |service| return service;
         self.user_keybindings.ensureLoaded() catch {};
+        // The editor-owned registry resolves with the shared window context so
+        // `when` clauses see the focus keys. The executor runs core editor
+        // commands on the focused editor and falls back to workbench commands.
+        const context = try self.ensureContextKeys();
         const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &tui_editor_mod.shortcut_keybinding_rules,
+            .rules = &.{},
+            .contributions = &self.editor_bindings,
+            .context = context,
             .executor = .{ .context = self, .execute = executeEditorCommand },
             .overrides = self.userRemovalOverrides(),
         });
@@ -6750,6 +6788,19 @@ fn hasActiveEditor(context: *anyopaque) bool {
     return self.activeTab() != null;
 }
 
+/// Serializes the defaults of both keybinding hosts for
+/// `workbench.action.openDefaultKeybindingsFile`.
+fn defaultKeybindingsContent(context: *anyopaque, allocator: std.mem.Allocator) ![]u8 {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const global = try self.ensureGlobalService();
+    const editor = try self.ensureEditorService();
+    var items: std.ArrayList(*resolved_keybinding_item.ResolvedKeybindingItem) = .empty;
+    defer items.deinit(allocator);
+    try items.appendSlice(allocator, global.items.items);
+    try items.appendSlice(allocator, editor.items.items);
+    return keybinding_io.writeDefaultKeybindings(allocator, items.items);
+}
+
 fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const u8) !?@import("../vs/base/common/keybindings.zig").ResolvedKeybinding {
     const global = try self.ensureGlobalService();
     return try global.service.lookupKeybinding(arena, id, false) orelse try (try self.ensureTabService()).service.lookupKeybinding(arena, id, false) orelse blk: {
@@ -7097,7 +7148,8 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const editor = self.editor_keybinding_target orelse Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor()) orelse return;
     const paste_drop = self.paste_drop orelse {
-        _ = try editor.executeShortcutCommand(command_id);
+        if (try editor.executeShortcutCommand(command_id)) return;
+        try self.commands.execute(command_id);
         return;
     };
     if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
@@ -7120,7 +7172,8 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
         paste_drop.changeDropType(editor);
         return;
     }
-    _ = try editor.executeShortcutCommand(command_id);
+    if (try editor.executeShortcutCommand(command_id)) return;
+    try self.commands.execute(command_id);
 }
 
 fn paletteEditor(host: *TerminalWorkbench) ?*Editor {

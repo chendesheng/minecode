@@ -1835,15 +1835,43 @@ fn setViewDecorations(context: ?*anyopaque, decorations: []const editorBrowser.D
 const TestShortcutHost = struct {
     allocator: std.mem.Allocator,
     editor: *Editor,
+    context: *@import("../vs/platform/contextkey/common/contextkey.zig").ContextKeyService,
     service: *@import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService,
 
     fn create(allocator: std.mem.Allocator, editor: *Editor) !*TestShortcutHost {
         const Service = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService;
+        const keybindings = @import("../vs/platform/keybinding/common/keybindingsRegistry.zig");
+        const contextkey = @import("../vs/platform/contextkey/common/contextkey.zig");
         const self = try allocator.create(TestShortcutHost);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .editor = editor, .service = undefined };
+        self.* = .{ .allocator = allocator, .editor = editor, .context = undefined, .service = undefined };
+        const context = try allocator.create(contextkey.ContextKeyService);
+        errdefer allocator.destroy(context);
+        context.* = contextkey.ContextKeyService.init(allocator);
+        errdefer context.deinit();
+        self.context = context;
+        // The shared workbench context defines both keys while an editor owns
+        // text focus; a standalone editor test host must provide them too.
+        const text_focus = try context.createKey("textInputFocus", .{ .boolean = false });
+        text_focus.set(.{ .boolean = true });
+        const editor_focus = try context.createKey("editorTextFocus", .{ .boolean = false });
+        editor_focus.set(.{ .boolean = true });
+        var rules = keybindings.KeybindingsRegistry.init(allocator);
+        defer rules.deinit();
+        for (@import("../vs/editor/editor.all.zig").shortcut_commands) |action| {
+            for (action.keybindings) |rule| {
+                var keybinding = rule;
+                keybinding.id = action.id;
+                _ = try rules.registerKeybindingRule(keybinding);
+            }
+        }
+        for (@import("../vs/editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
+            _ = try rules.registerKeybindingRule(rule);
+        }
         self.service = try Service.initWithOptions(allocator, .{
-            .rules = &@import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").shortcut_keybinding_rules,
+            .rules = &.{},
+            .contributions = &rules,
+            .context = context,
             .executor = .{ .context = self, .execute = executeCommand },
         });
         errdefer self.service.deinit();
@@ -1854,6 +1882,8 @@ const TestShortcutHost = struct {
     fn destroy(self: *TestShortcutHost) void {
         self.editor.attachKeybindingDispatch(null);
         self.service.deinit();
+        self.context.deinit();
+        self.allocator.destroy(self.context);
         self.allocator.destroy(self);
     }
 

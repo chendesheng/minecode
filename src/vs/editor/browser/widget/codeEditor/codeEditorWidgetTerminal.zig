@@ -99,6 +99,7 @@ const ui_scroll = @import("ui").scroll;
 const keybinding_dispatch = @import("../../services/keybindingDispatch.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const CommandRegistry = @import("../../../../platform/commands/common/commands.zig").CommandRegistry;
 const ShiftCommand = @import("../../../common/commands/shiftCommand.zig").ShiftCommand;
 const IShiftCommandOpts = @import("../../../common/commands/shiftCommand.zig").IShiftCommandOpts;
@@ -1285,9 +1286,13 @@ pub const Editor = struct {
         self.keybinding_dispatch = dispatch;
     }
 
+    /// One editor command and, when it has one, its upstream `kbOpts` default
+    /// keybindings. The command table only executes; the owning window
+    /// registers `keybindings` in its `KeybindingsRegistry`.
     pub const ShortcutAction = struct {
         id: []const u8,
         run: *const fn (*anyopaque) anyerror!void,
+        keybindings: []const keybinding_registry.IKeybindingRule = &.{},
 
         pub fn init(comptime id: []const u8, comptime action: anytype) ShortcutAction {
             return .{ .id = id, .run = struct {
@@ -1297,6 +1302,16 @@ pub const Editor = struct {
                     return action(target);
                 }
             }.run };
+        }
+
+        pub fn initWithKeybindings(
+            comptime id: []const u8,
+            comptime action: anytype,
+            comptime rules: []const keybinding_registry.IKeybindingRule,
+        ) ShortcutAction {
+            var result = ShortcutAction.init(id, action);
+            result.keybindings = rules;
+            return result;
         }
     };
 
@@ -4883,51 +4898,143 @@ fn digitsFor(line_count: usize) usize {
     return digits;
 }
 
+const text_input_focus = contextkey.Expr{ .Defined = "textInputFocus" };
+const core_weight = @backingInt(keybinding_registry.KeybindingWeight.EditorCore);
+const contrib_weight = @backingInt(keybinding_registry.KeybindingWeight.EditorContrib);
+
+/// Upstream `coreCommands.ts` defaults that belong to commands executed by the
+/// focused editor's own command table. The declarations live next to the
+/// command so the window can register them without a central shortcut table.
+const KeyMod = key_codes.KeyMod;
+
 /// Minimal editor-side contract implementation for tests. The workbench owns
 /// the real bundled/contributed catalog; editor tests exercise the contract
 /// with just the languages and configurations they need.
 pub const shortcut_actions = [_]Editor.ShortcutAction{
+    // Workbench-owned commands: the Action2 registration supplies the default
+    // key (fileCommands save, formatActions formatDocument, findController
+    // find/replace); these entries only execute them on the editor.
     .{ .id = "workbench.action.files.save", .run = cmdSave },
     .{ .id = "editor.action.formatDocument", .run = cmdFormatDocument },
-    .{ .id = "undo", .run = cmdUndo },
-    .{ .id = "redo", .run = cmdRedo },
-    .{ .id = "editor.action.selectAll", .run = cmdSelectAll },
-    .{ .id = "expandLineSelection", .run = cmdExpandLineSelection },
-    .{ .id = "editor.action.indentLines", .run = cmdIndentLines },
-    .{ .id = "cursorLeft", .run = cmd_cursorLeft },
-    .{ .id = "cursorLeftSelect", .run = cmd_cursorLeftSelect },
-    .{ .id = "cursorRight", .run = cmd_cursorRight },
-    .{ .id = "cursorRightSelect", .run = cmd_cursorRightSelect },
-    .{ .id = "cursorWordLeft", .run = cmd_cursorWordLeft },
-    .{ .id = "cursorWordLeftSelect", .run = cmd_cursorWordLeftSelect },
-    .{ .id = "cursorWordRight", .run = cmd_cursorWordRight },
-    .{ .id = "cursorWordRightSelect", .run = cmd_cursorWordRightSelect },
-    .{ .id = "cursorUp", .run = cmd_cursorUp },
-    .{ .id = "cursorUpSelect", .run = cmd_cursorUpSelect },
-    .{ .id = "cursorDown", .run = cmd_cursorDown },
-    .{ .id = "cursorDownSelect", .run = cmd_cursorDownSelect },
-    .{ .id = "cursorPageUp", .run = cmd_cursorPageUp },
-    .{ .id = "cursorPageUpSelect", .run = cmd_cursorPageUpSelect },
-    .{ .id = "cursorPageDown", .run = cmd_cursorPageDown },
-    .{ .id = "cursorPageDownSelect", .run = cmd_cursorPageDownSelect },
-    .{ .id = "cursorHome", .run = cmd_cursorLineStart },
-    .{ .id = "cursorHomeSelect", .run = cmd_cursorLineStartSelect },
-    .{ .id = "cursorEnd", .run = cmd_cursorLineEnd },
-    .{ .id = "cursorEndSelect", .run = cmd_cursorLineEndSelect },
-    .{ .id = "cursorTop", .run = cmd_cursorTop },
-    .{ .id = "cursorTopSelect", .run = cmd_cursorTopSelect },
-    .{ .id = "cursorBottom", .run = cmd_cursorBottom },
-    .{ .id = "cursorBottomSelect", .run = cmd_cursorBottomSelect },
+    Editor.ShortcutAction.initWithKeybindings("actions.find", cmdFind, &.{
+        .{ .weight = contrib_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("editor.action.startFindReplaceAction", cmdStartFindReplace, &.{
+        .{ .weight = contrib_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("undo", cmdUndo, &.{
+        .{ .id = "undo", .weight = core_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyZ) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("redo", cmdRedo, &.{
+        .{ .id = "redo", .weight = core_weight, .bindings = .{
+            .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyY),
+            .secondary = &.{KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyZ)},
+        } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("editor.action.selectAll", cmdSelectAll, &.{
+        .{ .id = "editor.action.selectAll", .weight = core_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyA) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("expandLineSelection", cmdExpandLineSelection, &.{
+        .{ .id = "expandLineSelection", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyL) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("editor.action.indentLines", cmdIndentLines, &.{
+        .{ .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.BracketRight) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorLeft", cmd_cursorLeft, &.{
+        .{ .id = "cursorLeft", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.LeftArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorLeftSelect", cmd_cursorLeftSelect, &.{
+        .{ .id = "cursorLeftSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.LeftArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorRight", cmd_cursorRight, &.{
+        .{ .id = "cursorRight", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.RightArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorRightSelect", cmd_cursorRightSelect, &.{
+        .{ .id = "cursorRightSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.RightArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorWordLeft", cmd_cursorWordLeft, &.{
+        .{ .id = "cursorWordLeft", .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.LeftArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorWordLeftSelect", cmd_cursorWordLeftSelect, &.{
+        .{ .id = "cursorWordLeftSelect", .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.LeftArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorWordRight", cmd_cursorWordRight, &.{
+        .{ .id = "cursorWordRight", .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.RightArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorWordRightSelect", cmd_cursorWordRightSelect, &.{
+        .{ .id = "cursorWordRightSelect", .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.RightArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorUp", cmd_cursorUp, &.{
+        .{ .id = "cursorUp", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.UpArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorUpSelect", cmd_cursorUpSelect, &.{
+        .{ .id = "cursorUpSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorDown", cmd_cursorDown, &.{
+        .{ .id = "cursorDown", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.DownArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorDownSelect", cmd_cursorDownSelect, &.{
+        .{ .id = "cursorDownSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorPageUp", cmd_cursorPageUp, &.{
+        .{ .id = "cursorPageUp", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageUp) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorPageUpSelect", cmd_cursorPageUpSelect, &.{
+        .{ .id = "cursorPageUpSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.PageUp) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorPageDown", cmd_cursorPageDown, &.{
+        .{ .id = "cursorPageDown", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageDown) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorPageDownSelect", cmd_cursorPageDownSelect, &.{
+        .{ .id = "cursorPageDownSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.PageDown) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorHome", cmd_cursorLineStart, &.{
+        .{ .id = "cursorHome", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Home) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorHomeSelect", cmd_cursorLineStartSelect, &.{
+        .{ .id = "cursorHomeSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorEnd", cmd_cursorLineEnd, &.{
+        .{ .id = "cursorEnd", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.End) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorEndSelect", cmd_cursorLineEndSelect, &.{
+        .{ .id = "cursorEndSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorTop", cmd_cursorTop, &.{
+        .{ .id = "cursorTop", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Home) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorTopSelect", cmd_cursorTopSelect, &.{
+        .{ .id = "cursorTopSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorBottom", cmd_cursorBottom, &.{
+        .{ .id = "cursorBottom", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.End) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("cursorBottomSelect", cmd_cursorBottomSelect, &.{
+        .{ .id = "cursorBottomSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
+    }),
     .{ .id = "scrollLeft", .run = cmd_scrollLeft },
     .{ .id = "scrollRight", .run = cmd_scrollRight },
-    .{ .id = "lineBreakInsert", .run = cmd_lineBreakInsert },
-    .{ .id = "tab", .run = cmd_tab },
-    .{ .id = "outdent", .run = cmd_outdent },
-    .{ .id = "deleteLeft", .run = cmd_deleteLeft },
-    .{ .id = "deleteRight", .run = cmd_deleteRight },
-    .{ .id = "editor.action.cancelSelection", .run = cmd_editor_action_cancelSelection },
-    .{ .id = "actions.find", .run = cmdFind },
-    .{ .id = "editor.action.startFindReplaceAction", .run = cmdStartFindReplace },
+    Editor.ShortcutAction.initWithKeybindings("lineBreakInsert", cmd_lineBreakInsert, &.{
+        .{ .id = "lineBreakInsert", .weight = core_weight, .when = &text_input_focus, .bindings = .{
+            .primary = @backingInt(key_codes.KeyCode.Enter),
+            .secondary = &.{KeyMod.Shift | @backingInt(key_codes.KeyCode.Enter)},
+        } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("tab", cmd_tab, &.{
+        .{ .id = "tab", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Tab) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("outdent", cmd_outdent, &.{
+        .{ .id = "outdent", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.Tab) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("deleteLeft", cmd_deleteLeft, &.{
+        .{ .id = "deleteLeft", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Backspace) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("deleteRight", cmd_deleteRight, &.{
+        .{ .id = "deleteRight", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Delete) } },
+    }),
+    Editor.ShortcutAction.initWithKeybindings("editor.action.cancelSelection", cmd_editor_action_cancelSelection, &.{
+        .{ .id = "editor.action.cancelSelection", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
+    }),
 };
 
 fn editorOf(context: *anyopaque) *Editor {
@@ -5065,89 +5172,3 @@ fn cmdStartFindReplace(context: *anyopaque) anyerror!void {
     const start = editor.find_start_fn orelse return;
     return start(editor.find_context.?, true);
 }
-
-pub const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
-    .{ .id = "workbench.action.files.save", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyS) } },
-    .{
-        .id = "editor.action.formatDocument",
-        .weight = 100,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyF),
-            // Terminals usually cannot report Shift alongside Alt for letters;
-            // ESC F arrives as Alt+F and is VS Code's format shortcut in practice.
-            .secondary = &.{key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyF)},
-        },
-    },
-    .{ .id = "undo", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyZ) } },
-    .{ .id = "redo", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyY) } },
-    .{ .id = "editor.action.selectAll", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyA) } },
-    .{ .id = "expandLineSelection", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyL) } },
-    .{ .id = "editor.action.commentLine", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Slash) } },
-    .{ .id = "editor.action.blockComment", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Slash) } },
-    .{ .id = "editor.action.jumpToBracket", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash) } },
-    .{ .id = "editor.action.indentLines", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.BracketRight) } },
-    .{ .id = "editor.action.selectNextOccurrence", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
-    .{ .id = "editor.action.insertCursorAbove", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "editor.action.insertCursorBelow", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.inPlaceReplace.up", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Comma) } },
-    .{ .id = "editor.action.inPlaceReplace.down", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Period) } },
-    .{ .id = "editor.action.selectToBracket", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyB) } },
-    .{ .id = "editor.action.removeBrackets", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB) } },
-    .{ .id = "editor.action.selectAllOccurrences", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyD) } },
-    .{ .id = "editor.action.reindentselectedlines", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyR) } },
-    .{ .id = "editor.action.reindentlines", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyR) } },
-    .{ .id = "editor.fold", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.BracketLeft) } },
-    .{ .id = "editor.unfold", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.BracketRight) } },
-    .{ .id = "editor.toggleFold", .weight = 100, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyL)) } },
-    .{ .id = "editor.foldAll", .weight = 100, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Digit0)) } },
-    .{ .id = "editor.unfoldAll", .weight = 100, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyJ)) } },
-    .{ .id = "editor.foldRecursively", .weight = 100, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.BracketLeft)) } },
-    .{ .id = "editor.unfoldRecursively", .weight = 100, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.BracketRight)) } },
-    .{ .id = "cursorLeft", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "cursorLeftSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "cursorRight", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "cursorRightSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "cursorWordLeft", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "cursorWordLeftSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "cursorWordRight", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "cursorWordRightSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "cursorUp", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "cursorUpSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "cursorDown", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "cursorDownSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "cursorPageUp", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageUp) } },
-    .{ .id = "cursorPageUpSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.PageUp) } },
-    .{ .id = "cursorPageDown", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageDown) } },
-    .{ .id = "cursorPageDownSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.PageDown) } },
-    .{ .id = "cursorHome", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorHomeSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorEnd", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.End) } },
-    .{ .id = "cursorEndSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
-    .{ .id = "cursorTop", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorTopSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorBottom", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.End) } },
-    .{ .id = "cursorBottomSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
-    .{ .id = "editor.action.moveLinesUp", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "editor.action.copyLinesUp", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "editor.action.moveLinesDown", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.copyLinesDown", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.insertCursorAbove", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "editor.action.insertCursorBelow", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.smartSelect.shrink", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "editor.action.smartSelect.expand", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "lineBreakInsert", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Enter), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Enter)} } },
-    .{ .id = "tab", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Tab) } },
-    .{ .id = "outdent", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Tab) } },
-    .{ .id = "deleteLeft", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Backspace) } },
-    .{ .id = "deleteRight", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Delete) } },
-    .{ .id = "editor.action.cancelSelection", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
-    .{ .id = "actions.find", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) } },
-    .{ .id = "editor.action.startFindReplaceAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR) } },
-    // Clipboard contribution: Ctrl+C stays with the terminal interrupt path.
-    // Ctrl+Insert/Shift+Insert are the classic terminal copy/paste chords and
-    // reach the editor keybinding executor; Ctrl+X and Ctrl+V stay available
-    // inside the editor. See `src/tui/pasteDropHost.zig` for the host wiring.
-    .{ .id = "editor.action.clipboardCopyAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Insert) } },
-    .{ .id = "editor.action.clipboardCutAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyX), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Delete)} } },
-    .{ .id = "editor.action.clipboardPasteAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyV), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Insert)} } },
-};

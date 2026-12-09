@@ -20,6 +20,7 @@ const key_bindings = @import("../../../../base/common/keybindings.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const registry_module = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const resolver_module = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
+const keybinding_io = @import("../common/keybindingIO.zig");
 const item_module = @import("../../../../platform/keybinding/common/resolvedKeybindingItem.zig");
 const us_module = @import("../../../../platform/keybinding/common/usLayoutResolvedKeybinding.zig");
 const notification_mod = @import("../../../../platform/notification/common/notification.zig");
@@ -193,6 +194,16 @@ pub const KeybindingService = struct {
         const chord = (USLayoutResolvedKeybinding.getDispatchStr(self.allocator, keyboard.toKeyCodeChord()) catch return resolver.no_matching_kb) orelse return resolver.no_matching_kb;
         defer self.allocator.free(chord);
         return self.service.softDispatchChord(self.allocator, chord) catch resolver.no_matching_kb;
+    }
+
+    /// Upstream `WorkbenchKeybindingService.getDefaultKeybindingsContent` for
+    /// this host's defaults. The terminal workbench concatenates the global
+    /// and editor hosts before opening the read-only JSON view.
+    pub fn getDefaultKeybindingsContent(self: *KeybindingService, allocator: Allocator) ![]u8 {
+        const items = try allocator.alloc(*ResolvedKeybindingItem, self.items.items.len);
+        defer allocator.free(items);
+        for (self.items.items, 0..) |item, index| items[index] = item;
+        return keybinding_io.writeDefaultKeybindings(allocator, items);
     }
 
     /// Label of the first resolved keybinding for a command, borrowed for the

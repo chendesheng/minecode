@@ -20,6 +20,38 @@ const Editor = editor_mod.Editor;
 const KeybindingService = keybinding_mod.KeybindingService;
 const ResolvedKeybindingItem = item_module.ResolvedKeybindingItem;
 const USLayoutResolvedKeybinding = us_module.USLayoutResolvedKeybinding;
+const keybindings_registry = @import("../../../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+const contextkey = @import("../../../../../platform/contextkey/common/contextkey.zig");
+
+/// Focus keys the shared workbench context sets while an editor owns text
+/// focus. The keybinding service evaluates the `when` clauses against it.
+fn editorContext(allocator: std.mem.Allocator) !*contextkey.ContextKeyService {
+    const context = try allocator.create(contextkey.ContextKeyService);
+    context.* = contextkey.ContextKeyService.init(allocator);
+    const text_focus = try context.createKey("textInputFocus", .{ .boolean = false });
+    text_focus.set(.{ .boolean = true });
+    const editor_focus = try context.createKey("editorTextFocus", .{ .boolean = false });
+    editor_focus.set(.{ .boolean = true });
+    return context;
+}
+
+/// The built-in editor defaults declared next to their commands.
+fn editorDefaultRules(allocator: std.mem.Allocator) !keybindings_registry.KeybindingsRegistry {
+    var registry = keybindings_registry.KeybindingsRegistry.init(allocator);
+    errdefer registry.deinit();
+    for (editor_all.shortcut_commands) |action| {
+        for (action.keybindings) |rule| {
+            var keybinding = rule;
+            keybinding.id = action.id;
+            _ = try registry.registerKeybindingRule(keybinding);
+        }
+    }
+    for (@import("../../../../../editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
+        _ = try registry.registerKeybindingRule(rule);
+    }
+    return registry;
+}
 
 /// Owns one override item and the resolved keybinding it borrows.
 const Override = struct {
@@ -83,8 +115,17 @@ test "keybindingService: user overrides remove and add editor action bindings" {
     defer addition.deinit();
     const overrides = [_]*const ResolvedKeybindingItem{ removal.item, addition.item };
 
+    var rules = try editorDefaultRules(allocator);
+    defer rules.deinit();
+    const context = try editorContext(allocator);
+    defer {
+        context.deinit();
+        allocator.destroy(context);
+    }
     const service = try KeybindingService.initWithOptions(allocator, .{
-        .rules = &editor_mod.shortcut_keybinding_rules,
+        .rules = &.{},
+        .contributions = &rules,
+        .context = context,
         .executor = .{ .context = editor, .execute = executeOnEditor },
         .overrides = &overrides,
     });
@@ -138,7 +179,14 @@ test "keybindingService: editor action rules execute on the targeted editor" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const service = try KeybindingService.init(allocator, &editor_mod.shortcut_keybinding_rules, .{ .context = editor, .execute = executeOnEditor });
+    var rules = try editorDefaultRules(allocator);
+    defer rules.deinit();
+    const context = try editorContext(allocator);
+    defer {
+        context.deinit();
+        allocator.destroy(context);
+    }
+    const service = try KeybindingService.initWithOptions(allocator, .{ .rules = &.{}, .contributions = &rules, .context = context, .executor = .{ .context = editor, .execute = executeOnEditor } });
     defer service.deinit();
     var host: Host = .{ .service = service };
     editor.attachKeybindingDispatch(.{ .context = &host, .dispatch = Host.dispatchKey, .lookup = Host.lookupKey });

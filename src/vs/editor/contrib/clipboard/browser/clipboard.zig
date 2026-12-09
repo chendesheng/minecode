@@ -202,6 +202,41 @@ fn runPaste(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sel
     try editor.executeEditorCommands(interfaces);
 }
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+const copy_bindings = [_]keybindings.IKeybindingRule{.{
+    .id = CopyAction.id,
+    .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib),
+    // Upstream's primary copy chord. Ctrl+Insert is the classic terminal copy
+    // chord and stays available on every platform.
+    .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyC),
+        .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Insert)},
+    },
+}};
+const cut_bindings = [_]keybindings.IKeybindingRule{.{
+    .id = CutAction.id,
+    .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib),
+    .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyX),
+        .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Delete)},
+    },
+}};
+const paste_bindings = [_]keybindings.IKeybindingRule{.{
+    .id = PasteAction.id,
+    .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib),
+    .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyV),
+        .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Insert)},
+    },
+}};
+
+/// Default clip chords. They are registered in the editor keybinding host
+/// (not the workbench host) so a focused widget input or DOM selection handles
+/// the chord before the editor model copy, mirroring the editor's dispatch.
+pub const editor_keybindings = copy_bindings ++ cut_bindings ++ paste_bindings;
+
 fn descriptor(comptime id: []const u8, comptime label: []const u8, comptime operation: Operation) actions.Action2 {
     return .{
         .command = .{ .id = id, .title = label, .precondition = if (operation != .copy) &EditorCommand.writable else null },

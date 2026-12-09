@@ -2151,7 +2151,7 @@ pub fn showManageMenu(self: *Workbench, event: *const ui.MouseEvent) !void {
     }.run);
     errdefer menu.deinit();
     try menu.addAction("workbench.action.openSettings", "Settings", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openSettings" });
-    try menu.addAction("workbench.action.openGlobalKeybindingsFile", "Keyboard Shortcuts", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openGlobalKeybindingsFile" });
+    try menu.addAction("workbench.action.openGlobalKeybindingsFile", "Keyboard Shortcuts (JSON)", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openGlobalKeybindingsFile" });
     try self.context_menu_api.showContextMenu(menu, .mouse(event));
 }
 

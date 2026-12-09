@@ -54,11 +54,12 @@ expect-all
     expect screen(.editor) "*bravo needle"
 end
 
-# Copy only the selected substring, then paste into a different line.
+# Copy only the selected substring with the ordinary Ctrl+C chord, then paste
+# into a different line.
 drag .editor, text="sample"
 expect screen(.status) "6 selected"
 expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
-type Ctrl+Insert
+type Ctrl+C
 expect-all
     expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"
     expect-not screen(.editor, on-row="copy sample here") " sample" --bg "#ebbc62"
@@ -70,6 +71,14 @@ expect screen(.status) "6 selected"
 click .editor, text="paste:"
 type End Ctrl+V
 expect screen(.editor) "paste:sample"
+# Ctrl+Insert remains the classic terminal copy chord.
+drag .editor, text="bravo"
+type Ctrl+Insert
+expect-all
+    expect screen(.editor, on-row="bravo needle") "bravo" --bg "#ebbc62"
+    expect-not screen(.editor, on-row="bravo needle") " bravo" --bg "#ebbc62"
+end
+expect screen(.editor, on-row="bravo needle") "bravo" --bg "#345678"
 
 # Reload the window before saving and recover the complete dirty buffer.
 fswatch "profile/User/workspaceStorage" "reload-files.log"

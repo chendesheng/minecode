@@ -7,7 +7,17 @@ const editor_service = @import("../../../services/editor/common/editorService.zi
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 
 pub const editor_actions = [_]actions.Action2{
-    .{ .command = .{ .id = "workbench.action.files.save", .title = "Save", .category = "File" }, .f1 = true, .context = @constCast(&{}), .run_fn = save },
+    .{
+        .command = .{ .id = "workbench.action.files.save", .title = "Save", .category = "File" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .keybindings = &.{.{
+            .id = "workbench.action.files.save",
+            .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyS) },
+        }},
+        .run_fn = save,
+    },
     .{ .command = .{ .id = "workbench.action.files.revert", .title = "Revert File", .category = "File" }, .f1 = true, .context = @constCast(&{}), .run_fn = revert },
     copyPathAction(false),
     copyPathAction(true),

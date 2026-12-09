@@ -23,6 +23,16 @@ commands share the platform clipboard contract, while the terminal binding
 stores the local copy metadata and writes OSC 52. External clipboard input
 normally arrives through terminal paste events. Compare with Clipboard explicitly requests a native text read. Find and suggest commands target their mounted
 controllers; suggestion details focus belongs to the suggestion widget.
+Editor default keybindings are declared next to their commands, as upstream's
+`kbOpts`: `Editor.ShortcutAction.keybindings` for core editing commands,
+contribution shortcut declarations, `Action2.keybindings` for editor actions,
+and the clipboard contribution's clip chords. They are registered once in the
+ported `KeybindingsRegistry`. The editor keybinding host resolves them after a
+focused widget input or DOM text selection had its chance, preserving the
+terminal dispatch order; the workbench host resolves workbench and editor-action
+defaults. Copy is `Ctrl+C` (upstream's primary chord) with `Ctrl+Insert` kept as
+the classic terminal chord. The integrated terminal still receives `Ctrl+C` as
+the shell interrupt because terminal focus routes keys to the pty first.
 Copy feedback is a terminal adaptation. The editor exposes `flashRanges` for
 the ranges a successful copy or modal yank consumed. Each editor projects its
 own model ranges into inline decorations so splits can share a model and keep
@@ -1438,7 +1448,21 @@ in [terminal-ui.md](terminal-ui.md).
   `-command` removals), and the resolved items are passed to the workbench
   keybinding hosts: user bindings resolve before defaults, removals subtract
   the matching default rules from the global, tab, status-bar, search and
-  editor-shortcut hosts. The shared `ContextKeyService` sets the focus keys
+  editor hosts. Editor defaults are no longer a hand-written shortcut table:
+  core command and contribution declarations register their `kbOpts` next to
+  the owning command, and the window registers them once into the ported
+  `KeybindingsRegistry`. The editor host resolves that registry with the shared
+  context, after focused widgets and DOM selections; the workbench host keeps
+  the workbench and editor-action defaults. The single-registry filter is a
+  host adaptation: upstream resolves editor defaults first inside one window
+  service, so unifying the two dispatch entry points remains tracked work.
+  The read-only **Open Default Keyboard Shortcuts (JSON)** action serializes
+  the resolved items of both hosts through the ported
+  `KeybindingIO.writeKeybindingItem`/`OutputBuilder`; command `args` are opaque
+  in the port and the upstream unbound-commands footer is not generated yet.
+  The generated text is cached with the virtual input, so it refreshes on the
+  next window load rather than through `onDidUpdateKeybindings`.
+  The shared `ContextKeyService` sets the focus keys
   (`editorTextFocus`, `editorFocus`, `listFocus`, `inputFocus`, `sideBarFocus`,
   `statusBarFocus`, `terminalFocus`, `inQuickOpen`, `inFilesPicker`, the
   Explorer/Search/SCM viewlet keys and a small `resourceScheme`/read-only set);

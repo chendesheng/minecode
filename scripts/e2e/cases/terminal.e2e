@@ -11,3 +11,12 @@ type "printf 'Terminal%sResult\\n' Unique; printf done > terminal-output"
 type Enter
 expect screen() "TerminalUniqueResult"
 expect file("terminal-output") equals "done"
+
+# Ctrl+C stays the shell interrupt while the terminal owns focus. The copy
+# action must not consume it now that the editor also binds Ctrl+C.
+type "sleep 30"
+type Enter
+type Ctrl+C
+type "printf 'TerminalInterrupt%s\\n' Done"
+type Enter
+expect screen() "TerminalInterruptDone"

@@ -205,6 +205,11 @@ fn replaceNextValue(editor: ICodeEditor) !void {
     _ = try inPlaceReplace(editor, true);
 }
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.inPlaceReplace.up", .title = "Replace with Previous Value", .category = "Editor", .precondition = &ActionCommand.writable }, true, replacePreviousValue),
     ActionCommand.action(.{ .id = "editor.action.inPlaceReplace.down", .title = "Replace with Next Value", .category = "Editor", .precondition = &ActionCommand.writable }, true, replaceNextValue),
@@ -239,8 +244,12 @@ pub fn inPlaceReplace(self: ICodeEditor, up: bool) !bool {
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.inPlaceReplace.up", replacePreviousValue),
-    ActionEditor.ShortcutAction.init("editor.action.inPlaceReplace.down", replaceNextValue),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.inPlaceReplace.up", replacePreviousValue, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Comma) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.inPlaceReplace.down", replaceNextValue, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Period) } },
+    }),
 };
 
 const Window = @import("../../../../base/common/windowDispatch.zig");

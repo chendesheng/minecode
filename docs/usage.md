@@ -212,7 +212,9 @@ selections with Shift and the configured cursor-navigation keys. Clipboard
 commands remember linewise and multicursor copy metadata within the window;
 external clipboard contents can be pasted using the terminal's paste action.
 Copy briefly highlights the copied text in inputs, selectable text, and editor
-views. Vim and Helix yanks use the same 150 ms highlight. Customize its colors
+views. Vim and Helix yanks use the same 150 ms highlight. In a focused editor,
+**Ctrl+C** or **Ctrl+Insert** copies and **Ctrl+V** pastes; the integrated
+terminal keeps **Ctrl+C** as the shell interrupt. Customize the highlight colors
 with `editor.copyHighlightBackground` and `editor.copyHighlightForeground`
 under `workbench.colorCustomizations`.
 **Show or Focus Hover** displays content from language providers or diagnostics.
@@ -571,10 +573,13 @@ User keybindings are read from the VS Code profile `keybindings.json` and then
 `<user-data-dir>/User/keybindings.json` (later entries win). The upstream
 JSONC array format is supported: platform `key` variants, chords, `when`,
 `args`, `systemWide` and `-command` removals. **Preferences: Open Keyboard
-Shortcuts (JSON)** opens the TUI file. User bindings resolve before defaults;
-bindings whose command is not registered in the terminal are ignored with a log
-entry rather than swallowing the key. Extension-contributed keybindings and the
-Keyboard Shortcuts editor are not ported.
+Shortcuts (JSON)** opens the TUI file; **Preferences: Open Default Keyboard
+Shortcuts (JSON)** opens a generated, read-only listing of the registered
+defaults (the upstream "other available commands" footer is not ported yet).
+User bindings resolve before defaults; bindings whose command is not registered
+in the terminal are ignored with a log entry rather than swallowing the key.
+Extension-contributed keybindings and the Keyboard Shortcuts editor are not
+ported.
 
 The full configuration, theming and keybinding implementation record is in
 [design.md](design.md#settings-themes-and-keybindings).

@@ -269,6 +269,11 @@ fn selectToBracketDefault(editor: ICodeEditor) !void {
     try selectToBracket(editor, true);
 }
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.jumpToBracket", .title = "Go to Bracket", .category = "Go" }, false, jumpToBracket),
     ActionCommand.action(.{ .id = "editor.action.selectToBracket", .title = "Select to Bracket", .category = "Selection" }, false, selectToBracketDefault),
@@ -369,7 +374,19 @@ pub fn removeBrackets(self: ICodeEditor) !void {
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.jumpToBracket", jumpToBracket),
-    ActionEditor.ShortcutAction.init("editor.action.selectToBracket", selectToBracketDefault),
-    ActionEditor.ShortcutAction.init("editor.action.removeBrackets", removeBrackets),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.jumpToBracket", jumpToBracket, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{
+            .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Backslash),
+            .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash)},
+        } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.selectToBracket", selectToBracketDefault, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyB) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.removeBrackets", removeBrackets, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{
+            .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Backspace),
+            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB)},
+        } },
+    }),
 };

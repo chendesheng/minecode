@@ -986,11 +986,25 @@ fn editorAction(comptime name: []const u8) fn (ICodeEditor) anyerror!void {
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.fold", editorAction("foldAtCursor")),
-    ActionEditor.ShortcutAction.init("editor.unfold", editorAction("unfoldAtCursor")),
-    ActionEditor.ShortcutAction.init("editor.toggleFold", editorAction("toggleFoldAtCursor")),
-    ActionEditor.ShortcutAction.init("editor.foldAll", editorAction("foldAll")),
-    ActionEditor.ShortcutAction.init("editor.unfoldAll", editorAction("unfoldAll")),
-    ActionEditor.ShortcutAction.init("editor.foldRecursively", editorAction("foldRecursivelyAtCursor")),
-    ActionEditor.ShortcutAction.init("editor.unfoldRecursively", editorAction("unfoldRecursivelyAtCursor")),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.fold", editorAction("foldAtCursor"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.BracketLeft) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.unfold", editorAction("unfoldAtCursor"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.BracketRight) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.toggleFold", editorAction("toggleFoldAtCursor"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyL)) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.foldAll", editorAction("foldAll"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Digit0)) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.unfoldAll", editorAction("unfoldAll"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyJ)) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.foldRecursively", editorAction("foldRecursivelyAtCursor"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.BracketLeft)) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.unfoldRecursively", editorAction("unfoldRecursivelyAtCursor"), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.BracketRight)) } },
+    }),
 };

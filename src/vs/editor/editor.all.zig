@@ -21,6 +21,19 @@ const language_catalog = @import("common/services/languageCatalog.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+/// Built-in editor commands and their upstream `kbOpts`. The window registers
+/// these defaults once in its `KeybindingsRegistry`; each editor only keeps
+/// the command executor table.
+pub const shortcut_commands = widget.shortcut_actions ++
+    folding.shortcuts ++
+    comment.shortcuts ++
+    lines_operations.shortcuts ++
+    indentation.shortcuts ++
+    bracket_matching.shortcuts ++
+    multicursor.shortcuts ++
+    smart_select.shortcuts ++
+    in_place_replace.shortcuts;
+
 pub fn installContributions(editor: *Editor) !void {
     const view_binding = try ViewBinding.ensure(editor);
     view_binding.contribution_input = &@import("contrib/editorInputActions.zig").view_input;

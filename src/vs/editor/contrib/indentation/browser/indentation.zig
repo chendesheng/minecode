@@ -231,6 +231,11 @@ pub const conversion_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.indentationToTabs", .title = "Convert Indentation to Tabs", .category = "Editor", .precondition = &ActionCommand.writable }, true, indentationToTabs),
 };
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
 pub const reindent_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.reindentlines", .title = "Reindent Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, reindentLinesInEditor),
     ActionCommand.action(.{ .id = "editor.action.reindentselectedlines", .title = "Reindent Selected Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, reindentSelectedLinesInEditor),
@@ -414,8 +419,12 @@ pub fn changeIndentationInEditor(self: ICodeEditor, tab_size: usize, insert_spac
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.reindentlines", reindentLinesInEditor),
-    ActionEditor.ShortcutAction.init("editor.action.reindentselectedlines", reindentSelectedLinesInEditor),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.reindentlines", reindentLinesInEditor, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Shift | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyR) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.reindentselectedlines", reindentSelectedLinesInEditor, &.{
+        .{ .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyR) } },
+    }),
     ActionEditor.ShortcutAction.init("editor.action.indentationToSpaces", indentationToSpaces),
     ActionEditor.ShortcutAction.init("editor.action.indentationToTabs", indentationToTabs),
 };

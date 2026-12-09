@@ -666,8 +666,16 @@ pub fn duplicateSelectionInEditor(self: ICodeEditor) !void {
 
 const ShortcutAction = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor.ShortcutAction;
 pub const shortcuts = [_]ShortcutAction{
-    ShortcutAction.init("editor.action.moveLinesUp", directional(moveLinesInEditor, false)),
-    ShortcutAction.init("editor.action.moveLinesDown", directional(moveLinesInEditor, true)),
-    ShortcutAction.init("editor.action.copyLinesUp", directional(copyLinesInEditor, false)),
-    ShortcutAction.init("editor.action.copyLinesDown", directional(copyLinesInEditor, true)),
+    ShortcutAction.initWithKeybindings("editor.action.moveLinesUp", directional(moveLinesInEditor, false), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.UpArrow) } },
+    }),
+    ShortcutAction.initWithKeybindings("editor.action.moveLinesDown", directional(moveLinesInEditor, true), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.DownArrow) } },
+    }),
+    ShortcutAction.initWithKeybindings("editor.action.copyLinesUp", directional(copyLinesInEditor, false), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.Alt | codes.KeyMod.Shift | @backingInt(codes.KeyCode.UpArrow) } },
+    }),
+    ShortcutAction.initWithKeybindings("editor.action.copyLinesDown", directional(copyLinesInEditor, true), &.{
+        .{ .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyMod.Alt | codes.KeyMod.Shift | @backingInt(codes.KeyCode.DownArrow) } },
+    }),
 };

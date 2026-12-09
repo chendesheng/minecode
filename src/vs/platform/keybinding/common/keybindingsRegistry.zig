@@ -42,7 +42,9 @@ pub const IKeybindings = struct {
 };
 
 pub const IKeybindingRule = struct {
-    id: []const u8,
+    /// Owning command id. Action2 and editor-command registration fill this
+    /// from the command, so declarations placed next to a command may omit it.
+    id: []const u8 = "",
     weight: i64,
     args: ?*const anyopaque = null,
     when: ?*const contextkey.Expr = null,

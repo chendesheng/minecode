@@ -126,7 +126,20 @@ pub fn toggleBlockComment(self: ICodeEditor) !void {
     try self.executeEditorCommands(interfaces);
 }
 
+const shortcut_keys = @import("../../../../base/common/keyCodes.zig");
+const shortcut_bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const editor_text_focus = context.Expr{ .Defined = "editorTextFocus" };
+
 pub const shortcuts = [_]ActionEditor.ShortcutAction{
-    ActionEditor.ShortcutAction.init("editor.action.commentLine", toggleLineComment),
-    ActionEditor.ShortcutAction.init("editor.action.blockComment", toggleBlockComment),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.commentLine", toggleLineComment, &.{
+        .{ .id = "editor.action.commentLine", .weight = @backingInt(shortcut_bindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = shortcut_keys.KeyMod.CtrlCmd | @backingInt(shortcut_keys.KeyCode.Slash) } },
+    }),
+    ActionEditor.ShortcutAction.initWithKeybindings("editor.action.blockComment", toggleBlockComment, &.{
+        // Upstream's mac/Linux chords. Legacy terminals fold Ctrl+Shift+A into
+        // Ctrl+A, so Alt+/ stays available as the terminal reachable chord.
+        .{ .id = "editor.action.blockComment", .weight = @backingInt(shortcut_bindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{
+            .primary = shortcut_keys.KeyMod.CtrlCmd | shortcut_keys.KeyMod.Shift | @backingInt(shortcut_keys.KeyCode.KeyA),
+            .secondary = &.{shortcut_keys.KeyMod.Alt | @backingInt(shortcut_keys.KeyCode.Slash)},
+        } },
+    }),
 };

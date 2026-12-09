@@ -286,6 +286,9 @@ const format_document_action = blk: {
         .when = &text_focus,
         .bindings = .{
             .primary = keys.KeyMod.Shift | keys.KeyMod.Alt | @backingInt(keys.KeyCode.KeyF),
+            // Terminals usually cannot report Shift alongside Alt for letters;
+            // ESC F arrives as Alt+F and is VS Code's format shortcut in practice.
+            .secondary = &.{keys.KeyMod.Alt | @backingInt(keys.KeyCode.KeyF)},
             .linux = .{ .primary = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | @backingInt(keys.KeyCode.KeyI) },
         },
     }};
