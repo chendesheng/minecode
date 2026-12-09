@@ -6,7 +6,12 @@ import { catalog } from "./catalog";
 export const available = catalog.availableUnits;
 const invalid: string = available;
 TS
-git-init
+sh <<SETUP
+set -e
+git init -q
+git config user.name "E2E Fixture"
+git config user.email e2e@example.invalid
+SETUP
 settings {"extensions.autoUpdate": "off"}
 launch
 expect extension-host() ready

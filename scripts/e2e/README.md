@@ -115,9 +115,6 @@ expect screen() "Python"
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
-| `git-init` | Initialize a Git repository with a repository-local test author in the fixture workspace. |
-| `git-add paths...` | Stage specified fixture files. |
-| `git-commit "message"` | Create a commit using the isolated test identity. |
 | `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity. Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
 
 ```text

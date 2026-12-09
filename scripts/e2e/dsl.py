@@ -253,7 +253,6 @@ SPECS = {
     "expect log": (3, None, TIMEOUT),
     "remember-row": (2, 2, TIMEOUT), "expect row": (3, 3, TIMEOUT),
     "expect-all": (0, 0, TIMEOUT), "end": (0, 0, {}),
-    "git-init": (0, 0, {}), "git-add": (1, None, {}), "git-commit": (1, 1, {}),
     "sh": (1, 1, {}),
     "expect git staged": (0, None, TIMEOUT), "expect git status": (1, 1, TIMEOUT),
 }
@@ -263,7 +262,7 @@ FIXTURE_ASSERTIONS = {"expect file", "expect log", "expect git staged", "expect 
 # Fixture mutations that may also run while the app is open. `file` and `sh`
 # change the workspace from outside the editor, which is exactly how the tests
 # simulate work done in another terminal or by another tool.
-SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit", "sh"}
+SETUP = {"install-extension", "file", "settings", "sh"}
 LIVE_SETUP = {"file", "sh"}
 
 
@@ -423,7 +422,7 @@ def parse_step(path, line, source):
                 raise ValueError(f"{command} requires 'equals'")
         if command in {"file", "expect file", "expect log"}:
             path_name(step.args[0])
-        if command in {"launch", "git-add", "expect git staged", "fswatch"}:
+        if command in {"launch", "expect git staged", "fswatch"}:
             for arg in step.args:
                 path_name(arg)
         if command == "install-extension":
@@ -801,15 +800,6 @@ class Interpreter:
                 self.remembered[args[0]] = rows[0][2]
                 return True
             self.wait(step, capture)
-        elif cmd == "git-init":
-            self.git("init", "-q")
-            self.git("config", "user.name", "E2E Fixture")
-            self.git("config", "user.email", "e2e@example.invalid")
-        elif cmd == "git-add":
-            self.git("add", "--", *(self.workspace_path(arg).relative_to(self.fixture.workspace).as_posix()
-                                  for arg in args))
-        elif cmd == "git-commit":
-            self.git("commit", "-qm", args[0])
         elif cmd == "expect-all":
             def all_ready():
                 return all(self.predicate(child) for child in step.children)
