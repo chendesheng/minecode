@@ -17,6 +17,23 @@ fail() {
     exit 1
 }
 
+# Extract a release zip. Git Bash resolves `tar.exe` to GNU tar, which cannot
+# read zip archives, so prefer PowerShell's Expand-Archive (present on every
+# Windows install) and keep unzip only as a fallback for other platforms.
+extract_zip() {
+    if command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoLogo -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '$1' -DestinationPath . -Force"
+    elif command -v pwsh.exe >/dev/null 2>&1; then
+        pwsh.exe -NoLogo -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '$1' -DestinationPath . -Force"
+    elif command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1"
+    else
+        fail "unzip or PowerShell is required to extract $1"
+    fi
+}
+
 usage() {
     cat <<'EOF'
 Usage: scripts/install.sh [--local | --prerelease] [--output-dir DIR]
@@ -264,13 +281,7 @@ EOF
         fi
         printf 'Extracting %s...\n' "$archive" >&2
         case "$archive" in
-            *.zip)
-                if command -v unzip >/dev/null 2>&1; then
-                    unzip -q "$archive"
-                else
-                    tar.exe -xf "$archive"
-                fi
-                ;;
+            *.zip) extract_zip "$archive" ;;
             *) tar -xzf "$archive" ;;
         esac
         [ -x "$package/bin/$executable" ] && [ -d "$package/share/minecode/extensions" ] || fail "Incomplete release in $archive"

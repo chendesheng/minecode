@@ -150,9 +150,10 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.home / ".local").exists())
 
     def make_prerelease(self, sha, *, complete=True, prerelease=True, draft=False,
-                        asset_sha=None, tag="nightly"):
-        package = "minecode-1.2.3-g" + (asset_sha or sha)[:12] + "-macos-arm64"
-        archive = package + ".tar.gz"
+                        asset_sha=None, tag="nightly", target="macos-arm64",
+                        extension="tar.gz"):
+        package = "minecode-1.2.3-g" + (asset_sha or sha)[:12] + "-" + target
+        archive = package + "." + extension
         metadata = {
             "tag_name": tag, "name": "Main build " + sha,
             "prerelease": prerelease, "draft": draft,
@@ -163,7 +164,8 @@ class InstallerTests(unittest.TestCase):
             metadata["assets"].append({"name": archive + ".sha256", "state": "uploaded"})
         return metadata, package
 
-    def prerelease_fixture(self, release, package):
+    def prerelease_fixture(self, release, package, *, target="macos-arm64",
+                           extension="tar.gz", executable_name="minecode"):
         assets = self.root / "prerelease-assets"
         assets.mkdir(exist_ok=True)
         (assets / "nightly.json").write_text(json.dumps(release))
@@ -172,12 +174,23 @@ class InstallerTests(unittest.TestCase):
             stage = assets / package
             (stage / "bin").mkdir(parents=True, exist_ok=True)
             (stage / "share/minecode/extensions").mkdir(parents=True, exist_ok=True)
-            executable = stage / "bin/minecode"
+            executable = stage / "bin" / executable_name
             executable.write_text("#!/bin/sh\necho prerelease\n")
             executable.chmod(0o700)
-            archive = assets / (package + ".tar.gz")
-            with tarfile.open(archive, "w:gz") as tar:
-                tar.add(stage, arcname=package)
+            archive = assets / (package + "." + extension)
+            if extension == "zip":
+                import zipfile
+                # Zip stores no directory entries; keep the otherwise empty
+                # extensions directory in the archive.
+                (stage / "share/minecode/extensions/.keep").write_text("")
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    for directory in (stage / "bin", stage / "share/minecode/extensions"):
+                        for file in directory.rglob("*"):
+                            if file.is_file():
+                                zipped.write(file, arcname=str(Path(package) / file.relative_to(stage)))
+            else:
+                with tarfile.open(archive, "w:gz") as tar:
+                    tar.add(stage, arcname=package)
             archive.with_name(archive.name + ".sha256").write_text(
                 f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
         self.script("curl", """
@@ -293,6 +306,41 @@ class InstallerTests(unittest.TestCase):
                 result = self.install("--prerelease", success=False)
                 self.assertIn("No complete published main-branch prerelease", result.stderr)
                 self.assertFalse((self.home / ".local/bin/minecode").exists())
+
+    def test_prerelease_windows_zip_prefers_powershell(self):
+        self.env.update(FIXTURE_TARGET="MSYS_NT", FIXTURE_ARCH="x86_64",
+                        FIXTURE_EXECUTABLE="minecode.exe")
+        log = self.root / "extract.log"
+        self.env["FIXTURE_EXTRACT_LOG"] = str(log)
+        # Git Bash resolves tar.exe to GNU tar; both fallbacks must lose to
+        # Expand-Archive for a zip release.
+        self.script("unzip", """echo unzip >> "$FIXTURE_EXTRACT_LOG"; exit 1""")
+        self.script("tar.exe", """echo tar.exe >> "$FIXTURE_EXTRACT_LOG"; exit 1""")
+        self.script("powershell.exe", """
+        printf 'powershell %s\n' "$*" >> "$FIXTURE_EXTRACT_LOG"
+        command=
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = "-Command" ]; then shift; command=$1; fi
+            shift
+        done
+        archive=$(printf '%s' "$command" | sed -n "s/.*-LiteralPath '\\([^']*\\)'.*/\\1/p")
+        [ -n "$archive" ] || exit 2
+        python3 - "$archive" <<'PYCODE'
+import sys, zipfile
+zipfile.ZipFile(sys.argv[1]).extractall(".")
+PYCODE
+        chmod +x "${archive%.zip}/bin/$FIXTURE_EXECUTABLE"
+        """)
+        selected, package = self.make_prerelease(
+            "b" * 40, target="windows-x86_64", extension="zip")
+        self.prerelease_fixture(selected, package, target="windows-x86_64",
+                                extension="zip", executable_name="minecode.exe")
+        prefix = self.root / "windows prerelease"
+        self.install("--prerelease", "--output-dir", str(prefix))
+        self.assertEqual(self.launch(prefix), "prerelease")
+        self.assertIn("Expand-Archive", log.read_text())
+        self.assertNotIn("tar.exe", log.read_text())
+        self.assertNotIn("unzip", log.read_text())
 
     def test_windows_generated_launcher_resolves_custom_prefix(self):
         self.env.update(FIXTURE_TARGET="MINGW64_NT", FIXTURE_ARCH="x86_64",
