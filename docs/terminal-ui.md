@@ -1702,8 +1702,19 @@ Library constraints:
   `ViewContainerLocation.Panel` like upstream, so it opens in the bottom panel
   beside the terminal; the panel part (`parts/panel/panelPart.zig`) builds the
   one-row composite bar under its panel element in the workbench document.
-  The Problems tab carries the error/warning badge and `hideIfEmpty` drops the tab while
-  the container is empty and inactive.
+  The bar hosts Problems, Output, Debug Console and Terminal in upstream order
+  (orders 0/1/2/3). Their views have no `when`, so the upstream `hideIfEmpty`
+  rule keeps all four tabs visible even when a view body is empty; Refactor
+  Preview and extension containers still hide when their active view
+  descriptors are empty. The Problems tab carries the error/warning badge.
+  Composite tabs are draggable: the target gets the upstream
+  `panel.dropBorder` insertion line, a three-cell move starts the drag, an
+  800 ms hover activates the target tab, and a drop saves the pinned order to
+  the profile `workbench.panel.pinnedPanels` key so a new window restores it.
+  Debug Console shows the read-only, no-session REPL prompt
+  (`contrib/debug/browser/repl.zig`); interactive evaluation is unported.
+  Cross-location/view drags, pin/unpin menus and the overflow switcher are not
+  ported.
   Filters, table/tree mode, related information and quick fixes in the Problems
   panel and file decorations are not ported. Diagnostic related locations and
   quick fixes are available in the editor hover. The minimap metadata produced by the marker
@@ -2041,10 +2052,11 @@ Library constraints:
   views render below it with `show_header = false` instead of painting their
   own section headers. Title colors come from `sideBarTitle.*`; the
   top/bottom composite bar uses `activityBarTop.*`. Panel tabs use uppercase
-  labels by default (`workbench.panel.showLabels: false` selects icons). The
-  panel and horizontal side bar composite bars use their active/inactive
-  foreground colors instead of underlining text to simulate the browser
-  active-item border. The Search toolbar runs
+  labels by default (`workbench.panel.showLabels: false` selects icons, with
+  `activityBarTop.activeBackground` on the checked icon tab). The active tab
+  uses `panelTitle.activeForeground`; with cell borders it also paints
+  `panelTitle.activeBorder` as a one-cell top stroke. The horizontal side bar
+  composite bar uses its active/inactive foreground colors. The Search toolbar runs
   `search.action.clearSearchResults` and
   `workbench.action.search.toggleQueryDetails`; the SCM title toolbar refreshes
   the provider and toggles list/tree mode. The Explorer title/file actions are

@@ -31,6 +31,7 @@ const search_view_mod = @import("../vs/workbench/contrib/search/browser/searchVi
 const PROBLEMS_CONTAINER_ID = @import("../vs/workbench/contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
 const TERMINAL_CONTAINER_ID = "terminal";
+const DEBUG_PANEL_ID = @import("../vs/workbench/contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 
 /// Creates the terminal document and its window element at a stable address.
 pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
@@ -294,6 +295,9 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
                 try ui_window.paintElementInto(child, &workbench.frame.next);
         }
     }
+    // The composite-tab drag image is a terminal cell image like the editor
+    // tab ghost; it follows the pointer above all workbench surfaces.
+    try workbench.panel_part.paintDragImage(&workbench.frame.next);
     // Image uploads/placements must reach the terminal before the frame
     // body, in the same synchronized update, so a frame never shows
     // placeholder cells without their image data.
@@ -586,7 +590,7 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
 /// like the upstream panel's container hosting the terminal view.
 fn renderPanel(self: *Workbench) !void {
     const rect = self.geometry().panelRect();
-    const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel;
+    const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel;
     var badge_buf: [48]u8 = undefined;
     var badges: [1]panel_part_mod.Badge = undefined;
     const badge_slice = panelBadges(self, &badge_buf, &badges);
@@ -618,6 +622,11 @@ fn renderPanel(self: *Workbench) !void {
             try view.body.mount(self.layout.getContainer(.panel).?);
             view.render(&self.frame.next, content, self.focus == .output, self.theme_palette);
         }
+    } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
+        if (self.repl_view) |*view| {
+            try view.body.mount(self.layout.getContainer(.panel).?);
+            view.render(&self.frame.next, content, self.focus == .repl, self.theme_palette);
+        } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
             try view.body.mount(self.layout.getContainer(.panel).?);
@@ -2387,7 +2396,13 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (event.kind == .move) self.panel_part.setHovered(hit);
         if (event.kind != .wheel) self.pointer = if (hit != null) .pointer else .default;
         if (event.kind == .down and event.button == .left) {
-            if (hit) |id| _ = self.openPanelContainer(id) catch {};
+            // Upstream action bars activate on click, not on press: arm the
+            // tab drag now and open it on release unless a drag started.
+            if (hit) |id| self.panel_part.pressTitleTab(id, event);
+        } else if (event.kind == .up and event.button == .left) {
+            if (hit) |id| {
+                if (self.panel_part.releaseTitleTab(id)) _ = self.openPanelContainer(id) catch {};
+            } else self.panel_part.cancelPressedTab();
         }
         return true;
     }
@@ -2403,6 +2418,10 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (self.output_view) |*view| {
             if (event.kind == .wheel) view.scrollBy(-@as(isize, event.delta_y));
         }
+        return true;
+    }
+    if (std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID)) {
+        if (event.kind == .down) self.setFocus(.repl);
         return true;
     }
     if (std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID)) {
@@ -2426,6 +2445,10 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 /// `handleTerminalKey`.
 pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (!self.geometry().panelShown()) return false;
+    if (event.key == .escape and self.panel_part.dragActive()) {
+        self.panel_part.cancelDrag();
+        return true;
+    }
     if (self.focus == .bulk_edit and std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID)) {
         if (event.key == .escape) {
             if (self.layout.isZenModeActive()) return false;
@@ -2442,6 +2465,15 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
             return true;
         }
         if (self.output_view) |*view| return view.handleKey(event);
+        return false;
+    }
+    if (self.focus == .repl and std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID)) {
+        if (event.key == .escape) {
+            if (self.layout.isZenModeActive()) return false;
+            self.focusEditor();
+            return true;
+        }
+        if (self.repl_view) |*view| return view.handleKey(event);
         return false;
     }
     if (self.focus == .panel) {
@@ -2593,6 +2625,17 @@ pub fn handleBreadcrumbPopupMouse(self: *Workbench, event: *const ui.MouseEvent)
 /// Routes a claimed drag before ordinary workbench mouse targets.
 pub fn handleTabDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return self.editor_drop_target.editor_drag.handleMouse(&self.editor_drop_target, event.*);
+}
+
+/// Routes an armed/composite-tab drag before ordinary workbench mouse targets.
+pub fn handlePanelDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
+    const handled = self.panel_part.handleDragMouse(event);
+    if (self.panel_part.dragActive()) {
+        self.pointer = if (self.panel_part.drag_target != null) .grabbing else .no_drop;
+    } else if (event.kind == .up or event.kind == .click) {
+        self.pointer = .default;
+    }
+    return handled;
 }
 
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {

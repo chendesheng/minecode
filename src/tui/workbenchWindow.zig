@@ -162,6 +162,9 @@ const PROBLEMS_CONTAINER_ID = markers_common.Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
 const BulkEditPreviewContribution = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").BulkEditPreviewContribution;
 const TERMINAL_CONTAINER_ID = "terminal";
+const DEBUG_PANEL_ID = @import("../vs/workbench/contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
+const Repl = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
+const OUTPUT_VIEW_ID = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
 const MarkersView = @import("../vs/workbench/contrib/markers/browser/markersView.zig").MarkersView;
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
@@ -240,7 +243,7 @@ pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
 pub const GroupLocation = editor_groups.GroupLocation;
-pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, panel };
+pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, repl, panel };
 
 /// Handles for the context keys the workbench maintains. User keybindings use
 /// them in `when` clauses; keys the terminal cannot know stay undefined, which
@@ -348,6 +351,7 @@ pub const TerminalWorkbench = struct {
     debug_service: @import("../vs/workbench/contrib/debug/browser/debugService.zig").DebugService,
     testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane,
+    repl_view: ?@import("../vs/workbench/contrib/debug/browser/repl.zig").Repl = null,
     file_service_api: @import("../vs/platform/files/common/files.zig").IFileService,
     working_copy_file_service: @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").WorkingCopyFileService,
     working_copy_file_api: @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").IWorkingCopyFileService,
@@ -752,6 +756,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.output_service.deinit();
         try self.output_service.attach();
         self.output_view = null;
+        self.repl_view = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
         self.working_copy_file_api = self.working_copy_file_service.interface();
@@ -1682,6 +1687,7 @@ pub const TerminalWorkbench = struct {
         for ([_]ViewRegistration{
             ViewRegistration.valueSlot(MarkersView, &self.problems_view, .{ .container = PROBLEMS_CONTAINER_ID }),
             ViewRegistration.valueSlot(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view, .{ .container = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID }),
+            ViewRegistration.valueSlot(Repl, &self.repl_view, .{ .container = DEBUG_PANEL_ID }),
             ViewRegistration.valueSlot(BulkEditPane, &self.bulk_edit_preview, .{ .container = BulkEditPane.ID }),
             ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
@@ -1697,6 +1703,7 @@ pub const TerminalWorkbench = struct {
             self.output_view = null;
         }
         try self.output_view.?.attach();
+        self.repl_view = .{};
         _ = try self.services.set(views_service.views_service_id, &self.views_api);
         self.editor_groups_api = self.part.interface();
         _ = try self.services.set(editor_groups.editor_groups_service_id, &self.editor_groups_api);
@@ -1778,6 +1785,10 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../vs/workbench/services/history/browser/historyService.zig").history_service_id, &self.history);
         self.storage_api = self.notification_storage.interface();
+        self.panel_part.attachWindow(&self.window_events);
+        self.panel_part.attachStorage(self.storage_api);
+        try self.panel_part.restoreCompositeBarOrder();
+        self.syncPanelContainerVisibility() catch {};
         self.history.setStorageService(self.storage_api);
         for (self.workspace.getWorkspace().folders.items) |folder| try @import("../vs/platform/workspaces/common/workspaces.zig").record(self.allocator, self.storage_api, .{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../vs/workbench/services/host/browser/host.zig").host_service_id, &self.host_api);
@@ -2136,6 +2147,8 @@ pub const TerminalWorkbench = struct {
         self.host_service.deinit();
         if (self.output_view) |*view| view.deinit();
         self.output_view = null;
+        if (self.repl_view) |*view| view.deinit();
+        self.repl_view = null;
         self.language_status.deinit();
         self.progress_service.deinit();
         self.statusbar.deinit();
@@ -3221,7 +3234,7 @@ pub const TerminalWorkbench = struct {
         const part: layout_service_mod.Parts = switch (self.focus) {
             .editor => .editor,
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
+            .terminal, .problems, .bulk_edit, .output, .repl, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs => return false,
         };
@@ -3344,7 +3357,8 @@ pub const TerminalWorkbench = struct {
 
     fn openPanelContainerWithFocus(self: *TerminalWorkbench, id: []const u8, focus: bool) !bool {
         const was_hidden = !self.layout.isVisible(.panel);
-        if (self.output_view) |*view| if (!std.mem.eql(u8, id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) view.body.deinit();
+        if (self.output_view) |*view| if (!std.mem.eql(u8, id, OUTPUT_VIEW_ID)) view.body.deinit();
+        if (self.repl_view) |*view| if (!std.mem.eql(u8, id, DEBUG_PANEL_ID)) view.body.deinit();
         if (self.problems_view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
         if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
         if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.body.deinit();
@@ -3354,8 +3368,10 @@ pub const TerminalWorkbench = struct {
         if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
             try self.ensureProblemsView();
             if (focus) self.setFocus(.problems);
-        } else if (focus and std.mem.eql(u8, id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
+        } else if (focus and std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
             self.setFocus(.output);
+        } else if (focus and std.mem.eql(u8, id, DEBUG_PANEL_ID)) {
+            self.setFocus(.repl);
         } else if (focus and std.mem.eql(u8, id, BulkEditPane.ID)) {
             self.setFocus(.bulk_edit);
         } else if (focus and std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) {
@@ -3373,9 +3389,12 @@ pub const TerminalWorkbench = struct {
         return true;
     }
 
-    /// Keeps the composite-bar title items in sync with `hideIfEmpty`: a
-    /// container is listed while it has content, or while it is the active
-    /// container (opening an empty Problems view re-shows its title).
+    /// Keeps the composite-bar title items visible. Upstream `hideIfEmpty`
+    /// hides a container only when its active view descriptors are empty;
+    /// the built-in Problems/Output/Debug Console/Terminal views have no
+    /// `when`, so their tabs stay visible regardless of content. Refactor
+    /// Preview's view has `when: ctxEnabled`, and the preview input stands in
+    /// for that condition here.
     fn progressChanged(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.requestFrame();
@@ -3388,17 +3407,12 @@ pub const TerminalWorkbench = struct {
     }
 
     fn syncPanelContainerVisibility(self: *TerminalWorkbench) !void {
-        const stats = if (self.marker_service) |service| service.getStatistics() else markers_mod.MarkerStatistics{};
-        const problems_has_content = stats.errors + stats.warnings + stats.infos > 0;
-        const problems_active = std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID);
-        _ = try self.panel_part.pane.setPaneCompositeVisible(PROBLEMS_CONTAINER_ID, problems_has_content or problems_active);
-
-        const output_id = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
-        _ = try self.panel_part.pane.setPaneCompositeVisible(output_id, self.output_service.channels.items.len > 0 or std.mem.eql(u8, self.geometry().activePanelId(), output_id));
-
-        const terminals = if (self.terminal_service) |service| service.count() else 0;
-        const terminal_active = std.mem.eql(u8, self.geometry().activePanelId(), TERMINAL_CONTAINER_ID);
-        _ = try self.panel_part.pane.setPaneCompositeVisible(TERMINAL_CONTAINER_ID, terminals > 0 or terminal_active);
+        // Built-in panel views have no `when`: upstream `hideIfEmpty` keeps
+        // their containers active no matter whether the view body is empty.
+        _ = try self.panel_part.pane.setPaneCompositeVisible(PROBLEMS_CONTAINER_ID, true);
+        _ = try self.panel_part.pane.setPaneCompositeVisible(OUTPUT_VIEW_ID, true);
+        _ = try self.panel_part.pane.setPaneCompositeVisible(DEBUG_PANEL_ID, true);
+        _ = try self.panel_part.pane.setPaneCompositeVisible(TERMINAL_CONTAINER_ID, true);
         const bulk_active = std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID);
         const bulk_has_input = if (self.bulk_edit_preview) |*preview| preview.hasInput() else false;
         _ = try self.panel_part.pane.setPaneCompositeVisible(BulkEditPane.ID, bulk_active or bulk_has_input);
@@ -5886,8 +5900,9 @@ pub const TerminalWorkbench = struct {
             .list_search_active = self.list_search.active,
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
-            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel) and geometry_value.panelShown(),
+            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel) and geometry_value.panelShown(),
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
+            .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
@@ -6429,7 +6444,7 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         return switch (self.focus) {
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
+            .terminal, .problems, .bulk_edit, .output, .repl, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs, .editor => .editor,
         };
@@ -6443,8 +6458,10 @@ pub const TerminalWorkbench = struct {
                 if (self.problemsVisible()) {
                     self.setFocus(.problems);
                     self.updateProblemsHighlight();
-                } else if (std.mem.eql(u8, self.geometry().activePanelId(), @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID) and self.geometry().panelShown()) {
+                } else if (std.mem.eql(u8, self.geometry().activePanelId(), OUTPUT_VIEW_ID) and self.geometry().panelShown()) {
                     self.setFocus(.output);
+                } else if (std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID) and self.geometry().panelShown()) {
+                    self.setFocus(.repl);
                 } else if (std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID) and self.geometry().panelShown()) {
                     self.setFocus(.bulk_edit);
                 } else if (self.terminalPanelActive()) {
@@ -7004,6 +7021,11 @@ const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.focusSideBar", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Digit0) } },
     .{ .id = "workbench.action.focusStatusBar", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyS) } },
     .{ .id = markers_common.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID, .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyM) } },
+    .{ .id = "workbench.action.output.toggleOutput", .weight = 200, .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyU),
+        .linux = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyH)) },
+    } },
+    .{ .id = "workbench.debug.action.toggleRepl", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyY) } },
     .{ .id = "workbench.action.togglePanel", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyJ) } },
     .{ .id = "workbench.view.extensions", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyX) } },
     .{ .id = "breadcrumbs.focusAndSelect", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Period) } },

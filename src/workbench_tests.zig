@@ -335,6 +335,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mapping.test.zig");
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/model.test.zig");
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mergeEditorSession.test.zig");
+    _ = @import("./vs/workbench/contrib/debug/browser/debug.contribution.zig");
+    _ = @import("./vs/workbench/contrib/debug/browser/repl.zig");
     _ = @import("./vs/workbench/contrib/debug/test/browser/debugSession.test.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testId.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testTypes.zig");

@@ -1273,11 +1273,17 @@ const InputDelivery = struct {
                         self.needs_render.* = true;
                     }
                     if (workbench.editor_drop_target.cancelEditorDrag()) self.needs_render.* = true;
+                    workbench.panel_part.cancelDrag();
                     if (workbench.cancelSashDrag()) self.needs_render.* = true;
                 }
             },
             .key => |*event| {
                 if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
+                    self.needs_render.* = true;
+                    return;
+                }
+                if (event.key == .escape and workbench.panel_part.dragActive()) {
+                    workbench.panel_part.cancelDrag();
                     self.needs_render.* = true;
                     return;
                 }
@@ -1400,6 +1406,7 @@ const InputDelivery = struct {
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
                 if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) return;
                 if (terminal_workbench.handleTabDragMouse(workbench, event)) return;
+                if (terminal_workbench.handlePanelDragMouse(workbench, event)) return;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
                 if (terminal_workbench.handleTitlebarMouse(workbench, event)) return;

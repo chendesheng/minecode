@@ -132,6 +132,64 @@ pub const CompositeBarModel = struct {
         return true;
     }
 
+    /// Port of `CompositeBar.move(compositeId, toCompositeId, before)`: the
+    /// before/after adjustment happens before the model's remove-then-insert
+    /// move, so a forward move lands after the target and a backward move
+    /// before it, exactly like upstream.
+    pub fn moveBefore(self: *CompositeBarModel, composite_id: []const u8, to_composite_id: []const u8, before: bool) bool {
+        const from_index = self.findIndex(composite_id) orelse return false;
+        var to_index = self.findIndex(to_composite_id) orelse return false;
+        if (!before and from_index > to_index) to_index += 1;
+        if (before and from_index < to_index) to_index -= 1;
+        if (to_index >= self.items.items.len or to_index == from_index) return false;
+        // Upstream resolves the adjusted target item id and lets the model
+        // move by ids; the target's index shifts when the source is removed.
+        const target_id = self.items.items[to_index].id;
+        return self.move(composite_id, target_id);
+    }
+
+    /// Rebuilds the item order from stored ids, keeping unlisted items in
+    /// their current order after the listed ones. Returns whether the order
+    /// changed. This is the restore half of `workbench.panel.pinnedPanels`.
+    pub fn reorderByIds(self: *CompositeBarModel, ids: []const []const u8) !bool {
+        var reordered: std.ArrayList(CompositeBarItem) = .empty;
+        errdefer reordered.deinit(self.allocator);
+        for (ids) |id| {
+            for (self.items.items) |item| {
+                if (!std.mem.eql(u8, item.id, id)) continue;
+                if (containsItem(reordered.items, id)) break;
+                try reordered.append(self.allocator, item);
+                break;
+            }
+        }
+        for (self.items.items) |item| {
+            if (containsItem(reordered.items, item.id)) continue;
+            try reordered.append(self.allocator, item);
+        }
+        if (reordered.items.len != self.items.items.len) {
+            reordered.deinit(self.allocator);
+            return false;
+        }
+        var changed = false;
+        for (reordered.items, self.items.items) |new, old| {
+            if (std.mem.eql(u8, new.id, old.id)) continue;
+            changed = true;
+            break;
+        }
+        if (!changed) {
+            reordered.deinit(self.allocator);
+            return false;
+        }
+        self.items.deinit(self.allocator);
+        self.items = reordered;
+        return true;
+    }
+
+    fn containsItem(items: []const CompositeBarItem, id: []const u8) bool {
+        for (items) |item| if (std.mem.eql(u8, item.id, id)) return true;
+        return false;
+    }
+
     pub fn setPinned(self: *CompositeBarModel, id: []const u8, pinned: bool) bool {
         for (self.items.items) |*item| {
             if (!std.mem.eql(u8, item.id, id)) continue;
@@ -239,6 +297,69 @@ test "compositeBar: order, hide, show and move" {
     const pinned = try model.pinnedItems(allocator);
     defer allocator.free(pinned);
     try std.testing.expectEqual(@as(usize, 2), pinned.len);
+}
+
+test "compositeBar: moveBefore matches CompositeBar.move index adjustment" {
+    const allocator = std.testing.allocator;
+    var model = CompositeBarModel.init(allocator);
+    defer model.deinit();
+
+    _ = try model.add("a", "A", 0, null);
+    _ = try model.add("b", "B", 1, null);
+    _ = try model.add("c", "C", 2, null);
+    _ = try model.add("d", "D", 3, null);
+
+    // Drag A to the right half of B: the forward move lands after B.
+    try std.testing.expect(model.moveBefore("a", "b", false));
+    try std.testing.expectEqualStrings("b", model.items.items[0].id);
+    try std.testing.expectEqualStrings("a", model.items.items[1].id);
+    try std.testing.expectEqualStrings("c", model.items.items[2].id);
+    try std.testing.expectEqualStrings("d", model.items.items[3].id);
+
+    // Drag D to the left half of B: insert before B.
+    try std.testing.expect(model.moveBefore("d", "b", true));
+    try std.testing.expectEqualStrings("d", model.items.items[0].id);
+    try std.testing.expectEqualStrings("b", model.items.items[1].id);
+    try std.testing.expectEqualStrings("a", model.items.items[2].id);
+    try std.testing.expectEqualStrings("c", model.items.items[3].id);
+
+    // Drag B to the right half of C: the forward move lands after C.
+    try std.testing.expect(model.moveBefore("b", "c", false));
+    try std.testing.expectEqualStrings("d", model.items.items[0].id);
+    try std.testing.expectEqualStrings("a", model.items.items[1].id);
+    try std.testing.expectEqualStrings("c", model.items.items[2].id);
+    try std.testing.expectEqualStrings("b", model.items.items[3].id);
+
+    // Drag C before A: insert before A.
+    try std.testing.expect(model.moveBefore("c", "a", true));
+    try std.testing.expectEqualStrings("d", model.items.items[0].id);
+    try std.testing.expectEqualStrings("c", model.items.items[1].id);
+    try std.testing.expectEqualStrings("a", model.items.items[2].id);
+    try std.testing.expectEqualStrings("b", model.items.items[3].id);
+
+    // A no-op move leaves the order unchanged; moving pins the source.
+    try std.testing.expect(!model.moveBefore("a", "b", true));
+    try std.testing.expect(!model.moveBefore("a", "a", true));
+    try std.testing.expect(model.findItemConst("a").?.pinned);
+}
+
+test "compositeBar: reorderByIds restores stored order and keeps unknown items" {
+    const allocator = std.testing.allocator;
+    var model = CompositeBarModel.init(allocator);
+    defer model.deinit();
+
+    _ = try model.add("problems", "Problems", 0, null);
+    _ = try model.add("output", "Output", 1, null);
+    _ = try model.add("debug", "Debug Console", 2, null);
+    _ = try model.add("terminal", "Terminal", 3, null);
+
+    try std.testing.expect(try model.reorderByIds(&.{ "terminal", "debug", "missing", "problems" }));
+    try std.testing.expectEqualStrings("terminal", model.items.items[0].id);
+    try std.testing.expectEqualStrings("debug", model.items.items[1].id);
+    try std.testing.expectEqualStrings("problems", model.items.items[2].id);
+    // The unlisted container keeps its relative order at the tail.
+    try std.testing.expectEqualStrings("output", model.items.items[3].id);
+    try std.testing.expect(!try model.reorderByIds(&.{ "terminal", "debug", "problems", "output" }));
 }
 
 test "compositeBar: add updates an existing item in place" {

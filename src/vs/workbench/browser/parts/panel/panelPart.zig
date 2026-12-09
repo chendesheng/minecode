@@ -15,12 +15,22 @@
 // element tree (flex row, one element per composite) and paints it through a
 // `ui.Window`, so tabs keep DOM-shaped node state instead of ad-hoc spans.
 // Like upstream, the default is text labels; icon-only mode resolves container
-// icons through the terminal presentation. The browser active-item border is
-// omitted in the one-cell title; active/inactive foregrounds indicate selection.
-// PanelTitle menu
-// actions are resolved
-// through MenuService and reserve the trailing title cells. Floating panels, the
-// overflow switcher and drag-and-drop move actions are not ported.
+// icons through the terminal presentation. The active tab's browser
+// `panelTitle.activeBorder` line is painted as a one-cell cell-border top
+// stroke when the terminal supports cell borders; without that support the
+// active/inactive foregrounds remain the only indicator.
+//
+// Composite tabs are draggable and reorderable like `CompositeBar` /
+// `CompositeDragAndDrop`: a press arms a `ui.DragSession`, a three-cell move
+// starts the drag, the upstream left/right 40%/50% target rule paints the
+// `panel.dropBorder` insertion line, an 800 ms hover activates the target tab,
+// and the drop pins/moves the item and saves `workbench.panel.pinnedPanels` to
+// profile storage. Cross-location/view drags and the overflow switcher remain
+// unported; the browser drag ghost is a one-row cell image.
+//
+// PanelTitle menu actions are resolved through MenuService and reserve the
+// trailing title cells. Floating panels and the overflow switcher are not
+// ported.
 
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -33,6 +43,9 @@ const theme_colors_mod = @import("../../themeColors.zig");
 const ui = @import("ui");
 const menus = @import("../../../../platform/actions/common/menuService.zig");
 const IAction = @import("../../../../base/common/actions.zig").IAction;
+const storage_mod = @import("../../../../platform/storage/common/storage.zig");
+const window_mod = @import("../../../../base/common/windowDispatch.zig");
+const time_compat = @import("../../../../base/common/timeCompat.zig");
 
 pub const Position = layout_mod.Position;
 
@@ -43,6 +56,25 @@ pub const Badge = pane.Badge;
 const Part = @import("../../part.zig").Part;
 const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+
+/// Upstream `pinnedViewContainersKey` for the panel part.
+pub const pinned_containers_key = "workbench.panel.pinnedPanels";
+/// Upstream `DelayedDragHandler` timeout for drag-over activation.
+const drag_activation_delay_ms: i64 = 800;
+/// Upstream insertion line is 2 px of a 24 px strip; one cell of CSS border is
+/// 16/256 cell and the editor tabs use 6/256 for the same 1 px line.
+const indicator_stroke_cells: f64 = 6;
+
+const DragSource = struct { id: []const u8 };
+pub const DragTarget = struct { id: []const u8, before: bool };
+const CompositeDrag = ui.DragSession(DragSource, DragTarget, void);
+
+const StoredPinnedItem = struct {
+    id: []const u8,
+    pinned: bool = true,
+    visible: bool = true,
+    order: usize = 0,
+};
 
 pub const PanelPart = struct {
     base: Part,
@@ -72,6 +104,23 @@ pub const PanelPart = struct {
     on_did_change: Emitter(void),
     /// Inputs used to build the current title elements.
     title_signature: ?u64 = null,
+    /// Profile storage for the pinned composite order (upstream
+    /// `PaneCompositeBar.pinnedViewContainersKey`).
+    storage: ?storage_mod.IStorageService = null,
+    /// Window deadline used by the upstream 800 ms drag-over activation.
+    activation_task: window_mod.Task = .{},
+    /// Tab drag session and the current insert target. The session owns the
+    /// cell drag image; the part owns the target/insertion feedback.
+    drag: CompositeDrag = .{},
+    drag_target: ?DragTarget = null,
+    /// The tab pressed by the current mouse gesture (activation on release,
+    /// like the browser action bar's click).
+    pressed_tab: ?[]const u8 = null,
+    /// Palette captured by the last title paint for the drag image.
+    last_palette: ?*const theme_colors_mod.ThemeColors = null,
+    /// The title row rect from the last paint; drag targets use the same
+    /// coordinates as the tab boxes (the panel frame may be inset by a border).
+    title_rect: ?ui.Rect = null,
 
     const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription, hide_if_empty: bool };
 
@@ -102,6 +151,8 @@ pub const PanelPart = struct {
     }
 
     pub fn deinit(self: *PanelPart) void {
+        self.cancelDrag();
+        self.activation_task.schedule(null);
         var registrations = self.view_pane_containers.valueIterator();
         while (registrations.next()) |entry| entry.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
@@ -244,6 +295,7 @@ pub const PanelPart = struct {
 
     pub fn setVisible(self: *PanelPart, visible: bool) !void {
         if (self.visible == visible) return;
+        if (!visible) self.cancelDrag();
         self.visible = visible;
         if (self.activeViewPaneContainer()) |container| {
             container.setVisible(visible);
@@ -334,6 +386,7 @@ pub const PanelPart = struct {
     }
 
     pub fn hideActivePaneComposite(self: *PanelPart) !void {
+        self.cancelDrag();
         if (self.activeViewPaneContainer()) |container| {
             container.setFocused(false);
             container.setVisible(false);
@@ -353,6 +406,314 @@ pub const PanelPart = struct {
 
     pub fn visibleComposites(self: *const PanelPart, allocator: Allocator) ![]pane.PaneCompositeDescriptor {
         return self.pane.visibleComposites(allocator);
+    }
+
+    /// The workbench queue drives upstream's 800 ms drag-over activation.
+    pub fn attachWindow(self: *PanelPart, queue: *window_mod.Queue) void {
+        self.activation_task = .{ .queue = queue, .context = self, .run = onActivationDeadline };
+    }
+
+    pub fn attachStorage(self: *PanelPart, storage: storage_mod.IStorageService) void {
+        self.storage = storage;
+    }
+
+    /// Reads the pinned composite order written by a previous window, like
+    /// `PaneCompositeBar.updateCompositeBarItemsFromStorage`. Unknown ids are
+    /// ignored and unlisted containers keep their registry order.
+    pub fn restoreCompositeBarOrder(self: *PanelPart) !void {
+        const storage = self.storage orelse return;
+        const raw = storage.get(pinned_containers_key, .profile, null) orelse return;
+        const parsed = std.json.parseFromSlice([]StoredPinnedItem, self.allocator, raw, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+        defer parsed.deinit();
+        if (parsed.value.len == 0) return;
+
+        var ids: std.ArrayList([]const u8) = .empty;
+        defer ids.deinit(self.allocator);
+        for (parsed.value) |stored| try ids.append(self.allocator, stored.id);
+        for (parsed.value) |stored| {
+            const item = self.pane.bar.findItem(stored.id) orelse continue;
+            item.pinned = stored.pinned;
+            item.visible = stored.visible;
+        }
+        if (try self.pane.bar.reorderByIds(ids.items)) self.title_signature = null;
+    }
+
+    /// Writes the current composite order to the profile key upstream
+    /// `PaneCompositeBar` uses. Called after a drag reorder; pin/hide actions
+    /// are not ported, so no other mutation persists.
+    pub fn saveCompositeBarOrder(self: *PanelPart) !void {
+        const storage = self.storage orelse return;
+        var items: std.ArrayList(StoredPinnedItem) = .empty;
+        defer items.deinit(self.allocator);
+        for (self.pane.bar.items.items, 0..) |item, index| {
+            try items.append(self.allocator, .{
+                .id = item.id,
+                .pinned = item.pinned,
+                .visible = item.visible,
+                .order = item.order orelse index,
+            });
+        }
+        const bytes = try std.json.Stringify.valueAlloc(self.allocator, items.items, .{});
+        defer self.allocator.free(bytes);
+        try storage.store(pinned_containers_key, .{ .string = bytes }, .profile, .user);
+    }
+
+    /// Port of `CompositeBar.move` + the pinned save. Returns whether the bar
+    /// order changed.
+    pub fn moveComposite(self: *PanelPart, composite_id: []const u8, to_composite_id: []const u8, before: bool) !bool {
+        if (!self.pane.bar.moveBefore(composite_id, to_composite_id, before)) return false;
+        self.title_signature = null;
+        try self.saveCompositeBarOrder();
+        try self.on_did_change.fire({});
+        return true;
+    }
+
+    /// Arms a tab drag and records the press for the deferred activation on
+    /// release (the browser action bar triggers on click, not on press).
+    pub fn pressTitleTab(self: *PanelPart, id: []const u8, event: *const ui.MouseEvent) void {
+        // A fresh press abandons a previous armed/completed gesture.
+        self.drag.cancel(self);
+        self.pressed_tab = id;
+        self.drag.arm(.{ .id = id }, event.*);
+    }
+
+    /// Returns whether the released tab is the one that was pressed. The
+    /// caller opens it; a drag cancels the press in `dragstart`.
+    pub fn releaseTitleTab(self: *PanelPart, id: []const u8) bool {
+        const pressed = self.pressed_tab orelse return false;
+        self.pressed_tab = null;
+        return std.mem.eql(u8, pressed, id);
+    }
+
+    pub fn cancelPressedTab(self: *PanelPart) void {
+        self.pressed_tab = null;
+    }
+
+    pub fn dragActive(self: *const PanelPart) bool {
+        return self.drag.active;
+    }
+
+    /// Feeds one mouse event to the active/armed drag. The workbench calls
+    /// this before ordinary panel routing so moves and releases outside the
+    /// title still reach the session.
+    pub fn handleDragMouse(self: *PanelPart, event: *const ui.MouseEvent) bool {
+        const had_source = self.drag.source != null;
+        const was_active = self.drag.active;
+        const handled = self.drag.handleMouse(self, event.*);
+        // A press that never crossed the drag threshold is a click. Leave the
+        // pressed tab for the title release handler when the pointer is still
+        // over the title; a release elsewhere abandons it.
+        if (!handled and had_source and !was_active and event.kind == .up and !self.isTitleRow(event.x, event.y)) {
+            self.pressed_tab = null;
+        }
+        return handled;
+    }
+
+    fn isTitleRow(self: *const PanelPart, x: usize, y: usize) bool {
+        const rect = self.title_rect orelse self.base.bounds orelse return false;
+        return y == rect.y.snap() and x >= rect.x.snap() and x < rect.right().snap();
+    }
+
+    pub fn cancelDrag(self: *PanelPart) void {
+        self.pressed_tab = null;
+        self.activation_task.schedule(null);
+        const had_target = self.drag_target != null;
+        self.drag_target = null;
+        self.drag.cancel(self);
+        if (had_target) {
+            self.title_signature = null;
+            self.on_did_change.fire({}) catch {};
+        }
+    }
+
+    /// Paints the drag image over the frame after every workbench surface.
+    pub fn paintDragImage(self: *PanelPart, grid: *ui.CellGrid) !void {
+        if (!self.drag.active) return;
+        try self.drag.paintImage(grid, true);
+    }
+
+    /// Host for `ui.DragSession`: maps the pointer to the upstream insert
+    /// target (before/after) inside the rendered tab boxes.
+    pub fn dragTarget(self: *PanelPart, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
+        if (!self.drag.active) return null;
+        const rect = self.title_rect orelse self.base.bounds orelse return null;
+        return self.dragTargetAt(rect, source.id, mouse.x, mouse.y);
+    }
+
+    pub fn dragTargetAt(self: *PanelPart, rect: ui.Rect, source_id: []const u8, x: usize, y: usize) ?DragTarget {
+        if (!self.visible or self.title_element == null or self.title_nodes.items.len == 0) return null;
+        if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.right().snap()) return null;
+        const first = self.title_nodes.items[0];
+        const last = self.title_nodes.items[self.title_nodes.items.len - 1];
+        const first_bounds = first.node.boundingRect();
+        const last_bounds = last.node.boundingRect();
+        const px = @as(f64, @floatFromInt(x)) + 0.5;
+        if (px < first_bounds.floatX()) {
+            if (std.mem.eql(u8, source_id, first.id)) return null;
+            return .{ .id = first.id, .before = true };
+        }
+        if (px >= last_bounds.right().toFloat()) {
+            if (std.mem.eql(u8, source_id, last.id)) return null;
+            return .{ .id = last.id, .before = false };
+        }
+        for (self.title_nodes.items) |tab| {
+            const bounds = tab.node.boundingRect();
+            if (px < bounds.floatX() or px >= bounds.right().toFloat()) continue;
+            if (std.mem.eql(u8, tab.id, source_id)) return null;
+            return .{ .id = tab.id, .before = self.dragBefore(tab.id, bounds, px) };
+        }
+        return null;
+    }
+
+    /// Port of `CompositeActionViewItem.updateFromDragging`'s horizontal
+    /// decision: the 40% edge forces the side, the 50% midpoint prefers it,
+    /// and the target's previous side wins in the middle band.
+    fn dragBefore(self: *const PanelPart, id: []const u8, bounds: ui.Rect, px: f64) bool {
+        const left = bounds.floatX();
+        const right = bounds.right().toFloat();
+        const width = right - left;
+        if (width <= 0) return true;
+        const force_left = px <= left + width * 0.4;
+        const force_right = px > right - width * 0.4;
+        const prefer_left = px <= left + width * 0.5;
+        const previous = if (self.drag_target) |target|
+            (if (std.mem.eql(u8, target.id, id)) target.before else null)
+        else
+            null;
+        const last_left = previous == true;
+        const last_right = previous == false;
+        return force_left or (prefer_left and !last_right) or (!force_right and last_left);
+    }
+
+    /// Host for `ui.DragSession`.
+    pub fn dispatchDrag(self: *PanelPart, event: *CompositeDrag.Event) void {
+        switch (event.kind) {
+            .dragstart => {
+                self.pressed_tab = null;
+                if (self.buildDragImage(event.source.id) catch null) |image| event.data_transfer.setDragImage(image, 0, 0);
+                self.on_did_change.fire({}) catch {};
+            },
+            .dragenter, .drag => {},
+            .dragover => {
+                const target = event.target orelse {
+                    self.clearDragTarget();
+                    return;
+                };
+                if (std.mem.eql(u8, target.id, event.source.id)) {
+                    self.clearDragTarget();
+                    return;
+                }
+                event.preventDefault();
+                event.data_transfer.drop_effect = .move;
+                const changed = self.drag_target == null or
+                    !std.mem.eql(u8, self.drag_target.?.id, target.id) or
+                    self.drag_target.?.before != target.before;
+                if (changed) {
+                    const target_changed = self.drag_target == null or !std.mem.eql(u8, self.drag_target.?.id, target.id);
+                    self.drag_target = target;
+                    if (target_changed) {
+                        self.activation_task.schedule(null);
+                        self.scheduleActivation();
+                    }
+                    self.title_signature = null;
+                    self.on_did_change.fire({}) catch {};
+                }
+            },
+            .dragleave => self.clearDragTarget(),
+            .drop => {
+                if (event.target) |target| {
+                    if (!std.mem.eql(u8, target.id, event.source.id)) {
+                        _ = self.moveComposite(event.source.id, target.id, target.before) catch false;
+                    }
+                }
+                self.clearDragTarget();
+            },
+            .dragend => {
+                self.pressed_tab = null;
+                self.clearDragTarget();
+                self.on_did_change.fire({}) catch {};
+            },
+        }
+    }
+
+    fn clearDragTarget(self: *PanelPart) void {
+        self.activation_task.schedule(null);
+        if (self.drag_target == null) return;
+        self.drag_target = null;
+        self.title_signature = null;
+        self.on_did_change.fire({}) catch {};
+    }
+
+    fn scheduleActivation(self: *PanelPart) void {
+        const queue = self.activation_task.queue orelse return;
+        const target = self.drag_target orelse return;
+        if (self.pane.getPaneComposite(target.id) == null) return;
+        if (self.pane.active_id) |active| if (std.mem.eql(u8, active, target.id)) return;
+        self.activation_task.schedule(time_compat.milliTimestamp(queue.io) + drag_activation_delay_ms);
+    }
+
+    fn onActivationDeadline(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        if (!self.drag.active) return false;
+        const target = self.drag_target orelse return false;
+        if (self.pane.getPaneComposite(target.id) == null) return false;
+        if (self.pane.active_id) |active| if (std.mem.eql(u8, active, target.id)) return false;
+        const opened = self.pane.openPaneComposite(target.id, false) catch return false;
+        if (opened == null) return false;
+        self.title_signature = null;
+        self.on_did_change.fire({}) catch {};
+        return true;
+    }
+
+    /// One-row cell image of the dragged tab, matching the tab's current
+    /// foreground/background. The browser ghost is the tab element; the
+    /// terminal renders the same label row through `DragSession.paintImage`.
+    fn buildDragImage(self: *PanelPart, id: []const u8) !?ui.CellGrid {
+        const descriptor = self.pane.getPaneComposite(id) orelse return null;
+        const doc = if (self.title_element) |element| element.document else return null;
+        var width: usize = 0;
+        for (self.title_nodes.items) |tab| {
+            if (!std.mem.eql(u8, tab.id, id)) continue;
+            width = tab.node.boundingRect().w.snap();
+            break;
+        }
+        var name_buf: [96]u8 = undefined;
+        const text = if (self.show_labels)
+            upperAscii(&name_buf, descriptor.name)
+        else if (descriptor.icon) |icon|
+            (if (self.last_palette) |colors| colors.icon(icon) else icon.fallback)
+        else
+            "?";
+        if (width == 0) width = @max(doc.measureText(text) + 2, 3);
+        var image = try ui.CellGrid.init(self.allocator, width, 1);
+        errdefer image.deinit();
+        const palette = self.last_palette;
+        const background = if (palette) |colors|
+            colors.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 })
+        else
+            ui.Color{ .r = 30, .g = 30, .b = 33 };
+        const active = self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, id);
+        const foreground = if (palette) |colors|
+            colors.color(if (active) "panelTitle.activeForeground" else "panelTitle.inactiveForeground", if (active) .{ 255, 255, 255 } else .{ 150, 150, 150 })
+        else if (active)
+            ui.Color{ .r = 255, .g = 255, .b = 255 }
+        else
+            ui.Color{ .r = 150, .g = 150, .b = 150 };
+        const bg = ui.cell.packColor(background);
+        const fg = ui.cell.packColor(foreground);
+        image.fillRect(0, 0, @floatFromInt(width), 1, .{ .bg = bg });
+        var col: usize = 1;
+        var offset: usize = 0;
+        while (offset < text.len and col < width -| 1) {
+            const decoded = ui.dom.decodeAt(text, offset);
+            if (decoded.len == 0) break;
+            const cell_width = @max(1, ui.dom.defaultMeasureWidth(decoded.cp));
+            if (col + cell_width > width) break;
+            image.putCodepoint(col, 0, decoded.cp, cell_width, .{ .fg = fg, .bg = bg });
+            col += cell_width;
+            offset += decoded.len;
+        }
+        return image;
     }
 };
 
@@ -396,10 +757,13 @@ pub fn renderTitle(
     const y = rect.y.snap();
     const width = rect.w.snap();
     if (!part.visible or width == 0 or rect.h.snap() == 0) return;
+    part.title_rect = rect;
 
     const parent = part.base.getContainer() orelse return;
     const doc = parent.document;
     const window = doc.defaultView() orelse return;
+    part.last_palette = palette;
+    const cell_borders = window.cellBorders();
 
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(std.mem.asBytes(&x));
@@ -410,11 +774,16 @@ pub fn renderTitle(
     hasher.update(std.mem.asBytes(&height));
     const palette_ptr: usize = if (palette) |p| @intFromPtr(p) else 0;
     hasher.update(std.mem.asBytes(&palette_ptr));
-    hasher.update(&[_]u8{ @intFromBool(focused), @intFromBool(part.show_labels) });
+    hasher.update(&[_]u8{ @intFromBool(focused), @intFromBool(part.show_labels), @intFromBool(cell_borders) });
     hasher.update(part.pane.active_id orelse "");
     hasher.update(&[_]u8{0});
     hasher.update(part.hovered_id orelse "");
     hasher.update(&[_]u8{0});
+    if (part.drag_target) |target| {
+        hasher.update(target.id);
+        hasher.update(&[_]u8{0});
+        hasher.update(&[_]u8{@intFromBool(target.before)});
+    }
     for (part.pane.bar.items.items) |item| {
         hasher.update(item.id);
         hasher.update(&[_]u8{0});
@@ -466,6 +835,22 @@ pub fn renderTitle(
         colors.color("toolbar.hoverBackground", .{ 48, 48, 52 })
     else
         ui.Color{ .r = 48, .g = 48, .b = 52 };
+    // Upstream `panelTitle.activeBorder` defaults to the active foreground;
+    // the drag insert line uses `panel.dropBorder`, which defaults to it too.
+    const active_border = if (palette) |colors|
+        colors.colorOr("panelTitle.activeBorder", active_foreground)
+    else
+        active_foreground;
+    const drop_border = if (palette) |colors|
+        colors.colorOr("panel.dropBorder", active_foreground)
+    else
+        active_foreground;
+    // `activityBarTop.activeBackground` applies to the checked icon tab
+    // (upstream `.action-item.icon.checked`).
+    const icon_active_background = if (palette) |colors|
+        colors.colorOr("activityBarTop.activeBackground", colors.colorOr("activityBarTop.background", background))
+    else
+        background;
 
     const groups = part.titleActionGroups();
     const root = part.title_element orelse blk: {
@@ -504,6 +889,7 @@ pub fn renderTitle(
         const badge = badgeFor(badges, item.id);
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, item.id);
+        const drag_target = part.drag_target != null and std.mem.eql(u8, part.drag_target.?.id, item.id);
 
         var name_buf: [96]u8 = undefined;
         const text = if (part.show_labels)
@@ -514,6 +900,7 @@ pub fn renderTitle(
             "?";
         const tab = try doc.createElement(.div);
         try tab.setStyle(.{
+            .position = .relative,
             .display = .flex,
             .flex_direction = .row,
             .align_items = .center,
@@ -521,6 +908,7 @@ pub fn renderTitle(
             .overflow = .hidden,
             .padding = .{ .left = 1, .right = 1 },
             .min_width = .{ .cells = @floatFromInt(if (part.show_labels) 3 else doc.measureText(text) + 2) },
+            .background = if (active and !part.show_labels) icon_active_background else null,
             .color = if (active or hovered) active_foreground else inactive_foreground,
         });
 
@@ -537,6 +925,44 @@ pub fn renderTitle(
             });
             _ = try badge_node.appendText(badge);
             _ = try tab.appendChild(badge_node);
+        }
+
+        // Upstream `.action-item.checked .active-item-indicator:before`: a
+        // one-pixel top border. In cells it is a sub-cell top stroke, and it
+        // is only drawn when the terminal renders cell borders; the glyph
+        // fallback would paint over the tab label.
+        if (active and cell_borders) {
+            const indicator = try doc.createElement(.div);
+            try indicator.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .cells = 1 },
+                .border = .{ .top = indicator_stroke_cells },
+                .border_style = .single,
+                .border_color = active_border,
+            });
+            _ = try tab.appendChild(indicator);
+        }
+
+        // Upstream `.action-item.left/right::before/::after` insertion line.
+        // Cell layout has no right anchor: the right edge uses a 100% offset
+        // pulled back by a one-cell negative margin.
+        if (drag_target) {
+            const indicator = try doc.createElement(.div);
+            try indicator.setStyle(.{
+                .position = .absolute,
+                .left = if (part.drag_target.?.before) .{ .cells = 0 } else .{ .percent = 100 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = 1 },
+                .margin = if (part.drag_target.?.before) null else .{ .left = .{ .cells = -1 } },
+                .border = if (part.drag_target.?.before) .{ .left = indicator_stroke_cells } else .{ .right = indicator_stroke_cells },
+                .border_style = .single,
+                .border_color = drop_border,
+            });
+            _ = try tab.appendChild(indicator);
         }
 
         _ = try composite_row.appendChild(tab);
@@ -665,48 +1091,56 @@ test "panelPart: opening a composite reveals the panel" {
     try std.testing.expectEqual(Position.bottom, part.getPosition());
 }
 
+fn addFourPanelTabs(part: *PanelPart) !void {
+    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" } });
+    try part.pane.addPaneComposite(.{ .id = "workbench.panel.output", .name = "Output", .order = 1, .icon = .{ .theme_icon = .{ .id = "output" }, .fallback = "≡" } });
+    try part.pane.addPaneComposite(.{ .id = "workbench.panel.repl", .name = "Debug Console", .order = 2, .icon = .{ .theme_icon = .{ .id = "debug-console" }, .fallback = "▣" } });
+    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" } });
+}
+
 test "panelPart: title order, badges and hit testing" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 40, 2);
+    var grid = try ui.CellGrid.init(allocator, 100, 2);
     defer grid.deinit();
 
-    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 2 });
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
     defer window.deinit();
     const doc = window.document();
     doc.setRoot(try doc.createElement(.div));
     var part = PanelPart.init(allocator);
     defer part.deinit();
     try part.base.create(doc.root.?);
-    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" } });
-    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" } });
+    try addFourPanelTabs(&part);
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 
-    const rect = ui.Rect.fromFloats(0, 0, 40, 2);
+    const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     try renderTitle(&part, &grid, rect, true, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);
 
     const row = try grid.rowText(allocator, 0);
     defer allocator.free(row);
-    try std.testing.expect(std.mem.indexOf(u8, row, "PROBLEMS") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "TERMINAL") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "\u{2716}") != null);
     const problems_index = std.mem.indexOf(u8, row, "PROBLEMS") orelse return error.TestUnexpectedResult;
+    const output_index = std.mem.indexOf(u8, row, "OUTPUT") orelse return error.TestUnexpectedResult;
+    const debug_index = std.mem.indexOf(u8, row, "DEBUG CONSOLE") orelse return error.TestUnexpectedResult;
     const terminal_index = std.mem.indexOf(u8, row, "TERMINAL") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(problems_index < terminal_index);
+    try std.testing.expect(problems_index < output_index);
+    try std.testing.expect(output_index < debug_index);
+    try std.testing.expect(debug_index < terminal_index);
+    try std.testing.expect(std.mem.indexOf(u8, row, "\u{2716}") != null);
     try std.testing.expectEqualStrings(" PROBLEMS", row[0 .. problems_index + "PROBLEMS".len]);
     try std.testing.expect(std.mem.indexOfScalar(u8, row, '>') == null);
-    const problems_col = std.mem.indexOfScalar(u32, grid.cluster, 'P').?;
-    const terminal_col = std.mem.indexOfScalar(u32, grid.cluster, 'T').?;
+    const problems_col = part.title_nodes.items[0].node.boundingRect().x.snap() + 1;
+    const terminal_col = part.title_nodes.items[3].node.boundingRect().x.snap() + 1;
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[problems_col]);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[terminal_col]);
     try std.testing.expectEqual(grid.bg[terminal_col], grid.bg[problems_col]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[problems_col] & ui.cell.Attr.underline);
 
-    try std.testing.expectEqualStrings("workbench.panel.markers", hitTest(&part, rect, 3, 0).?);
+    try std.testing.expectEqualStrings("workbench.panel.markers", hitTest(&part, rect, problems_col, 0).?);
     try std.testing.expectEqualStrings("terminal", hitTest(&part, rect, terminal_col, 0).?);
-    try std.testing.expect(hitTest(&part, rect, 3, 1) == null);
+    try std.testing.expect(hitTest(&part, rect, problems_col, 1) == null);
 
     _ = try part.openPaneComposite("terminal");
     try renderTitle(&part, &grid, rect, false, null, &.{
@@ -715,4 +1149,149 @@ test "panelPart: title order, badges and hit testing" {
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[problems_col]);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[terminal_col]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[terminal_col] & ui.cell.Attr.underline);
+}
+
+test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
+    const allocator = std.testing.allocator;
+    var grid = try ui.CellGrid.init(allocator, 100, 2);
+    defer grid.deinit();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
+    defer window.deinit();
+    window.setCellBorders(true);
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var part = PanelPart.init(allocator);
+    defer part.deinit();
+    try part.base.create(doc.root.?);
+    try addFourPanelTabs(&part);
+    part.visible = true;
+    _ = try part.pane.openPaneComposite("workbench.panel.output", true);
+
+    const rect = ui.Rect.fromFloats(0, 0, 100, 2);
+    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+
+    const output_bounds = part.title_nodes.items[1].node.boundingRect();
+    const problems_bounds = part.title_nodes.items[0].node.boundingRect();
+    const stroke = grid.borderSetAt(output_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) orelse return error.MissingActiveBorder;
+    try std.testing.expectEqual(ui.cell_border.ColorValue{ .rgb = .{ .r = 255, .g = 255, .b = 255 } }, stroke.color);
+    try std.testing.expect(grid.borderSetAt(problems_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) == null);
+}
+
+test "panelPart: drag targets follow the upstream 40/50 percent rule" {
+    const allocator = std.testing.allocator;
+    var grid = try ui.CellGrid.init(allocator, 100, 2);
+    defer grid.deinit();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var part = PanelPart.init(allocator);
+    defer part.deinit();
+    try part.base.create(doc.root.?);
+    try addFourPanelTabs(&part);
+    part.visible = true;
+    _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
+    const rect = ui.Rect.fromFloats(0, 0, 100, 2);
+    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+
+    const output = part.title_nodes.items[1];
+    const bounds = output.node.boundingRect();
+    const left = bounds.x.snap();
+    const right = bounds.right().snap();
+
+    // Dragging Terminal before the first tab targets Problems/before.
+    const first = part.title_nodes.items[0].node.boundingRect();
+    const head = part.dragTargetAt(rect, "terminal", first.x.snap() -| 1, 0).?;
+    try std.testing.expectEqualStrings("workbench.panel.markers", head.id);
+    try std.testing.expect(head.before);
+    // The trailing empty composite area targets the last tab/after.
+    const last = part.title_nodes.items[3].node.boundingRect();
+    const tail = part.dragTargetAt(rect, "workbench.panel.markers", last.right().snap() + 1, 0).?;
+    try std.testing.expectEqualStrings("terminal", tail.id);
+    try std.testing.expect(!tail.before);
+    // Left/right halves inside Output follow the 40/50 rule.
+    const output_left = part.dragTargetAt(rect, "terminal", left, 0).?;
+    try std.testing.expectEqualStrings("workbench.panel.output", output_left.id);
+    try std.testing.expect(output_left.before);
+    const output_right = part.dragTargetAt(rect, "terminal", right -| 1, 0).?;
+    try std.testing.expectEqualStrings("workbench.panel.output", output_right.id);
+    try std.testing.expect(!output_right.before);
+    // The source tab is never a valid target.
+    try std.testing.expect(part.dragTargetAt(rect, "workbench.panel.output", left + 1, 0) == null);
+    try std.testing.expect(part.dragTargetAt(rect, "terminal", left + 1, 1) == null);
+}
+
+test "panelPart: a tab drag reorders, paints feedback and persists the order" {
+    const allocator = std.testing.allocator;
+    const storage = try storage_mod.StorageService.init(allocator);
+    defer storage.deinit();
+    const storage_api = storage.interface();
+
+    var grid = try ui.CellGrid.init(allocator, 100, 2);
+    defer grid.deinit();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
+    defer window.deinit();
+    window.setCellBorders(true);
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var part = PanelPart.init(allocator);
+    defer part.deinit();
+    part.attachStorage(storage_api);
+    try part.base.create(doc.root.?);
+    try addFourPanelTabs(&part);
+    part.visible = true;
+    _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
+    const rect = ui.Rect.fromFloats(0, 0, 100, 2);
+    part.base.bounds = rect;
+    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+
+    const terminal_bounds = part.title_nodes.items[3].node.boundingRect();
+    const start_x = part.title_nodes.items[0].node.boundingRect().x.snap() + 1;
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = start_x, .y = 0 };
+    part.pressTitleTab("workbench.panel.markers", &down);
+    var moved = ui.MouseEvent{ .kind = .move, .button = .left, .x = start_x + 3, .y = 0 };
+    try std.testing.expect(part.handleDragMouse(&moved));
+    try std.testing.expect(part.dragActive());
+    try std.testing.expect(part.drag.data_transfer.image != null);
+
+    moved.x = terminal_bounds.x.snap() + 1;
+    try std.testing.expect(part.handleDragMouse(&moved));
+    try std.testing.expectEqualStrings("terminal", part.drag_target.?.id);
+    try std.testing.expect(part.drag_target.?.before);
+    // Re-rendering paints the insertion line on the target tab.
+    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try std.testing.expect(grid.borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
+
+    // The after-target uses the tab's right edge.
+    part.drag_target = .{ .id = "terminal", .before = false };
+    part.title_signature = null;
+    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try std.testing.expect(grid.borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
+    part.drag_target = .{ .id = "terminal", .before = true };
+    part.title_signature = null;
+
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = moved.x, .y = 0 };
+    try std.testing.expect(part.handleDragMouse(&up));
+    try std.testing.expect(!part.dragActive());
+    try std.testing.expect(part.drag_target == null);
+    try std.testing.expectEqualStrings("workbench.panel.output", part.pane.bar.items.items[0].id);
+    try std.testing.expectEqualStrings("workbench.panel.repl", part.pane.bar.items.items[1].id);
+    try std.testing.expectEqualStrings("workbench.panel.markers", part.pane.bar.items.items[2].id);
+    try std.testing.expectEqualStrings("terminal", part.pane.bar.items.items[3].id);
+
+    // The new window restores the pinned order from profile storage.
+    const saved = storage.get(pinned_containers_key, .profile, null) orelse return error.MissingPinnedOrder;
+    try std.testing.expect(std.mem.indexOf(u8, saved, "\"terminal\"") != null);
+    var restored = PanelPart.init(allocator);
+    defer restored.deinit();
+    restored.attachStorage(storage_api);
+    try addFourPanelTabs(&restored);
+    try restored.restoreCompositeBarOrder();
+    try std.testing.expectEqualStrings("workbench.panel.output", restored.pane.bar.items.items[0].id);
+    try std.testing.expectEqualStrings("workbench.panel.repl", restored.pane.bar.items.items[1].id);
+    try std.testing.expectEqualStrings("workbench.panel.markers", restored.pane.bar.items.items[2].id);
+    try std.testing.expectEqualStrings("terminal", restored.pane.bar.items.items[3].id);
 }

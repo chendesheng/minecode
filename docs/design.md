@@ -1662,20 +1662,34 @@ in [terminal-ui.md](terminal-ui.md).
   composite bar inside a rounded outline matching the sidebar. The glyph
   fallback reserves border cells when there is room for the title and content.
   Tabs use uppercase text labels by default, as in VS Code.
-  `workbench.panel.showLabels: false` switches to icon-only tabs. The
-  one-cell title uses theme active/inactive foregrounds rather than drawing
-  the browser active-item border as a text underline.
-  Problems and Terminal are registered at the upstream
-  `ViewContainerLocation.Panel` (`markers.contribution.ts` order 0,
-  `terminal.contribution.ts` order 3), so Problems opens as a panel tab next
-  to the terminal, not as a side-bar view. `Ctrl-J` toggles the panel,
-  `Ctrl-Shift-M` opens/focuses Problems and `Alt-Shift-T` toggles the
-  terminal container. `hideIfEmpty` containers keep their tab while active and
-  drop it again once empty. Panel position (top/bottom/left/right), alignment
+  `workbench.panel.showLabels: false` switches to icon-only tabs, where the
+  checked tab uses `activityBarTop.activeBackground`. The active tab keeps
+  `panelTitle.activeForeground`; when the terminal advertises cell borders it
+  also paints the upstream `panelTitle.activeBorder` as a one-cell top stroke.
+  Problems, Output, Debug Console and Terminal are registered at the upstream
+  `ViewContainerLocation.Panel` with orders 0/1/2/3
+  (`markers.contribution.ts`, `output.contribution.ts`,
+  `debug.contribution.ts`, `terminal.contribution.ts`), so they share the
+  bottom panel title instead of being side-bar views. Their views have no
+  `when`, so upstream `hideIfEmpty` keeps all four tabs visible even when a
+  view body is empty; `hideIfEmpty` still drives Refactor Preview and
+  extension/custom containers through their active view descriptors. `Ctrl-J`
+  toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
+  toggles Output, `Ctrl-Shift-Y` toggles Debug Console and `Alt-Shift-T`
+  toggles the terminal container. Composite tabs are draggable: a press arms
+  the drag, a three-cell move starts it, the insertion line uses
+  `panel.dropBorder`, hovering another tab for 800 ms activates it, and a drop
+  pins/moves the tab and saves the order under the profile
+  `workbench.panel.pinnedPanels` key like `PaneCompositeBar`. The restored
+  order survives a restart. Debug Console opens a read-only, no-session REPL
+  shell (`contrib/debug/browser/repl.zig`); interactive debugging and its
+  evaluation/history/filter actions remain unported. Cross-location/view drags,
+  the composite overflow switcher and pin/unpin title menus are not ported.
+  Panel position (top/bottom/left/right), alignment
   (center/left/right/justify) and maximization follow Layout commands and
   context keys, with separate remembered width and height. The title bar
   exposes Maximize/Restore (when supported) and Hide Panel actions. Floating panels
-  require browser window infrastructure; the overflow switcher remains unported.
+  require browser window infrastructure.
 
 ### Source Control
 
@@ -3592,7 +3606,8 @@ a palette item.
   inherited override on `lightbulb`, changes this panel independently from the
   editor's code-action lightbulb.
 - Migrated surfaces: view containers (Search, Source Control, Extensions,
-  Testing, Test Results, Problems, Output, Terminal, Refactor Preview and the
+  Testing, Test Results, Problems, Output, Debug Console, Terminal, Refactor
+  Preview and the
   generic extension container), activity bar entries and multi-digit badges,
   panel/side bar/view-pane titles and title actions, status-bar beak/progress
   glyphs, notification bell and notification-list controls, Problems rows and

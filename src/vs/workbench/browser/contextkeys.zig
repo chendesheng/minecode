@@ -26,6 +26,7 @@ pub const WindowContextState = struct {
     multi_diff_file_list_visible: bool = false,
     multi_diff_file_list_focused: bool = false,
     bulk_edit_preview_focused: bool = false,
+    repl_view_focused: bool = false,
     multi_diff_file_list_view_mode: []const u8 = "list",
     multi_diff_file_list_position: []const u8 = "right",
     visible_diff: bool = false,
@@ -338,7 +339,12 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.list_focus.set(.{ .boolean = state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
-        keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused) "refactorPreview" else "" });
+        keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
+            "refactorPreview"
+        else if (state.repl_view_focused)
+            "workbench.panel.repl.view"
+        else
+            "" });
         keys.input_focus.set(.{ .boolean = state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused) });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });

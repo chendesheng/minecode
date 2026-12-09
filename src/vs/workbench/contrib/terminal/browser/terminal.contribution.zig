@@ -14,5 +14,6 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
         .icon = terminal_icon.codicon(codicons.Codicon.terminal, ">"),
         .hide_if_empty = true,
         .order = 3,
+        .storage_id = container_id,
     }, .panel, .{ .is_default = true, .do_not_register_open_command = true });
 }

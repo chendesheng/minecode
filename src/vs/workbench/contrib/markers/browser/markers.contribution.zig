@@ -21,7 +21,8 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
         .icon = terminal_icon.codicon(codicons.Codicon.warning, "!"),
         .hide_if_empty = true,
         .order = 0,
-    }, .panel, .{});
+        .storage_id = markers.Markers.MARKERS_VIEW_STORAGE_ID,
+    }, .panel, .{ .do_not_register_open_command = true });
 }
 
 pub const view_actions = [_]actions.Action2{

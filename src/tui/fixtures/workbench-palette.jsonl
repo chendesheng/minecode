@@ -208,6 +208,7 @@
 ["workbench.actions.view.toggleProblems","Toggle Problems","View","",true,false,false,true,true]
 ["workbench.action.output.toggleOutput","Toggle Output","View","",true,false,false,true,true]
 ["workbench.output.action.clearOutput","Clear Output","","",true,false,false,true,true]
+["workbench.debug.action.toggleRepl","Toggle Debug Console","View","",true,false,false,true,true]
 ["workbench.action.togglePanel","Toggle Panel Visibility","View","",true,false,false,true,true]
 ["workbench.action.toggleZenMode","Toggle Zen Mode","View","",true,false,true,true,true]
 ["workbench.action.exitZenMode","Exit Zen Mode","View","",false,false,false,false,false]
