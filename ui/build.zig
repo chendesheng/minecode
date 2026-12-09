@@ -153,6 +153,7 @@ pub fn build(b: *std.Build) void {
     }{
         .{ .step = "example-hello", .path = "examples/hello.zig", .description = "Run the hello example" },
         .{ .step = "example-list", .path = "examples/list.zig", .description = "Run the list example" },
+        .{ .step = "example-icons", .path = "examples/icons.zig", .description = "Run the icon list example" },
         .{ .step = "example-layout", .path = "examples/layout.zig", .description = "Run the layout example" },
         .{ .step = "example-flex", .path = "examples/flex.zig", .description = "Run the flex layout example" },
         .{ .step = "example-flex-toolbar", .path = "examples/flex_toolbar.zig", .description = "Run the flex toolbar example" },

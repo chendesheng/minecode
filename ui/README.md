@@ -193,6 +193,7 @@ The architecture and the staged editor plan are in
 ```sh
 zig build ui-example-hello    # colors, bold, backgrounds, inline text runs
 zig build ui-example-list     # rows, alternating backgrounds, right-aligned columns
+zig build ui-example-icons    # interactive: ui.Icon glyph list, two-cell boxes and text advance
 zig build ui-example-layout   # absolute + percent layout, left/center/right text
 zig build ui-example-flex     # flex row/column, wrap, grow, gaps, auto margins
 zig build ui-example-flex-toolbar # grow spacer, justify-content, auto margins, order
@@ -245,6 +246,12 @@ The subtitle and long todo text wrap, and the list window scrolls in row cells.
 `example-context-menu` demonstrates a native popup: click the `...` button or
 press `m`, navigate with the arrows, open `View & Sort` with Right/Enter, and
 dismiss with Escape or a click outside.
+`example-icons` lists Nerd Font/Codicon glyphs as `ui.Icon` controls. Each row
+shows the library-computed two-cell icon box next to the codepoint, the
+one-cell terminal advance from `ui.text.width` and the reserved two-cell
+`ui.text.iconWidth`; the caller supplies only the background/color. Up/Down
+select, Enter/Space stars a row, clicking an icon counts a click, and `q`
+quits.
 `example-image` demonstrates the DOM `img` element. The block image is
 downloaded from the internet by the ui image store (`Node.setSrc` with the
 runner's `ui.WorkerIo`); the caption reports the decoded size, and

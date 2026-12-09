@@ -11,6 +11,7 @@ const common = @import("common.zig");
 
 const hello = @import("hello.zig");
 const list = @import("list.zig");
+const icons = @import("icons.zig");
 const layout = @import("layout.zig");
 const flex = @import("flex.zig");
 const flex_toolbar = @import("flex_toolbar.zig");
@@ -48,6 +49,7 @@ const Entry = struct {
 const entries = [_]Entry{
     .{ .title = "hello", .open = hello.helloExample },
     .{ .title = "list", .open = list.listExample },
+    .{ .title = "icons", .open = icons.iconsExample },
     .{ .title = "layout", .open = layout.layoutExample },
     .{ .title = "flex", .open = flex.flexExample },
     .{ .title = "flex toolbar", .open = flex_toolbar.flexToolbarExample },
