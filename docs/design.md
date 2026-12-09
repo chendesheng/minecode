@@ -2054,8 +2054,10 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   affected editor restores the changes across files. Match highlights and the struck-through
   original text and inserted replacement use theme colors from the port of
   `searchview.css`. The terminal uses one-line input boxes and cell-sized
-  spacing. The search option toggles and the replace/exclude buttons are
-  `ui.Icon` controls: the library sizes each glyph with its icon-width policy
+  spacing. The replace toggle stays on the search row; upstream centers its
+  16px icon over the whole search+replace block, and a cell grid cannot center
+  a glyph between rows. The search option toggles and the replace/exclude
+  buttons are `ui.Icon` controls: the library sizes each glyph with its icon-width policy
   (Nerd Font private-use artwork is two cells), so the widget never
   substitutes a wcwidth cell count for the control width and only paints the
   active, focus and hover backgrounds. The whole-word underline is drawn only for the plain fallback;

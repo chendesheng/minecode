@@ -2,6 +2,9 @@
 // The terminal uses cell dimensions and single-line input boxes. Browser
 // textarea mirrors, scrollbar selectors, font metrics, pixel/subpixel spacing,
 // box sizing, radii, and high-contrast dashed borders have no direct equivalent.
+// Upstream centers the 16px replace toggle over the whole search+replace block;
+// a cell grid cannot center a glyph between rows, so the control stays anchored
+// to the search row instead of following the replace input down.
 // The result adapter attaches the result-row rules to the DOM body rows; the
 // match/replacement highlight colors stay inline because they are theme values.
 
@@ -53,7 +56,9 @@ const styles = [_]ui.Style{
         .top = .{ .cells = 0 },
         .left = .{ .cells = widgets_left },
         .width = .{ .cells = input_indent - widgets_left },
-        .height = .{ .percent = 100 },
+        // One row: the toggle keeps the collapsed position when the replace
+        // row expands below it (see the file comment).
+        .height = .{ .cells = 1 },
         .display = .flex,
         .align_items = .center,
         .justify_content = .center,

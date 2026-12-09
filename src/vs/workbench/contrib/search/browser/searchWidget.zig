@@ -779,6 +779,8 @@ test "SearchWidget: renders search row and toggle controls" {
     try std.testing.expect(std.mem.indexOf(u8, more, "…") != null);
     try std.testing.expect(widget.controls[@backingInt(Control.more)].?.hasClass(css.Class.more));
     try std.testing.expect(widget.controlRect(.replace_all) == null);
+    const collapsed_toggle = widget.controlRect(.toggle_replace).?;
+    try std.testing.expectEqual(@as(f64, 1), collapsed_toggle.floatH());
 
     widget.replace_visible = true;
     try renderTest(widget, &window, 28);
@@ -788,6 +790,17 @@ test "SearchWidget: renders search row and toggle controls" {
     try std.testing.expect(std.mem.indexOf(u8, replace_row, "AB") != null);
     try std.testing.expect(std.mem.indexOf(u8, replace_row, "⇄") != null);
     try std.testing.expectEqual(widget.layout.replace_y.? + 1, widget.layout.more_y);
+
+    // Upstream centers the 16px toggle over the whole search+replace block.
+    // A cell grid cannot center between rows, so the open/close icon keeps the
+    // collapsed cell instead of following the replace input onto the second row.
+    const expanded_toggle = widget.controlRect(.toggle_replace).?;
+    try std.testing.expectEqual(collapsed_toggle.x.snap(), expanded_toggle.x.snap());
+    try std.testing.expectEqual(collapsed_toggle.y.snap(), expanded_toggle.y.snap());
+    const search_row = try window.grid().rowText(allocator, widget.layout.search_y);
+    defer allocator.free(search_row);
+    try std.testing.expect(std.mem.indexOf(u8, search_row, "▾") != null);
+    try std.testing.expect(std.mem.indexOf(u8, replace_row, "▾") == null);
 }
 
 test "SearchWidget: centers and aligns Search Editor icon buttons" {
