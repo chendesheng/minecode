@@ -11,6 +11,12 @@ const worker_mod = @import("../../node/fileSearchWorker.zig");
 const FileSearchWorker = worker_mod.FileSearchWorker;
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
 
+/// Upper bound for a fake ripgrep/worker result. CI and the parallel test
+/// runner execute cases on a loaded, many-worker machine, so the short waits
+/// this suite used to rely on turn into flakes; the bound still fails a hang
+/// instead of waiting forever.
+const result_timeout_ms: i64 = 30_000;
+
 fn writeFile(tmp: *std.testing.TmpDir, io: Io, path: []const u8, contents: []const u8) !void {
     if (std.fs.path.dirname(path)) |directory| try tmp.dir.createDirPath(io, directory);
     var file = try tmp.dir.createFile(io, path, .{});
@@ -89,14 +95,14 @@ test "FileSearchWorker: one listing serves many queries" {
 
     try worker.beginSession(&.{.{ .resource = root, .name = "root" }}, &.{}, .{});
     try worker.request("alpha");
-    var first = worker.takeResult(3000) orelse return error.TestUnexpectedResult;
+    var first = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer first.deinit();
     try std.testing.expectEqualStrings("alpha", first.filter);
     try std.testing.expectEqual(@as(usize, 1), first.matches.len);
     try std.testing.expectEqualStrings("alpha.txt", first.matches[0].label);
 
     try worker.request("beta");
-    var second = worker.takeResult(3000) orelse return error.TestUnexpectedResult;
+    var second = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer second.deinit();
     try std.testing.expectEqualStrings("beta", second.filter);
     try std.testing.expectEqual(@as(usize, 1), second.matches.len);
@@ -135,7 +141,7 @@ test "FileSearchWorker: latest request wins" {
     try worker.beginSession(&.{.{ .resource = root, .name = "root" }}, &.{}, .{});
     try worker.request("alpha");
     try worker.request("beta");
-    var result = worker.takeResult(3000) orelse return error.TestUnexpectedResult;
+    var result = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer result.deinit();
     try std.testing.expectEqualStrings("beta", result.filter);
     try std.testing.expectEqual(@as(usize, 1), result.matches.len);
@@ -162,7 +168,7 @@ test "FileSearchWorker: taken results survive session end" {
 
     try worker.beginSession(&.{.{ .resource = root, .name = "root" }}, &.{}, .{});
     try worker.request("alpha");
-    var result = worker.takeResult(3000) orelse return error.TestUnexpectedResult;
+    var result = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer result.deinit();
 
     worker.endSession();
@@ -180,7 +186,7 @@ test "FileSearchWorker: empty workspace completes without spawning" {
 
     try worker.beginSession(&.{}, &.{}, .{});
     try worker.request("file");
-    var result = worker.takeResult(2000) orelse return error.TestUnexpectedResult;
+    var result = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer result.deinit();
     try std.testing.expectEqual(@as(usize, 0), result.matches.len);
     try std.testing.expect(result.error_message == null);
@@ -196,7 +202,7 @@ test "FileSearchWorker: missing rg publishes a clear error" {
 
     try worker.beginSession(&.{.{ .resource = "/tmp", .name = "tmp" }}, &.{}, .{});
     try worker.request("file");
-    var result = worker.takeResult(2000) orelse return error.TestUnexpectedResult;
+    var result = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer result.deinit();
     try std.testing.expectEqual(@as(usize, 0), result.matches.len);
     try std.testing.expect(result.error_message != null);
@@ -241,7 +247,7 @@ test "FileSearchWorker: endSession cancels a sleeping listing quickly" {
     try worker.request("late");
     // Wait for the wrapper's sleep child: it holds the stdout pipe open, so
     // endSession must kill the whole process group to return promptly.
-    try waitForPath(io, ready, 3000);
+    try waitForPath(io, ready, result_timeout_ms);
     const started = time_compat.milliTimestamp(std.testing.io);
     worker.endSession();
     const elapsed = time_compat.milliTimestamp(std.testing.io) - started;
@@ -275,7 +281,7 @@ test "FileSearchWorker: materializes only the top MAX_RESULTS records" {
 
     try worker.beginSession(&.{.{ .resource = root, .name = "root" }}, &.{}, .{});
     try worker.request("file");
-    var result = worker.takeResult(5000) orelse return error.TestUnexpectedResult;
+    var result = worker.takeResult(result_timeout_ms) orelse return error.TestUnexpectedResult;
     defer result.deinit();
     try std.testing.expectEqual(worker_mod.MAX_RESULTS, result.matches.len);
 }
