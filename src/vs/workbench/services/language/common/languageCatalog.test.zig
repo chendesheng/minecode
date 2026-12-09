@@ -238,6 +238,10 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "ltrb", .scope = "variable.parameter.filter.minecode-e2e" },
         .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "68", .scope = "constant.numeric.minecode-e2e" },
         .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "down", .scope = "constant.language.direction.minecode-e2e" },
+        // `sh` heredoc bodies embed the shell grammar until the delimiter line.
+        .{ .line = "sh <<SCRIPT", .word = "sh", .scope = "keyword.control.minecode-e2e" },
+        .{ .line = "echo hi", .word = "echo", .scope = "support.function.builtin.shell" },
+        .{ .line = "SCRIPT", .word = "SCRIPT", .scope = "entity.name.tag.heredoc.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     for (lines) |case| {

@@ -19,6 +19,18 @@
       "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } }
     },
     {
+      "begin": "^\\s*(sh)\\s+(<<)([A-Za-z_][A-Za-z_0-9]*)\\s*$",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.minecode-e2e" },
+        "2": { "name": "keyword.operator.heredoc.minecode-e2e" },
+        "3": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+      },
+      "contentName": "meta.embedded.block.shell",
+      "end": "^(\\3)$",
+      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
+      "patterns": [{ "include": "source.shell" }]
+    },
+    {
       "begin": "^\\s*(settings)(?=\\s|$)",
       "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
       "end": "$",
@@ -70,7 +82,7 @@
     },
     {
       "name": "keyword.control.minecode-e2e",
-      "match": "^\\s*\\K(?:file|launch|install-extension|click|hover|drag|resize|remember-row|expect-all|fswatch|end|git-init|git-add|git-commit)(?=\\s|$)"
+      "match": "^\\s*\\K(?:file|launch|install-extension|click|hover|drag|resize|remember-row|expect-all|fswatch|sh|crash|end)(?=\\s|$)"
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",
