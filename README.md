@@ -2,8 +2,6 @@
 
 <img src="docs/images/logo.jpg" alt="minecode" width="300">
 
-# minecode
-
 **VS Code's editor and workbench internals, ported to Zig — in your terminal.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/chendesheng/minecode/ci.yml?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/chendesheng/minecode/actions/workflows/ci.yml)
