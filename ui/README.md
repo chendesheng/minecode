@@ -918,11 +918,20 @@ The API mirrors the native fields:
 | `click?: (event) => void` | `click: ?ClickHandler { context, callback }` |
 | `submenu?` | `submenu: []const ContextMenuItem` |
 | `IPopupOptions.x/y/positioningItem` | `x`, `y`, `positioning_item` |
+| `IDelegate.getAnchor()` element/`IAnchor` | `anchor: ?Anchor`, `anchor_alignment`, `anchor_position`, `anchor_axis` |
 | `popup(items, options?, onHide?)` | `contextmenu.popup(allocator, items, options, onHide)` |
 
 `ClickHandler` and `OnHide` are the Zig stand-ins for JavaScript closures:
 they carry the captured `context` pointer. The returned `*ContextMenu` is the
 terminal substitute for the native menu window.
+
+A rect anchor (`Anchor { x, y, width, height }`) positions the popup with the
+browser context view's `layout2d` rules and takes precedence over `x`/`y` and
+`positioning_item`: `anchor_position` prefers `.below` or `.above`,
+`anchor_axis` `.vertical` or `.horizontal` (beside the anchor), and
+`anchor_alignment` aligns the popup's `.left` or `.right` edge to the matching
+anchor edge. When the preferred side does not fit, the popup flips to the other
+side and clamps to the host grid.
 
 Normalization removes `visible == false` items, trims/collapses separators and
 drops empty submenus; a menu with no surviving root rows returns

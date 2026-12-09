@@ -366,6 +366,77 @@ test "ContextMenu: positioning item places the row at the anchor" {
     try std.testing.expect(root.rect.y + root.rect.height <= grid.rows);
 }
 
+test "ContextMenu: rect anchor places the popup below it" {
+    const allocator = std.testing.allocator;
+    const items = [_]Item{
+        .{ .label = "Settings" },
+        .{ .label = "Keyboard Shortcuts" },
+    };
+    var grid = try CellGrid.init(allocator, 70, 12);
+    defer grid.deinit();
+
+    const menu = try popup(allocator, &items, .{
+        .anchor = .{ .x = 67, .y = 0, .width = 3, .height = 1 },
+        .min_width = 20,
+        .max_width = 20,
+    }, null);
+    defer menu.deinit();
+    menu.render(&grid);
+
+    const root = menu.levels.items[0];
+    try std.testing.expectEqual(@as(usize, 1), root.rect.y);
+    try std.testing.expectEqual(@as(usize, 4), root.rect.height);
+    // Below the icon, its right edge stays under the top-right anchor.
+    try std.testing.expectEqual(grid.cols, root.rect.x + root.rect.width);
+    try std.testing.expect(root.rect.y + root.rect.height <= grid.rows);
+}
+
+test "ContextMenu: rect anchor flips above when there is no room below" {
+    const allocator = std.testing.allocator;
+    const items = [_]Item{
+        .{ .label = "Settings" },
+        .{ .label = "Keyboard Shortcuts" },
+    };
+    var grid = try CellGrid.init(allocator, 40, 8);
+    defer grid.deinit();
+
+    const menu = try popup(allocator, &items, .{
+        .anchor = .{ .x = 10, .y = 6, .width = 4, .height = 1 },
+        .min_width = 20,
+        .max_width = 20,
+    }, null);
+    defer menu.deinit();
+    menu.render(&grid);
+
+    const root = menu.levels.items[0];
+    try std.testing.expect(root.rect.y + root.rect.height <= 6);
+    try std.testing.expect(root.rect.x + root.rect.width <= grid.cols);
+}
+
+test "ContextMenu: rect anchor horizontal axis opens beside a rail" {
+    const allocator = std.testing.allocator;
+    const items = [_]Item{
+        .{ .label = "Settings" },
+        .{ .label = "Keyboard Shortcuts" },
+    };
+    var grid = try CellGrid.init(allocator, 40, 10);
+    defer grid.deinit();
+
+    const menu = try popup(allocator, &items, .{
+        .anchor = .{ .x = 0, .y = 7, .width = 3, .height = 1 },
+        .anchor_axis = .horizontal,
+        .anchor_alignment = .right,
+        .min_width = 20,
+        .max_width = 20,
+    }, null);
+    defer menu.deinit();
+    menu.render(&grid);
+
+    const root = menu.levels.items[0];
+    try std.testing.expectEqual(@as(usize, 3), root.rect.x);
+    try std.testing.expect(root.rect.y + root.rect.height <= grid.rows);
+}
+
 test "ContextMenu: submenus flip left when the right edge does not fit" {
     const allocator = std.testing.allocator;
     const submenu = [_]Item{.{ .label = "Child" }};

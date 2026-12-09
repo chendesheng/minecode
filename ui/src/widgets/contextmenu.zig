@@ -7,7 +7,8 @@
 //! - `Item` mirrors `IContextMenuItem` (`label`, `type`, `accelerator`,
 //!   `enabled`, `visible`, `checked`, `click`, `submenu`).
 //! - `Event` mirrors `IContextMenuEvent` with Zig snake_case fields.
-//! - `Options` keeps `x`, `y` and `positioning_item` from `IPopupOptions`.
+//! - `Options` keeps `x`, `y` and `positioning_item` from `IPopupOptions` and
+//!   adds the browser context view's rect anchoring (`layout2d` placement).
 //! - `popup(items, options, on_hide)` mirrors the native `popup` helper.
 //!
 //! There is no OS menu window here. Unlike the browser `Menu` widget, this
@@ -88,7 +89,30 @@ pub const Theme = struct {
     submenu_text: []const u8 = "›",
 };
 
-/// `IPopupOptions` plus terminal sizing/theming.
+/// A popup anchor rectangle in terminal cells. The browser context view
+/// anchors menus to an element rect; the terminal host supplies the rect of
+/// the action or control that opened the menu.
+pub const Anchor = struct {
+    x: usize = 0,
+    y: usize = 0,
+    width: usize = 1,
+    height: usize = 1,
+};
+
+/// Upstream `AnchorAlignment`: align the popup's left (`left`) or right
+/// (`right`) edge to the matching anchor edge. The opposite edge is used when
+/// the preferred side does not fit. On the horizontal axis it picks the side
+/// the popup opens towards.
+pub const AnchorAlignment = enum { left, right };
+
+/// Upstream `AnchorPosition`: which side of the anchor the popup prefers.
+pub const AnchorPosition = enum { below, above };
+
+/// Upstream `AnchorAxisAlignment`: align beside the anchor or below/above it.
+pub const AnchorAxisAlignment = enum { vertical, horizontal };
+
+/// `IPopupOptions` plus terminal sizing/theming and browser-context-view
+/// rect anchoring.
 pub const Options = struct {
     /// `IPopupOptions.x`; null anchors at 0 because the terminal has no cursor
     /// position service.
@@ -97,6 +121,12 @@ pub const Options = struct {
     y: ?usize = null,
     /// `IPopupOptions.positioningItem`, indexing the cleaned root rows.
     positioning_item: ?usize = null,
+    /// Rect the popup is placed against with the upstream `layout2d` rules.
+    /// When set it takes precedence over `x`, `y` and `positioning_item`.
+    anchor: ?Anchor = null,
+    anchor_alignment: AnchorAlignment = .left,
+    anchor_position: AnchorPosition = .below,
+    anchor_axis: AnchorAxisAlignment = .vertical,
     min_width: usize = 20,
     max_width: usize = 60,
     theme: Theme = .{},
@@ -134,6 +164,103 @@ const LayoutRect = struct {
             y >= self.y and y < self.y + self.height;
     }
 };
+
+const Placement = struct { x: usize, y: usize };
+
+const AxisPosition = enum { before, after };
+const AxisMode = enum { avoid, aligned };
+
+const AxisAnchor = struct {
+    offset: usize,
+    size: usize,
+    position: AxisPosition,
+    mode: AxisMode = .avoid,
+};
+
+const AxisResult = struct {
+    position: usize,
+    result: enum { ok, flipped, overlap },
+};
+
+/// Port of `layout` from `src/vs/base/common/layout.ts`. The terminal viewport
+/// is a cell grid, so the pixel `Math.max(viewportSize - viewSize, 0)` clamp
+/// becomes a saturating subtraction.
+fn layoutAxis(viewport_size: usize, view_size: usize, anchor: AxisAnchor) AxisResult {
+    const after_boundary = if (anchor.mode == .aligned) anchor.offset else anchor.offset +| anchor.size;
+    const before_boundary = if (anchor.mode == .aligned) anchor.offset +| anchor.size else anchor.offset;
+    if (anchor.position == .before) {
+        if (view_size <= viewport_size -| after_boundary) return .{ .position = after_boundary, .result = .ok };
+        if (view_size <= before_boundary) return .{ .position = before_boundary - view_size, .result = .flipped };
+        return .{ .position = viewport_size -| view_size, .result = .overlap };
+    }
+    if (view_size <= before_boundary) return .{ .position = before_boundary - view_size, .result = .ok };
+    if (view_size <= viewport_size -| after_boundary and before_boundary < view_size / 2) {
+        return .{ .position = after_boundary, .result = .flipped };
+    }
+    return .{ .position = 0, .result = .overlap };
+}
+
+/// Port of `layout2d` from `src/vs/base/common/layout.ts` for a viewport whose
+/// origin is `(0, 0)`. It anchors the popup beside/below the caller's rect and
+/// flips to the other side when the preferred side does not fit.
+fn placeAgainstAnchor(
+    cols: usize,
+    rows: usize,
+    width: usize,
+    height: usize,
+    anchor: Anchor,
+    alignment: AnchorAlignment,
+    position: AnchorPosition,
+    axis: AnchorAxisAlignment,
+) Placement {
+    if (axis == .vertical) {
+        const vertical = AxisAnchor{
+            .offset = anchor.y,
+            .size = anchor.height,
+            .position = if (position == .below) .before else .after,
+        };
+        const vertical_result = layoutAxis(rows, height, vertical);
+        const top = vertical_result.position;
+
+        var horizontal = AxisAnchor{
+            .offset = anchor.x,
+            .size = anchor.width,
+            .position = if (alignment == .left) .before else .after,
+            .mode = .aligned,
+        };
+        // A view that overlaps the anchor vertically must avoid its columns.
+        if (verticallyOverlaps(top, height, anchor)) horizontal.mode = .avoid;
+        const horizontal_result = layoutAxis(cols, width, horizontal);
+        return .{ .x = horizontal_result.position, .y = top };
+    }
+
+    const horizontal = AxisAnchor{
+        .offset = anchor.x,
+        .size = anchor.width,
+        .position = if (alignment == .left) .before else .after,
+    };
+    const horizontal_result = layoutAxis(cols, width, horizontal);
+    const left = horizontal_result.position;
+
+    var vertical = AxisAnchor{
+        .offset = anchor.y,
+        .size = anchor.height,
+        .position = if (position == .below) .before else .after,
+        .mode = .aligned,
+    };
+    // A view that overlaps the anchor horizontally must avoid its rows.
+    if (horizontallyOverlaps(left, width, anchor)) vertical.mode = .avoid;
+    const vertical_result = layoutAxis(rows, height, vertical);
+    return .{ .x = left, .y = vertical_result.position };
+}
+
+fn verticallyOverlaps(top: usize, height: usize, anchor: Anchor) bool {
+    return !(top >= anchor.y +| anchor.height or anchor.y >= top +| height);
+}
+
+fn horizontallyOverlaps(left: usize, width: usize, anchor: Anchor) bool {
+    return !(left >= anchor.x +| anchor.width or anchor.x >= left +| width);
+}
 
 const Level = struct {
     items: []const Item,
@@ -305,18 +432,31 @@ pub const ContextMenu = struct {
         for (self.levels.items) |*level| self.measureLevel(level, cols, rows);
 
         const root = &self.levels.items[0];
-        var x = self.options.x orelse 0;
-        var y = self.options.y orelse 0;
-        if (self.options.positioning_item) |index| {
-            if (index < root.items.len and root.items.len > 0) {
-                const offset = border_cells + index;
-                y = y -| offset;
+        if (self.options.anchor) |anchor| {
+            const placed = placeAgainstAnchor(
+                cols,
+                rows,
+                root.rect.width,
+                root.rect.height,
+                anchor,
+                self.options.anchor_alignment,
+                self.options.anchor_position,
+                self.options.anchor_axis,
+            );
+            root.rect.x = @min(placed.x, cols -| root.rect.width);
+            root.rect.y = @min(placed.y, rows -| root.rect.height);
+        } else {
+            const x = self.options.x orelse 0;
+            var y = self.options.y orelse 0;
+            if (self.options.positioning_item) |index| {
+                if (index < root.items.len and root.items.len > 0) {
+                    const offset = border_cells + index;
+                    y = y -| offset;
+                }
             }
+            root.rect.x = @min(x, cols -| root.rect.width);
+            root.rect.y = @min(y, rows -| root.rect.height);
         }
-        x = @min(x, cols -| root.rect.width);
-        y = @min(y, rows -| root.rect.height);
-        root.rect.x = x;
-        root.rect.y = y;
 
         var level_index: usize = 1;
         while (level_index < self.levels.items.len) : (level_index += 1) {

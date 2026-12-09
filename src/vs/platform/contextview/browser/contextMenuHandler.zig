@@ -1,5 +1,7 @@
 // Port of src/vs/platform/contextview/browser/contextMenuHandler.ts.
 // A terminal context view paints a ui.ContextMenu over the cell grid.
+// A button anchor carries the control's cell rect so the ui popup can place
+// itself below or beside the control (the browser delegates to ContextView).
 // The action context and menu-service snapshots live until its action returns.
 const std = @import("std");
 const ui = @import("ui");
@@ -9,10 +11,28 @@ const IAction = @import("../../../base/common/actions.zig").IAction;
 pub const Anchor = struct {
     x: usize,
     y: usize,
+    /// Cell size of the action/control that opened the menu. A point anchor
+    /// (the mouse) leaves both at zero; a button anchor lets the popup place
+    /// itself beside the control instead of covering it.
+    width: usize = 0,
+    height: usize = 0,
     opening_press: bool = false,
+    axis: ui.contextmenu.AnchorAxisAlignment = .vertical,
+    alignment: ui.contextmenu.AnchorAlignment = .left,
+    position: ui.contextmenu.AnchorPosition = .below,
 
     pub fn mouse(event: *const ui.MouseEvent) Anchor {
         return .{ .x = event.x, .y = event.y, .opening_press = event.kind == .down };
+    }
+
+    pub fn rect(rect_value: ui.Rect, opening_press: bool) Anchor {
+        return .{
+            .x = rect_value.x.snap(),
+            .y = rect_value.y.snap(),
+            .width = rect_value.w.snap(),
+            .height = rect_value.h.snap(),
+            .opening_press = opening_press,
+        };
     }
 };
 
@@ -214,7 +234,17 @@ pub const Menu = struct {
 
     pub fn show(self: *Menu, anchor: Anchor, theme: ui.ContextMenuTheme) !void {
         self.opening_press = anchor.opening_press;
-        self.popup = try ui.contextmenu.popup(self.arena.child_allocator, self.items.items, .{ .x = anchor.x, .y = anchor.y, .theme = theme }, null);
+        var options: ui.contextmenu.Options = .{ .theme = theme };
+        if (anchor.width > 0 and anchor.height > 0) {
+            options.anchor = .{ .x = anchor.x, .y = anchor.y, .width = anchor.width, .height = anchor.height };
+            options.anchor_axis = anchor.axis;
+            options.anchor_alignment = anchor.alignment;
+            options.anchor_position = anchor.position;
+        } else {
+            options.x = anchor.x;
+            options.y = anchor.y;
+        }
+        self.popup = try ui.contextmenu.popup(self.arena.child_allocator, self.items.items, options, null);
     }
 };
 
