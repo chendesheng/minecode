@@ -99,9 +99,13 @@ fn stickyRowBackground(palette: ?*const theme_colors_mod.ThemeColors) ui.Color {
     return shiftColor(side_bar, 12);
 }
 
-fn stickyScrollBorderColor(palette: ?*const theme_colors_mod.ThemeColors) ui.Color {
-    const theme = palette orelse return .{ .r = 70, .g = 70, .b = 70 };
-    return theme.color("sideBarStickyScroll.border", .{ 70, 70, 70 });
+/// Upstream registers `sideBarStickyScroll.border` with a null default, so the
+/// sticky widget has no separator unless the active theme defines one. A null
+/// return means "draw nothing": no cell border and no underline fallback.
+fn stickyScrollBorderColor(palette: ?*const theme_colors_mod.ThemeColors) ?ui.Color {
+    const theme = palette orelse return null;
+    const raw = theme.rawColor("sideBarStickyScroll.border") orelse return null;
+    return theme.compositeColor(raw);
 }
 
 fn colorsEqual(a: ui.Color, b: ui.Color) bool {
@@ -170,8 +174,8 @@ pub const Sidebar = struct {
     /// pixels setting.
     indent_cells: usize = 2,
     render_indent_guides: abstract_tree.RenderIndentGuides = .on_hover,
-    /// Set from `RenderOptions` for the current frame; controls whether sticky
-    /// rows use terminal cell borders or the underline fallback.
+    /// Set from `RenderOptions` for the current frame; controls whether a
+    /// themed sticky border uses the terminal cell-border protocol.
     cell_borders: bool = false,
     /// Pending `explorer.autoReveal` target. The async tree loads ancestors on
     /// demand; the children-resolved callback resumes the walk.
@@ -1007,7 +1011,9 @@ pub const Sidebar = struct {
             .color = fg,
         };
         if (sticky_highlight and details.sticky_focused) surface_style.bold = true;
-        if (details.sticky_last and !self.cell_borders) surface_style.underline = true;
+        // The underline is only a fallback for a themed sticky border when the
+        // terminal cannot draw cell borders; the default border color is null.
+        if (details.sticky_last and !self.cell_borders and stickyScrollBorderColor(self.theme) != null) surface_style.underline = true;
         try template.surface.setStyle(surface_style);
 
         const indent_width = (row_data.depth -| 1) * self.indent_cells;
@@ -1079,6 +1085,7 @@ fn renderStickyScrollBorder(
 ) void {
     const sticky_nodes = self.tree.stickyScrollNodes();
     if (sticky_nodes.len == 0 or list_width == 0 or rows == 0) return;
+    const border_color = stickyScrollBorderColor(self.theme) orelse return;
 
     var visible_bottom: f64 = 0;
     for (sticky_nodes) |sticky| {
@@ -1090,7 +1097,7 @@ fn renderStickyScrollBorder(
     const row_offset: usize = @min(@as(usize, @intFromFloat(visible_bottom)) - 1, rows - 1);
     const stroke = ui.cell_border.Stroke{
         .width = 16,
-        .color = .{ .rgb = stickyScrollBorderColor(self.theme) },
+        .color = .{ .rgb = border_color },
         .placement = .centered,
         .layer = .below_text,
     };
@@ -2184,7 +2191,7 @@ test "explorer tree sidebar: sticky headers honor the tree settings" {
     try std.testing.expectEqual(@as(usize, 0), disabled_sidebar.tree.stickyScrollNodes().len);
 }
 
-test "explorer tree sidebar: sticky rows use a header tint and bottom cell border" {
+test "explorer tree sidebar: sticky rows use a header tint and a themed bottom border" {
     var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 100, .rows = 40 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -2254,9 +2261,10 @@ test "explorer tree sidebar: sticky rows use a header tint and bottom cell borde
     try std.testing.expectEqual(sticky_bg, grid.bg[grid.index(0, 2)]);
     try std.testing.expectEqual(side_bar_bg, grid.bg[grid.index(0, 3)]);
 
-    // Without the cell-border protocol there is no border attribute; the
-    // fallback underlines the bottom pinned row so the separator still draws
-    // on an existing row. Rows above it and the list rows below are untouched.
+    // Without the cell-border protocol there is no border attribute; a themed
+    // border falls back to underlining the bottom pinned row so the separator
+    // still draws on an existing row. Rows above it and the list rows below
+    // are untouched.
     try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 2));
     try std.testing.expect(grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline != 0);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 1)] & ui.cell.Attr.underline);
@@ -2275,6 +2283,19 @@ test "explorer tree sidebar: sticky rows use a header tint and bottom cell borde
     try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 3));
     // The cell-border path replaces the underline fallback.
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline);
+
+    // Upstream registers `sideBarStickyScroll.border` with a null default, so
+    // a theme without the id draws no separator at all: no cell border and no
+    // underline fallback on the pinned rows.
+    sidebar.setThemeColors(null);
+    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline);
+    grid.clear();
+    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{
+        .show_header = false,
+        .cell_borders = true,
+    });
+    try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 2));
 }
 
 test "explorer tree sidebar: optimal width reserves the scrollbar column" {
