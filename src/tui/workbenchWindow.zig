@@ -914,6 +914,27 @@ pub const TerminalWorkbench = struct {
             .part = self.part,
             .configuration = &self.configuration,
             .theme_palette = &self.theme_palette,
+            .link_host = .{
+                .context = self,
+                .get_client = struct {
+                    fn get(context: *anyopaque) !*@import("../vs/workbench/services/language/common/markdownLanguageClient.zig").Client {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        try host.enableLanguageFeatures();
+                        const features = host.markdown_features orelse return error.LanguageFeaturesUnavailable;
+                        try features.ensureClient();
+                        return features.client.?;
+                    }
+                }.get,
+                .open_external = struct {
+                    fn open(context: *anyopaque, href: []const u8) !void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        try host.external_opener.requestOpen(href);
+                    }
+                }.open,
+                .models = self.text_model_api,
+                .commands = &self.commands.platform,
+                .editors = &self.editor_api,
+            },
             .copy_host = self.copyEditorHost(),
             .layout = struct {
                 fn run(context: *anyopaque) void {

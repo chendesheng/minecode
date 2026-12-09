@@ -57,6 +57,8 @@ The runner validates all selected scripts before starting anything. The POSIX
 `zig build test-gallery-extensions` target includes both TypeScript gallery
 cases and requires the Python dependencies above. Each script gets a fresh
 workspace, HOME, profile, and extensions directory.
+The fixture records desktop URL opens in `external-opens.log`. A case can
+assert the complete argument with `expect log("external-opens.log") contains "<https://example.org/>"`.
 The sidebar-install case downloads the compatible TypeScript extension through
 the Extensions view and checks server startup and cross-file type hover after
 opening a TypeScript file from Explorer, without reloading the window.

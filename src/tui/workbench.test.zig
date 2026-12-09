@@ -855,6 +855,132 @@ test "Workbench: markdown preview toggle changes the current editor in place" {
     try std.testing.expect(saw_world);
 }
 
+// Exercise the same completed pointer gesture and extension delegate as the TUI.
+fn clickMarkdownLink(wb: *Workbench, href: []const u8) !void {
+    const tab = wb.activeTab().?;
+    const preview = terminal_markdown_preview.fromTab(tab).?;
+    var frame: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    for (preview.document.?.links) |link| {
+        if (!std.mem.eql(u8, href, link.href)) continue;
+        var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1 + link.start, .y = link.row - preview.scroll };
+        try std.testing.expect(preview.handleMouse(&event, 100) == null);
+        event.kind = .up;
+        const action = preview.handleMouse(&event, 150) orelse return error.LinkClickNotDelivered;
+        try wb.markdown_previews.handlePreviewClick(tab, action);
+        return;
+    }
+    return error.LinkNotRendered;
+}
+
+fn waitForMarkdownLink(wb: *Workbench) !void {
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (terminal_markdown_preview.fromTab(wb.activeTab().?)) |preview| {
+        if (preview.pending_link == null) break;
+        if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.LinkNavigationTimeout;
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    pumpOpenForTests(wb);
+}
+
+test "Workbench: markdown preview link follows relative files and fragments from both preview types" {
+    const text_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedBinary(a, io, &tmp, "README.md", "| Docs |\n| --- |\n| [Usage](guide%20file#usage) |");
+    defer a.free(path);
+    var content: std.Io.Writer.Allocating = .init(a);
+    defer content.deinit();
+    for (0..25) |_| try content.writer.writeAll("before\n\n");
+    try content.writer.writeAll("# Usage\n\n[license](LICENSE#L2)\n\n");
+    for (0..25) |_| try content.writer.writeAll("after\n\n");
+    const guide = try seedBinary(a, io, &tmp, "guide file.md", content.written());
+    defer a.free(guide);
+    const license = try seedBinary(a, io, &tmp, "LICENSE", "one\ntwo\n");
+    defer a.free(license);
+    for ([_]bool{ false, true }) |side| {
+        const window = try TestWindow.init(a, io, &.{path}, 100, 18);
+        defer window.deinit();
+        const wb = window.workbench;
+        if (side) try wb.markdown_previews.openDynamicPreview(true) else try wb.markdown_previews.togglePreview(wb.activePane().?);
+        const panel = wb.activeTab().?;
+        try clickMarkdownLink(wb, "guide%20file#usage");
+        try waitForMarkdownLink(wb);
+        const target = wb.activeTab().?;
+        if (side) try std.testing.expectEqual(panel, target);
+        const preview = terminal_markdown_preview.fromTab(target) orelse return error.ExpectedPreview;
+        try std.testing.expect(text_files.samePath(a, io, guide, preview.source_document.path));
+        try std.testing.expectEqual(@as(usize, @intFromFloat(preview.document.?.anchorElement("usage").?.top)), preview.scroll);
+        try clickMarkdownLink(wb, "LICENSE#L2");
+        try waitForMarkdownLink(wb);
+        try std.testing.expect(text_files.samePath(a, io, license, wb.activeTab().?.editor.path));
+        try std.testing.expectEqual(@as(usize, 2), wb.activeTab().?.editor.modelCursorPosition().lineNumber);
+    }
+}
+
+test "Workbench: markdown preview sends external README links to the opener" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const notes = "https://example.org/releases?from=README&view=full#latest";
+    const badge = "https://example.org/releases?ref=badge#latest";
+    const path = try seedFile(a, io, &tmp, "README.md", "[Release notes](" ++ notes ++ ")\n\n[![Release](badge.svg)](" ++ badge ++ ")");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 15);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.markdown_previews.togglePreview(wb.activePane().?);
+    const Capture = struct {
+        expected: []const u8,
+        calls: usize = 0,
+        fn open(ctx: *anyopaque, url: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expectEqualStrings(self.expected, url);
+            self.calls += 1;
+        }
+    };
+    var opened: Capture = .{ .expected = notes };
+    wb.markdown_previews.link_host.context = &opened;
+    wb.markdown_previews.link_host.open_external = Capture.open;
+    try clickMarkdownLink(wb, notes);
+    try std.testing.expectEqual(@as(usize, 1), opened.calls);
+    opened.expected = badge;
+    try clickMarkdownLink(wb, badge);
+    try std.testing.expectEqual(@as(usize, 2), opened.calls);
+}
+
+test "Workbench: markdown preview links honor inEditor and commands stay inert" {
+    const text_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedBinary(a, io, &tmp, "README.md", "[command](command:workbench.action.closeActiveEditor) [Guide](guide.md#usage)");
+    defer a.free(path);
+    const guide = try seedBinary(a, io, &tmp, "guide.md", "First\n\n# Usage\n");
+    defer a.free(guide);
+    const window = try TestWindow.init(a, io, &.{path}, 100, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const settings = try seedBinary(a, io, &tmp, "settings.json", "{}");
+    defer a.free(settings);
+    try wb.setUserSettingsPaths(&.{settings});
+    try wb.setUserConfigurationValue("markdown.preview.openMarkdownLinks", .{ .string = "inEditor" });
+    try wb.markdown_previews.togglePreview(wb.activePane().?);
+    try clickMarkdownLink(wb, "command:workbench.action.closeActiveEditor");
+    try std.testing.expectEqualStrings(path, wb.activeTab().?.editor.path);
+    try clickMarkdownLink(wb, "guide.md#usage");
+    try waitForMarkdownLink(wb);
+    try std.testing.expect(wb.activeTab().?.markdown_preview == null);
+    try std.testing.expect(text_files.samePath(a, io, guide, wb.activeTab().?.editor.path));
+    try std.testing.expectEqual(@as(usize, 3), wb.activeTab().?.editor.modelCursorPosition().lineNumber);
+}
+
 test "Workbench: markdown preview title action is absent for plain text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

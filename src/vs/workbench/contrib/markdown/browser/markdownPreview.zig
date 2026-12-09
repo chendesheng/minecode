@@ -83,12 +83,16 @@ const base_scrollbar_track = ui.Color{ .r = 30, .g = 32, .b = 40 };
 const base_scrollbar_thumb = ui.Color{ .r = 105, .g = 108, .b = 122 };
 const base_divider_color = ui.Color{ .r = 70, .g = 70, .b = 70 };
 
+const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+pub const Click = union(enum) { show_source: usize, open_link: []const u8 };
+
 pub const MarkdownPreview = struct {
+    pending_link: ?@import("../../../../base/common/lifecycle.zig").IDisposable = null,
     mermaid: @import("markdownRenderWorker.zig").Renderer,
     math: @import("markdownRenderWorker.zig").Renderer,
     allocator: Allocator,
     editor: ?*Editor,
-    source_document: *@import("../../../../editor/common/services/editorDocument.zig").EditorDocument,
+    source_document: *EditorDocument,
     editor_dispose_listener: usize,
     runtime: ?*ui.image.Runtime = null,
     base_dir: []u8 = &.{},
@@ -142,13 +146,17 @@ pub const MarkdownPreview = struct {
     theme: ?*const theme_colors_mod.ThemeColors = null,
 
     pub fn init(allocator: Allocator, editor: *Editor, window: ?*dispatch.Queue) !*MarkdownPreview {
+        return initFromDocument(allocator, editor.document, editor, window);
+    }
+
+    fn initFromDocument(allocator: Allocator, source: *EditorDocument, editor: ?*Editor, window: ?*dispatch.Queue) !*MarkdownPreview {
         const self = try allocator.create(MarkdownPreview);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .editor = editor,
             .images = undefined,
-            .source_document = editor.document,
+            .source_document = source,
             .editor_dispose_listener = undefined,
             .content_listener = undefined,
             .tokenization_listener = undefined,
@@ -171,7 +179,7 @@ pub const MarkdownPreview = struct {
             self.mermaid.delivery = &self.render_completion;
             self.math.delivery = &self.render_completion;
         }
-        self.base_dir = try documentBaseDir(allocator, editor.io, editor.path);
+        self.base_dir = try documentBaseDir(allocator, source.io, source.path);
         errdefer allocator.free(self.base_dir);
         self.images = try ui.ImageStore.init(allocator, null, self.base_dir);
         errdefer self.images.deinit();
@@ -180,14 +188,16 @@ pub const MarkdownPreview = struct {
             .onScrollChanged = onScrollChanged,
             .onCursorStateChanged = onCursorStateChanged,
         });
-        self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onSourceContentChanged);
-        errdefer editor.model.removeDidChangeContentListener(self.content_listener);
+        self.content_listener = try source.model.onDidChangeContentWithContextId(self, onSourceContentChanged);
+        errdefer source.model.removeDidChangeContentListener(self.content_listener);
         self.tokenization_listener = try TokenizationRegistry.instance.onDidChange(self, onTokenizationChanged);
         errdefer TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
-        self.editor_dispose_listener = try editor.on_will_dispose.listen(self, onEditorDispose);
-        editor.document.retain();
-        editor.addViewEventHandler(&self.view_handler);
-        self.last_version = editor.model.getVersionId();
+        if (editor) |view| {
+            self.editor_dispose_listener = try view.on_will_dispose.listen(self, onEditorDispose);
+            view.addViewEventHandler(&self.view_handler);
+        }
+        source.retain();
+        self.last_version = source.model.getVersionId();
         return self;
     }
 
@@ -319,6 +329,7 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn deinit(self: *MarkdownPreview) void {
+        if (self.pending_link) |pending| pending.dispose();
         self.selection.clear();
         TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
         self.mermaid.deinit();
@@ -516,7 +527,7 @@ pub const MarkdownPreview = struct {
 
     /// Translate the virtual preview viewport to the UI selection provider.
     /// Only completed clicks reach Markdown link and double-click behavior.
-    pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent, now_ms: i64) ?usize {
+    pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent, now_ms: i64) ?Click {
         if (!self.visible) return null;
         if (event.kind == .wheel) {
             self.scrollBy(event.delta_y, now_ms);
@@ -547,8 +558,7 @@ pub const MarkdownPreview = struct {
         const row = self.scroll + event.y;
         if (document.linkAt(row, event.x -| 1)) |href| {
             self.last_down_ms = null;
-            if (href.len > 0 and href[0] == '#') _ = self.scrollToAnchor(href[1..]);
-            return null;
+            return .{ .open_link = href };
         }
         const double_click = if (self.last_down_ms) |last|
             now_ms - last <= 500 and self.last_down_row == row
@@ -557,7 +567,7 @@ pub const MarkdownPreview = struct {
         if (double_click) {
             self.last_down_ms = null;
             self.selection.clear();
-            if (self.options.double_click_to_switch_to_editor) return self.sourceLineAt(row);
+            if (self.options.double_click_to_switch_to_editor) return .{ .show_source = self.sourceLineAt(row) orelse return null };
         } else {
             self.last_down_ms = now_ms;
             self.last_down_row = row;
@@ -929,6 +939,7 @@ pub const MarkdownPreview = struct {
                 .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll))) },
                 .width = .{ .cells = @floatFromInt(placement.cols) },
                 .height = .{ .cells = @floatFromInt(placement.rows) },
+                .pointer = if (placement.href != null) .pointer else null,
             });
             if (self.images.entryForSrc(placement.url)) |entry| {
                 const id = try self.images.ensureUploaded(entry);
@@ -1202,33 +1213,34 @@ pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, sourc
     const view = try factory(allocator, editor);
     errdefer view.deinit();
     self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
-    const preview = try createMarkdownPreview(self, source_editor, config, palette);
+    const preview = try createMarkdownPreview(self, source.document, source_editor, config, palette);
     errdefer preview.deinit();
     self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
     self.markdown_preview = preview.surfaceInterface();
     return self;
 }
 
-fn createMarkdownPreview(self: *Tab, editor: *Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
-    const preview = try MarkdownPreview.init(self.allocator, editor, self.window);
+fn createMarkdownPreview(self: *Tab, source: *EditorDocument, editor: ?*Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
+    const preview = try MarkdownPreview.initFromDocument(self.allocator, source, editor, self.window);
     errdefer preview.deinit();
     preview.setImageRuntime(self.image_runtime);
     if (self.async_io) |io| preview.setAsyncIo(io);
     preview.setConfig(config);
     preview.setThemeColors(palette);
     try preview.resize(self.last_width, self.last_height);
-    try preview.openFromEditor(editor);
+    try preview.open(if (editor) |view| topmost.getVisibleLine(view) else null);
     return preview;
 }
 
-pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: *Editor) !void {
+pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: ?*Editor) !void {
     const panel = &self.markdown_panel.?;
     if (panel.source == source and fromTab(self).?.editor == source_editor) return;
     const old = fromTab(self).?;
-    const preview = try createMarkdownPreview(self, source_editor, old.options, old.theme);
+    const preview = try createMarkdownPreview(self, source.document, source_editor, old.options, old.theme);
     errdefer preview.deinit();
     const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
     defer self.allocator.free(title);
+    if (old.body.element) |body| if (body.parent) |parent| try preview.body.mount(parent);
     try panel.set_title(panel.context, title);
     old.deinit();
     panel.source.deinit();
@@ -1242,7 +1254,7 @@ pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: 
         self.markdown_preview = null;
         if (self.file_input != null) self.input.editor_id = "default";
     } else {
-        const preview = try createMarkdownPreview(self, self.editor, config, palette);
+        const preview = try createMarkdownPreview(self, self.editor.document, self.editor, config, palette);
         self.markdown_preview = preview.surfaceInterface();
         if (self.file_input != null) self.input.editor_id = "vscode.markdown.preview.editor";
         self.view.detach();

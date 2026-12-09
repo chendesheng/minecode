@@ -912,7 +912,7 @@ fn renderTable(
         while (cell_node) |cell| : (cell_node = cell.next) {
             if (cell.data != .table_cell) continue;
             var scratch: std.ArrayList(Line) = .empty;
-            var builder = InlineBuilder.init(allocator, .{ .io = ctx.io }, &scratch);
+            var builder = InlineBuilder.init(allocator, ctx, &scratch);
             builder.replace_newline = true;
             try renderInlineChildren(allocator, &builder, cell, .{ .color = text_color }, definitions, depth);
             const spans = try builder.takeSpans();
@@ -1032,7 +1032,7 @@ fn rowSpans(
         for (clipped) |span| {
             var style = span.style;
             if (header) style.bold = true;
-            try spans.append(allocator, .{ .text = span.text, .style = style });
+            try spans.append(allocator, .{ .text = span.text, .style = style, .link = span.link });
         }
         if (right_padding > 0) {
             try spans.append(allocator, .{ .text = try spaces(allocator, right_padding), .style = .{ .color = text_color } });
@@ -1058,11 +1058,11 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
             const reserve: usize = if (remaining > 1) 1 else 0;
             const cut = splitAtWidth(span.text, remaining - reserve);
             if (cut > 0) {
-                try result.append(allocator, .{ .text = span.text[0..cut], .style = span.style });
+                try result.append(allocator, .{ .text = span.text[0..cut], .style = span.style, .link = span.link });
                 used += textWidth(span.text[0..cut]);
             }
             if (reserve == 1 and used < limit) {
-                try result.append(allocator, .{ .text = "…", .style = .{ .dim = true, .color = text_color } });
+                try result.append(allocator, .{ .text = "…", .style = .{ .dim = true, .color = text_color }, .link = span.link });
             }
             break;
         }
@@ -1114,6 +1114,7 @@ const InlineBuilder = struct {
         try self.spans.append(self.allocator, .{
             .text = expanded_alt,
             .style = .{ .dim = true, .color = text_color },
+            .link = self.link,
             .image = .{ .url = url, .alt = expanded_alt, .title = title },
         });
     }

@@ -1,5 +1,5 @@
 settings {"markdown.validate.enabled": true}
-file target.md <<MD
+file README.md <<MD
 # Target Guide
 
 Target body line.
@@ -7,6 +7,18 @@ Target body line.
 ## Destination Heading
 
 Arrived at destination.
+
+[Release notes](https://example.org/releases?from=README&view=full#latest)
+
+## License
+
+Bundled third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MD
+
+file THIRD_PARTY_NOTICES.md <<MD
+# Third-party notices
+
+## Visual Studio Code
 MD
 
 file guide.md <<MD
@@ -14,7 +26,7 @@ file guide.md <<MD
 
 [BrokenRef][missing]
 
-[Jump to Target](target.md#destination-heading)
+[Jump to Target](README.md#destination-heading)
 
 ## Section 01
 
@@ -206,10 +218,10 @@ type Escape
 expect-not screen(.picker) "## Destination"
 
 # Cross-file Go to Definition on a Markdown link.
-click ltrb=[,4,,], text="target.md#destination-heading"
+click ltrb=[,4,,], text="README.md#destination-heading"
 type F12
 expect-all
-    expect screen(:2) "target.md"
+    expect screen(:2) "README.md"
     expect screen(ltrb=[,4,,]) "##·Destination·Heading"
     expect screen(ltrb=[,4,,]) "Arrived at destination."
 end
@@ -265,4 +277,29 @@ scroll ltrb=[71,4,,], text="Section 20" up 30
 expect-all
     expect screen(ltrb=[71,4,,]) "Section 01"
     expect screen(ltrb=[,4,68,]) "## Section 01"
+end
+
+# A plain click follows the rendered link in the same preview panel.
+click ltrb=[71,4,,], text="Jump to Target"
+expect-all
+    expect screen(:2) "Preview README.md"
+    expect screen(ltrb=[71,4,,]) "Arrived at destination."
+    expect screen(ltrb=[,4,68,]) "# Guide Title"
+end
+
+# An external click sends the whole URL to the desktop opener.
+click ltrb=[71,4,,], text="Release notes"
+expect-all
+    expect log("external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
+    expect screen(:2) "Preview README.md"
+    expect screen(ltrb=[71,4,,]) "Arrived at destination."
+end
+
+# Follow the README license link to a document that has never been opened.
+click ltrb=[71,4,,], text="THIRD_PARTY_NOTICES.md"
+expect-all
+    expect screen(:2) "Preview THIRD_PARTY_NOTICES.md"
+    expect screen(ltrb=[71,3,,]) "Third-party notices"
+    expect screen(ltrb=[71,4,,]) "Visual Studio Code"
+    expect screen(ltrb=[,4,68,]) "# Guide Title"
 end

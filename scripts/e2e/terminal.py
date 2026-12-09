@@ -11,6 +11,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import termios
 import time
 
@@ -108,6 +109,15 @@ class Fixture:
         self.extensions = root / "extensions"
         for directory in (self.workspace, self.profile / "User", self.home, self.extensions):
             directory.mkdir(parents=True)
+        # Keep desktop URL opens inside the fixture and record their exact argument.
+        helpers = root / "bin"
+        helpers.mkdir()
+        opener = helpers / ("open" if sys.platform == "darwin" else "xdg-open")
+        opener.write_text(
+            '#!/bin/sh\n[ "$#" -eq 1 ] || exit 1\n'
+            'printf "<%s>\\n" "$1" >> "$MINECODE_E2E_OPEN_LOG"\n'
+        )
+        opener.chmod(0o755)
         self.settings({
             "workbench.iconMode": "plain",
             "files.autoSave": "off",
@@ -119,7 +129,8 @@ class Fixture:
         # Do not inherit user profiles, extension paths, credentials or Git
         # settings; only explicitly required process/locale settings.
         self.env = {
-            "PATH": os.environ["PATH"], "HOME": str(self.home),
+            "PATH": os.pathsep.join((str(helpers), os.environ["PATH"])), "HOME": str(self.home),
+            "MINECODE_E2E_OPEN_LOG": str(self.profile / "logs/external-opens.log"),
             "XDG_CONFIG_HOME": str(self.home / "config"),
             "XDG_DATA_HOME": str(self.home / "data"),
             "XDG_CACHE_HOME": str(self.home / "cache"),

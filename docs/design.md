@@ -2518,10 +2518,16 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   copied paragraphs do not acquire viewport-dependent line breaks.
   Link and double-click source navigation occur only for completed clicks,
   not selection drags.
-- Headings get GitHub-style anchors; clicking an internal `#fragment` link in
-  the preview scrolls to that heading. The rendered block model carries source
-  line ranges for the ported `scroll-sync` mapping, including multi-line code
-  blocks.
+- Preview links use the rendered text or image as the click target. Local
+  links resolve against the preview document through the native Markdown
+  language client, including workspace-relative paths, extensionless Markdown
+  files and heading fragments. A dynamic preview retargets its panel, and a
+  static preview opens the Markdown custom editor in its group.
+  `markdown.preview.openMarkdownLinks` selects preview or source navigation.
+  Folder targets use Reveal in Explorer. Web links use the desktop opener.
+- Headings get GitHub-style anchors. Clicking a local `#fragment` scrolls
+  directly to the heading. The rendered block model carries source line ranges
+  for scroll synchronization, including multi-line code blocks.
 - Local raster images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
   JPEG/GIF/BMP/TIFF are decoded by the pinned ImageMagick MagickWand static

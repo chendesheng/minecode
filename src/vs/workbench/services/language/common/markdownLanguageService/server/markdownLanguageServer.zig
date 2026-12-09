@@ -1080,6 +1080,48 @@ pub const Server = struct {
         return &cache.links.?;
     }
 
+    /// The Markdown client's markdown/resolveLinkTarget request carries the
+    /// rendered href and source URI, even when no source editor is mounted.
+    pub const ResolvedLink = struct {
+        path: []u8,
+        fragment: []u8,
+        folder: bool,
+        selection: ?Range,
+
+        pub fn deinit(self: ResolvedLink, allocator: Allocator) void {
+            allocator.free(self.path);
+            allocator.free(self.fragment);
+        }
+    };
+
+    pub fn resolveDocumentLink(self: *Server, allocator: Allocator, source: []const u8, href: []const u8) !?ResolvedLink {
+        var scratch = std.heap.ArenaAllocator.init(allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        const link = (try @import("../vscode-markdown-languageservice/src/util/mdLinks.zig").resolveInternalDocumentLink(
+            arena,
+            try uri_mod.parse(arena, source),
+            href,
+            self.workspace,
+        )) orelse return null;
+        const uri = (try workspace_mod.statLinkToMarkdownFile(&self.config, self.workspace, arena, link.resource)) orelse return null;
+        const stat = (try self.workspace.statResource(arena, uri)) orelse return null;
+        var selection = path_util.parseLocationInfoFromFragment(link.link_fragment);
+        if (!stat.is_directory and selection == null and link.link_fragment.len > 0) {
+            if (try self.resolveTocFor(arena, uri)) |resolved| {
+                var toc = resolved.toc;
+                defer toc.deinit();
+                if (toc.lookupAnyByFragment(link.link_fragment)) |entry| {
+                    const start = entry.declarationRange().start;
+                    selection = Range.fromPositions(start, start);
+                }
+            }
+        }
+        const path = try uri_mod.nativeFsPath(allocator, uri);
+        errdefer allocator.free(path);
+        return .{ .path = path, .fragment = try allocator.dupe(u8, link.link_fragment), .folder = stat.is_directory, .selection = selection };
+    }
+
     fn resolveLinkTarget(
         self: *Server,
         allocator: Allocator,

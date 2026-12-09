@@ -57,14 +57,33 @@ fn consumeColumn(fragment: *[]const u8) usize {
     return number;
 }
 
+/// Supported desktop URI handlers. Never treat a Markdown href as a command
+/// line or pass a relative path to the operating system.
+pub fn isExternalLink(url: []const u8) bool {
+    const uri = std.Uri.parse(url) catch return false;
+    for ([_][]const u8{ "https", "http", "mailto", "vscode", "vscode-insiders" }) |scheme| {
+        if (std.ascii.eqlIgnoreCase(uri.scheme, scheme)) return true;
+    }
+    return false;
+}
+
+extern "shell32" fn ShellExecuteW(?*anyopaque, ?[*:0]const u16, [*:0]const u16, ?[*:0]const u16, ?[*:0]const u16, i32) callconv(.winapi) isize;
+
 pub fn openExternal(allocator: std.mem.Allocator, io: std.Io, url: []const u8) !bool {
-    if (!std.mem.startsWith(u8, url, "https://") and !std.mem.startsWith(u8, url, "http://")) return false;
-    const opener = switch (builtin.os.tag) {
-        .macos => "/usr/bin/open",
-        .linux => try @import("../../terminal/node/terminalProfiles.zig").findTerminalExecutable(allocator, io, "xdg-open") orelse return false,
+    if (!isExternalLink(url)) return false;
+    if (builtin.os.tag == .windows) {
+        const wide = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, url);
+        defer allocator.free(wide);
+        return ShellExecuteW(null, null, wide.ptr, null, null, 1) > 32;
+    }
+    const name = switch (builtin.os.tag) {
+        .macos => "open",
+        .linux => "xdg-open",
         else => return false,
     };
-    defer if (builtin.os.tag == .linux) allocator.free(opener);
+    const found = try @import("../../terminal/node/terminalProfiles.zig").findTerminalExecutable(allocator, io, name);
+    defer if (found) |path| allocator.free(path);
+    const opener = found orelse if (builtin.os.tag == .macos) "/usr/bin/open" else return false;
     const result = try std.process.run(allocator, io, .{ .argv = &.{ opener, url }, .stdout_limit = .limited(4096), .stderr_limit = .limited(4096), .timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } } });
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);

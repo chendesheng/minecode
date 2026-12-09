@@ -78,6 +78,7 @@ pub const ImagePlacement = struct {
     col: usize = 0,
     cols: usize,
     rows: usize,
+    href: ?[]const u8 = null,
     url: []const u8 = "",
     alt: []const u8 = "",
 };
@@ -145,6 +146,10 @@ pub const Document = struct {
     }
 
     pub fn linkAt(self: *const Document, row: usize, column: usize) ?[]const u8 {
+        for (self.images) |image| {
+            if (row >= image.row and row < image.row + image.rows and column >= image.col and column < image.col + image.cols)
+                return image.href;
+        }
         for (self.links) |link| {
             if (link.row == row and column >= link.start and column < link.end) return link.href;
         }
@@ -328,7 +333,7 @@ fn appendLineSegments(
                     try flushLineSegment(allocator, rows, links, line, segment.items, width);
                     segment.clearRetainingCapacity();
                 }
-                try appendImageBlock(rows, images, line, image, spec, width, options);
+                try appendImageBlock(rows, images, line, image, span.link, spec, width, options);
                 continue;
             }
         }
@@ -375,6 +380,7 @@ fn appendImageBlock(
     images: *std.array_list.Managed(ImagePlacement),
     line: Line,
     image: markdown.Image,
+    href: ?[]const u8,
     spec: *const ImageSpec,
     width: usize,
     options: BuildOptions,
@@ -395,6 +401,7 @@ fn appendImageBlock(
         .rows = cells.rows,
         .url = image.url,
         .alt = image.alt,
+        .href = href,
     });
 }
 
@@ -497,7 +504,7 @@ test "previewDocument: long lines wrap and keep block geometry" {
 
 test "previewDocument: displayable images reserve block rows and placements" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
-        \\before ![shot](images/shot.png) after
+        \\before [![shot](images/shot.png)](https://example.com/) after
         \\
         \\paragraph
     , .{});
@@ -519,6 +526,10 @@ test "previewDocument: displayable images reserve block rows and placements" {
     try std.testing.expectEqual(@as(usize, 10), placement.cols);
     try std.testing.expectEqual(@as(usize, 3), placement.rows);
     try std.testing.expect(placement.row > 0);
+    for (placement.row..placement.row + placement.rows) |row| {
+        try std.testing.expectEqualStrings("https://example.com/", document.linkAt(row, placement.cols - 1).?);
+        try std.testing.expect(document.linkAt(row, placement.cols) == null);
+    }
     // The preview publishes the upstream `src` and `alt` attributes on the
     // image element, including the alt-text fallback.
     try std.testing.expectEqualStrings("images/shot.png", placement.url);

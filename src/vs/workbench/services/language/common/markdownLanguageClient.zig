@@ -189,7 +189,14 @@ pub const RevalidationCallback = struct {
     complete: *const fn (*anyopaque, []const RevalidatedDocument) void,
 };
 
+pub const ResolvedLink = MarkdownServer.ResolvedLink;
+pub const ResolveLinkCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, ?ResolvedLink) void,
+};
+
 pub const ResponsePayload = union(enum) {
+    resolved_link: ?ResolvedLink,
     document_symbols: []DocumentSymbol,
     folding_ranges: []FoldingRange,
     document_links: []DocumentLink,
@@ -214,6 +221,7 @@ pub const ResponsePayload = union(enum) {
 
     pub fn deinit(self: *ResponsePayload, allocator: Allocator) void {
         switch (self.*) {
+            .resolved_link => |target| if (target) |link| link.deinit(allocator),
             .document_symbols => |list| deinitSymbols(allocator, list),
             .folding_ranges => |list| allocator.free(list),
             .document_links => |list| {
@@ -370,6 +378,7 @@ const RequestKind = union(enum) {
         enabled: bool,
         include_workspace_header_completions: path_completions.IncludeWorkspaceHeaderCompletions,
     },
+    resolve_link: struct { source: []u8, href: []u8 },
     file_references: struct {
         resource: []u8,
     },
@@ -426,6 +435,10 @@ const RequestKind = union(enum) {
             .document_highlights => |v| allocator.free(v.uri),
             .definition => |v| allocator.free(v.uri),
             .path_completions => |v| allocator.free(v.uri),
+            .resolve_link => |v| {
+                allocator.free(v.source);
+                allocator.free(v.href);
+            },
             .file_references => |v| allocator.free(v.resource),
             .selection_ranges => |v| {
                 allocator.free(v.uri);
@@ -533,6 +546,7 @@ const PendingHandler = union(enum) {
     hover: HoverCallback,
     file_renames: FileRenameEditsCallback,
     code_actions: CodeActionsCallback,
+    resolve_link: ResolveLinkCallback,
     file_references: FileReferencesCallback,
     awaiter: *AwaitResponse,
 };
@@ -981,6 +995,18 @@ pub const Client = struct {
         return id;
     }
 
+    pub fn resolveLinkTarget(self: *Client, source: []const u8, href: []const u8, callback: ResolveLinkCallback) !u32 {
+        try self.handlers.ensureUnusedCapacity(self.allocator, 1);
+        const resource = try self.allocator.dupe(u8, source);
+        errdefer self.allocator.free(resource);
+        const link = try self.allocator.dupe(u8, href);
+        errdefer self.allocator.free(link);
+        const id = self.allocRequestId();
+        try self.enqueueCommand(.{ .request = .{ .id = id, .kind = .{ .resolve_link = .{ .source = resource, .href = link } } } });
+        self.handlers.putAssumeCapacity(id, .{ .resolve_link = callback });
+        return id;
+    }
+
     /// `markdown.findAllFileReferences`: asks the server for every workspace
     /// link to `resource`. The result is delivered asynchronously with owned
     /// `ReferenceLocation` values; canceling the returned request id drops the
@@ -1366,6 +1392,7 @@ pub const Client = struct {
                     },
                     else => callback.complete(callback.context, null),
                 },
+                .resolve_link => |callback| callback.complete(callback.context, if (response.payload == .resolved_link) response.payload.resolved_link else null),
                 .file_references => |callback| switch (response.payload) {
                     .file_references => |locations| {
                         callback.complete(callback.context, locations);
@@ -1406,6 +1433,7 @@ pub const Client = struct {
             .hover => |callback| callback.complete(callback.context, null),
             .file_renames => |callback| callback.complete(callback.context, null),
             .code_actions => |callback| callback.complete(callback.context, null),
+            .resolve_link => |callback| callback.complete(callback.context, null),
             .file_references => |callback| callback.complete(callback.context, null),
             .awaiter => |awaiter| awaiter.deliver(null),
         }
@@ -1568,6 +1596,7 @@ pub const Client = struct {
                     const locations = self.server.references(allocator, value.uri, value.version, value.position, value.include_declaration) catch break :blk .err;
                     break :blk .{ .references = locations };
                 },
+                .resolve_link => |value| .{ .resolved_link = self.server.resolveDocumentLink(allocator, value.source, value.href) catch null },
                 .file_references => |value| blk: {
                     const locations = self.server.fileReferences(allocator, value.resource) catch break :blk .err;
                     break :blk .{ .file_references = locations };

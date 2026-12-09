@@ -1449,12 +1449,9 @@ const InputDelivery = struct {
                     if (modal_host) |host| host.resetKeyInput();
                 }
                 if (terminal_markdown_preview.fromTab(current)) |preview| {
-                    if (preview.handleMouse(adjusted, now_ms)) |line| {
-                        try workbench.markdown_previews.showSource();
-                        if (workbench.activeTab()) |source| {
-                            try source.editor.setSelection(Range.init(line, 1, line, 1));
-                            _ = source.editor.revealLine(line, .CenterIfOutsideViewport);
-                        }
+                    if (preview.handleMouse(adjusted, now_ms)) |click| {
+                        workbench.markdown_previews.handlePreviewClick(current, click) catch |err|
+                            workbench.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
                     }
                     if (event.kind == .move) workbench.leaveEditorHover();
                     self.needs_render.* = true;

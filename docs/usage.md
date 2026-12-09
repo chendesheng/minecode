@@ -804,6 +804,11 @@ the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
 
+Click a link in a Markdown preview to follow it. A heading link scrolls the
+preview, a link to another Markdown file opens its preview, and a web link
+opens in your browser. To open linked Markdown files as source, set
+`"markdown.preview.openMarkdownLinks": "inEditor"`.
+
 Markdown preview uses KaTeX from the optional host to render Greek symbols,
 roots, fractions and scripts in inline, display and fenced math. Unsupported
 expressions keep their TeX source. Set `markdown.math.enabled` to `false` to

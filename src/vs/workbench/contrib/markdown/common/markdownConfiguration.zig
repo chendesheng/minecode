@@ -42,6 +42,15 @@ pub const properties = [_]schema.PropertySchema{
         .description = "Controls whether link occurrences in the current Markdown document are highlighted.",
     },
     .{
+        .key = "markdown.preview.openMarkdownLinks",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "inPreview" }, .{ .string = "inEditor" } },
+        .default = .{ .string = "inPreview" },
+        .scope = .RESOURCE,
+        .description = "Controls how links to other Markdown files in the Markdown preview should be opened.",
+        .markdown_enum_descriptions = &.{ "Try to open links in the Markdown preview.", "Try to open links in the editor." },
+    },
+    .{
         .key = "markdown.links.openLocation",
         .value_type = "string",
         .enum_values = &.{ .{ .string = "currentGroup" }, .{ .string = "beside" } },

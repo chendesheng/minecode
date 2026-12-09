@@ -31,6 +31,7 @@ pub const MarkdownPreviewManager = struct {
     configuration: *const ?*ConfigurationService,
     theme_palette: *const ?*ThemeColors,
     copy_host: GroupPane.CopyEditorHost,
+    link_host: @import("preview.zig").Host,
     layout: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
     active_editor_listener: ?usize = null,
@@ -197,6 +198,19 @@ pub const MarkdownPreviewManager = struct {
             try target.addTab(preview);
         }
         try focusPane(target);
+    }
+
+    pub fn handlePreviewClick(self: *MarkdownPreviewManager, tab: *Tab, click: terminal_markdown_preview.Click) !void {
+        switch (click) {
+            .open_link => |href| try @import("preview.zig").openLink(self, tab, href),
+            .show_source => |line| {
+                try self.showSource();
+                const pane = self.part.activeView() orelse return;
+                const source = pane.activeTab() orelse return;
+                try source.editor.setSelection(@import("../../../../vs/editor/common/core/range.zig").Range.init(line, 1, line, 1));
+                _ = source.editor.revealLine(line, .CenterIfOutsideViewport);
+            },
+        }
     }
 
     pub fn showSource(self: *MarkdownPreviewManager) !void {
