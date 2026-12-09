@@ -691,7 +691,13 @@ Unicode 18 data) and uses the reference `wcwidth` policy: Wide/Fullwidth scalars
 ambiguous scalars are narrow, combining/format scalars are zero, and UAX #29
 grapheme clusters (combining sequences, flags, VS16 and emoji ZWJ sequences)
 are one glyph. Layout, paint, `Document.measureText` and `ui.text` use it by
-default; a host no longer needs a callback for CJK or emoji. The
+default; a host no longer needs a callback for CJK or emoji. Icon artwork is
+measured separately: Nerd Font and Codicon glyphs are private-use scalars, the
+patched fonts paint them at their em size (two cells), and libwcwidth has no
+font metrics, so `ui.text.iconWidth` reserves two cells while `ui.text.width`
+and layout keep the one-cell advance. `ui.Icon` is the self-sizing span for
+that artwork: the library computes its `iconWidth` and the caller only paints
+color, background and placement. The
 `measure_width: fn (u21) u2` option remains an override for a surface that must
 paint with another column rule; the code editor keeps its VS Code
 visible-column measure until cursor columns use the terminal policy too.

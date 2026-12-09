@@ -2020,7 +2020,12 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   affected editor restores the changes across files. Match highlights and the struck-through
   original text and inserted replacement use theme colors from the port of
   `searchview.css`. The terminal uses one-line input boxes and cell-sized
-  spacing. Results stream incrementally and follow
+  spacing. The search option toggles and the replace/exclude buttons are
+  `ui.Icon` controls: the library sizes each glyph with its icon-width policy
+  (Nerd Font private-use artwork is two cells), so the widget never
+  substitutes a wcwidth cell count for the control width and only paints the
+  active, focus and hover backgrounds. The whole-word underline is drawn only for the plain fallback;
+  a resolved codicon already contains its own. Results stream incrementally and follow
   `search.defaultViewMode` (list by default), `search.sortOrder` (`modified`
   falls back to path order because the terminal search service does not collect
   file stats), `search.collapseResults` and `search.showLineNumbers`; a single

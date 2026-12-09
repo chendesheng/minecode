@@ -17,6 +17,7 @@ test "text: wcwidth policy covers CJK, ambiguous and emoji scalars" {
     try testing.expectEqual(@as(usize, 2), ui.text.width("🇬🇷"));
     try testing.expectEqual(@as(usize, 2), ui.text.width("👨\u{200D}👩\u{200D}👧"));
     try testing.expectEqual(@as(usize, 2), ui.text.width("e\u{0301}x"));
+
     try testing.expectEqual(@as(usize, 66), ui.text.width(
         "可视化 Go 编译助手：交叉编译、CGO/Zig 可移植 Linux、竞态检测、Bui…",
     ));
@@ -29,6 +30,21 @@ test "text: default document measure follows the same cell policy" {
     try testing.expectEqual(@as(u2, 2), ui.dom.defaultMeasureWidth(0xff01)); // fullwidth !
     try testing.expectEqual(@as(u2, 2), ui.dom.defaultMeasureWidth(0x1f4da)); // 📚
     try testing.expectEqual(@as(u2, 0), ui.dom.defaultMeasureWidth(0x0301)); // combining acute
+}
+
+test "text: icon width reserves two cells for private-use artwork" {
+    // Private-use scalars carry Nerd Font/Codicon artwork. The terminal
+    // advances the ambiguous codepoint as one cell, but an icon control
+    // reserves the em-square artwork: two cells.
+    try testing.expectEqual(@as(usize, 1), ui.text.width("\u{eab1}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("\u{eab1}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("\u{eab1}\u{fe0f}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("\u{eab1}\u{0301}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("\u{f0001}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("\u{100001}"));
+    try testing.expectEqual(@as(usize, 4), ui.text.iconWidth("a\u{eab1}b"));
+    try testing.expectEqual(@as(usize, 1), ui.text.iconWidth("\u{2605}"));
+    try testing.expectEqual(@as(usize, 2), ui.text.iconWidth("Aa"));
 }
 
 test "text: ASCII runs preserve adjacent combining and emoji clusters" {

@@ -7,6 +7,9 @@
 // keeps its input element when the surrounding toolbar changes.
 // The results tree is painted separately by `searchViewTerminal.zig` because a
 // terminal search panel is a fixed sidebar, not a browser overflow container.
+// Option icons are `ui.Icon` elements: the library sizes the glyph (Nerd Font
+// private-use artwork is two cells) and the widget only paints color,
+// background, underline and the hover state.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -32,8 +35,18 @@ pub const Colors = struct {
     icons: ?icon_presentation.IIconPresenter = null,
 };
 
-fn iconText(colors: Colors, value: icon_presentation.Icon) []const u8 {
-    return if (colors.icons) |icons| icons.resolveIcon(value) else value.fallback;
+/// Resolved option artwork and whether it is the plain fallback. A codicon
+/// glyph already contains the whole-word underline, so the cell underline is
+/// only drawn for the fallback text.
+const IconText = struct {
+    text: []const u8,
+    fallback: bool,
+};
+
+fn iconText(colors: Colors, value: icon_presentation.Icon) IconText {
+    const icons = colors.icons orelse return .{ .text = value.fallback, .fallback = true };
+    const text = icons.resolveIcon(value);
+    return .{ .text = text, .fallback = std.mem.eql(u8, text, value.fallback) };
 }
 
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -333,7 +346,7 @@ pub const SearchWidget = struct {
         if (!self.editor_mode) {
             try self.renderReplaceInput(doc, widget, width);
             const toggle = try appendElement(doc, widget, .toggle_replace_button, .{});
-            try self.renderButton(doc, toggle, .toggle_replace, iconText(self.colors, icon_presentation.disclosureIcon(self.replace_visible)), false, true);
+            try self.renderButton(toggle, .toggle_replace, iconText(self.colors, icon_presentation.disclosureIcon(self.replace_visible)).text, false, true);
         }
 
         const details = try appendElement(doc, content, .query_details, .{
@@ -343,7 +356,7 @@ pub const SearchWidget = struct {
             .top = cells(0),
             .left = cells(width -| (css.widgets_right + css.icon_button_width)),
         });
-        try self.renderButton(doc, more, .more, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.ellipsis, "…")), false, true);
+        try self.renderButton(more, .more, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.ellipsis, "…")).text, false, true);
         if (self.details_visible) try self.renderQueryDetails(doc, details, width);
 
         if (previous) |old| old.remove();
@@ -403,7 +416,7 @@ pub const SearchWidget = struct {
     fn renderSearchInput(self: *SearchWidget, doc: *ui.Document, widget: *ui.Node, width: usize) !void {
         const row_width = width -| (css.input_indent + css.widgets_right);
         const row = try appendElement(doc, widget, .search_container, self.inputStyle(.search, 0, row_width));
-        const options = [_]struct { control: Control, icon: []const u8, checked: bool }{
+        const options = [_]struct { control: Control, icon: IconText, checked: bool }{
             .{ .control = .match_case, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.caseSensitive, "Aa")), .checked = self.match_case },
             .{ .control = .whole_word, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.wholeWord, "ab")), .checked = self.whole_word },
             .{ .control = .regex, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.regex, ".*")), .checked = self.regex },
@@ -413,7 +426,7 @@ pub const SearchWidget = struct {
         const input_width = row_width -| (option_count * option_stride);
         try self.appendInput(doc, row, .search, input_width);
         for (options[0..option_count], 0..) |option, index| {
-            try self.appendOption(doc, row, input_width + index * option_stride, 2, option.control, option.icon, option.checked, true);
+            try self.appendOption(row, .{ .left = input_width + index * option_stride }, option.control, option.icon, option.checked);
         }
     }
 
@@ -436,7 +449,7 @@ pub const SearchWidget = struct {
 
         const toggle = try appendElement(doc, widget, null, .{ .left = cells(toggle_x), .top = cells(0) });
         try toggle.addClass(search_editor_css.Class.context_lines_toggle);
-        try self.renderButton(doc, toggle, .toggle_context, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.listSelection, "C")), self.context_enabled, true);
+        try self.renderButton(toggle, .toggle_context, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.listSelection, "C")).text, self.context_enabled, true);
     }
 
     pub fn contextLines(self: *SearchWidget) usize {
@@ -456,7 +469,7 @@ pub const SearchWidget = struct {
         const box = try appendElement(doc, row, .replace_input, self.inputStyle(.replace, 0, box_width));
         const option_width: usize = if (box_width >= 2) 2 else 0;
         try self.appendInput(doc, box, .replace, box_width - option_width);
-        if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case, true);
+        if (option_width != 0) try self.appendOption(box, .{ .end = box_width }, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case);
         if (action_width == 0) return;
         const action = try appendElement(doc, row, .replace_action_bar, .{
             .top = cells(0),
@@ -464,7 +477,7 @@ pub const SearchWidget = struct {
             .right = cells(0),
             .width = cells(action_width),
         });
-        try self.renderButton(doc, action, .replace_all, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.replaceAll, "⇄")), false, self.replace_all_enabled);
+        try self.renderButton(action, .replace_all, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.replaceAll, "⇄")).text, false, self.replace_all_enabled);
     }
 
     fn renderQueryDetails(self: *SearchWidget, doc: *ui.Document, details: *ui.Node, width: usize) !void {
@@ -479,7 +492,7 @@ pub const SearchWidget = struct {
             const row = try appendElement(doc, details, .file_types, self.inputStyle(field, y + 1, row_width));
             const option_width: usize = if (field == .excludes and row_width >= css.icon_button_width) css.icon_button_width else 0;
             try self.appendInput(doc, row, field, row_width - option_width);
-            if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes, false);
+            if (option_width != 0) try self.appendOption(row, .{ .end = row_width }, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes);
         }
     }
 
@@ -511,24 +524,48 @@ pub const SearchWidget = struct {
         self.nodes[@backingInt(field)] = node;
     }
 
-    fn appendOption(self: *SearchWidget, doc: *ui.Document, parent: *ui.Node, x: usize, width: usize, control: Control, icon: []const u8, checked: bool, shrink_to_artwork: bool) !void {
-        // A resolved codicon is one cell while the plain fallback is two. When
-        // the option is left-positioned, size the toggle to the artwork so the
-        // hover background covers the glyph instead of leaving it in a wider
-        // slot; right-aligned controls keep their slot.
-        const artwork_width = @max(ui.text.width(icon), 1);
-        const button = try appendElement(doc, parent, null, .{
+    const OptionPlacement = union(enum) {
+        left: usize,
+        /// Align the icon's right edge with a container of this width.
+        end: usize,
+    };
+
+    fn appendOption(self: *SearchWidget, parent: *ui.Node, placement: OptionPlacement, control: Control, icon: IconText, checked: bool) !void {
+        // The icon element is the control: `ui.Icon` computes its cell width
+        // from the library's icon-width policy (a Nerd Font glyph is two cells), so
+        // the caller never passes a slot width and only paints the element.
+        var style = ui.Style{
             .position = .absolute,
-            .left = cells(x),
             .top = cells(0),
-            .width = cells(if (shrink_to_artwork) @min(artwork_width, width) else width),
-            .height = cells(1),
-            .underline = control == .whole_word,
-        });
-        try self.renderButton(doc, button, control, icon, checked, true);
+            .color = if (checked) self.colors.option_foreground else self.colors.foreground,
+            .background = if (self.focused and self.focus_control == control)
+                self.colors.focus_border
+            else if (checked)
+                self.colors.option_active
+            else
+                null,
+            .underline = control == .whole_word and icon.fallback,
+            .pointer = .pointer,
+        };
+        switch (placement) {
+            .left => |x| style.left = cells(x),
+            .end => {},
+        }
+        const node = try ui.Icon.create(parent, icon.text, style);
+        switch (placement) {
+            .left => {},
+            .end => |container| {
+                var placed = node.style().*;
+                const width = placed.width.?.cells;
+                placed.left = .{ .cells = @as(f32, @floatFromInt(container)) - width };
+                try node.setStyle(placed);
+            },
+        }
+        try node.setHoverStyle(.{ .background = self.colors.hover });
+        self.controls[@backingInt(control)] = node;
     }
 
-    fn renderButton(self: *SearchWidget, doc: *ui.Document, button: *ui.Node, control: Control, icon: []const u8, checked: bool, enabled: bool) !void {
+    fn renderButton(self: *SearchWidget, button: *ui.Node, control: Control, icon: []const u8, checked: bool, enabled: bool) !void {
         var style = button.style().*;
         style.display = .flex;
         style.align_items = .center;
@@ -543,7 +580,7 @@ pub const SearchWidget = struct {
             null;
         try button.setStyle(style);
         if (enabled) try button.setHoverStyle(.{ .background = self.colors.hover });
-        _ = try button.appendChild(try doc.createText(icon));
+        _ = try ui.Icon.create(button, icon, .{});
         self.controls[@backingInt(control)] = button;
     }
 
@@ -720,6 +757,10 @@ test "SearchWidget: renders search row and toggle controls" {
     try std.testing.expect(std.mem.indexOf(u8, row, "Aa") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, ".*") != null);
 
+    // The plain whole-word fallback is underlined; a resolved codicon is not.
+    const word = widget.controlRect(.whole_word).?;
+    try std.testing.expect(window.grid().attrs[window.grid().index(word.x.snap(), word.y.snap())] & ui.cell.Attr.underline != 0);
+
     try std.testing.expectEqual(widget.layout.search_y + 1, widget.layout.more_y);
     const more = try window.grid().rowText(allocator, widget.layout.more_y);
     defer allocator.free(more);
@@ -752,7 +793,6 @@ test "SearchWidget: centers and aligns Search Editor icon buttons" {
     const buttons = [_]struct { control: Control, icon: u32 }{
         .{ .control = .toggle_context, .icon = 'C' },
         .{ .control = .more, .icon = '…' },
-        .{ .control = .use_excludes, .icon = '⚙' },
     };
     for (buttons) |button| {
         const rect = widget.controlRect(button.control).?;
@@ -762,6 +802,54 @@ test "SearchWidget: centers and aligns Search Editor icon buttons" {
         try std.testing.expectEqual(@as(usize, 3), right - left);
         try std.testing.expectEqual(button.icon, grid.cluster[grid.index(left + 1, y)]);
     }
+
+    // The excludes toggle is an icon control: it is flush with the row edge
+    // and takes exactly the glyph's measured cells.
+    const gear = widget.controlRect(.use_excludes).?;
+    const gear_left = gear.x.snap();
+    const gear_y = gear.y.snap();
+    try std.testing.expectEqual(right, gear.right().snap());
+    try std.testing.expectEqual(@as(f64, 1), gear.floatW());
+    try std.testing.expectEqual(@as(u32, '⚙'), grid.cluster[grid.index(gear_left, gear_y)]);
+}
+
+test "SearchWidget: resolved option glyphs use the library two-cell width" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
+    const widget = try SearchWidget.init(std.testing.allocator);
+    defer widget.deinit();
+    widget.match_case = true;
+    widget.whole_word = true;
+    widget.regex = true;
+
+    const Presenter = struct {
+        fn resolve(_: *anyopaque, _: icon_presentation.Icon) []const u8 {
+            return "\u{eab1}";
+        }
+    };
+    var context: u8 = 0;
+    widget.colors.icons = .{ .context = &context, .resolve = Presenter.resolve };
+    try renderTest(widget, &window, 28);
+
+    const grid = window.grid();
+    const active = ui.cell.packColor(widget.colors.option_active);
+    for ([_]Control{ .match_case, .whole_word, .regex }) |control| {
+        const rect = widget.controlRect(control).?;
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        // Nerd Font private-use artwork is two cells even though wcwidth
+        // reports the codepoint as one ambiguous cell.
+        try std.testing.expectEqual(@as(f64, 2), rect.floatW());
+        try std.testing.expectEqual(@as(u32, 0xeab1), grid.cluster[grid.index(x, y)]);
+        try std.testing.expectEqual(active, grid.bg[grid.index(x, y)]);
+        try std.testing.expectEqual(active, grid.bg[grid.index(x + 1, y)]);
+        // A resolved whole-word codicon already carries its underline.
+        try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(x, y)] & ui.cell.Attr.underline);
+    }
+    try std.testing.expectEqual(
+        @as(f64, 3),
+        widget.controlRect(.whole_word).?.floatX() - widget.controlRect(.match_case).?.floatX(),
+    );
 }
 
 test "SearchWidget: mouse clicks toggle options and place the caret" {

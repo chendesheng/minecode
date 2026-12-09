@@ -87,6 +87,7 @@ pub const RowDetails = list_view_dom.RowDetails;
 pub const RowSelection = list_view_dom.Selection;
 pub const StickyRow = list_view_dom.StickyRow;
 pub const Button = @import("widgets/button.zig").Button;
+pub const Icon = @import("widgets/icon.zig").Icon;
 pub const Select = select.Select;
 pub const SelectOption = select.Option;
 pub const ScrollCallback = scroll_view.ScrollCallback;

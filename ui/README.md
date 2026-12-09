@@ -686,6 +686,21 @@ which is the same `wcwidth` ambiguity every terminal application faces.
 `zig build example-cjk` exercises wrapping, clipping and ellipsis with CJK,
 combining marks, flags and emoji.
 
+Icon artwork is the one exception, and it is a separate measurement. Nerd
+Fonts and Codicons map icons to private-use scalars (U+E000-F8FF and the plane
+15/16 private-use areas), and the patched fonts paint the glyph at its em
+size, two cells, while libwcwidth reports one ambiguous cell. `ui.text.iconWidth`
+returns that wider cell budget; `ui.text.width` and layout keep the font's
+one-cell advance so text does not shift.
+
+`ui.Icon.create(parent, text, style)` creates the icon span: it measures the
+text with `iconWidth` (two cells for Nerd Font private-use artwork), sets the
+cell width and one-row height, and leaves color, background, underline and
+placement to the caller. The node is a normal span, so it can be appended to a
+`<button>` and made clickable with `addEventListener`. Change its paint with
+`setStyleField`; a later `setStyle` replaces the inline style and would drop
+the computed width.
+
 Auto widths use rendered max-content width; block auto height grows by the
 number of lines. Wrapped continuation lines are aligned independently by
 `text_align`, trailing spaces hang, and tabs expand to the document tab size.

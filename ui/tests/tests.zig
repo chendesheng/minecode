@@ -18,6 +18,7 @@ comptime {
     _ = @import("image.zig");
     _ = @import("http_cache.zig");
     _ = @import("image_loader.zig");
+    _ = @import("icon.zig");
     _ = @import("input.zig");
     _ = @import("inputbox.zig");
     _ = @import("layout.zig");

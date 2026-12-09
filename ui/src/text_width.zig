@@ -13,6 +13,12 @@
 //! data. Callers that work with UTF-8 text should iterate clusters, not sum
 //! `codepoint` over scalar values: a cluster's width is not the sum of its
 //! scalars' isolated widths.
+//!
+//! Icon controls reserve their own width through `iconWidth`. Nerd Fonts and
+//! Codicons map icon artwork to private-use scalars and the patched fonts draw
+//! those glyphs at their em size (two terminal cells), but libwcwidth has no
+//! font metrics and reports the ambiguous scalar as one. General text keeps
+//! the reference policy; only `iconWidth` and `ui.Icon` widen private use.
 
 const std = @import("std");
 const c = @import("libwcwidth");
@@ -122,6 +128,66 @@ pub const Iterator = struct {
 
 fn printableAscii(byte: u8) bool {
     return byte >= 0x20 and byte < 0x7f;
+}
+
+/// Whether `cp` is in a Unicode private-use area.
+///
+/// These scalars carry Nerd Font/Codicon artwork, painted at the glyph's em
+/// size; an icon control reserves two cells for them.
+pub fn isPrivateUse(cp: u21) bool {
+    return (cp >= 0xE000 and cp <= 0xF8FF) or
+        (cp >= 0xF0000 and cp <= 0xFFFFD) or
+        (cp >= 0x100000 and cp <= 0x10FFFD);
+}
+
+/// Display columns an icon control reserves for `text`.
+///
+/// This is `text` with private-use clusters counted as two cells. The regular
+/// `text` measurement keeps libwcwidth's policy because a terminal advances
+/// text by the font's own cells; icon controls need the wider box to contain
+/// the em-square artwork and its background.
+pub fn iconWidth(bytes: []const u8) usize {
+    const parsed = text(bytes);
+    if (!hasPrivateUse(bytes)) return parsed;
+
+    var extra: usize = 0;
+    var clusters = iterator(bytes);
+    defer clusters.deinit();
+    while (clusters.next() catch return parsed) |cluster| {
+        const cp = firstCodepoint(cluster.bytes) orelse continue;
+        if (!isPrivateUse(cp)) continue;
+        const cluster_width = c.wcswidth_u8(cluster.bytes.ptr, cluster.bytes.len, 1);
+        extra += 2 -| @as(usize, @intCast(@max(cluster_width, 0)));
+    }
+    return parsed + extra;
+}
+
+/// Decodes the first scalar of `bytes`, or null when it is not valid UTF-8.
+fn firstCodepoint(bytes: []const u8) ?u21 {
+    if (bytes.len == 0) return null;
+    if (bytes[0] < 0x80) return bytes[0];
+    const length = std.unicode.utf8ByteSequenceLength(bytes[0]) catch return null;
+    if (length > bytes.len) return null;
+    return std.unicode.utf8Decode(bytes[0..length]) catch null;
+}
+
+/// Whether `text` contains a private-use scalar.
+fn hasPrivateUse(bytes: []const u8) bool {
+    var index: usize = 0;
+    while (index < bytes.len) {
+        const length = std.unicode.utf8ByteSequenceLength(bytes[index]) catch {
+            index += 1;
+            continue;
+        };
+        if (index + length > bytes.len) return false;
+        if (length > 1) {
+            if (std.unicode.utf8Decode(bytes[index..][0..length]) catch null) |cp| {
+                if (isPrivateUse(cp)) return true;
+            }
+        }
+        index += length;
+    }
+    return false;
 }
 
 fn clusterColumns(bytes: []const u8) u2 {

@@ -35,6 +35,14 @@ pub fn width(text: []const u8) usize {
     return text_width.text(text);
 }
 
+/// Display columns an icon control reserves for icon artwork in `text`.
+///
+/// Nerd Font/Codicon private-use glyphs occupy two cells here even though the
+/// terminal advance reported by `width` is one; `ui.Icon` uses this width.
+pub fn iconWidth(text: []const u8) usize {
+    return text_width.iconWidth(text);
+}
+
 /// Draws `text` on one row, clipped to `max_width` cells.
 ///
 /// A cluster that does not fit is replaced by an ellipsis in the last drawn
