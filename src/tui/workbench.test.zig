@@ -17154,6 +17154,20 @@ fn gitFileUrl(allocator: Allocator, path: []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+/// Asserts that the local branch HEAD is the bare remote's `refs/heads/main`,
+/// proving a sync pushed the local commit.
+fn expectRemoteAtHead(allocator: Allocator, local_root: []const u8, remote_root: []const u8) !void {
+    const head = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
+    defer if (head) |value| allocator.free(value);
+    const pushed = try captureGitTest(allocator, remote_root, &.{ "rev-parse", "refs/heads/main" });
+    defer if (pushed) |value| allocator.free(value);
+    try std.testing.expect(head != null and pushed != null);
+    try std.testing.expectEqualStrings(
+        std.mem.trim(u8, head.?, " \t\r\n"),
+        std.mem.trim(u8, pushed.?, " \t\r\n"),
+    );
+}
+
 test "Workbench: git status bar checkout switches branches and honors sync enablement" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -17441,6 +17455,203 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
         const row = try workbench.frame.prev.rowText(allocator, workbench.statusbar.main_part.rect.y.snap());
         defer allocator.free(row);
         try std.testing.expect(std.mem.indexOf(u8, row, "\u{21bb}") != null);
+    }
+}
+
+test "Workbench: git sync pushes commits created outside the workbench from both entries" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+
+    const remote_root = try std.fs.path.join(allocator, &.{ root, "origin.git" });
+    defer allocator.free(remote_root);
+    const local_root = try std.fs.path.join(allocator, &.{ root, "local" });
+    defer allocator.free(local_root);
+    if (!try runGitTest(allocator, root, &.{ "init", "--bare", remote_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, remote_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    if (!try runGitTest(allocator, root, &.{ "init", local_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, local_root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.email", "test@example.com" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "pull.rebase", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    const remote_url = try gitFileUrl(allocator, remote_root);
+    defer allocator.free(remote_url);
+    if (!try runGitTest(allocator, local_root, &.{ "remote", "add", "origin", remote_url })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "push", "-u", "origin", "main" })) return error.SkipZigTest;
+
+    const path = try std.fs.path.join(allocator, &.{ local_root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(local_root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
+
+    const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
+    try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);
+
+    // A commit created by the git CLI while the workbench is open must be
+    // reflected by the status bar ahead count and the SCM action button.
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external" })) return error.SkipZigTest;
+    workbench.refreshGitStatus();
+    try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
+
+    const sync_entry = workbench.statusbar.main_part.model.findEntry("status.scm.1") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.indexOf(u8, sync_entry.item.text(), "1\u{2191}") != null);
+    try std.testing.expect(sync_entry.item.entry.command != null);
+    try std.testing.expectEqualStrings("git.sync", sync_entry.item.entry.command.?.id);
+
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    const status_row = try workbench.frame.prev.rowText(allocator, workbench.statusbar.main_part.rect.y.snap());
+    defer allocator.free(status_row);
+    try std.testing.expect(std.mem.indexOf(u8, status_row, "1\u{2191}") != null);
+
+    // The status bar sync entry pushes the external commit.
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try pumpGitOperations(workbench);
+    try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);
+    try expectRemoteAtHead(allocator, local_root, remote_root);
+
+    // The SCM "Sync Changes" button pushes the next external commit.
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\nthree\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external again" })) return error.SkipZigTest;
+    workbench.refreshGitStatus();
+    try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
+
+    try std.testing.expect(try workbench.showActivityById("scm"));
+    try renderFrame(workbench, &frame.writer);
+    const changes = workbench.scm.changes orelse return error.TestExpectedChangesView;
+    const body = workbench.scm.container.?.bodyRect("changes") orelse return error.TestExpectedChangesBody;
+    try std.testing.expect(changes.branch_action != null);
+
+    // Click the rendered action-button row, like a pointer press on the SCM
+    // button; the button maps to the active branch action (sync here).
+    var row_y = body.y.snap();
+    const body_bottom = row_y + body.h.snap();
+    const click_y = while (row_y < body_bottom) : (row_y += 1) {
+        const row = try workbench.frame.prev.rowText(allocator, row_y);
+        defer allocator.free(row);
+        if (std.mem.indexOf(u8, row, "Sync Changes") != null) break row_y;
+    } else return error.TestExpectedSyncButton;
+    var click = ui.MouseEvent{ .kind = .down, .x = body.x.snap() + 3, .y = click_y, .button = .left };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try pumpGitOperations(workbench);
+
+    try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);
+    try expectRemoteAtHead(allocator, local_root, remote_root);
+}
+
+test "Workbench: git sync waits for a silent slow push" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+
+    const remote_root = try std.fs.path.join(allocator, &.{ root, "origin.git" });
+    defer allocator.free(remote_root);
+    const local_root = try std.fs.path.join(allocator, &.{ root, "local" });
+    defer allocator.free(local_root);
+    if (!try runGitTest(allocator, root, &.{ "init", "--bare", remote_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, remote_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    if (!try runGitTest(allocator, root, &.{ "init", local_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, local_root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.email", "test@example.com" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "pull.rebase", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    const remote_url = try gitFileUrl(allocator, remote_root);
+    defer allocator.free(remote_url);
+    if (!try runGitTest(allocator, local_root, &.{ "remote", "add", "origin", remote_url })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "push", "-u", "origin", "main" })) return error.SkipZigTest;
+
+    // A pre-push hook runs silently for longer than the read deadline. Real
+    // network pushes are silent for the same reason (stderr is a pipe, so git
+    // suppresses transfer progress) and must not be killed mid-transfer.
+    const hook_dir = try std.fs.path.join(allocator, &.{ local_root, ".git", "hooks" });
+    defer allocator.free(hook_dir);
+    const hook_path = try std.fs.path.join(allocator, &.{ hook_dir, "pre-push" });
+    defer allocator.free(hook_path);
+    // A relative marker path and POSIX shell builtins keep the script portable
+    // to Git for Windows, which runs shebang hooks with its bundled `sh`.
+    // Windows' `ping` is the fallback when that shell exposes no `sleep`.
+    const hook_script = "#!/bin/sh\nexec >/dev/null 2>&1\necho ran > .git/push-hook-ran\nsleep 6 2>/dev/null || ping -n 7 127.0.0.1\n";
+    {
+        // Close the handle before Git runs the hook (no sharing or ETXTBSY
+        // window) and only chmod where the platform has an executable bit.
+        var hook_file = try std.Io.Dir.createFileAbsolute(io, hook_path, .{ .truncate = true });
+        defer hook_file.close(io);
+        try hook_file.writeStreamingAll(io, hook_script);
+        if (std.Io.File.Permissions.has_executable_bit) {
+            try hook_file.setPermissions(io, std.Io.File.Permissions.executable_file);
+        }
+    }
+
+    const path = try std.fs.path.join(allocator, &.{ local_root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(local_root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
+
+    const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external" })) return error.SkipZigTest;
+    workbench.refreshGitStatus();
+    try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
+
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 30_000;
+    while (provider.hasPendingOperations()) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (!provider.hasPendingOperations()) break;
+        try std.testing.expect(time_compat.milliTimestamp(std.testing.io) < deadline);
+        std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+
+    // The slow hook completed, the operation was not aborted, and the push
+    // landed instead of surfacing `Sync failed: Timeout`.
+    try std.testing.expect(provider.repository.stateRef().head.?.ahead.? == 0);
+    try expectRemoteAtHead(allocator, local_root, remote_root);
+    const marker = try std.fs.path.join(allocator, &.{ local_root, ".git", "push-hook-ran" });
+    defer allocator.free(marker);
+    try std.testing.expect((std.Io.Dir.cwd().statFile(io, marker, .{}) catch null) != null);
+    if (workbench.statusbar.main_part.model.findEntry("workbench.hint")) |hint| {
+        try std.testing.expect(std.mem.indexOf(u8, hint.item.text(), "Sync failed") == null);
     }
 }
 
