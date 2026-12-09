@@ -105,6 +105,26 @@ class DSLTests(unittest.TestCase):
         self.assertTrue(self.fixture.sessions[0].closed)
         self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text())
 
+    def test_sh_action_runs_scripts_and_heredocs_in_the_fixture(self):
+        self.run_script(
+            'sh "printf \'inline\\n\' > inline.txt"\n'
+            'sh <<SCRIPT\n'
+            'printf "multi\\nline\\n" > multi.txt\n'
+            'chmod +x multi.txt\n'
+            'SCRIPT\n'
+            'launch\n'
+            'sh "printf \'live\\n\' > live.txt"\n')
+        self.assertEqual((self.fixture.workspace / "inline.txt").read_text(), "inline\n")
+        self.assertEqual((self.fixture.workspace / "multi.txt").read_text(), "multi\nline\n")
+        self.assertTrue((self.fixture.workspace / "multi.txt").stat().st_mode & 0o111)
+        self.assertEqual((self.fixture.workspace / "live.txt").read_text(), "live\n")
+        with self.assertRaises(ScriptError):
+            self.parse('sh\nlaunch\n')
+
+    def test_sh_action_reports_script_output_on_failure(self):
+        with self.assertRaisesRegex(ScriptError, r"(?s)shell script exited 3\nboom"):
+            self.run_script('sh "echo boom; exit 3"\nlaunch\n')
+
     def test_install_extension_uses_isolated_cli_and_verifies_inventory(self):
         self.fixture.installation = SimpleNamespace(launcher="/installed/minecode")
         spec = "vscode.typescript-language-features@1.95.3"

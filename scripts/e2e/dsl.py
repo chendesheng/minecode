@@ -254,12 +254,17 @@ SPECS = {
     "remember-row": (2, 2, TIMEOUT), "expect row": (3, 3, TIMEOUT),
     "expect-all": (0, 0, TIMEOUT), "end": (0, 0, {}),
     "git-init": (0, 0, {}), "git-add": (1, None, {}), "git-commit": (1, 1, {}),
+    "sh": (1, 1, {}),
     "expect git staged": (0, None, TIMEOUT), "expect git status": (1, 1, TIMEOUT),
 }
 ASSERTIONS = {name for name in SPECS if name.startswith("expect ")} | {"expect"}
 ASSERTIONS -= {"expect app stopped", "expect children stopped", "expect process"}
 FIXTURE_ASSERTIONS = {"expect file", "expect log", "expect git staged", "expect git status"}
-SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit"}
+# Fixture mutations that may also run while the app is open. `file` and `sh`
+# change the workspace from outside the editor, which is exactly how the tests
+# simulate work done in another terminal or by another tool.
+SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit", "sh"}
+LIVE_SETUP = {"file", "sh"}
 
 
 def subject_value(text):
@@ -480,7 +485,7 @@ def parse_script(path):
             continue
         step = parse_step(path, i, source)
         cmd = step.command
-        if cmd == "file":
+        if cmd in {"file", "sh"}:
             # Only an unquoted <<NAME argument starts a heredoc.
             content_token = tokens(source.strip().split(None, 1)[1])[-1]
             if not content_token.quoted and content_token.value.startswith("<<"):
@@ -494,7 +499,7 @@ def parse_script(path):
                 if i == len(lines):
                     raise step.error(f"missing heredoc terminator {delimiter}")
                 i += 1
-                step.args[1] = "".join(body)
+                step.args[-1] = "".join(body)
         if group is not None:
             if cmd == "end":
                 if not group.children:
@@ -532,7 +537,7 @@ def parse_script(path):
             if active or not closed:
                 raise step.error("command requires a confirmed app exit")
         elif cmd in SETUP:
-            if active and cmd != "file":
+            if active and cmd not in LIVE_SETUP:
                 raise step.error("fixture setup requires a closed session")
         elif cmd not in FIXTURE_ASSERTIONS and not active:
             raise step.error("command requires an active session")
@@ -729,6 +734,8 @@ class Interpreter:
         elif cmd == "file":
             path = self.workspace_path(args[0])
             self.fixture.file(path.relative_to(self.fixture.workspace), args[1])
+        elif cmd == "sh":
+            self.fixture.sh(args[0])
         elif cmd == "settings":
             fixture_path(self.fixture.profile, "User/settings.json")
             self.fixture.settings(args[0])

@@ -118,6 +118,20 @@ expect screen() "Python"
 | `git-init` | Initialize a Git repository with a repository-local test author in the fixture workspace. |
 | `git-add paths...` | Stage specified fixture files. |
 | `git-commit "message"` | Create a commit using the isolated test identity. |
+| `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity. Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
+
+```text
+sh <<SETUP
+git init -q
+git init -q --bare .git/origin.git
+git remote add origin .git/origin.git
+SETUP
+sh "git commit -q -m external"
+```
+
+`file` and `sh` may also run while the app is open; they change the workspace
+from outside the editor, like edits made in another terminal. The other setup
+commands require a closed session.
 
 Supported named keys: Enter, Escape (Esc), Tab, Shift+Tab, Space, Backspace,
 Delete, Insert, Home, End, Up, Down, Left, Right, PageUp, PageDown, F1–F12,

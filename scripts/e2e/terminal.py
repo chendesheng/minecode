@@ -155,6 +155,15 @@ class Fixture:
         path.write_text(text, encoding="utf-8")
         return path
 
+    def sh(self, script):
+        """Run a POSIX shell script in the fixture workspace and environment."""
+        result = subprocess.run(["/bin/sh", "-c", script], cwd=self.workspace,
+                                env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode:
+            raise AssertionError(f"shell script exited {result.returncode}\n{result.stdout}")
+        return result.stdout
+
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.workspace,
                                        env=self.env, text=True, stderr=subprocess.STDOUT)
