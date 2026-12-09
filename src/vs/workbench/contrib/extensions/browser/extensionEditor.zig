@@ -716,6 +716,14 @@ pub const ExtensionEditor = struct {
         const strong = TextStyle{ .color = foreground, .bold = true };
         const normal = TextStyle{ .color = foreground };
         const dim = TextStyle{ .color = colors.dim };
+        // Upstream marks the focused action button with a `focusBorder`
+        // outline. Cell text spans cannot draw an outline, so the terminal
+        // uses that color as the focused action's background instead of an
+        // underline (which reads as a link decoration).
+        const focus_background = if (self.palette) |palette|
+            palette.colorOr("focusBorder", .{ .r = 0, .g = 127, .b = 212 })
+        else
+            ui.Color{ .r = 0, .g = 127, .b = 212 };
         if (self.extension) |extension| {
             _ = try appendEllipsizedText(doc, header, 0, 0, 1, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), strong);
             _ = try appendEllipsizedText(doc, header, 2, 0, width -| 2, extension.display_name, strong);
@@ -742,10 +750,10 @@ pub const ExtensionEditor = struct {
                 else
                     action.label();
                 const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action_text}) catch action_text;
+                const focused = self.focus_area == .actions and self.focused_action == i;
                 _ = try appendEllipsizedText(doc, header, col, 3, width - col, label, .{
                     .color = colors.selection_foreground,
-                    .background = colors.active_selection,
-                    .underline = self.focus_area == .actions and self.focused_action == i,
+                    .background = if (focused) focus_background else colors.active_selection,
                 });
                 col += ui.text.width(label) + 1;
             }
@@ -779,6 +787,7 @@ pub const ExtensionEditor = struct {
         if (feature_width > 0) {
             for (self.feature_tab.available[0..@min(self.feature_tab.available.len, self.viewport)], 0..) |feature, index| {
                 const selected = index == self.feature_tab.selected;
+                const focused = selected and self.focus_area == .feature_list;
                 const row = try doc.createElement(.div);
                 try row.setStyle(.{
                     .position = .absolute,
@@ -787,12 +796,17 @@ pub const ExtensionEditor = struct {
                     .width = .{ .cells = @floatFromInt(feature_width) },
                     .height = .{ .cells = 1 },
                     .overflow = .hidden,
-                    .background = if (selected) colors.inactive_selection else background,
+                    // Upstream's list keeps the selected row on
+                    // `list.activeSelectionBackground` while the list owns the
+                    // focus and falls back to the inactive color otherwise.
+                    .background = if (selected)
+                        (if (focused) colors.active_selection else colors.inactive_selection)
+                    else
+                        background,
                 });
                 _ = try body.appendChild(row);
                 _ = try appendEllipsizedText(doc, row, 1, 0, feature_width -| 1, feature.label, .{
                     .color = if (selected) colors.selection_foreground else foreground,
-                    .underline = selected and self.focus_area == .feature_list,
                 });
             }
             for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);

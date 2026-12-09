@@ -16592,6 +16592,21 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     // The action bar's management dropdown uses the same actions as the list.
     detail.focus_area = .body;
     try std.testing.expect(try detail.handleKey(&.{ .key = .tab }));
+    try std.testing.expect(detail.focus_area == .actions);
+    // The focused action uses the focus background; cell text must not be
+    // underlined (an underline there reads as link decoration).
+    try renderFrame(workbench, &out.writer);
+    const action_grid = workbench.frame.present();
+    var action_row: ?usize = null;
+    for (0..action_grid.rows) |row| {
+        const text = try action_grid.rowText(allocator, row);
+        defer allocator.free(text);
+        if (std.mem.indexOf(u8, text, "Uninstall") != null) action_row = row;
+    }
+    const focused_action_row = action_row orelse return error.ExpectedExtensionActionRow;
+    for (0..action_grid.cols) |column| {
+        try std.testing.expectEqual(@as(u16, 0), action_grid.attrs[action_grid.index(column, focused_action_row)] & ui.cell.Attr.underline);
+    }
     try std.testing.expect(try detail.handleKey(&.{ .key = .right }));
     try std.testing.expect(try detail.handleKey(&.{ .key = .right }));
     try std.testing.expect(try detail.handleKey(&.{ .key = .enter }));
