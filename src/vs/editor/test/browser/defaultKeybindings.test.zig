@@ -256,8 +256,8 @@ test "editor default keybindings match the checked-in manifest" {
     var expected_lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, expected, "\r\n"), '\n');
     var line_number: usize = 1;
     while (true) {
-        const actual_line = actual_lines.next();
-        const expected_line = expected_lines.next();
+        const actual_line = if (actual_lines.next()) |line| std.mem.trimEnd(u8, line, "\r") else null;
+        const expected_line = if (expected_lines.next()) |line| std.mem.trimEnd(u8, line, "\r") else null;
         if (actual_line == null and expected_line == null) break;
         if (actual_line == null or expected_line == null or !std.mem.eql(u8, actual_line.?, expected_line.?)) {
             std.debug.print(

@@ -13,9 +13,12 @@ expect screen() "TerminalUniqueResult"
 expect file("terminal-output") equals "done"
 
 # Ctrl+C stays the shell interrupt while the terminal owns focus. The copy
-# action must not consume it now that the editor also binds Ctrl+C.
-type "sleep 30"
+# action must not consume it now that the editor also binds Ctrl+C. `read`
+# blocks until the interrupt and the octal marker avoids matching the echoed
+# command line, so there is no startup race.
+type "printf '\\122eady\\n'; read -r _"
 type Enter
+expect screen() "Ready"
 type Ctrl+C
 type "printf 'TerminalInterrupt%s\\n' Done"
 type Enter

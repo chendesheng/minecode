@@ -7,8 +7,8 @@ expect screen() "alpha"
 type Ctrl+P ">Open Default Keyboard Shortcuts (JSON)"
 expect screen(.picker) "Open Default Keyboard Shortcuts (JSON)"
 type Enter
-expect screen(.editor) "Default Keybindings"
-expect screen(.editor) "["
+expect screen(.editor) "keybindings.json"
+expect screen(.editor) "\"key\": \"escape escape\""
 
 # The clip defaults resolved by the editor dispatch path are at the end of the
 # array; jump there instead of relying on the first viewport.
