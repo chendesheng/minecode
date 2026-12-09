@@ -22,8 +22,9 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           for attempt in 1 2; do
             cat scripts/install.sh | sh
-            # A missing argument prints usage before the TUI needs a console.
-            minecode --session 2>&1 | grep -F -- '--session <file>'
+            # --help exercises the launcher and binary without starting the
+            # TUI; --session alone would block on the terminal event loop.
+            minecode --help 2>&1 | grep -F -- '--session <file>'
           done
   fixtures:
     runs-on: ubuntu-latest
