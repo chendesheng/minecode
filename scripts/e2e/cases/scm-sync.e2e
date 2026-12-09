@@ -3,20 +3,20 @@
 # network and the worktree stays clean.
 
 sh <<SETUP
-set -e
-git init -q
-git symbolic-ref HEAD refs/heads/main
-git config user.name "E2E Fixture"
-git config user.email e2e@example.invalid
-git config commit.gpgsign false
-git config pull.rebase false
-git init -q --bare .git/e2e-origin.git
-git -C .git/e2e-origin.git symbolic-ref HEAD refs/heads/main
-git remote add origin .git/e2e-origin.git
-printf 'one\n' > tracked.txt
-git add tracked.txt
-git commit -q -m initial
-git push -q -u origin main
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git config commit.gpgsign false
+    git config pull.rebase false
+    git init -q --bare .git/e2e-origin.git
+    git -C .git/e2e-origin.git symbolic-ref HEAD refs/heads/main
+    git remote add origin .git/e2e-origin.git
+    printf 'one\n' > tracked.txt
+    git add tracked.txt
+    git commit -q -m initial
+    git push -q -u origin main
 SETUP
 settings {"git.confirmSync":false,"git.ignoreRebaseWarning":true}
 
@@ -27,10 +27,10 @@ expect log("vscode.git/Git.log") contains "Initial repository scan completed - r
 
 # A commit created by another tool is reflected by the status bar ahead count.
 sh <<EXTERNAL
-set -e
-printf 'one\ntwo\n' > tracked.txt
-git add tracked.txt
-git commit -q -m external
+    set -e
+    printf 'one\ntwo\n' > tracked.txt
+    git add tracked.txt
+    git commit -q -m external
 EXTERNAL
 expect screen(.status) "1↑"
 
@@ -41,10 +41,10 @@ expect-not screen(.status) "Sync failed"
 
 # The SCM Sync Changes button pushes the next external commit.
 sh <<EXTERNAL
-set -e
-printf 'one\ntwo\nthree\n' > tracked.txt
-git add tracked.txt
-git commit -q -m "external again"
+    set -e
+    printf 'one\ntwo\nthree\n' > tracked.txt
+    git add tracked.txt
+    git commit -q -m "external again"
 EXTERNAL
 expect screen(.status) "1↑"
 type Ctrl+P ">Show Source Control"
@@ -59,19 +59,19 @@ expect-not screen(.status) "Sync failed"
 # Git suppresses transfer progress when stderr is a pipe, so real network
 # pushes are silent for the same reason as this hook.
 sh <<HOOK
-set -e
-cat > .git/hooks/pre-push <<'PREPUSH'
+    set -e
+    cat > .git/hooks/pre-push <<'PREPUSH'
 #!/bin/sh
 exec >/dev/null 2>&1
 sleep 6
 PREPUSH
-chmod +x .git/hooks/pre-push
+    chmod +x .git/hooks/pre-push
 HOOK
 sh <<EXTERNAL
-set -e
-printf 'one\ntwo\nthree\nfour\n' > tracked.txt
-git add tracked.txt
-git commit -q -m "slow push"
+    set -e
+    printf 'one\ntwo\nthree\nfour\n' > tracked.txt
+    git add tracked.txt
+    git commit -q -m "slow push"
 EXTERNAL
 expect screen(.status) "1↑"
 click .status, text="1↑"

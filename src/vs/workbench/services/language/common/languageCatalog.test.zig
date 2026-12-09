@@ -240,8 +240,8 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "down", .scope = "constant.language.direction.minecode-e2e" },
         // `sh` heredoc bodies embed the shell grammar until the delimiter line.
         .{ .line = "sh <<SCRIPT", .word = "sh", .scope = "keyword.control.minecode-e2e" },
-        .{ .line = "echo hi", .word = "echo", .scope = "support.function.builtin.shell" },
-        .{ .line = "SCRIPT", .word = "SCRIPT", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "    echo hi", .word = "echo", .scope = "support.function.builtin.shell" },
+        .{ .line = "    SCRIPT", .word = "SCRIPT", .scope = "entity.name.tag.heredoc.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     for (lines) |case| {
@@ -255,4 +255,71 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
             }
         } else return error.ExpectedToken;
     }
+}
+
+fn lastScopeAt(tokens: anytype, offset: usize) ?[]const u8 {
+    for (tokens) |token| {
+        if (token.start_index <= offset and offset < token.end_index) return token.scopes[token.scopes.len - 1];
+    }
+    return null;
+}
+
+test "workspace extensions: a nested shell heredoc keeps the e2e block scoped" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    const textmate = @import("../../textMate/browser/textMateTokenizationFeature.zig");
+    var registry = try extensions_registry.scanWorkspaceDescriptions(allocator, io, &.{}, &.{}, &.{"."});
+    defer registry.deinit();
+    textmate.setGrammarCatalog(registry.grammars);
+    defer textmate.setGrammarCatalog(&.{});
+
+    var catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    try catalog.setDeclarative(&registry);
+    var harness: Harness = undefined;
+    try harness.init(allocator);
+    defer harness.deinit();
+    const interface = catalog.interface();
+    try interface.register_languages(interface.context, &harness.service);
+    const id = harness.service.guessLanguageIdByFilepathOrFirstLine("scripts/e2e/cases/editor.e2e", null).?;
+
+    var worker = try textmate.WorkerRegistry.init(allocator);
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(io, id, 1)).?;
+    // A nested shell heredoc inside a `sh` block keeps its body and terminator
+    // at column 0, as the shell grammar requires. The outer e2e block must
+    // still end at HOOK and hand the next line back to e2e highlighting.
+    const lines = [_][]const u8{
+        "sh <<HOOK",
+        "    set -e",
+        "    cat > .git/hooks/pre-push <<'PREPUSH'",
+        "#!/bin/sh",
+        "exec >/dev/null 2>&1",
+        "sleep 6",
+        "PREPUSH",
+        "    chmod +x .git/hooks/pre-push",
+        "HOOK",
+        "sh <<EXTERNAL",
+    };
+    var state: ?*@import("vscode_textmate").main.StateStack = null;
+    var nested_body = false;
+    var outer_tag = false;
+    var next_keyword = false;
+    for (lines) |line| {
+        const result = try grammar.tokenizeLine(io, line, state, 0);
+        state = result.rule_stack;
+        if (std.mem.eql(u8, line, "#!/bin/sh")) {
+            const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
+            nested_body = std.mem.startsWith(u8, scope, "string.quoted.heredoc.no-indent");
+        } else if (std.mem.eql(u8, line, "HOOK")) {
+            const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
+            outer_tag = std.mem.eql(u8, scope, "entity.name.tag.heredoc.minecode-e2e");
+        } else if (std.mem.eql(u8, line, "sh <<EXTERNAL")) {
+            const scope = lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken;
+            next_keyword = std.mem.eql(u8, scope, "keyword.control.minecode-e2e");
+        }
+    }
+    try testing.expect(nested_body);
+    try testing.expect(outer_tag);
+    try testing.expect(next_keyword);
 }

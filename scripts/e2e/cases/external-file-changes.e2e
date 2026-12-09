@@ -1,11 +1,11 @@
 file tracked.txt "unchanged heading\noriginal line ▌\n"
 sh <<SETUP
-set -e
-git init -q
-git config user.name "E2E Fixture"
-git config user.email e2e@example.invalid
-git add tracked.txt
-git commit -q -m "track the baseline"
+    set -e
+    git init -q
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git add tracked.txt
+    git commit -q -m "track the baseline"
 SETUP
 
 # The fixture includes a literal gutter bar. Only editor column 7 is the Git gutter.

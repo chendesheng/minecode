@@ -119,12 +119,19 @@ expect screen() "Python"
 
 ```text
 sh <<SETUP
-git init -q
-git init -q --bare .git/origin.git
-git remote add origin .git/origin.git
+    git init -q
+    git init -q --bare .git/origin.git
+    git remote add origin .git/origin.git
 SETUP
 sh "git commit -q -m external"
 ```
+
+Indent a `sh` heredoc body like other block children: its common indentation
+is removed before the script runs, and the terminator closes the block.
+A nested heredoc inside the script (for example writing a hook with
+`cat <<'HOOK'`) must keep its body and delimiter at column 0, as shell
+requires, so that block is left as written; leading spaces before commands
+are harmless. `file` heredoc content stays literal.
 
 `file` and `sh` may also run while the app is open; they change the workspace
 from outside the editor, like edits made in another terminal. The other setup

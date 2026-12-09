@@ -2,12 +2,12 @@
 file whole.txt "whole before\n"
 file hunks.txt "keep before\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave before\n"
 sh <<SETUP
-set -e
-git init -q
-git config user.name "E2E Fixture"
-git config user.email e2e@example.invalid
-git add -- whole.txt hunks.txt
-git commit -q -m "Seed changes"
+    set -e
+    git init -q
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git add -- whole.txt hunks.txt
+    git commit -q -m "Seed changes"
 SETUP
 file whole.txt "whole after\n"
 file hunks.txt "keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n"

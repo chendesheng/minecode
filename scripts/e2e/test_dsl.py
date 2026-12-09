@@ -91,6 +91,7 @@ class DSLTests(unittest.TestCase):
             '# comment\n'
             'file "folder/my file.txt" "line one\\n\\"quote\\" \\\\ unicode 界\\n"\n'
             'file source.py <<PYTHON\n# literal comment\nprint("hi")\n\nPYTHON\n'
+            'file indented.txt <<TEXT\n    keep this indent\nTEXT\n'
             'settings {"editor.tabSize": 2, "vim.enabled": true}\n'
             'launch "folder/my file.txt" --cols 100 --rows 30 --session\n'
             'expect screen() "Parent"\n')
@@ -98,6 +99,7 @@ class DSLTests(unittest.TestCase):
                          'line one\n"quote" \\ unicode 界\n')
         self.assertEqual((self.fixture.workspace / "source.py").read_text(),
                          '# literal comment\nprint("hi")\n\n')
+        self.assertEqual((self.fixture.workspace / "indented.txt").read_text(), "    keep this indent\n")
         files, options = self.fixture.launches[0]
         self.assertEqual(files, (self.fixture.workspace / "folder/my file.txt",))
         self.assertEqual(options, {"cols": 100, "rows": 30, "session": True,
@@ -109,8 +111,8 @@ class DSLTests(unittest.TestCase):
         self.run_script(
             'sh "printf \'inline\\n\' > inline.txt"\n'
             'sh <<SCRIPT\n'
-            'printf "multi\\nline\\n" > multi.txt\n'
-            'chmod +x multi.txt\n'
+            '    printf "multi\\nline\\n" > multi.txt\n'
+            '    chmod +x multi.txt\n'
             'SCRIPT\n'
             'launch\n'
             'sh "printf \'live\\n\' > live.txt"\n')

@@ -3,18 +3,18 @@ settings {"workbench.iconTheme":"vs-seti","multiDiffEditor.experimental.fileList
 file start.txt "Start here\n"
 file src/App.cs "class Program {}\n"
 sh <<SETUP
-set -e
-git init -q
-git config user.name "E2E Fixture"
-git config user.email e2e@example.invalid
-git add -- start.txt src/App.cs
-git commit -q -m "Initial files"
+    set -e
+    git init -q
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git add -- start.txt src/App.cs
+    git commit -q -m "Initial files"
 SETUP
 file src/App.cs "class Program { int saved; }\n"
 sh <<EDIT
-set -e
-git add -- src/App.cs
-git commit -q -m "Edit C#"
+    set -e
+    git add -- src/App.cs
+    git commit -q -m "Edit C#"
 EDIT
 file src/App.cs "class Program { int searchNeedle; }\n"
 

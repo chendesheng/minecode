@@ -464,6 +464,36 @@ def parse_step(path, line, source):
         raise step.error(str(error)) from error
 
 
+def dedent_heredoc(content):
+    """Strip the common leading indentation of an embedded shell body.
+
+    Shell scripts in `sh` heredocs are indented inside the DSL block like the
+    children of `expect-all`; the terminator closes the block. File heredocs
+    stay literal.
+    """
+    lines = content.splitlines(keepends=True)
+    indents = [line[:len(line) - len(line.lstrip(" \t"))] for line in lines if line.strip()]
+    if not indents:
+        return content
+    prefix = indents[0]
+    for indent in indents[1:]:
+        length = 0
+        while length < len(prefix) and length < len(indent) and prefix[length] == indent[length]:
+            length += 1
+        prefix = prefix[:length]
+    if not prefix:
+        return content
+    out = []
+    for line in lines:
+        if line.startswith(prefix):
+            out.append(line[len(prefix):])
+        elif line.strip():
+            out.append(line.lstrip(" \t"))
+        else:
+            out.append(line)
+    return "".join(out)
+
+
 def parse_script(path):
     path = Path(path)
     try:
@@ -492,13 +522,19 @@ def parse_script(path):
                 if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", delimiter):
                     raise step.error("invalid heredoc delimiter")
                 body = []
-                while i < len(lines) and lines[i].rstrip("\r\n") != delimiter:
+                while i < len(lines):
+                    line = lines[i].rstrip("\r\n")
+                    if line == delimiter or (cmd == "sh" and line.strip() == delimiter):
+                        break
                     body.append(lines[i])
                     i += 1
                 if i == len(lines):
                     raise step.error(f"missing heredoc terminator {delimiter}")
                 i += 1
-                step.args[-1] = "".join(body)
+                content = "".join(body)
+                # `sh` blocks indent their script like other DSL block children;
+                # the terminator stays at the command's indentation.
+                step.args[-1] = dedent_heredoc(content) if cmd == "sh" else content
         if group is not None:
             if cmd == "end":
                 if not group.children:
