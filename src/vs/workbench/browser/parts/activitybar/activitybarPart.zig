@@ -310,20 +310,38 @@ pub fn overflowHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.
     return y == row;
 }
 
-/// The manage gear sits in the bottom rail row when the activity list does
-/// not use that row for the overflow entry. Upstream renders it as a separate
-/// global action at the bottom of the Activity Bar.
+/// The manage gear sits one row above the rail's bottom edge, leaving a
+/// one-cell gap there, when the activity list does not use the bottom rows for
+/// the overflow entry. A rail with only one free row keeps the gear at the
+/// bottom; upstream renders it as a separate global action at the bottom of
+/// the Activity Bar.
+pub fn gearRow(part: *const ActivityBarPart, rect: ui.Rect) ?usize {
+    if (!part.visible) return null;
+    if (overflowVisible(part, rect)) return null;
+    const capacity = visibleCapacity(rect);
+    const count = part.visibleCount();
+    if (count +| 2 <= capacity) return rect.y.snap() + rect.h.snap() - 2;
+    if (count +| 1 <= capacity) return rect.y.snap() + rect.h.snap() - 1;
+    return null;
+}
+
 pub fn gearVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
-    if (!part.visible) return false;
-    if (overflowVisible(part, rect)) return false;
-    return part.visibleCount() < visibleCapacity(rect);
+    return gearRow(part, rect) != null;
 }
 
 pub fn gearHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
     _ = x;
     if (rect.w.snap() == 0 or rect.h.snap() == 0) return false;
-    if (!gearVisible(part, rect)) return false;
-    return y == rect.y.snap() + rect.h.snap() - 1;
+    const row = gearRow(part, rect) orelse return false;
+    return y == row;
+}
+
+/// The rail row that hosts the Manage gear. The gear's global action opens
+/// its popup beside this rect (upstream's right-aligned activity action).
+pub fn gearRect(part: *const ActivityBarPart, rect: ui.Rect) ui.Rect {
+    if (rect.w.snap() == 0) return .{};
+    const row = gearRow(part, rect) orelse return .{};
+    return ui.Rect.fromFloats(rect.floatX(), @floatFromInt(row), rect.floatW(), 1);
 }
 
 pub fn hitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) ?usize {
@@ -489,6 +507,7 @@ fn buildActivityRows(
             foreground,
             background,
             false,
+            if (is_active) null else colors.active_foreground,
         );
         if (service) |activity_service| {
             if (activity_service.getContainerBadgeDescription(activity.id)) |description| {
@@ -502,6 +521,7 @@ fn buildActivityRows(
                         colors.badge_foreground,
                         background,
                         true,
+                        null,
                     );
                 }
             }
@@ -522,25 +542,27 @@ fn buildActivityRows(
             colors.foreground,
             colors.background,
             false,
+            null,
         );
     }
-    if (gearVisible(part, rect) and height > 0) {
+    if (gearRow(part, rect)) |gear_row| {
         const gear_icon = terminal_icon.codicon(codicons.Codicon.gear, "⚙");
         const gear_text = if (palette) |colors_palette| colors_palette.icon(gear_icon) else gear_icon.fallback;
         try appendGlyph(
             doc,
             root,
             (width -| doc.measureText(gear_text)) / 2,
-            height - 1,
+            gear_row - rect.y.snap(),
             gear_text,
             colors.foreground,
             colors.background,
             false,
+            colors.active_foreground,
         );
     }
     if (focused and visible_index > 0 and active < visible_index) {
         if (active_row) |row| {
-            try appendGlyph(doc, root, 0, row, "\u{258E}", colors.active_foreground, colors.active_background, false);
+            try appendGlyph(doc, root, 0, row, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
         }
     }
 }
@@ -554,6 +576,7 @@ fn appendGlyph(
     foreground: ui.Color,
     background: ui.Color,
     bold: bool,
+    hover_foreground: ?ui.Color,
 ) !void {
     if (glyph.len == 0) return;
     const measured = doc.measureText(glyph);
@@ -565,11 +588,13 @@ fn appendGlyph(
         .height = .{ .cells = 1 },
         .width = .{ .cells = @floatFromInt(measured) },
         .white_space = .nowrap,
+        .color = foreground,
         .background = background,
         .pointer = .pointer,
     });
+    if (hover_foreground) |color| try span.setHoverStyle(.{ .color = color });
     const text = try doc.createText(glyph);
-    try text.setStyle(.{ .color = foreground, .bold = bold });
+    try text.setStyle(.{ .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }
@@ -637,6 +662,52 @@ test "activityBar: draws the active entry from the model" {
     try renderDom(&part, &service, doc, ui.Rect.fromFloats(0, 0, 3, 4), 1, true, null);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, '•'), surface.grid().cluster[surface.grid().index(2, 2)]);
+}
+
+test "activityBar: the manage gear uses the activity foreground on hover" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 3, .rows = 7 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 7 },
+    });
+    doc.setRoot(root);
+
+    var part = ActivityBarPart.init(allocator);
+    defer part.deinit();
+    for (default_activities) |activity| try part.addActivity(activity);
+    try part.setVisible(true);
+    part.base.parent = root;
+
+    // Four activities need two free rows for the gear and its bottom gap; a
+    // tighter rail keeps the gear at the bottom without the gap.
+    try std.testing.expect(gearVisible(&part, ui.Rect.fromFloats(0, 0, 3, 6)));
+    try std.testing.expectEqual(@as(?usize, 5), gearRow(&part, ui.Rect.fromFloats(0, 0, 3, 6)));
+    const rect = ui.Rect.fromFloats(0, 0, 3, 7);
+    try std.testing.expectEqual(@as(?usize, 5), gearRow(&part, rect));
+    try renderDom(&part, null, doc, rect, 0, false, null);
+    try surface.paintFrame();
+    const colors = activityColors(null);
+    const inactive = ui.cell.packColor(colors.foreground);
+    const active = ui.cell.packColor(colors.active_foreground);
+    const gear_cell = surface.grid().index(1, 5);
+    try std.testing.expectEqual(@as(u32, '⚙'), surface.grid().cluster[gear_cell]);
+    try std.testing.expectEqual(@as(u32, ' '), surface.grid().cluster[surface.grid().index(1, 6)]);
+    try std.testing.expectEqual(inactive, surface.grid().fg[gear_cell]);
+
+    _ = try surface.updateHoverAt(1, 5);
+    try surface.paintFrame();
+    try std.testing.expectEqual(active, surface.grid().fg[gear_cell]);
+
+    _ = try surface.updateHoverAt(1, 1);
+    try surface.paintFrame();
+    try std.testing.expectEqual(inactive, surface.grid().fg[gear_cell]);
 }
 
 test "activityBar: overflow row lists hidden entries" {

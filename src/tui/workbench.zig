@@ -2126,16 +2126,30 @@ pub fn handleSidebarPaneHeader(
 
 pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const action = self.titlebar_part.manageRect();
-    if (action.floatH() == 0 or event.y != action.y.snap()) return false;
+    if (action.floatH() == 0 or event.y != action.y.snap()) {
+        self.titlebar_part.setHovered(false);
+        return false;
+    }
     const on_manage = WorkbenchGrid.Rects.inColumn(action, event.x);
     self.pointer = if (on_manage) .pointer else .default;
-    if (on_manage and event.kind == .down and event.button == .left) showManageMenu(self, event) catch {};
+    self.titlebar_part.setHovered(on_manage);
+    if (on_manage and event.kind == .down and event.button == .left) {
+        showManageMenu(self, MenuAnchor{
+            .x = action.x.snap(),
+            .y = action.y.snap(),
+            .width = action.w.snap(),
+            .height = 1,
+            .opening_press = true,
+        }) catch {};
+    }
     return true;
 }
 
 /// Upstream's activity-bar gear opens the `workbench.actions.manage` menu.
-/// The terminal keeps the two actions that have a ported destination.
-pub fn showManageMenu(self: *Workbench, event: *const ui.MouseEvent) !void {
+/// The terminal keeps the two actions that have a ported destination. The
+/// anchor is the gear cell rect, so the popup is laid out below the title-bar
+/// icon (or beside the rail) instead of covering it.
+pub fn showManageMenu(self: *Workbench, anchor: MenuAnchor) !void {
     const Menu = @import("../vs/platform/contextview/browser/contextMenuHandler.zig").Menu;
     const commands_mod = @import("../vs/workbench/browser/commands.zig");
     const CommandAction = struct {
@@ -2152,7 +2166,7 @@ pub fn showManageMenu(self: *Workbench, event: *const ui.MouseEvent) !void {
     errdefer menu.deinit();
     try menu.addAction("workbench.action.openSettings", "Settings", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openSettings" });
     try menu.addAction("workbench.action.openGlobalKeybindingsFile", "Keyboard Shortcuts (JSON)", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openGlobalKeybindingsFile" });
-    try self.context_menu_api.showContextMenu(menu, .mouse(event));
+    try self.context_menu_api.showContextMenu(menu, anchor);
 }
 
 pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
@@ -2169,7 +2183,10 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
             if (activity_bar_mod.overflowHitAt(&self.activity_bar_part, event.x, event.y, activity_rect)) {
                 self.activity_bar_part.showOverflowMenu(self.geometry().activityRect(), self.pane_composite_api, self.context_menu_api, .mouse(event)) catch {};
             } else if (gear_hit) {
-                showManageMenu(self, event) catch {};
+                var anchor = MenuAnchor.rect(activity_bar_mod.gearRect(&self.activity_bar_part, activity_rect), event.kind == .down);
+                anchor.axis = .horizontal;
+                anchor.alignment = .right;
+                showManageMenu(self, anchor) catch {};
             } else if (hit) |index| {
                 self.showActivity(index) catch {};
             }

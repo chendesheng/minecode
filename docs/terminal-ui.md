@@ -921,6 +921,14 @@ empty root returns `error.EmptyContextMenu`. Tall menus window their rows and sc
 shifts the popup so that row sits at `y`, then the menu clamps to the viewport.
 Submenus prefer the right of their parent item and flip left when needed.
 
+A caller that opens a menu from a control passes the control's rect instead of
+a point. `Options.anchor` plus `anchor_alignment`/`anchor_position`/
+`anchor_axis` apply the browser context view's `layout2d` placement: the popup
+prefers the requested side of the rect, flips when that side does not fit, and
+avoids the anchor's rows/columns when it overlaps them. The Manage menu uses
+this path: the title-bar gear anchors a below/vertical menu and the activity
+rail gear anchors a beside/right-aligned menu, so neither covers its icon.
+
 Keyboard behavior follows the native menu conventions: Up/Down wrap over
 enabled non-separator rows, Home/End and PageUp/PageDown move within the
 window, Right/Enter opens a submenu, Left/Escape closes one level, Escape at the
@@ -1990,8 +1998,9 @@ Library constraints:
   Source Control and Extensions containers. There is no Settings container:
   upstream's
   Settings entry is the activity-bar gear action whose Settings item opens the
-  Settings editor as an editor tab. In the default layout Manage sits at the
-  foot of the rail. With the activity bar at the top or bottom it sits at
+  Settings editor as an editor tab. In the default layout Manage sits one cell
+  above the foot of the rail, leaving a one-cell gap below it. With the
+  activity bar at the top or bottom it sits at
   the right of a one-row title toolbar, including with the sidebar closed.
   Native window decoration and title text remain with the terminal host.
   Problems is not an activity-bar container: it lives in the panel

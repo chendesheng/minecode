@@ -1374,7 +1374,10 @@ in [terminal-ui.md](terminal-ui.md).
   Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
   icons through the theme, with Unicode ballot boxes in plain mode.
   With a horizontal activity bar, the registered main-window TitlebarPart owns
-  the Manage action. Both gear locations open the same workbench menu.
+  the Manage action. Both gear locations open the same workbench menu, anchored
+  to the gear rect: below the title-bar icon and beside the rail gear, so the
+  popup does not cover it. The gear (and the rail activities) highlight on
+  hover like the upstream action bar.
   The category tree retains the counts for every group matching the query and
   target. Selecting a category filters the results and keeps its siblings
   available. The initial selection is Commonly Used. Section headings use the theme’s header foreground and one blank row underneath
@@ -1576,9 +1579,10 @@ in [terminal-ui.md](terminal-ui.md).
   action whose Settings item opens the Settings editor as an editor tab, not a
   view container. The Settings editor itself is ported (see the configuration
   section) and opens through `Ctrl+,`, the command palette, and the
-  `workbench.action.openSettings` menu registration; the painted activity-bar
-  gear that hosts the global `workbench.actions.manage` menu is still
-  unported.
+  `workbench.action.openSettings` menu registration. The painted activity-bar
+  gear, one cell above the rail's bottom edge, hosts the global
+  `workbench.actions.manage` menu with the ported Settings and Keyboard
+  Shortcuts actions.
   The model owns order, visibility, the active container and compact width.
   Containers are registered in the ported view-container registry
   (`src/vs/workbench/common/views.zig`). Extension-*contributed* containers and

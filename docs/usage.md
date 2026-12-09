@@ -528,8 +528,9 @@ comments and trailing commas are accepted. The TUI profile lives at
 
 Press `Ctrl+,` (or run **Preferences: Open Settings (UI)**) to open the Settings
 editor as an editor tab. **Manage → Settings** opens the same pane. The gear
-is at the foot of the default activity bar or at the top right when
-`workbench.activityBar.location` is `top` or `bottom`. Type to search, or use `@modified`, `@tag:`, `@id:`,
+sits just above the foot of the default activity bar (one blank cell below it)
+or at the top right when `workbench.activityBar.location` is `top` or
+`bottom`. Type to search, or use `@modified`, `@tag:`, `@id:`,
 `@lang:` and `@ext:` filters, or the header `[Filter]` menu. Typing `@` opens
 completion suggestions. Settings opens on **Commonly Used**. Expand a category
 in the left tree to browse its subcategories. The category tree and the settings

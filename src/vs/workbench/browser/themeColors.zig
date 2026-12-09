@@ -163,6 +163,14 @@ pub const ThemeColors = struct {
         return self.composite(value);
     }
 
+    /// Resolves `id` and composites its alpha over `background` instead of the
+    /// theme background. Surfaces that paint their own background (such as the
+    /// title bar's toolbar hover) blend against that surface.
+    pub fn colorOver(self: ThemeColors, id: []const u8, fallback: [3]u8, background: ui.Color) ui.Color {
+        const raw = resolve(self.theme, id) orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+        return compositeOver(raw, background);
+    }
+
     /// Resolved foreground for plain text in the editor area.
     pub fn text(self: ThemeColors) ui.Color {
         return self.foreground;
@@ -173,22 +181,26 @@ pub const ThemeColors = struct {
     }
 
     fn composite(self: ThemeColors, value: base_color.Color) ui.Color {
-        const alpha: f32 = @floatCast(value.a);
-        if (alpha >= 0.999) return .{ .r = value.r, .g = value.g, .b = value.b };
-        if (alpha <= 0.001) return self.background;
-        return .{
-            .r = mix(self.background.r, value.r, alpha),
-            .g = mix(self.background.g, value.g, alpha),
-            .b = mix(self.background.b, value.b, alpha),
-        };
-    }
-
-    fn mix(background: u8, foreground: u8, alpha: f32) u8 {
-        const blended = @as(f32, @floatFromInt(foreground)) * alpha +
-            @as(f32, @floatFromInt(background)) * (1 - alpha);
-        return @intFromFloat(@round(std.math.clamp(blended, 0, 255)));
+        return compositeOver(value, self.background);
     }
 };
+
+fn mix(background: u8, foreground: u8, alpha: f32) u8 {
+    const blended = @as(f32, @floatFromInt(foreground)) * alpha +
+        @as(f32, @floatFromInt(background)) * (1 - alpha);
+    return @intFromFloat(@round(std.math.clamp(blended, 0, 255)));
+}
+
+fn compositeOver(value: base_color.Color, background: ui.Color) ui.Color {
+    const alpha: f32 = @floatCast(value.a);
+    if (alpha >= 0.999) return .{ .r = value.r, .g = value.g, .b = value.b };
+    if (alpha <= 0.001) return background;
+    return .{
+        .r = mix(background.r, value.r, alpha),
+        .g = mix(background.g, value.g, alpha),
+        .b = mix(background.b, value.b, alpha),
+    };
+}
 
 fn resolve(theme: *color_theme.ColorThemeData, id: []const u8) ?base_color.Color {
     return theme.getColor(id, true);
@@ -203,6 +215,8 @@ test "ThemeColors: resolves theme colors, composits alpha and falls back" {
         .{ "editor.background", "#101010" },
         .{ "editor.foreground", "#e0e0e0" },
         .{ "editor.selectionBackground", "#ff000080" }, // #RRGGBBAA: half-transparent red
+        .{ "titleBar.activeBackground", "#303030" },
+        .{ "toolbar.hoverBackground", "#ffffff80" },
     });
     defer theme.deinit();
 
@@ -218,4 +232,12 @@ test "ThemeColors: resolves theme colors, composits alpha and falls back" {
 
     const selection = palette.color("editor.selectionBackground", .{ 0, 0, 0 });
     try std.testing.expect(selection.r > 0x80 and selection.g < 0x20);
+
+    // A translucent surface color composites over that surface, not over the
+    // editor background.
+    const title_background = palette.color("titleBar.activeBackground", .{ 0, 0, 0 });
+    const hover_over_title = palette.colorOver("toolbar.hoverBackground", .{ 0, 0, 0 }, title_background);
+    const hover_over_editor = palette.color("toolbar.hoverBackground", .{ 0, 0, 0 });
+    try std.testing.expectEqual(@as(u8, 0x98), hover_over_title.r);
+    try std.testing.expect(hover_over_editor.r < hover_over_title.r);
 }

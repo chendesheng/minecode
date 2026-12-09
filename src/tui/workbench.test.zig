@@ -4797,10 +4797,32 @@ test "Workbench: activity bar gear opens the manage menu" {
     pumpSidebarForTests(workbench);
 
     const rect = workbench.geometry().activityRect();
-    const gear_y = rect.y.snap() + rect.h.snap() - 1;
+    // The gear leaves one blank cell below it at the bottom of the rail.
+    const gear_y = rect.y.snap() + rect.h.snap() - 2;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    const gear_row = try workbench.frame.prev.rowText(allocator, gear_y);
+    defer allocator.free(gear_row);
+    try std.testing.expect(std.mem.indexOf(u8, gear_row, "⚙") != null);
+    const gap_row = try workbench.frame.prev.rowText(allocator, gear_y + 1);
+    defer allocator.free(gap_row);
+    try std.testing.expect(std.mem.indexOf(u8, gap_row, "⚙") == null);
+
     const click = ui.MouseEvent{ .kind = .down, .x = 1, .y = gear_y };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
-    try std.testing.expect(workbench.context_menu_service.current != null);
+    const popup = workbench.context_menu_service.current.?.popup.?;
+    // The rail menu opens beside the gear row like upstream's right-aligned
+    // activity action instead of covering the rail.
+    const anchor = popup.options.anchor.?;
+    try std.testing.expectEqual(rect.x.snap(), anchor.x);
+    try std.testing.expectEqual(gear_y, anchor.y);
+    try std.testing.expectEqual(rect.w.snap(), anchor.width);
+    try std.testing.expectEqual(@as(usize, 1), anchor.height);
+    try std.testing.expectEqual(ui.contextmenu.AnchorAxisAlignment.horizontal, popup.options.anchor_axis);
+    try std.testing.expectEqual(ui.contextmenu.AnchorAlignment.right, popup.options.anchor_alignment);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(rect.x.snap() + rect.w.snap(), popup.levels.items[0].rect.x);
     try chooseContextMenuItem(workbench, "Settings");
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) != null);
@@ -9147,6 +9169,59 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
         try chooseContextMenuItem(workbench, "Settings");
         try std.testing.expectEqualStrings("Settings", workbench.activeTab().?.input.getName());
     }
+}
+
+test "Workbench: titlebar Manage gear hovers and opens its menu below the icon" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, ".vscode");
+    const path = try seedFile(allocator, io, &tmp, "title_gear.txt", "alpha\n");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    const profile = try seedFile(allocator, io, &tmp, ".vscode/profile.json", "{\"workbench.activityBar.location\": \"top\"}");
+    defer allocator.free(profile);
+    try workbench.setUserSettingsPaths(&.{profile});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const action = workbench.titlebar_part.manageRect();
+    try std.testing.expectEqual(@as(f64, 70), action.floatRight());
+    const gear_x = action.x.snap() + 1;
+    const idle_background = workbench.frame.prev.bg[workbench.frame.prev.index(gear_x, 0)];
+
+    // Hovering the gear paints the toolbar hover background and pointer shape.
+    var move = ui.MouseEvent{ .kind = .move, .x = gear_x, .y = 0 };
+    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &move));
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
+    try renderFrame(workbench, &out.writer);
+    const hovered_background = workbench.frame.prev.bg[workbench.frame.prev.index(gear_x, 0)];
+    try std.testing.expect(hovered_background != idle_background);
+
+    // Leaving the gear clears the background again.
+    move.x = 1;
+    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &move));
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(idle_background, workbench.frame.prev.bg[workbench.frame.prev.index(gear_x, 0)]);
+
+    // The menu opens below the gear instead of covering its title-bar row.
+    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &.{ .kind = .down, .button = .left, .x = gear_x, .y = 0 }));
+    const popup = workbench.context_menu_service.current.?.popup.?;
+    try renderFrame(workbench, &out.writer);
+    const menu = workbench.frame.prev;
+    try std.testing.expectEqual(@as(u32, '⚙'), menu.cluster[menu.index(gear_x, 0)]);
+    try std.testing.expectEqual(action.y.snap() + 1, popup.levels.items[0].rect.y);
 }
 
 test "Workbench: list commands follow last focused list without a render or activity scan" {
