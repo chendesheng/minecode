@@ -256,6 +256,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the published Windows prerelease and run its launcher twice
         shell: bash
+        env:
+          MINECODE_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"

@@ -32,6 +32,7 @@ class InstallerTests(unittest.TestCase):
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         FIXTURE_TARGET="Darwin", FIXTURE_ARCH="arm64",
                         FIXTURE_EXECUTABLE="minecode", FIXTURE_VERSION="first")
+        self.env.pop("MINECODE_GITHUB_TOKEN", None)
         self.curl_log = self.root / "curl.log"
         self.env["FIXTURE_CURL_LOG"] = str(self.curl_log)
         self.script("uname", """case "$1" in
@@ -252,6 +253,16 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((prefix / "bin/minecode").resolve(),
                          prefix.resolve() / "opt/minecode" / new_package / "bin/minecode")
         self.assertFalse((self.home / ".local").exists())
+
+    def test_prerelease_token_only_authenticates_metadata(self):
+        selected, package = self.make_prerelease("b" * 40)
+        self.prerelease_fixture(selected, package)
+        self.env["MINECODE_GITHUB_TOKEN"] = "fixture-token"
+        self.install("--prerelease")
+        requests = self.curl_log.read_text().splitlines()
+        self.assertEqual(len(requests), 3)
+        self.assertIn("Authorization: Bearer fixture-token", requests[0])
+        self.assertNotIn("fixture-token", "\n".join(requests[1:]))
 
     def test_prerelease_python_fallback(self):
         # Run with a deliberately restricted fixture PATH without jq.

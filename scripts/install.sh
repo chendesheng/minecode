@@ -114,7 +114,13 @@ pick_prerelease() {
         fail "--prerelease requires jq or Python 3"
     fi
 
-    curl -fLSs --retry 2 -o nightly.json \
+    # CI runners share unauthenticated API rate limits. Authenticate only
+    # the metadata request when explicitly supplied a read-only token.
+    set --
+    if [ -n "${MINECODE_GITHUB_TOKEN:-}" ]; then
+        set -- -H "Authorization: Bearer $MINECODE_GITHUB_TOKEN"
+    fi
+    curl -fLSs --retry 2 "$@" -o nightly.json \
         "https://api.github.com/repos/chendesheng/minecode/releases/tags/nightly" ||
         fail "Could not fetch Minecode nightly prerelease metadata"
 
