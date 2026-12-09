@@ -2567,3 +2567,83 @@ test "layout: fractional flex columns paint shared snapped edges without gaps" {
         try std.testing.expectEqual(children[index], (try surface.elementFromPoint(col, 0)).?);
     }
 }
+
+test "layout: a flex item max-content sums adjacent bare text runs" {
+    const testing = std.testing;
+    var surface = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 2 },
+    });
+    doc.setRoot(root);
+
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{
+        .display = .flex,
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1 },
+    });
+    _ = try root.appendChild(row);
+
+    const star = try doc.createText("  ");
+    try star.setStyle(.{ .white_space = .pre });
+    _ = try row.appendChild(star);
+    const label = try doc.createText("label");
+    try label.setStyle(.{ .white_space = .pre });
+    _ = try row.appendChild(label);
+
+    try surface.paintFrame();
+    const row_box = surface.box_tree.find(row).?;
+    try testing.expectEqual(@as(usize, 1), row_box.children.items.len);
+    const item = row_box.children.items[0];
+    try testing.expectEqual(ui.box.Kind.anonymous_flex_item, item.kind);
+    // The bare text run is one inline formatting context inside the flex item.
+    try testing.expectEqual(@as(usize, 1), item.children.items.len);
+    try testing.expectEqual(ui.box.Kind.anonymous_inline, item.children.items[0].kind);
+    // The two runs form one seven-cell inline formatting context: the item
+    // measures their sum and the block layout keeps them on one line.
+    try testing.expectEqual(@as(f64, 7), item.rect.floatW());
+
+    const line = try surface.grid().rowText(testing.allocator, 0);
+    defer testing.allocator.free(line);
+    try testing.expect(std.mem.indexOf(u8, line, "label") != null);
+}
+
+test "layout: block children reset an inline max-content run" {
+    const testing = std.testing;
+    var doc = try dom.Document.init(testing.allocator, .{ .cols = 20, .rows = 4 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const shrink = try doc.createElement(.div);
+    try shrink.setStyle(.{ .display = .inline_block });
+    _ = try root.appendChild(shrink);
+
+    const first = try doc.createText("ab");
+    try first.setStyle(.{ .white_space = .pre });
+    _ = try shrink.appendChild(first);
+    const block = try doc.createElement(.div);
+    try block.setStyle(.{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    _ = try shrink.appendChild(block);
+    const second = try doc.createText("cd");
+    try second.setStyle(.{ .white_space = .pre });
+    _ = try shrink.appendChild(second);
+
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
+    // The inline runs are two cells each; the block child is three. A block
+    // child ends the run, so the shrink-to-fit width is max(2, 3, 2).
+    try testing.expectEqual(@as(f64, 3), boxRect(&tree, shrink).floatW());
+}

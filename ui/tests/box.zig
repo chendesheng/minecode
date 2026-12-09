@@ -102,6 +102,9 @@ test "BoxTree: flex text runs become anonymous flex items" {
     try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.children.items[0].kind);
     try std.testing.expectEqual(Kind.element, root_box.children.items[1].kind);
     try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.children.items[2].kind);
+    // The flex item wraps its bare text in one inline run, like a block.
+    try std.testing.expectEqual(@as(usize, 1), root_box.children.items[0].children.items.len);
+    try std.testing.expectEqual(Kind.anonymous_inline, root_box.children.items[0].children.items[0].kind);
 }
 
 test "BoxTree: style, text and tree mutations rebuild" {

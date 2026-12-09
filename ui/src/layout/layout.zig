@@ -795,30 +795,24 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
                 }
                 break :blk widest;
             }
-            if (style.display == .inline_) {
-                var widest: Unit = Unit.zero;
-                var inline_total: Unit = Unit.zero;
-                for (current.children.items) |child| {
-                    if (!contributesToFlow(child)) continue;
-                    const is_inline_child = child.kind == .text or child.kind == .anonymous_inline or
-                        child.style.display == .inline_ or child.style.display == .inline_block or
-                        child.style.display == .inline_flex;
-                    if (is_inline_child) {
-                        inline_total = inline_total.add(outerMaxWidth(ctx, child));
-                    } else {
-                        widest = widest.max(inline_total);
-                        inline_total = Unit.zero;
-                        widest = widest.max(outerMaxWidth(ctx, child));
-                    }
-                }
-                break :blk widest.max(inline_total);
-            }
+            // A block container's inline formatting context is one
+            // unbreakable max-content run; block-level children end the run.
             var widest: Unit = Unit.zero;
+            var inline_total: Unit = Unit.zero;
             for (current.children.items) |child| {
                 if (!contributesToFlow(child)) continue;
-                widest = widest.max(outerMaxWidth(ctx, child));
+                const is_inline_child = child.kind == .text or child.kind == .anonymous_inline or
+                    child.style.display == .inline_ or child.style.display == .inline_block or
+                    child.style.display == .inline_flex;
+                if (is_inline_child) {
+                    inline_total = inline_total.add(outerMaxWidth(ctx, child));
+                } else {
+                    widest = widest.max(inline_total);
+                    inline_total = Unit.zero;
+                    widest = widest.max(outerMaxWidth(ctx, child));
+                }
             }
-            break :blk widest;
+            break :blk widest.max(inline_total);
         },
     };
     return switch (current.kind) {

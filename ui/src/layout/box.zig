@@ -999,8 +999,29 @@ fn flushRun(
         .pointer = parent.pointer,
         .parent = parent,
     };
-    try box.children.appendSlice(allocator, run.items);
-    for (box.children.items) |child| child.parent = box;
+    if (flex) {
+        // A flex item is a block container. Its bare text run is one inline
+        // formatting context, so wrap the run in an anonymous inline box the
+        // same way a block container does; the block layout then lays the run
+        // out as one line instead of one line per text node. Intrinsic width
+        // follows from the anonymous inline box's summed run.
+        const inline_box = try allocator.create(LayoutBox);
+        var inline_style = style;
+        inline_style.display = .inline_;
+        inline_box.* = .{
+            .kind = .anonymous_inline,
+            .style = inline_style,
+            .text_style = parent.text_style,
+            .pointer = parent.pointer,
+            .parent = box,
+        };
+        try inline_box.children.appendSlice(allocator, run.items);
+        for (inline_box.children.items) |child| child.parent = inline_box;
+        try box.children.append(allocator, inline_box);
+    } else {
+        try box.children.appendSlice(allocator, run.items);
+        for (box.children.items) |child| child.parent = box;
+    }
     try parent.children.append(allocator, box);
     run.clearRetainingCapacity();
 }
