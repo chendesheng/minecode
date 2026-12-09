@@ -29,6 +29,9 @@ pub const Colors = struct {
     border: ui.Color = .{ .r = 70, .g = 70, .b = 75 },
     focus_border: ui.Color = .{ .r = 80, .g = 130, .b = 180 },
     hover: ui.Color = .{ .r = 60, .g = 60, .b = 64 },
+    /// `inputOption.hoverBackground`, the `:hover` background of the upstream
+    /// `Toggle`. It differs from the toolbar hover used by plain buttons.
+    option_hover: ui.Color = .{ .r = 60, .g = 60, .b = 64 },
     option_active: ui.Color = .{ .r = 62, .g = 72, .b = 94 },
     option_foreground: ui.Color = .{ .r = 245, .g = 245, .b = 245 },
     disabled: ui.Color = .{ .r = 140, .g = 140, .b = 148 },
@@ -492,7 +495,10 @@ pub const SearchWidget = struct {
             const row = try appendElement(doc, details, .file_types, self.inputStyle(field, y + 1, row_width));
             const option_width: usize = if (field == .excludes and row_width >= css.icon_button_width) css.icon_button_width else 0;
             try self.appendInput(doc, row, field, row_width - option_width);
-            if (option_width != 0) try self.appendOption(row, .{ .end = row_width }, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes);
+            // Upstream's `Codicon.exclude` (a gear with a minus badge), not the
+            // plain settings gear: this control disables exclude settings and
+            // ignore files rather than opening a settings menu.
+            if (option_width != 0) try self.appendOption(row, .{ .end = row_width }, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.exclude, "⚙")), self.use_excludes);
         }
     }
 
@@ -561,7 +567,11 @@ pub const SearchWidget = struct {
                 try node.setStyle(placed);
             },
         }
-        try node.setHoverStyle(.{ .background = self.colors.hover });
+        // The upstream Toggle paints its checked state with an inline
+        // background, and an inline declaration beats the `:hover` rule. A
+        // checked option therefore keeps its active background under the
+        // pointer; only an unchecked option shows the hover background.
+        if (!checked) try node.setHoverStyle(.{ .background = self.colors.option_hover });
         self.controls[@backingInt(control)] = node;
     }
 
@@ -579,7 +589,9 @@ pub const SearchWidget = struct {
         else
             null;
         try button.setStyle(style);
-        if (enabled) try button.setHoverStyle(.{ .background = self.colors.hover });
+        // A checked toggle keeps its active background under the pointer, as
+        // the upstream Toggle sets that background inline.
+        if (enabled and !checked) try button.setHoverStyle(.{ .background = self.colors.hover });
         _ = try ui.Icon.create(button, icon, .{});
         self.controls[@backingInt(control)] = button;
     }
@@ -951,4 +963,57 @@ test "SearchWidget: narrow toolbar gives the input the remaining columns" {
         try std.testing.expectEqual(@as(f64, 2), first.floatW());
         try std.testing.expectEqual(@as(f64, 2), widget.controlRect(.replace_all).?.floatW());
     }
+}
+
+test "SearchWidget: a checked toggle keeps its active background under the pointer" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
+    const widget = try SearchWidget.init(std.testing.allocator);
+    defer widget.deinit();
+    widget.use_excludes = true;
+    widget.details_visible = true;
+    try renderTest(widget, &window, 40);
+
+    const gear = widget.controlRect(.use_excludes).?;
+    var move = ui.MouseEvent{ .kind = .move, .x = gear.x.snap(), .y = gear.y.snap() };
+    try std.testing.expect(widget.handleMouse(move.x, move.y, &move));
+    try renderTest(widget, &window, 40);
+    // The upstream Toggle writes its checked background inline, so the
+    // `inputOption.hoverBackground` rule cannot hide it while hovering.
+    try std.testing.expectEqual(
+        ui.cell.packColor(widget.colors.option_active),
+        window.grid().bg[window.grid().index(move.x, move.y)],
+    );
+
+    // An unchecked toggle still shows the input option hover background.
+    widget.use_excludes = false;
+    try renderTest(widget, &window, 40);
+    try std.testing.expect(widget.handleMouse(move.x, move.y, &move));
+    try renderTest(widget, &window, 40);
+    try std.testing.expectEqual(
+        ui.cell.packColor(widget.colors.option_hover),
+        window.grid().bg[window.grid().index(move.x, move.y)],
+    );
+}
+
+test "SearchWidget: the excludes toggle uses the upstream exclude icon" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
+    const widget = try SearchWidget.init(std.testing.allocator);
+    defer widget.deinit();
+    widget.details_visible = true;
+
+    const Recorder = struct {
+        excluded: bool = false,
+        fn resolve(context: *anyopaque, value: icon_presentation.Icon) []const u8 {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (std.mem.eql(u8, value.theme_icon.id, codicons.Codicon.exclude.id)) self.excluded = true;
+            return value.fallback;
+        }
+    };
+    var recorder = Recorder{};
+    widget.colors.icons = .{ .context = &recorder, .resolve = Recorder.resolve };
+    try renderTest(widget, &window, 40);
+    try std.testing.expect(recorder.excluded);
+    try std.testing.expect(widget.controlRect(.use_excludes) != null);
 }

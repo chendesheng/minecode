@@ -2567,6 +2567,74 @@ test "Workbench: search chevron and replace all confirmation update an open edit
     try std.testing.expect(std.mem.indexOf(u8, content.items, "gamma omega") != null);
 }
 
+test "Workbench: excludes gear toggles excluded and ignored files" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "visible.txt", "alpha\n");
+    defer allocator.free(path);
+    const ignored = try seedFile(allocator, io, &tmp, "ignored.txt", "alpha\n");
+    defer allocator.free(ignored);
+    const ignore_file = try seedFile(allocator, io, &tmp, ".gitignore", "ignored.txt\n");
+    defer allocator.free(ignore_file);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+
+    try workbench.findInFiles();
+    const view = workbench.search_window.view.?;
+    try view.widget.setValue(.search, "alpha");
+    try view.startSearch();
+    try waitForSearch(workbench);
+    try std.testing.expectEqual(@as(usize, 1), view.model.result.count());
+
+    view.widget.setDetailsVisible(true);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const gear = view.widget.controlRect(.use_excludes).?;
+    const x = view.last_rect.x.snap() + gear.x.snap();
+    const y = view.last_rect.y.snap() + view.header_rows + gear.y.snap();
+    const checked_bg = view.widget.colors.option_active;
+    const presented = workbench.frame.present();
+    try std.testing.expectEqual(ui.cell.packColor(checked_bg), presented.bg[presented.index(x, y)]);
+    try std.testing.expect(view.widget.use_excludes);
+
+    // The pointer rests on the button while the user clicks it, so the
+    // checked state has to stay visible under the hover rule (upstream sets
+    // the active background inline, which a :hover rule does not override).
+    const move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &move));
+    try renderFrame(workbench, &out.writer);
+    const hovered = workbench.frame.present();
+    try std.testing.expectEqual(ui.cell.packColor(checked_bg), hovered.bg[hovered.index(x, y)]);
+
+    const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try std.testing.expect(!view.widget.use_excludes);
+    try renderFrame(workbench, &out.writer);
+    const unchecked = workbench.frame.present();
+    try std.testing.expect(unchecked.bg[unchecked.index(x, y)] != ui.cell.packColor(checked_bg));
+    try waitForSearch(workbench);
+    try std.testing.expectEqual(@as(usize, 2), view.model.result.count());
+
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try std.testing.expect(view.widget.use_excludes);
+    try renderFrame(workbench, &out.writer);
+    try waitForSearch(workbench);
+    const checked_again = workbench.frame.present();
+    try std.testing.expectEqual(ui.cell.packColor(checked_bg), checked_again.bg[checked_again.index(x, y)]);
+    try std.testing.expectEqual(@as(usize, 1), view.model.result.count());
+}
+
 test "Workbench: activity bar switches view containers" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -5046,6 +5114,20 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     query.form.setDetailsVisible(true);
     try renderFrame(workbench, &rendered.writer);
+
+    // The query-details gear is the ExcludePatternInputWidget toggle; the
+    // search editor routes clicks on it through the shared search widget.
+    const excludes = query.form.controlRect(.use_excludes).?;
+    try std.testing.expect(query.form.use_excludes);
+    try std.testing.expect(terminal_workbench.handleSearchEditorMouse(workbench, &.{
+        .kind = .down,
+        .button = .left,
+        .x = ui.cell.snap(pane.rect.floatX() + excludes.floatX()),
+        .y = ui.cell.snap(pane.rect.floatY() + excludes.floatY()) + pane.chromeHeight(),
+    }));
+    try std.testing.expect(!query.form.use_excludes);
+    try renderFrame(workbench, &rendered.writer);
+
     query.form.focusField(.includes);
     try query.form.setValue(.includes, "*.zig");
     try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));

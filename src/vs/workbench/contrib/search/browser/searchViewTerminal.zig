@@ -1722,6 +1722,7 @@ pub fn resolveWidgetColors(palette: ?*const theme_colors_mod.ThemeColors, backgr
         colors.border = theme.colorOr("input.border", colors.border);
         colors.focus_border = theme.colorOr("focusBorder", colors.focus_border);
         colors.hover = theme.colorOr("toolbar.hoverBackground", colors.hover);
+        colors.option_hover = theme.colorOr("inputOption.hoverBackground", colors.option_hover);
         colors.option_active = theme.colorOr("inputOption.activeBackground", colors.option_active);
         colors.option_foreground = theme.colorOr("inputOption.activeForeground", foreground);
         colors.disabled = theme.colorOr("disabledForeground", colors.disabled);
