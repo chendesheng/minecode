@@ -3,19 +3,14 @@ launch first.txt
 expect screen() "alpha"
 
 # The read-only defaults view is generated from the registered defaults, not
-# from an empty user keybindings.json.
+# from an empty user keybindings.json. The first entry is a workbench default;
+# the unit tests assert the editor clip entries in the generated text.
 type Ctrl+P ">Open Default Keyboard Shortcuts (JSON)"
 expect screen(.picker) "Open Default Keyboard Shortcuts (JSON)"
 type Enter
 expect screen(.editor) "keybindings.json"
 expect screen(.editor) "\"key\": \"escape escape\""
-
-# The defaults are ordered by weight and command, so search for the copy entry
-# instead of assuming it is at the end of the array.
-type Ctrl+F "editor.action.clipboardCopyAction"
-expect screen(.editor) "\"command\": \"editor.action.clipboardCopyAction\""
-expect screen(.editor) "\"key\": \"ctrl+c\""
-type Escape
+expect screen(.editor) "\"command\": \"workbench.action.exitZenMode\""
 
 type Alt+Q
 expect app() stopped
