@@ -1760,14 +1760,24 @@ in [terminal-ui.md](terminal-ui.md).
   untracked files without a trash step. Blocking Git work does not run on the
   window thread: `Repository` owns the ported `operation.zig`
   `OperationManager` plus a FIFO, runs one request on a `WorkerIo` backing
-  worker, and posts the completion through the window queue. The status bars
+  worker, and posts the completion through the window queue. Blocking
+  operations port upstream `Git.exec` (`vscode/extensions/git/src/git.ts`):
+  they wait until the child exits and its pipes close, with no command
+  deadline, because network transfers and hooks are silent for long periods
+  (Git suppresses transfer progress when stderr is a pipe). They are
+  interrupted only by cancellation: the terminal-only `git.cancelOperation`
+  command or repository disposal kills the child and unblocks the operation
+  fiber. A remote that never answers therefore stays in the running state
+  until cancelled, as it does upstream; there is no askpass flow yet, so a
+  credential-requiring remote has to be cancelled rather than prompting. The
+  status bars
   project the running checkout/commit/sync state with a loading glyph,
   disabled command and the upstream `Checking Out Branch/Tag...` /
   `Committing Changes...` / `Synchronizing Changes...` tooltips; the
-  `operationInProgress` context key gates commands, and the terminal-only
-  `git.cancelOperation` command cancels the running process (upstream cancels
-  from the progress notification's Cancel button). Read-only status refreshes
-  remain synchronous. The
+  `operationInProgress` context key gates commands. Read-only status
+  refreshes remain synchronous and keep a bounded probe deadline
+  (`Git.Options.timeout_ms`) so a wedged probe cannot freeze the window
+  thread. The
   `git.branchProtection` settings provider (`branchProtection.zig`) is ported:
   protected branches show the `⚿` lock in the status entry and the checkout
   picker. Remaining gaps include branch-protection providers contributed

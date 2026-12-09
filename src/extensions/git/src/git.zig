@@ -10,8 +10,11 @@
 // - every invocation is an argv array (never a shell),
 // - the repository root is passed as an explicit `cwd`,
 // - stdout/stderr are piped and bounded,
-// - every spawn has a deadline (`std.Io.Timeout`) so the UI thread cannot block
-//   forever on a hung git process.
+// - blocking operations port upstream `exec` (`vscode/extensions/git/src/git.ts`):
+//   they wait until the child exits and its pipes close, interrupted only by
+//   `ProcessCancellation`, which kills the child. Read-only probes invoked on
+//   the window thread keep a deadline (`Options.timeout_ms`) so a wedged probe
+//   cannot freeze the workbench.
 //
 // The read-only diff plan only needs `openRepository`, `status` and `readRef`.
 // `getRefs`, `diffBetweenWithStats`, `diffBetweenWithStats2`, `commitFiles`, the
@@ -128,7 +131,10 @@ pub const Options = struct {
     /// `diffEditor.maxFileSize` equivalent, in KiB. Oversized blobs are
     /// skipped by `readRef`; zero means no size limit.
     max_file_size_kb: usize = 50 * 1024,
-    /// Deadline for every git invocation, in milliseconds.
+    /// Default deadline for synchronous read-only probes (status, refs, diffs)
+    /// invoked on the window thread, in milliseconds. Blocking operations
+    /// override it with `.none`, matching upstream `Git.exec` which waits for
+    /// the child and is interrupted only through `ProcessCancellation`.
     timeout_ms: i64 = 5000,
     /// Host I/O implementation. The workbench should pass its own. When null a
     /// dedicated `std.Io.Threaded` is created (and destroyed by `deinit`).

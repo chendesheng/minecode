@@ -258,6 +258,15 @@ const OperationJob = struct {
     /// `child.kill` terminates the Git process.
     io: std.Io,
     exe: []const u8,
+    /// Blocking operations wait unbounded, matching upstream `Git.exec` in
+    /// `vscode/extensions/git/src/git.ts`: it awaits the child's exit and pipe
+    /// close and races only a cancellation token, without a command deadline.
+    /// Network transfers and hooks are silent for long periods (Git suppresses
+    /// progress when stderr is a pipe), so a read deadline would abort normal
+    /// pulls and pushes. `ProcessCancellation` (`git.cancelOperation`) and
+    /// `Repository.destroy` kill the child and unblock the fiber; read-only
+    /// probes such as `StatusJob` keep `Git.timeout` because they run on the
+    /// window thread.
     timeout: std.Io.Timeout,
     max_file_size: usize,
     completion: dispatch.Task,
@@ -274,7 +283,7 @@ const OperationJob = struct {
             .queued = queued,
             .io = window.io,
             .exe = git.exe,
-            .timeout = git.timeout,
+            .timeout = .none,
             .max_file_size = git.max_file_size,
             .completion = .{ .queue = window, .context = owner, .run = Repository.applyOperationJob, .progress = true },
         };
