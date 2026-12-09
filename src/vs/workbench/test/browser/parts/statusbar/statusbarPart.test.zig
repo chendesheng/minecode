@@ -255,14 +255,13 @@ test "StatusbarPart: hover background covers only the hovered item" {
         hover_cells += 1;
     }
 
-    // "B" is a middle entry, so it has one cell of padding on each side.
-    try std.testing.expectEqual(@as(usize, 3), hover_cells);
-    const start = hover_start.?;
-    try std.testing.expect(start <= middle_column);
-    try std.testing.expect(middle_column < start + hover_cells);
-    for (start..start + hover_cells) |column| {
-        try std.testing.expectEqual(hover_bg, grid.bg[grid.index(column, 0)]);
-    }
+    // The hover surface is the label content ("B"), not the item's one-cell
+    // padding; a padded cell beside a one-cell icon reads as a misplaced
+    // background in the terminal.
+    try std.testing.expectEqual(@as(usize, 1), hover_cells);
+    try std.testing.expectEqual(middle_column, hover_start.?);
+    try std.testing.expect(grid.bg[grid.index(middle_column - 1, 0)] != hover_bg);
+    try std.testing.expect(grid.bg[grid.index(middle_column + 1, 0)] != hover_bg);
 }
 
 test "StatusbarPart: compact hover highlights hovered item brighter, partners subtler, and hit boxes do not overlap" {
@@ -311,19 +310,21 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     const sync_col = std.mem.indexOfScalarPos(u8, row, main_col + 4, 'S').?;
     const prob_col = std.mem.indexOf(u8, row, "0 0").?;
 
-    // The far-left item starts after the bar padding; every internal seam
-    // keeps 1-cell padding on both sides so adjacent hover boxes stay clean.
+    // The far-left item starts after the bar padding. The hover surface is
+    // the label content; the 1-cell seams between entries keep the bar
+    // background so each highlight hugs its own text.
     try std.testing.expectEqual(@as(usize, 1), repo_col);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col + 4, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(repo_col + 4, 0)]);
 
-    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col - 1, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(main_col - 1, 0)]);
     try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col, 0)]);
-    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col + 4, 0)]);
+    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col + 3, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(main_col + 4, 0)]);
 
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col - 1, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col - 1, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col + 1, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
 
     try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col - 1, 0)]);
     try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
@@ -344,13 +345,13 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
     try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
 
-    // Hovering "Problems" (last left-aligned item) highlights symmetrically
-    // on both sides without bleeding into "S".
+    // Hovering "Problems" (last left-aligned item) highlights the text only,
+    // leaving the seam before "S" and the trailing padding untouched.
     part.setHovered(problems.handle);
     try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
     try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col - 1, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col - 1, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col + 3, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col + 4, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col + 2, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col + 3, 0)]);
 }

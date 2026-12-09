@@ -11,7 +11,10 @@
 // with `…`, and the focus outline becomes an underline. The label's padding and
 // margins are cell approximations of the upstream pixel values. Item-kind and
 // hover colors come from the terminal `Theme` resolved by the part from the
-// `statusBarItem.*` ids.
+// `statusBarItem.*` ids. Upstream paints the hover background on the padded
+// label anchor; a cell grid cannot split that 5-8px padding, so the terminal
+// hover surface is the label content only and the padding stays as layout
+// spacing (otherwise a whole inert cell highlights beside a one-cell icon).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -110,6 +113,10 @@ pub const ItemState = struct {
 pub const ItemNodes = struct {
     container: *ui.Node,
     label: *ui.Node,
+    /// Label content without the layout padding. The terminal paints the
+    /// hover/compact surface here so the highlight does not include an inert
+    /// padding cell next to a one-cell icon.
+    content: *ui.Node,
     text: *ui.Node,
 };
 
@@ -201,6 +208,7 @@ pub const StatusbarItem = struct {
         options: ItemOptions,
         state: ItemState,
     ) !ItemNodes {
+        const standard = self.entry.kind == .standard;
         const container = try doc.createElement(.div);
         try container.setStyle(.{
             .display = .inline_block,
@@ -210,16 +218,10 @@ pub const StatusbarItem = struct {
             else
                 .auto,
             .flex_shrink = 0,
-            .background = if (self.entry.kind == .standard)
-                (if (state.hovered and state.compact_hovered)
-                    self.theme.compact_hover_background
-                else if (state.hovered or state.compact_hovered)
-                    self.theme.standard_hover_background
-                else
-                    null)
-            else
-                self.labelBackground(state.hovered),
-            .color = if (self.entry.kind == .standard) null else self.foreground(state.hovered),
+            // Entry kinds paint the whole item, like the upstream CSS applied
+            // to `.statusbar-item.<kind>`.
+            .background = if (standard) null else self.labelBackground(state.hovered),
+            .color = if (standard) null else self.foreground(state.hovered),
         });
 
         const padding = labelPadding(options);
@@ -242,21 +244,42 @@ pub const StatusbarItem = struct {
             .underline = state.focused,
         });
 
+        // Upstream paints the standard hover background on the label anchor,
+        // where its 5-8px horizontal padding is part of the highlight. A cell
+        // grid cannot express that sub-cell padding: a whole padding cell next
+        // to a one-cell icon reads as a misplaced, too-wide background. Paint
+        // the content instead and keep the padding as layout spacing.
+        const content = try doc.createElement(.span);
+        try content.setStyle(.{
+            .display = .flex,
+            .align_items = .center,
+            .height = .{ .percent = 100 },
+            .background = if (!standard)
+                null
+            else if (state.hovered and state.compact_hovered)
+                self.theme.compact_hover_background
+            else if (state.hovered or state.compact_hovered)
+                self.theme.standard_hover_background
+            else
+                null,
+        });
+
         if (prefix) |value| {
             const prefix_node = try doc.createText(value);
-            _ = try label.appendChild(prefix_node);
+            _ = try content.appendChild(prefix_node);
             const gap_node = try doc.createText(" ");
-            _ = try label.appendChild(gap_node);
+            _ = try content.appendChild(gap_node);
         }
 
         var scratch = std.heap.ArenaAllocator.init(doc.allocator);
         defer scratch.deinit();
         const rendered_text = try self.renderLabelText(scratch.allocator(), self.entry.text);
         const text_node = try doc.createText(try prepareText(doc, scratch.allocator(), rendered_text, inner_budget));
-        _ = try label.appendChild(text_node);
+        _ = try content.appendChild(text_node);
+        _ = try label.appendChild(content);
         _ = try container.appendChild(label);
 
-        return .{ .container = container, .label = label, .text = text_node };
+        return .{ .container = container, .label = label, .content = content, .text = text_node };
     }
 
     /// Terminal equivalent of upstream `StatusBarCodiconLabel` ->
@@ -481,11 +504,29 @@ test "StatusbarItem: compact hover highlights hovered item brighter than partner
         .compact_hover_background = .{ .r = 9, .g = 8, .b = 7 },
     });
     const hovered_nodes = try item.build(&doc, .{}, .{ .hovered = true, .compact_hovered = true });
-    try std.testing.expect(hovered_nodes.container.style().background.?.eql(.{ .r = 9, .g = 8, .b = 7 }));
+    try std.testing.expect(hovered_nodes.content.style().background.?.eql(.{ .r = 9, .g = 8, .b = 7 }));
 
     const partner_nodes = try item.build(&doc, .{}, .{ .hovered = false, .compact_hovered = true });
-    try std.testing.expect(partner_nodes.container.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
+    try std.testing.expect(partner_nodes.content.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
 
     const standalone_nodes = try item.build(&doc, .{}, .{ .hovered = true, .compact_hovered = false });
-    try std.testing.expect(standalone_nodes.container.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
+    try std.testing.expect(standalone_nodes.content.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
+}
+
+test "StatusbarItem: hover background covers the content, not the label padding" {
+    const allocator = std.testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 1 });
+    defer doc.deinit();
+
+    var item = StatusbarItem.init(.{ .name = "Notifications", .text = "B" });
+    item.setTheme(.{ .standard_hover_background = .{ .r = 50, .g = 50, .b = 51 } });
+    const nodes = try item.build(&doc, .{}, .{ .hovered = true });
+
+    // The label keeps its spacing padding, but the interactive background is
+    // only the content: a padded hover surface would add a whole inert cell
+    // beside a one-cell icon.
+    try std.testing.expectEqual(@as(f32, 1), nodes.label.style().padding.?.left.?);
+    try std.testing.expect(nodes.label.style().background == null);
+    try std.testing.expect(nodes.container.style().background == null);
+    try std.testing.expect(nodes.content.style().background.?.eql(.{ .r = 50, .g = 50, .b = 51 }));
 }
