@@ -10,11 +10,12 @@ type Enter
 expect screen(.editor) "keybindings.json"
 expect screen(.editor) "\"key\": \"escape escape\""
 
-# The clip defaults resolved by the editor dispatch path are at the end of the
-# array; jump there instead of relying on the first viewport.
-type Ctrl+End
-expect screen(.editor) "\"editor.action.clipboardCopyAction\""
+# The defaults are ordered by weight and command, so search for the copy entry
+# instead of assuming it is at the end of the array.
+type Ctrl+F "editor.action.clipboardCopyAction"
+expect screen(.editor) "\"command\": \"editor.action.clipboardCopyAction\""
 expect screen(.editor) "\"key\": \"ctrl+c\""
+type Escape
 
 type Alt+Q
 expect app() stopped
