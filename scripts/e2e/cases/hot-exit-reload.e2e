@@ -16,7 +16,9 @@ expect screen(.picker) "Split Editor Right"
 type Enter
 expect screen(:4) "SecondDirty SecondOriginal" --count 2
 type Ctrl+P "reload-one.txt"
-expect screen(.picker) "reload-one.txt"
+# Quick Open paints the typed query before the async file list arrives; wait
+# for the result row too (query + row = 2 occurrences) before accepting it.
+expect screen(.picker) "reload-one.txt" --count 2
 type Enter
 expect screen() "FirstOriginal"
 type Home "FirstDirty "
@@ -32,7 +34,8 @@ expect-all
     expect file("reload-two.txt") equals "SecondOriginal\n"
 end
 type Ctrl+P "reload-two.txt"
-expect screen(.picker) "reload-two.txt"
+# Same asynchronous file-list readiness as the first picker above.
+expect screen(.picker) "reload-two.txt" --count 2
 type Enter
 expect screen() "SecondDirty SecondOriginal"
 
