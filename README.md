@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/logo.jpg" alt="minecode" width="300">
+
 # minecode
 
 **VS Code's editor and workbench internals, ported to Zig — in your terminal.**
