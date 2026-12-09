@@ -27,10 +27,10 @@ jobs:
           - os: macos-latest
             name: macOS
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - name: Check portable cassette filenames and indexes
@@ -79,7 +79,7 @@ jobs:
         with:
           path: zig-pkg
           key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Cache Node host dependencies
@@ -217,7 +217,7 @@ jobs:
           }
       - name: Preserve extension-host logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: extension-host-logs-${{ matrix.name }}
           path: .cache-ext/**/logs/extension-host*.log
@@ -251,7 +251,7 @@ jobs:
           "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
       - name: Preserve installed TUI failure artifacts
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: installed-tui-e2e-${{ matrix.name }}
           path: ${{ runner.temp }}/minecode-e2e-artifacts/
@@ -261,7 +261,7 @@ jobs:
     name: Windows (build)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
@@ -309,7 +309,7 @@ jobs:
     name: Windows (e2e)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
@@ -339,7 +339,7 @@ jobs:
         with:
           path: .zig-cache
           key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Cache Node host dependencies
@@ -432,7 +432,7 @@ jobs:
           }
       - name: Preserve extension-host logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: extension-host-logs-Windows
           path: .cache-ext/**/logs/extension-host*.log
@@ -472,7 +472,7 @@ jobs:
             step: test-shard-workbench
             extra_args: ''
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
@@ -573,7 +573,7 @@ jobs:
           }
       - name: Preserve native test logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: native-test-logs-${{ matrix.slug }}
           path: |
@@ -586,7 +586,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize libwcwidth submodule
@@ -599,7 +599,7 @@ jobs:
         run: scripts/ui-stress-report.sh "$RUNNER_TEMP/ui-stress-report"
       - name: Publish report to job summary
         run: cat "$RUNNER_TEMP/ui-stress-report/report.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ui-stress-report
           path: ${{ runner.temp }}/ui-stress-report/
@@ -611,7 +611,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The recorded baseline's commit identifies the reference code.
           fetch-depth: 0
@@ -652,7 +652,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/bench-regression/report.md" ]; then
             cat "$RUNNER_TEMP/bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: benchmark-regression
@@ -665,7 +665,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The recorded baseline's commit identifies the reference code.
           fetch-depth: 0
@@ -698,7 +698,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/textmate-bench-regression/report.md" ]; then
             cat "$RUNNER_TEMP/textmate-bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: textmate-benchmark-regression
@@ -714,7 +714,7 @@ jobs:
     # viewport scroll).
     # It is expected to stay green, so this job gates the main CI.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - uses: mlugg/setup-zig@v2
@@ -738,7 +738,7 @@ jobs:
     # recorded field (text, mode, cursor and viewport scroll). It is expected
     # to stay green, so this job gates the main CI.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules

@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install the published Windows release and run its launcher twice
         shell: bash
         run: |
@@ -28,6 +28,6 @@ jobs:
   fixtures:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python3 scripts/e2e/test_installer.py
       - run: python3 scripts/e2e/test_publish_nightly.py

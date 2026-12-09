@@ -29,7 +29,7 @@ jobs:
     env:
       E2E_FILTER: ${{ inputs.test_filter || 'language feature registration reaches the workbench registries' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
@@ -37,7 +37,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: ${{ !inputs.build_only }}
         with:
           node-version: 24
@@ -105,7 +105,7 @@ jobs:
           exit $build.ExitCode
       - name: Preserve extension-host logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-debug-extension-host-logs
           path: .cache-ext/**/logs/extension-host*.log
@@ -113,7 +113,7 @@ jobs:
           if-no-files-found: ignore
       - name: Preserve executable and debugger trace on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-debug-symbols
           path: |

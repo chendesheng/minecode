@@ -34,12 +34,12 @@ jobs:
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'vim'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Check portable cassette filenames and indexes
         run: python3 scripts/oracle/generate_cassette_index.py --check
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
@@ -64,7 +64,7 @@ jobs:
       - name: Verify committed cassettes
         if: github.event_name == 'push' || inputs.mode == 'check'
         run: diff -ru --exclude=README.md src/vs/editor/contrib/vim/test/data/oracle "$RUNNER_TEMP/vim-cassettes"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'record'
         with:
           name: vim-cassettes
@@ -77,7 +77,7 @@ jobs:
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'helix'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Check portable cassette filenames and indexes
@@ -109,7 +109,7 @@ jobs:
       - name: Verify committed cassettes
         if: github.event_name == 'push' || inputs.mode == 'check'
         run: diff -ru --exclude=README.md src/vs/editor/contrib/helix/test/data/oracle "$RUNNER_TEMP/helix-cassettes"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'record'
         with:
           name: helix-cassettes

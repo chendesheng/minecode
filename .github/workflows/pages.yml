@@ -27,7 +27,7 @@ jobs:
       # Official ZLS release asset checksum (zigtools/zls 0.17.0).
       ZLS_GUEST_SHA256: 0d314f3cab30da770328e1b8c84ab89bb308e56dbc26a85ac82429ff02b44873
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
@@ -35,12 +35,12 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Test browser adapters and image builder
         run: node --test web/*.test.mjs
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             .zig-cache
@@ -48,7 +48,7 @@ jobs:
           key: ${{ runner.os }}-zig-${{ hashFiles('build.zig', 'build.zig.zon', 'third_party/**', 'src/**', 'ui/**', 'textmate/**') }}
           restore-keys: |
             ${{ runner.os }}-zig-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .cache-nerd-font
           key: iosevka-term-nerd-font-3.5.1
@@ -64,7 +64,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build the ARM64 guest extension host runtime
         run: zig build host -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: /tmp/zig-guest.tar.xz
           key: zig-guest-aarch64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_GUEST_SHA256 }}
@@ -77,7 +77,7 @@ jobs:
               -o /tmp/zig-guest.tar.xz
           fi
           printf '%s  %s\n' "$ZIG_GUEST_SHA256" /tmp/zig-guest.tar.xz | sha256sum --check
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: /tmp/zls-guest.tar.xz
           key: zls-guest-aarch64-linux-${{ env.ZLS_VERSION }}-${{ env.ZLS_GUEST_SHA256 }}
@@ -122,8 +122,8 @@ jobs:
       - name: Smoke test native workbench and Zig LSP in unkernel
         timeout-minutes: 9
         run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION" "$ZLS_VERSION" /tmp/zig-extension.vsix
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: zig-out/pages
 
@@ -137,4 +137,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
