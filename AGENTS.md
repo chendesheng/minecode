@@ -486,10 +486,10 @@ by hand instead of copying the styling decisions into the widget:
   anything under `vscode/`, and verify the resolved path before removing a
   directory.
 - Keep the Zig global cache out of the checkout root. Use the default location
-  (outside the repository) or the ignored `$PWD/.zig-cache/global`, as in
-  `docs/diff-view-audit.md`. Pointing `ZIG_GLOBAL_CACHE_DIR` at the repository
-  root creates the global-cache buckets `b/`, `h/`, `o/` and `z/` beside the
-  sources; a single build can write hundreds of megabytes there.
+  (outside the repository) or the ignored `$PWD/.zig-cache/global`. Pointing
+  `ZIG_GLOBAL_CACHE_DIR` at the repository root creates the global-cache
+  buckets `b/`, `h/`, `o/` and `z/` beside the sources; a single build can
+  write hundreds of megabytes there.
 - `b/`, `h/`, `o/` and `z/` at the root are Zig cache buckets, never source.
   Delete them if a build creates them. The root `.gitignore` ignores them as a
   safety net, not as permission to build with the cache there.

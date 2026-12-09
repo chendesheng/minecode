@@ -3,9 +3,9 @@
 // Resolves every literal `@import("...zig")` relative to its source file,
 // including imports in inline test blocks, and reports the dependency matrix
 // between the top-level `src/vs` folders. The rules enforce the ownership
-// boundaries described in `docs/editor-workbench-boundary-plan.md`:
+// boundaries below:
 //
-//  * each top-level VS folder imports only the layers listed in the plan.
+//  * each top-level VS folder imports only the allowed layers.
 //    The shared Zig helpers in src/support must stay independent of src/vs.
 //  * the portable Workbench shell must not import features or contain inline
 //    tests, and `src/vs` must not import `src/tui`.
@@ -83,7 +83,7 @@ fn folderOf(path: []const u8) ?Folder {
     return null;
 }
 
-/// The source-layer directions in docs/editor-workbench-boundary-plan.md.
+/// The source-layer directions enforced by the checker.
 fn allowsLayer(from: Folder, to: Folder) bool {
     if (from == to) return true;
     return switch (from) {

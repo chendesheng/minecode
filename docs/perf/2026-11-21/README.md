@@ -3,7 +3,7 @@
 Status: measurement report for the scroll-pipeline port. The runtime changes
 are in the same working tree.
 
-This run follows [the 2026-11-20 end-to-end profile](../performance-profile-2026-11-20.md).
+This run follows [the 2026-11-20 end-to-end profile](../../performance-profile-2026-11-20.md).
 That profile showed that the dominant cost of a scroll frame was a full
 workbench + surface rebuild and that the Debug allocator's stack-trace capture
 was 70–94% of active CPU. This work ported the missing upstream scroll/render

@@ -66,9 +66,8 @@ pub const CancellationToken = git_common.CancellationToken;
 pub const IGitRepository = git_common.IGitRepository;
 pub const IGitExtensionDelegate = git_common.IGitExtensionDelegate;
 
-/// The status entry cap from `docs/git-diff-plan.md` §5.2. Records after the
-/// cap are parsed (so the byte stream stays in sync for renames) but not added
-/// to the state.
+/// The status entry cap. Records after the cap are parsed (so the byte stream
+/// stays in sync for renames) but not added to the state.
 pub const max_status_entries: usize = 10_000;
 
 /// Upper bound for a `git status --porcelain=v2 -z --branch -uall` capture.

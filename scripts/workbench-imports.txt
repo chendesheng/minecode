@@ -1,6 +1,6 @@
-# Temporary dependency exceptions for the editor/workbench boundary plan.
-# See docs/editor-workbench-boundary-plan.md. Remove each line with the
-# ownership change that eliminates the edge; the checker reports stale lines.
+# Temporary dependency exceptions for the editor/workbench boundary.
+# Remove each line with the ownership change that eliminates the edge; the
+# checker reports stale lines.
 #
 # TUI host adapters.
 src/tui/workbenchWindow.zig -> src/vs/workbench/browser/workbench.zig

@@ -1,6 +1,6 @@
 // Terminal presentation tests: Nerd Font glyph selection, artwork overrides,
 // product icon theme precedence and the plain fallback. The inventory choices
-// come from `docs/terminal-icon-plan.md`.
+// come from the upstream codicon catalog.
 
 const std = @import("std");
 const presentation_mod = @import("../../browser/iconPresentation.zig");

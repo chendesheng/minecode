@@ -13,6 +13,9 @@ themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
 [porting-inventory.md](porting-inventory.md), and the missing user-facing
 commands audit lives in [missing-commands.md](missing-commands.md).
 
+Completed implementation plans and audits are removed after their work lands;
+`git log -- docs/` keeps their history.
+
 Editor command registration uses the contribution owners and editor action
 registry. Cursor undo is an editor-owned event subscriber; column selection
 uses the cursor column-selection state and configuration service. Clipboard
@@ -1983,8 +1986,6 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   retained checkboxes, grouping-specific tree state and scoped actions.
   The native diff provider falls back to the built-in advanced computer for
   optional JS/Wasm package algorithms, which are not bundled in this port.
-  See [the diff view audit](diff-view-audit.md) for the implementation
-  and verification ledger.
 
 ### Search
 
@@ -2243,8 +2244,8 @@ Breadcrumbs and drag feedback use the same window for painting.
 
 Explorer, Source Control, Extensions, Search results, panel views, diff editors
 and previews also mount under their part or tab. The terminal emulator, image
-protocol and native borders contribute cells to the same frame. The
-[view conversion guide](dom-view-conversion-guide.md) describes mounting and
+protocol and native borders contribute cells to the same frame.
+[DOM view bodies](terminal-ui.md#83-dom-view-bodies) describes mounting and
 disposing a view body.
 
 ### Mouse input
@@ -3690,9 +3691,9 @@ result operand. The three source files are read-only. See
 `docs/usage.md#command-line` for the key map.
 #### Git and SCM consumers
 
-The Git repository and Source Control features use the same library
-(`docs/scm-git-observable-plan.md`). `IGitRepository.state` is an observable
-over a retired state-generation slot, and both SCM provider adapters (the
+The Git repository and Source Control features use the same observable
+library. `IGitRepository.state` is an observable over a retired
+state-generation slot, and both SCM provider adapters (the
 native Git repository and the extension-host `MainThreadSCM`) own the
 upstream provider observables: count, context value, active repository name,
 status-bar commands and history provider. The native history provider owns
@@ -3707,5 +3708,5 @@ autoruns. `SCMService` binds `scm.providerCount` and
 context-key service exists. The terminal keeps one port-only
 active-repository event for the TUI host. The remaining upstream observable
 consumers in already-ported features (diff editor, multi-diff editor,
-tokenization, testing, quick input, editor signals and SCM leftovers) are
-tracked in `docs/observable-coverage-audit.md`.
+tokenization, testing, quick input, editor signals and SCM leftovers) are not
+part of the current observable adoption target.

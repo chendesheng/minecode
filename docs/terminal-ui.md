@@ -2608,7 +2608,7 @@ Terminal substitutions and their reasons:
 - The main loop drives the quick-diff delay and dispatches completed worker
   results. The native worker receives owned text snapshots.
 
-Limitations are documented in `docs/design.md` and `docs/diff-view-audit.md`.
+Limitations are documented in `docs/design.md`.
 Both panes retain their real text models. The retained ViewZones part aligns
 changed ranges, wrapped lines and other zone heights. Inline mode inserts
 deleted original code above the modified model, using the shared token and
@@ -2792,9 +2792,8 @@ The file-by-file mapping of `src/tui/` to these upstream modules, including
 the current UI/view code map (§7.1), the P1-P5 sequencing and upstream test
 map, is tracked in the [TUI porting inventory](porting-inventory.md).
 
-The inventory of the remaining cell-painted widgets and the phased plan for
-replacing them with `ui` DOM nodes is in the
-[DOM widget migration plan](dom-widget-migration-plan.md).
+The DOM widget migration is complete; the remaining cell-native exceptions are
+listed in [DOM view bodies](#83-dom-view-bodies).
 
 ## 11. Testing strategy
 

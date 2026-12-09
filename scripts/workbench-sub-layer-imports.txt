@@ -1,5 +1,5 @@
-# Production import exceptions for the sub-layer boundaries in
-# docs/build-performance-plan.md Phase 5. The checker reports stale entries.
+# Production import exceptions for the enforced sub-layer boundaries.
+# The checker reports stale entries.
 #
 # Rules:
 #   editor/common      does not import editor/browser

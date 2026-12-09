@@ -4,8 +4,8 @@ Baseline `3c5667c1`, Zig 0.17 Debug, macOS ARM64. The opt-in diagnostic uses
 real temporary Git repositories, the snapshot worker, the actual diff editor
 and a 160×55 in-process frame. Both runs use a thread-safe DebugAllocator
 without stack traces, matching the normal application heap. The older full
-matrix in `docs/diff-view-audit.md` uses a page allocator instead; do not
-compare its wall time directly to these measurements.
+matrix uses a page allocator instead; do not compare its wall time directly
+to these measurements.
 
 ## Dense Myers diagonals
 

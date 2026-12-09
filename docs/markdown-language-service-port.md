@@ -149,7 +149,7 @@ The specification is the repository's pinned VS Code 1.147.0 checkout at
 | `vscode/src/vs/editor/contrib/stickyScroll/browser/stickyScrollModelProvider.ts` and `stickyScrollProvider.ts` | Generic sticky model ordering, provider invalidation, scheduling and cancellation. |
 | `vscode/src/vs/editor/contrib/folding/browser/syntaxRangeProvider.ts` | Existing syntax folding range computation and result sanitation. |
 | `markdown-zig` | Existing package at `85bcc67eecc51253c75b0e92eddaedc6b2b2676d`; CommonMark + GFM AST and positions. |
-| [Native JSON port plan](json-language-service-port.md) and [implementation README](../src/vs/workbench/services/language/common/jsonLanguageService/README.md) | Transport, ownership, scheduling and native type precedent. Use the actual current implementation when old plan text differs. |
+| [Native JSON implementation](design.md#language-features-and-built-in-extensions) and [implementation README](../src/vs/workbench/services/language/common/jsonLanguageService/README.md) | Transport, ownership, scheduling and native type precedent. Use the actual current implementation when old plan text differs. |
 
 The two Markdown npm versions and their release integrity hashes are in the
 pinned `vscode/pnpm-lock.yaml`. Before porting, resolve the corresponding

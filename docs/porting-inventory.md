@@ -106,7 +106,7 @@ with the documented omissions listed at the end of this document.
   menu consumer for the upstream observables.
 - `src/vs/workbench/contrib/scm/browser/{scmViewService,activity}.zig` derive
   the active repository, badge, status-bar commands and context keys from the
-  provider/history observables (`docs/scm-git-observable-plan.md`).
+  provider/history observables.
 - `src/vs/workbench/contrib/scm/browser/scm.contribution.zig` constructs and
   owns the SCM service, Changes/Graph views and quick-diff controllers from
   the native extension provider. View-container routing remains in the shell.
@@ -1173,8 +1173,7 @@ menu. Not ported: `preferencesValidation.zig`, the
 array/object/include-exclude widgets and setting indicators, the filter
 dropdown and `@` completion, the JSON settings renderers/schema registration,
 the split default-settings editor, the keybindings editor, and the
-policy/trust/sync/profile/AI surfaces. These are tracked in
-`docs/settings-ui-port-plan.md`.
+policy/trust/sync/profile/AI surfaces. These remain open.
 
 **Exit criteria per slice:** the upstream module exists under the mirrored
 path, its upstream tests are ported and registered, the TUI consumes it, and

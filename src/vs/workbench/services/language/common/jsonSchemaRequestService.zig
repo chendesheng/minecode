@@ -8,7 +8,8 @@
 // All blocking file and HTTP work runs inside `WorkerIo.workerCall` on the
 // backing `worker_io` so the server's `WorkerIo` thread stays responsive.
 //
-// Known gaps documented in `docs/json-language-service-port.md`:
+// Known gaps documented in `docs/design.md` (Language features and built-in
+// extensions):
 // - `http.proxyStrictSSL` is not yet wired in `RequestService` (TLS uses system CA).
 // - Reading unsaved open schema documents from editor buffers is not yet wired.
 

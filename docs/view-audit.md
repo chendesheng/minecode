@@ -89,7 +89,7 @@ carry the exact gaps and evidence.
 | Suggest widget | `vs/editor/contrib/suggest/browser/*` | `editor/contrib/suggest/browser/*` | **P** | Trigger/session model, windowed list, one-cell scrollbar, selection, mouse listeners, plain-text documentation and the `editorSuggestWidget.*`/`scrollbarSlider.*` theme are ported (20 tests); browser details/status chrome and accessibility panes are replaced by the terminal list/docs panes. The fixed 8-row cap, missing status bar/icons/match highlight and side-only details are recorded in R8 (Group 2a). |
 | Hover widget | `vs/editor/contrib/hover/browser/*` | `editor/contrib/hover/browser/*` | **P** | Content-hover controller, scheduling, markdown rendering, the marker participant and the `editorHoverWidget.*`/`focusBorder`/scrollbar theme are ported; browser sticky/pin chrome and code-action links are terminal omissions; the status bar exists but lacks its theme/keybinding labels and the copy button. The 66%/25% caps are recorded in R8 (Group 2a). |
 | Sticky scroll | `vs/editor/contrib/stickyScroll/browser/*` | `editor/contrib/stickyScroll/browser/*` | **P** | Candidate rebuild, folding, 25% cap, overlay focus and theme are ported; it paints as a top-left overlay instead of an upstream view zone. Missing border/shadow/peek colors and `stackOrdinal` are recorded in R8 (Group 2a). |
-| Diff editor | `vs/editor/browser/widget/diffEditor/**`, `vs/workbench/browser/parts/editor/textDiffEditor.zig` | `editor/browser/widget/diffEditor/**`, `workbench/.../textDiffEditor.ts` | **P** | Both real resource models, retained ViewZones, worker/cache/event lifecycle, scoped actions, themed line/character overlays, layout-based gutters, inline/true-inline deleted text, disclosure/overview/moved-block features, accessible review, independent contributions, editable and serialized inputs. Fixed cells, typed CSS, glyphs and accessible keyboard traversal replace browser geometry, compositing and accessibility surfaces. The full render pass found missing pure-deletion revert arrows, no multi-diff scrollbar, unthemed unchanged-region/inline-gutter/toolbar/overview surfaces and one-cell/inverted chrome; see D1-D11. The [diff-view audit](diff-view-audit.md) is stale where it claims all 19 requirements are verified. |
+| Diff editor | `vs/editor/browser/widget/diffEditor/**`, `vs/workbench/browser/parts/editor/textDiffEditor.zig` | `editor/browser/widget/diffEditor/**`, `workbench/.../textDiffEditor.ts` | **P** | Both real resource models, retained ViewZones, worker/cache/event lifecycle, scoped actions, themed line/character overlays, layout-based gutters, inline/true-inline deleted text, disclosure/overview/moved-block features, accessible review, independent contributions, editable and serialized inputs. Fixed cells, typed CSS, glyphs and accessible keyboard traversal replace browser geometry, compositing and accessibility surfaces. The full render pass found missing pure-deletion revert arrows, no multi-diff scrollbar, unthemed unchanged-region/inline-gutter/toolbar/overview surfaces and one-cell/inverted chrome; see D1-D11. |
 | Snippet tab stops | decorations in `src/tui/editorView.zig` | `editor/contrib/snippet/browser/*` | **P** | Parser/session, placeholder groups, transforms, `snippet-placeholder`/`finish-snippet-placeholder` backgrounds and TUI Tab/Shift-Tab/Escape placeholder navigation are ported; the tabstop/final-tabstop border ids are not painted (E). The browser controller's remaining action/context-key plumbing and full upstream session tests are terminal command-layer omissions. |
 | Rulers | `vs/editor/browser/viewParts/rulers/rulers.zig` | `editor/browser/viewParts/rulers/rulers.ts` | **P** | Configured `editor.rulers` columns are mapped to visible cell columns and painted as one-cell vertical guides through the view-line guide layer; the guide is skipped where a text glyph occupies the cell because a cell cannot show both. Per-ruler CSS color overrides are not parsed; `editorRuler.foreground` is used. The byte/cell occlusion bug is recorded in R10 (Group 2a). |
 | Scroll decoration | `vs/editor/browser/viewParts/scrollDecoration/scrollDecoration.zig` + `src/tui/editorView.zig` | `editor/browser/viewParts/scrollDecoration/` | **P** | The shadow appears after the first view line scrolls away and tints the first text row with `scrollbar.shadow`; the terminal has no alpha/blur, so it is a solid one-row background instead of a CSS box shadow. Covered by a View test. `scrollbar.useShadows` is ignored (R7, Group 2a). |
@@ -325,7 +325,7 @@ browser-only; both are documented **T** geometry substitutions.
   for upstream `widthInEm`).
 - Diff: the fixed-cell gutter/overview/connectors are accepted T, but the
   chrome surface and its blit rectangle model are not documented in
-  `docs/diff-view-audit.md`, whose line anchors have drifted.
+  the former diff-view ledger, whose line anchors had drifted.
 
 **R9 — Dead or stale render entries.**
 - The `WordWrapIndicatorOverlay` is instantiated as a content overlay on the
@@ -405,11 +405,11 @@ recorded in the file headers, `docs/design.md` and `docs/terminal-ui.md`.
 - `docs/view-audit.md` previously said `shouldFillLineOnLineBreak` is
   omitted; it is implemented (`decorations.zig:282-284`) and tested
   (`decorations.zig:632-649`).
-- `docs/dom-widget-migration-plan.md:39-53` lists `terminalViewHost.zig` and
+- The removed DOM widget migration plan listed `terminalViewHost.zig` and
   `terminalEditorView.zig` among the cell-based editor exceptions; neither
   contains cell painting now (the line, margin and scrollbar paint are `ui`
   DOM).
-- `docs/diff-view-audit.md` points at stale render anchors and does not
+- The former diff-view ledger pointed at stale render anchors and did not
   describe `diffEditorChromeSurface.zig`.
 
 ### Tests for this audit
@@ -813,11 +813,11 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
   cells), like the shared body surface, and does not change rendered output;
   the under-editor blit order is the documented terminal compositing order.
 
-- **D11 (docs) — fixed.** `docs/diff-view-audit.md` now opens with a
-  current-status table (ported zones, gutter/toolbar, overview, moved blocks,
-  hidden regions, revert/accessible viewer, retained chrome, multi-diff
-  scrollbar) and marks the historical §2.3/§3.1/§3.5–§3.9/§5/§6/§7 findings as
-  superseded, pointing to `docs/view-audit.md` §D for remaining gaps.
+- **D11 (docs) — fixed.** The former diff-view ledger was reconciled with the
+  current ported diff architecture (status table for zones, gutter/toolbar,
+  overview, moved blocks, hidden regions, revert/accessible viewer, retained
+  chrome and the multi-diff scrollbar; historical findings marked superseded)
+  before it was removed. Remaining diff gaps are recorded in §D above.
 
 ### O — Render-option and theme mapping
 
@@ -925,7 +925,7 @@ historical and no longer true.
   divergent implementation that exists (C7).
 - `docs/terminal-ui.md:2536-2541` claims click/drag scrollbar coverage; the
   direct drag path is untested (V10).
-- `docs/diff-view-audit.md` §2.3/§3.x/§5/§6/§7 is obsolete; see D11.
+- The former diff-view ledger §2.3/§3.x/§5/§6/§7 is obsolete; see D11.
 - The Work log entries that promoted content/overlay widgets to **F** are
   superseded by the Group 2a/2b **P** verdicts.
 
@@ -1416,7 +1416,7 @@ and the theme ids listed under O.
   settings actually mapped by `terminalEditorConfiguration`, the remaining
   forced/terminal adaptations, and the still-unmapped cursor/guide/minimap
   options (O docs fixed).
-- Render remediation Phase 1aj: reconcile `docs/diff-view-audit.md` with the
+- Render remediation Phase 1aj: reconcile the former diff-view ledger with the
   current ported diff architecture and mark stale sections historical (D11
   fixed).
 - Render remediation Phase 1ai: retain the diff-chrome document/root instead
