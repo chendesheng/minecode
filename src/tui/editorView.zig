@@ -8047,8 +8047,11 @@ test "View: horizontal scrollbar paints and scrolls the edit area without moving
     const track = bar.horizontal_track.?;
     const thumb_color = ui.cell.packColor(color(scrollbar_thumb_color));
     const grid = view.surface.grid();
-    try std.testing.expectEqual(thumb_color, grid.bg[grid.index(gutter, row)]);
-    try std.testing.expect(grid.bg[grid.index(right - 1, row)] != thumb_color);
+    // The strip paints the lower half block instead of filling the cell row.
+    try std.testing.expectEqual(@as(u32, 0x2584), grid.cluster[grid.index(gutter, row)]);
+    try std.testing.expectEqual(thumb_color, grid.fg[grid.index(gutter, row)]);
+    try std.testing.expectEqual(@as(u32, 0x2584), grid.cluster[grid.index(right - 1, row)]);
+    try std.testing.expect(grid.fg[grid.index(right - 1, row)] != thumb_color);
     try std.testing.expectEqual(editorBrowser.MouseTargetType.scrollbar, (try view.mouseTargetAt(gutter, row)).type);
 
     var press = testMouse(.down, gutter, row);
@@ -8063,8 +8066,10 @@ test "View: horizontal scrollbar paints and scrolls the edit area without moving
     try view.renderAnsi(&out.writer);
     try std.testing.expect(bar.horizontal_track.? == track);
     const scrolled = view.surface.grid();
-    try std.testing.expectEqual(ui.cell.packColor(bar.theme.track), scrolled.bg[scrolled.index(gutter, row)]);
-    try std.testing.expectEqual(ui.cell.packColor(bar.theme.thumb_hover), scrolled.bg[scrolled.index(right - 1, row)]);
+    try std.testing.expectEqual(@as(u32, 0x2584), scrolled.cluster[scrolled.index(gutter, row)]);
+    try std.testing.expectEqual(ui.cell.packColor(bar.theme.track), scrolled.fg[scrolled.index(gutter, row)]);
+    try std.testing.expectEqual(@as(u32, 0x2584), scrolled.cluster[scrolled.index(right - 1, row)]);
+    try std.testing.expectEqual(ui.cell.packColor(bar.theme.thumb_hover), scrolled.fg[scrolled.index(right - 1, row)]);
 
     var jump = testMouse(.down, gutter, row);
     _ = try view.dispatchMouse(&jump);

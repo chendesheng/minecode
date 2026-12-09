@@ -10,7 +10,10 @@
 // and both edges are quantized to half cells. The thumb's mouse hit box covers
 // every row the painted thumb touches, so its painted edges remain draggable.
 // A terminal row shares one foreground color, so the thumb still owns every
-// cell it touches. The wheel path ports `ScrollableElement._onMouseWheel`:
+// cell it touches. The horizontal scrollbar paints its track and proportional
+// thumb with the lower half block glyph in the reserved bottom row, so the bar
+// reads half-height instead of filling the cell. The wheel path ports
+// `ScrollableElement._onMouseWheel`:
 // scale both axes by `mouseWheelScrollSensitivity`, honor predominant-axis
 // scrolling and apply `fastScrollSensitivity` for Alt. Accumulate fractional
 // cell remainders and write both offsets through the editor's `ViewLayout`.
@@ -172,13 +175,22 @@ pub const TerminalScrollbar = struct {
             }
             return;
         }
+        // The horizontal strip spans one cell row. A full-cell background
+        // reads as a bar twice as thick as upstream's thin scrollbar, so the
+        // track and thumb paint the lower half block glyph (U+2584) in their
+        // colors instead of filling the cell.
+        const track_cells: usize = @intFromFloat(@ceil(state_x.getRectangleLargeSize()));
+        const thumb_cells: usize = @intFromFloat(@ceil(state_x.getSliderSize()));
+        const thumb_color = if (self.horizontal.drag != null) self.theme.thumb_active else if (self.horizontal.hovered) self.theme.thumb_hover else self.theme.thumb;
         const track_style: ui.Style = .{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(gutter) },
             .top = .{ .cells = @floatFromInt(layout.getCurrentViewport().height) },
             .width = .{ .cells = @floatCast(state_x.getRectangleLargeSize()) },
             .height = .{ .cells = 1 },
-            .background = self.theme.track,
+            .overflow = .hidden,
+            .white_space = .pre,
+            .color = self.theme.track,
         };
         const thumb_style: ui.Style = .{
             .position = .absolute,
@@ -186,13 +198,19 @@ pub const TerminalScrollbar = struct {
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatCast(state_x.getSliderSize()) },
             .height = .{ .cells = 1 },
-            .background = if (self.horizontal.drag != null) self.theme.thumb_active else if (self.horizontal.hovered) self.theme.thumb_hover else self.theme.thumb,
+            .overflow = .hidden,
+            .white_space = .pre,
+            .color = thumb_color,
         };
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
         if (self.horizontal_track == null) {
             const track = try doc.createElement(.div);
             try track.setStyle(track_style);
+            _ = try track.appendChild(try doc.createText(try halfBlockRun(scratch.allocator(), track_cells)));
             const thumb = try doc.createElement(.div);
             try thumb.setStyle(thumb_style);
+            _ = try thumb.appendChild(try doc.createText(try halfBlockRun(scratch.allocator(), thumb_cells)));
             _ = try track.appendChild(thumb);
             _ = try root.appendChild(track);
             self.horizontal_track = track;
@@ -204,6 +222,8 @@ pub const TerminalScrollbar = struct {
             if (!std.meta.eql(track.style().*, track_style) or !std.meta.eql(thumb.style().*, thumb_style)) {
                 try track.setStyle(track_style);
                 try thumb.setStyle(thumb_style);
+                try updateHalfBlockRun(track.first_child, scratch.allocator(), track_cells);
+                try updateHalfBlockRun(thumb.first_child, scratch.allocator(), thumb_cells);
                 if (host) |retained| try retained.rebuildSubtree(track);
             }
         }
@@ -430,6 +450,25 @@ pub const TerminalScrollbar = struct {
         self.column_height = 0;
     }
 };
+
+const half_block = "\u{2584}";
+
+/// Repeats the lower half block across `cells` so a one-row scrollbar strip
+/// paints half-height instead of filling the cell.
+fn halfBlockRun(allocator: Allocator, cells: usize) ![]u8 {
+    const run = try allocator.alloc(u8, cells * half_block.len);
+    for (0..cells) |index| @memcpy(run[index * half_block.len ..][0..half_block.len], half_block);
+    return run;
+}
+
+/// Replaces a half-block run only when its cell count changed; a moving thumb
+/// keeps the track length and only repaints its color.
+fn updateHalfBlockRun(node: ?*ui.Node, allocator: Allocator, cells: usize) !void {
+    const text = node orelse return;
+    if (text.kind != .text) return;
+    if (text.asText().data.len == cells * half_block.len) return;
+    try text.setTextContent(try halfBlockRun(allocator, cells));
+}
 
 const CellPaint = struct {
     glyph: []const u8,

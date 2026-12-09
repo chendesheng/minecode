@@ -2858,7 +2858,9 @@ listed in [DOM view bodies](#83-dom-view-bodies).
   three half-cell marker lanes projected to half rows; the 1.5-cell thumb
   covers markers on its rows and resolves its top/bottom edges to half-cell
   half blocks and quadrants. The horizontal scrollbar uses a one-cell-high
-  track with a proportional thumb when text overflows. It has no pixel lanes,
+  track drawn with the lower half block (`▄`) and a proportional thumb in the
+  same glyph, so the strip reads half-height instead of filling the cell row.
+  It has no pixel lanes,
   minimap, rounded/smooth slider, translucent marker alpha or diagnostics
   markers; a marker row can represent many document lines. There is no
   generic scrollable
