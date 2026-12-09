@@ -17,20 +17,29 @@ fail() {
     exit 1
 }
 
-# Extract a release zip. Git Bash resolves `tar.exe` to GNU tar, which cannot
-# read zip archives, so prefer PowerShell's Expand-Archive (present on every
-# Windows install) and keep unzip only as a fallback for other platforms.
+# Extract a release zip. Git Bash resolves a PATH `tar.exe` to GNU tar, which
+# cannot read zip archives. Prefer unzip; on Windows fall back to the system
+# bsdtar (System32) by absolute path, then to PowerShell's Expand-Archive.
 extract_zip() {
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1"
+        return
+    fi
+    if [ -n "${SYSTEMROOT:-}" ] && command -v cygpath >/dev/null 2>&1; then
+        win_tar=$(cygpath -u "$SYSTEMROOT\\System32\\tar.exe" 2>/dev/null || true)
+        if [ -n "$win_tar" ] && [ -x "$win_tar" ]; then
+            "$win_tar" -xf "$1"
+            return
+        fi
+    fi
     if command -v powershell.exe >/dev/null 2>&1; then
         powershell.exe -NoLogo -NoProfile -NonInteractive -Command \
             "Expand-Archive -LiteralPath '$1' -DestinationPath . -Force"
     elif command -v pwsh.exe >/dev/null 2>&1; then
         pwsh.exe -NoLogo -NoProfile -NonInteractive -Command \
             "Expand-Archive -LiteralPath '$1' -DestinationPath . -Force"
-    elif command -v unzip >/dev/null 2>&1; then
-        unzip -q "$1"
     else
-        fail "unzip or PowerShell is required to extract $1"
+        fail "unzip, Windows tar or PowerShell is required to extract $1"
     fi
 }
 

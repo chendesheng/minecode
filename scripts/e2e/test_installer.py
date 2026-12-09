@@ -71,6 +71,20 @@ class InstallerTests(unittest.TestCase):
         return subprocess.check_output([prefix / "bin/minecode"], cwd=self.root,
                                        env=self.env, text=True).strip()
 
+    def restricted_path(self):
+        """PATH without a system unzip/PowerShell so the zip fallbacks run."""
+        restricted = self.root / "restricted-bin"
+        restricted.mkdir(exist_ok=True)
+        for command in ("sh", "dirname", "mkdir", "mktemp", "grep", "cut",
+                        "cp", "sha256sum", "shasum", "tar", "ln", "mv",
+                        "rm", "rmdir", "readlink", "sed", "chmod", "gzip",
+                        "perl"):
+            path = shutil.which(command)
+            if path is not None:
+                (restricted / command).symlink_to(path)
+        (restricted / "python3").symlink_to(sys.executable)
+        self.env["PATH"] = str(self.bin) + os.pathsep + str(restricted)
+
     def test_relative_custom_dir_reinstall_and_default_isolation(self):
         prefix = self.repo / "install with spaces"
         stale = self.repo / "zig-out/lib/minecode"
@@ -279,9 +293,10 @@ class InstallerTests(unittest.TestCase):
 
     def test_prerelease_python_fallback(self):
         # Run with a deliberately restricted fixture PATH without jq.
-        for command in ("sh", "mkdir", "mktemp", "grep", "cut", "cp",
-                        "sha256sum", "shasum", "tar", "ln", "mv", "rm",
-                        "rmdir", "readlink", "sed", "chmod", "gzip", "perl"):
+        for command in ("sh", "dirname", "mkdir", "mktemp", "grep", "cut",
+                        "cp", "sha256sum", "shasum", "tar", "ln", "mv",
+                        "rm", "rmdir", "readlink", "sed", "chmod", "gzip",
+                        "perl"):
             path = shutil.which(command)
             if path is not None:
                 (self.bin / command).symlink_to(path)
@@ -307,15 +322,46 @@ class InstallerTests(unittest.TestCase):
                 self.assertIn("No complete published main-branch prerelease", result.stderr)
                 self.assertFalse((self.home / ".local/bin/minecode").exists())
 
+    def test_prerelease_windows_zip_uses_system_tar(self):
+        self.env.update(FIXTURE_TARGET="MSYS_NT", FIXTURE_ARCH="x86_64",
+                        FIXTURE_EXECUTABLE="minecode.exe",
+                        SYSTEMROOT="C:\\Windows")
+        self.restricted_path()
+        log = self.root / "extract.log"
+        self.env["FIXTURE_EXTRACT_LOG"] = str(log)
+        self.env["FIXTURE_WIN_TAR"] = str(self.bin / "system-tar")
+        # A PATH tar.exe may be GNU tar; cygpath resolves the System32 bsdtar
+        # and that extractor must be used before PowerShell.
+        self.script("cygpath", """printf '%s\\n' "$FIXTURE_WIN_TAR" """)
+        self.script("system-tar", """
+        printf 'system-tar %s\\n' "$*" >> "$FIXTURE_EXTRACT_LOG"
+        [ "$1" = "-xf" ] || exit 2
+        python3 - "$2" <<'PYCODE'
+import sys, zipfile
+zipfile.ZipFile(sys.argv[1]).extractall(".")
+PYCODE
+        chmod +x "${2%.zip}/bin/$FIXTURE_EXECUTABLE"
+        """)
+        selected, package = self.make_prerelease(
+            "b" * 40, target="windows-x86_64", extension="zip")
+        self.prerelease_fixture(selected, package, target="windows-x86_64",
+                                extension="zip", executable_name="minecode.exe")
+        prefix = self.root / "windows prerelease"
+        self.install("--prerelease", "--output-dir", str(prefix))
+        self.assertEqual(self.launch(prefix), "prerelease")
+        self.assertIn("system-tar", log.read_text())
+        self.assertNotIn("powershell", log.read_text())
+        self.assertNotIn("unzip", log.read_text())
+
     def test_prerelease_windows_zip_prefers_powershell(self):
         self.env.update(FIXTURE_TARGET="MSYS_NT", FIXTURE_ARCH="x86_64",
                         FIXTURE_EXECUTABLE="minecode.exe")
+        self.env.pop("SYSTEMROOT", None)
+        self.restricted_path()
         log = self.root / "extract.log"
         self.env["FIXTURE_EXTRACT_LOG"] = str(log)
-        # Git Bash resolves tar.exe to GNU tar; both fallbacks must lose to
-        # Expand-Archive for a zip release.
-        self.script("unzip", """echo unzip >> "$FIXTURE_EXTRACT_LOG"; exit 1""")
-        self.script("tar.exe", """echo tar.exe >> "$FIXTURE_EXTRACT_LOG"; exit 1""")
+        # Git Bash resolves tar.exe to GNU tar; Expand-Archive stays the
+        # fallback when neither unzip nor the System32 bsdtar is available.
         self.script("powershell.exe", """
         printf 'powershell %s\n' "$*" >> "$FIXTURE_EXTRACT_LOG"
         command=
@@ -339,8 +385,7 @@ PYCODE
         self.install("--prerelease", "--output-dir", str(prefix))
         self.assertEqual(self.launch(prefix), "prerelease")
         self.assertIn("Expand-Archive", log.read_text())
-        self.assertNotIn("tar.exe", log.read_text())
-        self.assertNotIn("unzip", log.read_text())
+        self.assertNotIn("system-tar", log.read_text())
 
     def test_windows_generated_launcher_resolves_custom_prefix(self):
         self.env.update(FIXTURE_TARGET="MINGW64_NT", FIXTURE_ARCH="x86_64",
