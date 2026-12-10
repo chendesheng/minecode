@@ -999,7 +999,12 @@ fn renderTable(
     const header_block = nextBlock(ctx, row_nodes.items[0], .table_row, depth + 1);
     const row_blocks = try allocator.alloc(BlockInfo, rows.items.len);
     for (row_blocks, 0..) |*block, row_index| {
-        block.* = if (row_index < row_nodes.items.len)
+        // The header row keeps `header_block`; allocate a distinct id only for
+        // the body rows. `tableLineCount` matches the rendered header line
+        // against this table's blocks, so it must see the same value here.
+        block.* = if (row_index == 0)
+            header_block
+        else if (row_index < row_nodes.items.len)
             nextBlock(ctx, row_nodes.items[row_index], .table_row, depth + 1)
         else
             table_block;

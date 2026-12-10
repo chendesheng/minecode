@@ -498,6 +498,30 @@ test "previewDocument: blocks map to rows and source lines" {
     try std.testing.expectEqualStrings("title", heading.anchor.?);
 }
 
+test "previewDocument: a table is laid out once" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\| Path | Role |
+        \\| --- | --- |
+        \\| a | one |
+        \\| b | two |
+    , .{});
+    defer content.deinit();
+    try std.testing.expectEqual(@as(usize, 1), content.tables.len);
+    // The original parse-time lines are all skipped; only the re-laid table
+    // is emitted, so the header does not appear twice.
+    try std.testing.expect(content.tables[0].line_count >= 6);
+
+    var document = try build(std.testing.allocator, &content, 40, .{});
+    defer document.deinit();
+    var headers: usize = 0;
+    for (0..document.rows.len) |row_index| {
+        const text = try document.rowText(std.testing.allocator, row_index);
+        defer std.testing.allocator.free(text);
+        if (std.mem.indexOf(u8, text, "Path") != null and std.mem.indexOf(u8, text, "Role") != null) headers += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), headers);
+}
+
 test "previewDocument: tables fill the preview width" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\| Editor | Notes |
