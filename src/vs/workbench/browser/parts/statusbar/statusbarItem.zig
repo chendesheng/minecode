@@ -226,12 +226,6 @@ pub const StatusbarItem = struct {
 
         const padding = labelPadding(options);
         const prefix = self.leadingGlyph();
-        const prefix_width = if (prefix) |value| doc.measureText(value) + 1 else 0;
-        const max_width = if (options.max_width_cells > 0)
-            options.max_width_cells
-        else
-            std.math.maxInt(usize);
-        const inner_budget = max_width -| @as(usize, @intFromFloat(padding.left + padding.right)) -| prefix_width;
 
         const label = try doc.createElement(.span);
         try label.setStyle(.{
@@ -249,11 +243,18 @@ pub const StatusbarItem = struct {
         // grid cannot express that sub-cell padding: a whole padding cell next
         // to a one-cell icon reads as a misplaced, too-wide background. Paint
         // the content instead and keep the padding as layout spacing.
+        // The label content is one inline line: the leading glyph and the
+        // entry text flow together and clip with the shared text ellipsis at
+        // the item's width.
         const content = try doc.createElement(.span);
         try content.setStyle(.{
-            .display = .flex,
-            .align_items = .center,
+            .display = .block,
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .percent = 100 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
             .background = if (!standard)
                 null
             else if (state.hovered and state.compact_hovered)
@@ -265,16 +266,14 @@ pub const StatusbarItem = struct {
         });
 
         if (prefix) |value| {
-            const prefix_node = try doc.createText(value);
-            _ = try content.appendChild(prefix_node);
-            const gap_node = try doc.createText(" ");
-            _ = try content.appendChild(gap_node);
+            _ = try content.appendChild(try doc.createText(value));
+            _ = try content.appendChild(try doc.createText(" "));
         }
 
         var scratch = std.heap.ArenaAllocator.init(doc.allocator);
         defer scratch.deinit();
         const rendered_text = try self.renderLabelText(scratch.allocator(), self.entry.text);
-        const text_node = try doc.createText(try prepareText(doc, scratch.allocator(), rendered_text, inner_budget));
+        const text_node = try doc.createText(try singleLineText(scratch.allocator(), rendered_text));
         _ = try content.appendChild(text_node);
         _ = try label.appendChild(content);
         _ = try container.appendChild(label);
@@ -396,7 +395,9 @@ fn labelPadding(options: ItemOptions) struct { left: f32, right: f32 } {
     };
 }
 
-fn prepareText(doc: *ui.Document, allocator: Allocator, text: []const u8, budget: usize) ![]const u8 {
+/// Turns a status entry into one line: C0 controls and DEL become spaces so a
+/// newline cannot break the item; the clipping line draws any ellipsis.
+fn singleLineText(allocator: Allocator, text: []const u8) ![]const u8 {
     var sanitized: std.ArrayList(u8) = .empty;
     errdefer sanitized.deinit(allocator);
 
@@ -413,32 +414,10 @@ fn prepareText(doc: *ui.Document, allocator: Allocator, text: []const u8, budget
         try sanitized.appendSlice(allocator, buffer[0..len]);
         offset += if (decoded.len == 0) 1 else decoded.len;
     }
-
-    const total = doc.measureText(sanitized.items);
-    if (total <= budget) return sanitized.toOwnedSlice(allocator);
-
-    // Reserve one cell for the ellipsis.
-    const limit = budget -| 1;
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-    var width: usize = 0;
-    offset = 0;
-    while (offset < sanitized.items.len) {
-        const decoded = ui.dom.decodeAt(sanitized.items, offset);
-        const cell_width = doc.measure_width(decoded.cp);
-        if (width + cell_width > limit) break;
-        result.appendSlice(allocator, sanitized.items[offset .. offset + decoded.len]) catch |err| {
-            result.deinit(allocator);
-            return err;
-        };
-        width += cell_width;
-        offset += decoded.len;
-    }
-    if (budget > 0) try result.appendSlice(allocator, "\u{2026}");
-    return result.toOwnedSlice(allocator);
+    return sanitized.toOwnedSlice(allocator);
 }
 
-test "StatusbarItem: builds a label, truncates and renders progress" {
+test "StatusbarItem: builds a label, clips and renders progress" {
     const allocator = std.testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 1 });
     defer doc.deinit();
@@ -451,14 +430,24 @@ test "StatusbarItem: builds a label, truncates and renders progress" {
     });
     const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
     try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
-    try std.testing.expect(nodes.text.asText().data.len > 0);
-    try std.testing.expect(std.mem.endsWith(u8, nodes.text.asText().data, "\u{2026}"));
+    // The label keeps the full entry text; the clipping line draws the marker.
+    try std.testing.expectEqualStrings("a very long language name", nodes.text.asText().data);
     try std.testing.expect(nodes.label.style().display == .flex);
+    try std.testing.expect(nodes.content.style().display == .block);
+    try std.testing.expect(nodes.content.style().text_overflow == .ellipsis);
     const max_width = switch (nodes.container.style().max_width.?) {
         .cells => |value| value,
         else => 0,
     };
     try std.testing.expectEqual(@as(f64, 12), max_width);
+
+    doc.setRoot(nodes.container);
+    var grid = try ui.CellGrid.init(allocator, 12, 1);
+    defer grid.deinit();
+    try ui.paint.paintDocument(&doc, &grid);
+    const row = try grid.rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
 
     item.update(.{ .name = "Language", .text = "zig" });
     const short = try item.build(&doc, .{}, .{});
