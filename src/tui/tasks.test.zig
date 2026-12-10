@@ -73,7 +73,8 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
         if (service.active.count() > 0) break;
         time_compat.sleepMillis(io, 5);
     }
-    try std.testing.expectEqual(@as(usize, 1), service.active.count());
+    std.debug.print("task-test counts after first start: active={d} terminals={d}\n", .{ service.active.count(), wb.terminal_service.?.instanceCount() });
+    if (service.active.count() != 1) return error.TaskActiveCountMismatch;
 
     const deadline = time_compat.milliTimestamp(io) + 10_000;
     var first_disposed = false;
@@ -112,13 +113,8 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
     // A second run reuses the exited task terminal instead of opening a new
     // panel instance. The process was kept mounted by `disposeExitedTerminal`.
     const before = wb.terminal_service.?.instanceCount();
-    var task_arena = std.heap.ArenaAllocator.init(a);
-    defer task_arena.deinit();
-    const task = try std.json.parseFromSliceLeaky(std.json.Value, task_arena.allocator(),
-        \\{"name":"probe","source":{"extensionId":"$core","label":"Workspace"},
-        \\ "definition":{"type":"shell","task":"probe","workspaceFolder":"/tmp"},
-        \\ "execution":{"command":"echo probe-ok","options":{"cwd":"/tmp"}}}
-    , .{});
+    std.debug.print("task-test terminal count before rerun: {d}\n", .{before});
+    const task = service.last_task;
     recorder.ended = false;
     recorder.exit_code = null;
     try service.interface().runTask(task);
@@ -139,8 +135,9 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
         }
         time_compat.sleepMillis(io, 5);
     }
+    std.debug.print("task-test terminal count after rerun: {d}\n", .{wb.terminal_service.?.instanceCount()});
     try std.testing.expect(recorder.ended);
-    try std.testing.expectEqual(before, wb.terminal_service.?.instanceCount());
+    if (wb.terminal_service.?.instanceCount() != before) return error.TaskTerminalNotReused;
 }
 
 test "Tasks: Show Task Log selects the tasks output channel and reveals the panel" {
