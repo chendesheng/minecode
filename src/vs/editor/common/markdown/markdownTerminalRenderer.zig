@@ -19,7 +19,8 @@
 //!    suffix when they cannot activate the destination;
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as `img` elements;
-//!  * tables render as box-drawing grids with width-capped columns;
+//!  * tables render as box-drawing grids with width-capped columns; a cell
+//!    that overflows its column ends in the shared text-overflow marker;
 //!  * raw HTML is dropped (there is no sanitizer/HTML renderer);
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
@@ -70,8 +71,10 @@ const max_block_depth: usize = 64;
 const max_inline_depth: usize = 64;
 
 /// Tables are laid out without knowing the hover width. Columns are capped so
-/// a single long cell cannot make the natural width unbounded; the participant
-/// clips a table that is still wider than the hover box.
+/// a single long cell cannot make the natural width unbounded; an overlong
+/// cell keeps the cell's paint and drops its last content cell for the same
+/// `…` marker the shared text overflow uses. The participant clips a table
+/// that is still wider than the hover box.
 const max_table_column_width: usize = 24;
 const max_table_width: usize = 96;
 
@@ -1014,8 +1017,13 @@ fn rowSpans(
 
     for (widths, 0..) |width, column| {
         const cell = if (column < cells.len) cells[column] else Cell{ .spans = &.{}, .width = 0 };
-        const clipped = try truncateSpans(allocator, cell.spans, width);
-        const clipped_width = spansWidth(clipped);
+        // Like the shared text ellipsis: an overlong cell drops its last
+        // content cell for the marker, and the marker takes the cell's paint
+        // (header bold, no dim or link), not the truncated span's.
+        const truncated = cell.width > width;
+        const content_width = if (truncated) width -| 1 else width;
+        const clipped = try truncateSpans(allocator, cell.spans, content_width);
+        const clipped_width = spansWidth(clipped) + @intFromBool(truncated);
         const padding = width -| clipped_width;
         const alignment: Align = if (column < alignments.len) alignments[column] else .none;
         const left_padding = switch (alignment) {
@@ -1034,6 +1042,12 @@ fn rowSpans(
             if (header) style.bold = true;
             try spans.append(allocator, .{ .text = span.text, .style = style, .link = span.link });
         }
+        if (truncated) {
+            try spans.append(allocator, .{
+                .text = "…",
+                .style = .{ .color = text_color, .bold = if (header) true else null },
+            });
+        }
         if (right_padding > 0) {
             try spans.append(allocator, .{ .text = try spaces(allocator, right_padding), .style = .{ .color = text_color } });
         }
@@ -1044,6 +1058,8 @@ fn rowSpans(
     return try spans.toOwnedSlice(allocator);
 }
 
+/// Fits cell spans into `limit` cells without splitting a wide grapheme. The
+/// caller appends the ellipsis marker in the reserved cell.
 fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Span {
     var result: std.ArrayList(Span) = .empty;
     var used: usize = 0;
@@ -1053,17 +1069,7 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
         const take = splitAtWidth(span.text, remaining);
         if (take == 0) break;
         if (take < span.text.len) {
-            // Reserve one cell for the ellipsis so a truncated cell ends in
-            // "…" instead of silently losing its last glyph.
-            const reserve: usize = if (remaining > 1) 1 else 0;
-            const cut = splitAtWidth(span.text, remaining - reserve);
-            if (cut > 0) {
-                try result.append(allocator, .{ .text = span.text[0..cut], .style = span.style, .link = span.link });
-                used += textWidth(span.text[0..cut]);
-            }
-            if (reserve == 1 and used < limit) {
-                try result.append(allocator, .{ .text = "…", .style = .{ .dim = true, .color = text_color }, .link = span.link });
-            }
+            try result.append(allocator, .{ .text = span.text[0..take], .style = span.style, .link = span.link });
             break;
         }
         try result.append(allocator, span);
@@ -1509,7 +1515,7 @@ test "markdown: headings, nested lists and code blocks" {
 test "markdown: GFM table renders a clipped box grid" {
     const testing = std.testing;
     var content = try parse(testing.allocator, std.testing.io,
-        \\| name | value |
+        \\| name-with-a-very-long-header | value |
         \\|:-----|------:|
         \\| alpha | 1 |
         \\| beta | this-value-is-too-long-for-the-column-cap |
@@ -1520,18 +1526,42 @@ test "markdown: GFM table renders a clipped box grid" {
     try testing.expect(findLine(&content, "┬") != null);
     try testing.expect(findLine(&content, "├") != null);
     try testing.expect(findLine(&content, "└") != null);
-    try testing.expect(findLine(&content, "name") != null);
+    try testing.expect(findLine(&content, "name-with") != null);
     try testing.expect(findLine(&content, "alpha") != null);
 
-    const header = findLine(&content, "name").?;
+    const header = findLine(&content, "name-with").?;
     try testing.expect(header.no_wrap);
     var saw_bold = false;
     for (header.spans) |span| {
-        if (std.mem.indexOf(u8, span.text, "name") != null) saw_bold = span.style.bold orelse false;
+        if (std.mem.indexOf(u8, span.text, "name-with") != null) saw_bold = span.style.bold orelse false;
     }
     try testing.expect(saw_bold);
     try testing.expect(findLine(&content, "alpha").?.no_wrap);
-    try testing.expect(findTextLine(testing.allocator, &content, "…") != null);
+
+    // The clipped cells end in the same marker the shared text overflow draws:
+    // the cell's own paint (bold in the header, plain in a body cell), never a
+    // dim span style and never a link target.
+    const MarkerStyle = struct {
+        fn find(line: Line) ?ui.Style {
+            for (line.spans) |span| {
+                if (std.mem.eql(u8, span.text, "…")) return span.style;
+            }
+            return null;
+        }
+    };
+    const header_marker = MarkerStyle.find(header) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(?ui.Color, text_color), header_marker.color);
+    try testing.expectEqual(@as(?bool, true), header_marker.bold);
+    try testing.expect(header_marker.dim != true);
+
+    const body = findLine(&content, "beta").?;
+    const body_marker = MarkerStyle.find(body) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(?ui.Color, text_color), body_marker.color);
+    try testing.expect(body_marker.bold != true);
+    try testing.expect(body_marker.dim != true);
+    for (body.spans) |span| {
+        if (std.mem.eql(u8, span.text, "…")) try testing.expect(span.link == null);
+    }
 }
 
 test "markdown: thematic breaks keep their block prefix" {
