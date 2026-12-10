@@ -163,7 +163,7 @@ Rules:
   | Extensions `extensionsViewlet.css`/`extension.css` | `0x01b0` | three-cell extension row, details column, header/footer and clipped labels; pixel metrics, codicons and hover transitions are omitted. Registered by the Extensions list surface |
   | Base list `list.css` | `0x01c0` | row/list relative/absolute layout and clipping; selectors, box-sizing, cursor/touch-action and scrollbar z-index are omitted. Registered by the DOM `ListView` |
   | Base tree `tree.css` | `0x01d0` | flex tree row, twistie and contents clipping; descendant selectors, ::before codicons, pixel indentation and overlay z-index are omitted. Registered by the Explorer surface |
-  | Quick input `quickInput.css` | `0x01e0` | flex entry/label/rows/row, icon-label, file icon, keybinding, label meta, separator and action bar; pixel metrics, opacity, ellipsis and selectors are omitted. Registered by the quick pick surface |
+  | Quick input `quickInput.css` | `0x01e0` | flex entry/label/rows/row, icon-label, file icon, keybinding, label meta, separator and action bar; pixel metrics, opacity and selectors are omitted, the label/meta `text-overflow: ellipsis` maps to the UI text ellipsis. Registered by the quick pick surface |
   | Settings `settingsEditor2.css` | `0x01f0` | Settings row backgrounds, group titles, setting names, descriptions and the current-scope modified border. The row container uses the UI hover style for its descendant chain. The Settings pane registers the sheet on its own surface and measures wrapped text in cells. |
 
   The multi-diff changed-files list's

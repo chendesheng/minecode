@@ -4,8 +4,9 @@
 // The browser list row is 22px high with two text rows; terminal rows are one
 // cell high, so the second row (detail) is laid out after the description on
 // the same row. Pixel metrics become cells and the browser's opacity, border
-// radius, shadows and ellipsis text-overflow are omitted; clipping is provided
-// by the parent box. The flex structure follows upstream:
+// radius and shadows are omitted. Upstream's `text-overflow: ellipsis` on the
+// label/meta runs is kept as the UI text ellipsis, so a clipped row ends in a
+// trailing `…` instead of a hard cut. The flex structure follows upstream:
 //
 //   row > entry(> label > rows > row > icon + label/description/detail)
 //       + separator + action bar
@@ -107,6 +108,7 @@ const styles = [_]ui.Style{
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
+        .text_overflow = .ellipsis,
         .padding = .{ .left = 1 },
     },
     // .quick-input-list-separator: margin-right 4px, description colour.
@@ -151,7 +153,8 @@ const styles = [_]ui.Style{
         .height = .{ .cells = 1 },
         .overflow = .hidden,
     },
-    // A clipped, shrinking text run (label, description or detail).
+    // A shrinking label/description/detail run; upstream clips with
+    // `text-overflow: ellipsis`, so the painter keeps the trailing marker.
     .{
         .display = .block,
         .flex_shrink = 1,
@@ -159,6 +162,7 @@ const styles = [_]ui.Style{
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
+        .text_overflow = .ellipsis,
     },
     .{ .position = .absolute, .z_index = 2550, .overflow = .hidden },
 };
