@@ -161,6 +161,12 @@ test "tabBar supports fit, shrink and fixed sizing" {
     _ = try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fixed });
     try std.testing.expectEqual(@as(usize, 3), hits.items.len);
     try std.testing.expectEqual(@as(usize, 12), hits.items[0].end - hits.items[0].start);
+    // The fixed-width label keeps its full text and clips with the shared
+    // marker instead of ending in a hard cut.
+    try strip.surface.paintFrame();
+    const fixed_row = try strip.surface.grid().rowText(allocator, 0);
+    defer allocator.free(fixed_row);
+    try std.testing.expect(std.mem.indexOf(u8, fixed_row, "\u{2026}") != null);
 
     _ = try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fit });
     try std.testing.expectEqual(@as(usize, 3), hits.items.len);

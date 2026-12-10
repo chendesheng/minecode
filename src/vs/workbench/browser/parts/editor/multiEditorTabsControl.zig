@@ -189,19 +189,6 @@ fn tabWidth(tab: TabInfo, cols: usize, sizing: TabSizing, count: usize) usize {
     return @min(@max(width, 4), cap);
 }
 
-fn truncateLabel(label: []const u8, max_cells: usize) []const u8 {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < label.len) {
-        const decoded = ui.dom.decodeAt(label, offset);
-        const next_width = width + ui.dom.defaultMeasureWidth(decoded.cp);
-        if (next_width > max_cells) break;
-        width = next_width;
-        offset += decoded.len;
-    }
-    return label[0..offset];
-}
-
 const Tab = @import("editorPane.zig").Tab;
 const Workspace = @import("../../../../platform/workspace/common/workspace.zig").Workspace;
 const resource_input = @import("../../../common/editor/resourceEditorInput.zig");
@@ -351,16 +338,37 @@ pub const TabDom = struct {
         _ = try self.root.appendChild(span);
     }
 
-    /// Truncated label text; returns the cells it occupies, like the cell
-    /// painter's `drawLabel`.
+    /// One inline label line clipped at `max_cells`; returns the cells the
+    /// text occupies, like the cell painter's `drawLabel`. The shared text
+    /// ellipsis draws the trailing marker; a one-cell line clips its grapheme.
     fn label(self: *TabDom, col: usize, value: []const u8, max_cells: usize, paint: PaintStyle) !usize {
         const limit = @min(max_cells, self.width -| col);
-        const visible = truncateLabel(value, limit);
-        const width = textWidth(visible);
-        if (visible.len > 0 and self.height > 0 and col < self.width) {
-            try self.glyphText(col, visible, paint);
+        const width = textWidth(value);
+        if (value.len > 0 and limit > 0 and self.height > 0 and col < self.width) {
+            const span = try self.doc.createElement(.span);
+            try span.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(col) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(limit) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .text_overflow = .ellipsis,
+                .pointer = .pointer,
+                .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
+                .background = if (paint.bg == 0) null else ui.cell.unpackColor(paint.bg),
+                .bold = paint.attrs & ui.cell.Attr.bold != 0,
+                .italic = paint.attrs & ui.cell.Attr.italic != 0,
+                .underline = paint.attrs & ui.cell.Attr.underline != 0,
+                .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
+                .dim = paint.attrs & ui.cell.Attr.dim != 0,
+                .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+            });
+            _ = try span.appendChild(try self.doc.createText(value));
+            _ = try self.root.appendChild(span);
         }
-        return width;
+        return @min(width, limit);
     }
 
     /// The active tab's top border: a one-row node with a protocol top stroke.
@@ -637,16 +645,11 @@ pub const TabDom = struct {
             var label_paint = paint;
             if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
             const drawn = try self.label(cursor, tab.label, label_cells, label_paint);
-            if (drawn < textWidth(tab.label) and cursor + drawn < label_end) {
-                try self.glyph(cursor + drawn, 0x2026, label_paint);
-            } else if (tab.description.len > 0 and cursor + drawn + 1 < label_end) {
+            if (drawn == textWidth(tab.label) and tab.description.len > 0 and cursor + drawn + 1 < label_end) {
                 const desc_start = cursor + drawn + 1;
                 const desc_cells = label_end - desc_start;
                 const desc_paint = PaintStyle{ .fg = ui.cell.packColor(description_color), .bg = paint.bg };
-                const desc_drawn = try self.label(desc_start, tab.description, desc_cells, desc_paint);
-                if (desc_drawn < textWidth(tab.description) and desc_start + desc_drawn < label_end) {
-                    try self.glyph(desc_start + desc_drawn, 0x2026, desc_paint);
-                }
+                _ = try self.label(desc_start, tab.description, desc_cells, desc_paint);
             }
 
             if (reserved_close == 2 and tab_width >= 4) {
@@ -817,10 +820,7 @@ pub fn drawDragImage(
         const label_cells = label_end -| cursor;
         var label_paint = paint;
         if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
-        const drawn = try dom.label(cursor, tab.label, label_cells, label_paint);
-        if (drawn < textWidth(tab.label) and cursor + drawn < label_end) {
-            try dom.glyph(cursor + drawn, 0x2026, label_paint);
-        }
+        _ = try dom.label(cursor, tab.label, label_cells, label_paint);
         // The strip shows the close action on the active, hovered or dirty tab;
         // the drag image has no hover, so it mirrors the active/dirty states.
         if (reserved_close == 2 and width >= 4 and (image.active or tab.dirty)) {
@@ -847,10 +847,7 @@ pub fn drawDragImage(
     const bg: ui.Color = if (palette) |colors| colors.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else .{ .r = 4, .g = 57, .b = 94 };
     const paint: PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
     try dom.fill(0, width, paint);
-    const drawn = try dom.label(1, image.label, width -| 2, paint);
-    if (drawn < textWidth(image.label) and 1 + drawn < width) {
-        try dom.glyph(1 + drawn, 0x2026, paint);
-    }
+    _ = try dom.label(1, image.label, width -| 1, paint);
     if (cell_borders) {
         // Upstream draws a 1px outline; the protocol stroke is one cell wide.
         var style = root.style().*;
