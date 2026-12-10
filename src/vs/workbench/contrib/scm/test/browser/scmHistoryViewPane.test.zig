@@ -235,6 +235,15 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
     try testing.expectEqual(rows_before, view.rows.items.len);
     view.clearHover();
     try testing.expect(view.hover.element == null);
+
+    // A narrow row keeps the subject/author inline line and clips it with the
+    // shared text ellipsis.
+    var narrow = try ui.CellGrid.init(allocator, 20, 12);
+    defer narrow.deinit();
+    try view.render(&narrow, ui.Rect.fromFloats(0, 0, 20, 12), false);
+    const narrow_row = try narrow.rowText(allocator, 0);
+    defer allocator.free(narrow_row);
+    try testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
 }
 
 test "SCM history view pane: the scrollbar thumb follows wheel scrolling" {

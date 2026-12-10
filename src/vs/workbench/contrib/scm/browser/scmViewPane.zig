@@ -1826,34 +1826,6 @@ pub const SCMViewPane = struct {
         ui.ScrollView.paintBar(grid, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(list_top), @floatFromInt(width), @floatFromInt(list_height)), total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
     }
 
-    const DomEllipsis = struct {
-        text: []u8,
-        width: usize,
-        truncated: bool,
-    };
-
-    fn ellipsize(allocator: Allocator, text: []const u8, max_width: usize) !DomEllipsis {
-        if (max_width == 0) return .{ .text = try allocator.dupe(u8, ""), .width = 0, .truncated = text.len > 0 };
-        if (ui.text.width(text) <= max_width) {
-            return .{ .text = try allocator.dupe(u8, text), .width = ui.text.width(text), .truncated = false };
-        }
-        var out: std.ArrayList(u8) = .empty;
-        errdefer out.deinit(allocator);
-        var width: usize = 0;
-        var offset: usize = 0;
-        while (offset < text.len) {
-            const decoded = ui.dom.decodeAt(text, offset);
-            if (decoded.len == 0) break;
-            const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-            if (width + cell_width + 1 > max_width) break;
-            try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
-            width += cell_width;
-            offset += decoded.len;
-        }
-        try out.appendSlice(allocator, "…");
-        return .{ .text = try out.toOwnedSlice(allocator), .width = width + 1, .truncated = true };
-    }
-
     fn appendTextAt(
         doc: *ui.Document,
         parent: *ui.Node,
@@ -1961,6 +1933,13 @@ pub const SCMViewPane = struct {
             .overflow = .hidden,
             .color = color,
         };
+    }
+
+    /// A fixed-width label line: the shared text ellipsis trims the tail.
+    fn scmRowClippedTextStyle(left: usize, width: usize, color: ui.Color) ui.Style {
+        var value = scmRowTextStyle(left, width, color);
+        value.text_overflow = .ellipsis;
+        return value;
     }
 
     fn scmRowBadgeStyle(left: usize, width: usize, background: ui.Color, foreground: ui.Color) ui.Style {
@@ -2110,20 +2089,16 @@ pub const SCMViewPane = struct {
 
         switch (row.kind) {
             .welcome => {
-                const value = try ellipsize(self.allocator, row.label, width -| 2);
-                defer self.allocator.free(value.text);
-                try template.label.setTextContent(value.text);
-                try template.label.setStyle(scmRowTextStyle(1, width -| 2, palette.dim));
+                try template.label.setTextContent(row.label);
+                try template.label.setStyle(scmRowClippedTextStyle(1, width -| 2, palette.dim));
             },
             .repository => {
                 const badge = if (self.showProviderCount(row.count orelse 0)) row.count else null;
                 const badge_start = if (badge) |count| countBadgeStart(0, width, count) else null;
                 const right = if (badge_start) |start| start -| 1 else width -| 2;
                 if (label_col < right) {
-                    const value = try ellipsize(self.allocator, row.label, right - label_col);
-                    defer self.allocator.free(value.text);
-                    try template.label.setTextContent(value.text);
-                    try template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
+                    try template.label.setTextContent(row.label);
+                    try template.label.setStyle(scmRowClippedTextStyle(label_col, right - label_col, base_fg));
                 }
                 if (badge) |count| try self.setScmBadge(template, width, count, palette);
             },
@@ -2133,10 +2108,8 @@ pub const SCMViewPane = struct {
                 const action = self.groupActionColumn(index, width);
                 const right = if (action) |start| start else badge_start -| 1;
                 if (label_col < right) {
-                    const value = try ellipsize(self.allocator, row.label, right - label_col);
-                    defer self.allocator.free(value.text);
-                    try template.label.setTextContent(value.text);
-                    try template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
+                    try template.label.setTextContent(row.label);
+                    try template.label.setStyle(scmRowClippedTextStyle(label_col, right - label_col, base_fg));
                 }
                 if (action) |start| {
                     const hovered = self.hovered_row == index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
@@ -2158,10 +2131,8 @@ pub const SCMViewPane = struct {
                 const right = width -| 2;
                 if (label_col < right) {
                     const name_col = try self.renderFileIcon(template, row, label_col);
-                    const value = try ellipsize(self.allocator, row.label, right -| name_col);
-                    defer self.allocator.free(value.text);
-                    try template.label.setTextContent(value.text);
-                    try template.label.setStyle(scmRowTextStyle(name_col, right -| name_col, base_fg));
+                    try template.label.setTextContent(row.label);
+                    try template.label.setStyle(scmRowClippedTextStyle(name_col, right -| name_col, base_fg));
                 }
             },
             .resource => try self.renderScmResourceTemplate(template, index, width, background, dim_fg, palette, base_fg, selected and details.focused),
@@ -2219,20 +2190,17 @@ pub const SCMViewPane = struct {
             }
         }
         const name_width = right - label_col;
-        const value = try ellipsize(self.allocator, row.label, name_width);
-        defer self.allocator.free(value.text);
-        try template.label.setTextContent(value.text);
-        var label_style = scmRowTextStyle(label_col, name_width, name_color);
+        const label_width = ui.text.width(row.label);
+        try template.label.setTextContent(row.label);
+        var label_style = scmRowClippedTextStyle(label_col, name_width, name_color);
         if (row.strike_through) label_style.strikethrough = true;
         try template.label.setStyle(label_style);
-        if (!value.truncated) {
+        if (label_width <= name_width) {
             if (row.description) |description| {
-                const description_col = label_col + value.width + 1;
+                const description_col = label_col + label_width + 1;
                 if (description_col < right) {
-                    const detail = try ellipsize(self.allocator, description, right - description_col);
-                    defer self.allocator.free(detail.text);
-                    try template.description.setTextContent(detail.text);
-                    var detail_style = scmRowTextStyle(description_col, right - description_col, dim_fg);
+                    try template.description.setTextContent(description);
+                    var detail_style = scmRowClippedTextStyle(description_col, right - description_col, dim_fg);
                     if (row.strike_through) detail_style.strikethrough = true;
                     try template.description.setStyle(detail_style);
                 }

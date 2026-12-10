@@ -29,7 +29,7 @@ const styles = [_]ui.Style{
     .{ .position = .relative, .display = .flex, .height = .{ .cells = 1 }, .width = .{ .cells = dropdown_width }, .flex_shrink = 0, .justify_content = .center },
     .{ .display = .flex, .align_items = .center, .overflow = .hidden },
     .{ .display = .flex, .padding = .{ .left = 1 }, .flex_shrink = 0, .white_space = .pre },
-    .{ .white_space = .pre, .overflow = .hidden, .flex_grow = 1, .flex_shrink = 1, .padding = .{ .left = 1 } },
+    .{ .white_space = .pre, .overflow = .hidden, .text_overflow = .ellipsis, .flex_grow = 1, .flex_shrink = 1, .min_width = .{ .cells = 0 }, .padding = .{ .left = 1 } },
     .{ .display = .flex, .flex_shrink = 0 },
     .{ .display = .flex, .justify_content = .center, .width = .{ .cells = inline_action_width }, .flex_shrink = 0, .pointer = .pointer },
 };

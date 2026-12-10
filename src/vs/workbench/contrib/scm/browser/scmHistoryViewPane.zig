@@ -1532,26 +1532,20 @@ pub const SCMHistoryViewPane = struct {
                 const label_end = action_start orelse (width -| css.right_inset);
                 const label_area = label_end -| graph_width;
                 const badges = try self.historyBadges(doc, vm.history_item, colors, label_area / 2);
-                const label_width = label_area -| (badges.width + 1);
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
                 try label.setStyle(.{ .color = foreground, .bold = vm.kind == .head });
-                const subject_text = try truncate(self.allocator, vm.history_item.subject, label_width);
-                defer self.allocator.free(subject_text);
-                _ = try label.appendText(subject_text);
-                const left = label_width -| doc.measureText(subject_text);
+                // Subject and author share the label's inline line; the shared
+                // ellipsis trims the author when the subject fills it.
+                _ = try label.appendText(vm.history_item.subject);
                 if (vm.history_item.author) |author| {
-                    if (left > 2) {
-                        const description = try doc.createElement(.span);
-                        try description.setStyle(.{
-                            .color = if (selected) colors.selection_foreground else colors.dim,
-                            .padding = .{ .left = 1 },
-                        });
-                        const author_text = try truncate(self.allocator, author, left - 1);
-                        defer self.allocator.free(author_text);
-                        _ = try description.appendText(author_text);
-                        _ = try label.appendChild(description);
-                    }
+                    const description = try doc.createElement(.span);
+                    try description.setStyle(.{
+                        .color = if (selected) colors.selection_foreground else colors.dim,
+                        .padding = .{ .left = 1 },
+                    });
+                    _ = try description.appendText(author);
+                    _ = try label.appendChild(description);
                 }
                 _ = try line.appendChild(label);
                 _ = try line.appendChild(badges.node);
@@ -1704,21 +1698,25 @@ pub const SCMHistoryViewPane = struct {
             else
                 try self.allocator.dupe(u8, glyph);
             defer self.allocator.free(text);
-            const label = try truncate(self.allocator, text, available - used - 2);
-            defer self.allocator.free(label);
+            const content_width = (available -| used) -| 2;
             const badge = try doc.createElement(.span);
-            try badge.setStyle(.{
+            const badge_style = ui.Style{
                 .padding = .{ .left = 1, .right = 1 },
                 .flex_shrink = 0,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .text_overflow = .ellipsis,
+                .max_width = .{ .cells = @floatFromInt(content_width) },
                 .background = if (reference.color) |color| resolveColorId(self.theme, color) else colors.badge_background,
                 .color = if (reference.color != null)
                     (if (self.theme) |theme| theme.colorOr("scmGraph.historyItemHoverLabelForeground", colors.background) else colors.background)
                 else
                     colors.badge_foreground,
-            });
-            _ = try badge.appendText(label);
+            };
+            try badge.setStyle(badge_style);
+            _ = try badge.appendText(text);
             _ = try badges.appendChild(badge);
-            used += doc.measureText(label) + 2;
+            used += @min(doc.measureText(text), content_width) + 2;
         }
         return .{ .node = badges, .width = used };
     }
@@ -1769,25 +1767,6 @@ pub const SCMHistoryViewPane = struct {
         map.clearRetainingCapacity();
     }
 };
-
-fn truncate(allocator: Allocator, text: []const u8, max_width: usize) ![]u8 {
-    if (max_width == 0) return allocator.dupe(u8, "");
-    var width: usize = 0;
-    var index: usize = 0;
-    var ellipsis_end: usize = 0;
-    while (index < text.len) {
-        const decoded = ui.dom.decodeAt(text, index);
-        if (decoded.len == 0) break;
-        const cells = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width + cells > max_width) {
-            return std.fmt.allocPrint(allocator, "{s}…", .{text[0..ellipsis_end]});
-        }
-        width += cells;
-        index += decoded.len;
-        if (width < max_width) ellipsis_end = index;
-    }
-    return allocator.dupe(u8, text[0..index]);
-}
 
 fn indentText(allocator: Allocator, cells: usize) ![]u8 {
     const result = try allocator.alloc(u8, cells);
