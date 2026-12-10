@@ -6,7 +6,29 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from terminal import Fixture, ProcessTree, Session, TerminalScreen
+from terminal import ALT_Q, Fixture, ProcessTree, Session, TerminalScreen
+
+
+class QuitTests(unittest.TestCase):
+    def test_quit_retries_the_chord_after_a_split_read(self):
+        state = {"sends": 0}
+
+        def poll():
+            return 0 if state["sends"] >= 2 else None
+
+        def send(data):
+            self.assertEqual(ALT_Q, data)
+            state["sends"] += 1
+
+        session = Session.__new__(Session)
+        session.send = send
+        session.pump = Mock()
+        session.process = Mock()
+        session.process.poll = poll
+        session.wait_for_exit = Mock()
+        session.quit(timeout=0.3)
+        self.assertEqual(2, state["sends"])
+        session.wait_for_exit.assert_called_once_with(0)
 
 
 class TerminalScreenTests(unittest.TestCase):
