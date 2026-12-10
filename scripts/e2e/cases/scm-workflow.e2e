@@ -1,3 +1,4 @@
+# platforms: linux, macos
 # Two distant changes in the same file distinguish hunk actions from file actions.
 file whole.txt "whole before\n"
 file hunks.txt "keep before\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave before\n"

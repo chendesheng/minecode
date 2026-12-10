@@ -1,6 +1,7 @@
 """DSL parser and interpreter tests without starting Minecode."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -95,17 +96,17 @@ class DSLTests(unittest.TestCase):
             'settings {"editor.tabSize": 2, "vim.enabled": true}\n'
             'launch "folder/my file.txt" --cols 100 --rows 30 --session\n'
             'expect screen() "Parent"\n')
-        self.assertEqual((self.fixture.workspace / "folder/my file.txt").read_text(),
+        self.assertEqual((self.fixture.workspace / "folder/my file.txt").read_text(encoding="utf-8"),
                          'line one\n"quote" \\ unicode 界\n')
-        self.assertEqual((self.fixture.workspace / "source.py").read_text(),
+        self.assertEqual((self.fixture.workspace / "source.py").read_text(encoding="utf-8"),
                          '# literal comment\nprint("hi")\n\n')
-        self.assertEqual((self.fixture.workspace / "indented.txt").read_text(), "    keep this indent\n")
+        self.assertEqual((self.fixture.workspace / "indented.txt").read_text(encoding="utf-8"), "    keep this indent\n")
         files, options = self.fixture.launches[0]
         self.assertEqual(files, (self.fixture.workspace / "folder/my file.txt",))
         self.assertEqual(options, {"cols": 100, "rows": 30, "session": True,
                                    "no_workspace": False})
         self.assertTrue(self.fixture.sessions[0].closed)
-        self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text())
+        self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text(encoding="utf-8"))
 
     def test_sh_action_runs_scripts_and_heredocs_in_the_fixture(self):
         self.run_script(
@@ -116,10 +117,11 @@ class DSLTests(unittest.TestCase):
             'SCRIPT\n'
             'launch\n'
             'sh "printf \'live\\n\' > live.txt"\n')
-        self.assertEqual((self.fixture.workspace / "inline.txt").read_text(), "inline\n")
-        self.assertEqual((self.fixture.workspace / "multi.txt").read_text(), "multi\nline\n")
-        self.assertTrue((self.fixture.workspace / "multi.txt").stat().st_mode & 0o111)
-        self.assertEqual((self.fixture.workspace / "live.txt").read_text(), "live\n")
+        self.assertEqual((self.fixture.workspace / "inline.txt").read_text(encoding="utf-8"), "inline\n")
+        self.assertEqual((self.fixture.workspace / "multi.txt").read_text(encoding="utf-8"), "multi\nline\n")
+        if os.name != "nt":
+            self.assertTrue((self.fixture.workspace / "multi.txt").stat().st_mode & 0o111)
+        self.assertEqual((self.fixture.workspace / "live.txt").read_text(encoding="utf-8"), "live\n")
         with self.assertRaises(ScriptError):
             self.parse('sh\nlaunch\n')
 
@@ -135,8 +137,8 @@ class DSLTests(unittest.TestCase):
         with patch("terminal.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="ok")) as run:
             self.run_script(f'install-extension {spec} --timeout 5\nlaunch\n')
         argv, = run.call_args.args
-        self.assertEqual(argv, [self.fixture.installation.launcher, "--user-data-dir", self.fixture.profile,
-                                "--extensions-dir", self.fixture.extensions, "--install-extension", spec])
+        self.assertEqual(argv, [self.fixture.installation.launcher, "--user-data-dir", str(self.fixture.profile),
+                                "--extensions-dir", str(self.fixture.extensions), "--install-extension", spec])
         self.assertEqual(run.call_args.kwargs["env"], self.fixture.env)
         self.assertEqual(run.call_args.kwargs["cwd"], self.fixture.workspace)
         self.assertEqual(run.call_args.kwargs["timeout"], 5)
@@ -156,7 +158,7 @@ class DSLTests(unittest.TestCase):
 
     def test_fswatch_region_and_log_regex(self):
         log = self.fixture.profile / "logs/changes.log"
-        log.parent.mkdir()
+        log.parent.mkdir(exist_ok=True)
         log.write_text("create file temporary\ndelete file temporary\n")
         with patch("dsl.FileChanges") as watcher:
             self.run_script(
@@ -466,6 +468,7 @@ class DSLTests(unittest.TestCase):
                 _, step = self.parse(f'launch\nexpect screen() "{name}"\n')
                 self.assertEqual((step.command, step.args), ("expect", [name]))
 
+    @unittest.skipIf(os.name == "nt", "Windows filenames cannot contain quotes")
     def test_file_subject_preserves_the_quoted_argument(self):
         self.run_script(
             'file "--a (b), \\"c\\".ts" "value\\n"\n'
@@ -572,6 +575,9 @@ class DSLTests(unittest.TestCase):
         ]
         for source, message in examples:
             with self.subTest(source=source):
+                if os.name == "nt" and source == "launch /tmp/outside\n":
+                    # `/tmp/...` is not an absolute path on Windows.
+                    continue
                 with self.assertRaisesRegex(ScriptError, message):
                     self.parse(source)
         self.assertFalse(self.fixture.sessions)

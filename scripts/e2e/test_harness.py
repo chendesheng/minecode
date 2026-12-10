@@ -1,4 +1,5 @@
 """Tests for observing current frames, independent of the Minecode process."""
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,6 +79,7 @@ class TerminalScreenTests(unittest.TestCase):
         terminal.feed(b"\x1b[ q")
         self.assertEqual(terminal.cursor_style, "default")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
     def test_close_does_not_signal_a_reaped_process_group(self):
         session = Session.__new__(Session)
         session.process = Mock()

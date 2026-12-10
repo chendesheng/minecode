@@ -978,6 +978,17 @@ console output; the host converts ANSI/UTF-8 frames to UTF-16 for real console
 handles and leaves redirected output in UTF-8. Specialized UI
 stress and strict reference-conformance reports run separately.
 
+The installed-workflow suite (`scripts/e2e`) runs in the native CI matrix. It
+drives the staged launcher through a native PTY on Linux/macOS and through a
+directly created ConPTY (`scripts/e2e/conpty.py`) on Windows, so the editor
+keeps the runner's token and integrity level; pywinpty's Low-integrity
+children cannot use the Windows certificate store. Cases declare
+`# platforms:`; the Windows job runs the 23 portable cases plus the driver
+unit tests, while the POSIX-only cases cover POSIX shell command lines,
+editor undo/close chords, task-picker semantics, external URL opener capture,
+workspace-settings EOL formatting, and the SCM hunk workflow. The POSIX-native
+job keeps the full case set and the pinned TypeScript gallery case.
+
 `.github/workflows/release.yml` builds the release archives for Linux x86_64,
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using
 `-Donig-static=true` so the binary has no runtime `libonig` dependency. Every

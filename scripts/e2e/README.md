@@ -53,8 +53,29 @@ python scripts/e2e/run.py --package-dir /tmp/minecode-pinned scripts/e2e/pinned/
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e ./my-test.e2e
 ```
 
-The runner validates all selected scripts before starting anything. The POSIX
-`zig build test-gallery-extensions` target includes both TypeScript gallery
+### Windows
+
+Stage the runtime outside the checkout and run with a normal-integrity Python.
+The driver creates the ConPTY directly, so no extra package is required:
+
+```powershell
+python -m venv "$env:TEMP\minecode-e2e-venv"
+& "$env:TEMP\minecode-e2e-venv\Scripts\python.exe" -m pip install -r scripts\e2e\requirements.txt
+zig build exe -Dcpu=baseline -Dstrip=true
+$package = "$env:TEMP\minecode-e2e-package"
+zig build builtin-extensions host -Dcpu=baseline -Dstrip=true --prefix $package -Dgallery-extensions=true
+New-Item -ItemType Directory -Force "$package\bin" | Out-Null
+Copy-Item zig-out\bin\minecode.exe "$package\bin" -Force
+& "$env:TEMP\minecode-e2e-venv\Scripts\python.exe" scripts\e2e\run.py --package-dir $package
+```
+
+Keep the staged package and the Python environment outside a checkout that a
+sandbox marks Low integrity: Windows lowers a process to the integrity of its
+image. CI stages into `$RUNNER_TEMP` for the same reason. ConPTY requires
+Windows 10 1809 or newer.
+
+The runner validates all selected scripts before starting anything. The
+`zig build test-gallery-extensions` target (POSIX) includes both TypeScript gallery
 cases and requires the Python dependencies above. Each script gets a fresh
 workspace, HOME, profile, and extensions directory.
 The fixture records desktop URL opens in `external-opens.log`. A case can
@@ -68,10 +89,24 @@ reports include the script filename and line, the last screen, terminal
 transcript, sent input, and application logs; use `--artifacts-dir DIR` to
 choose the destination.
 
-On Linux and macOS, CI copies the Debug executable from the native build
-into two package directories outside the checkout. The default cases use
-the slim runtime. The offline TypeScript case uses the same executable
-with the pinned language server and SDK.
+On Linux and macOS, CI copies the Debug executable from the native build into
+two package directories outside the checkout; Windows stages the Debug
+executable and slim runtime into `$RUNNER_TEMP`. The default cases use the
+slim runtime. The offline TypeScript case uses the same executable with the
+pinned language server and SDK. CI runs the driver unit tests and the portable
+workflow cases on Windows as well.
+
+## Platform selection
+
+A leading comment such as `# platforms: linux, macos` limits a case to the
+listed platforms; without it every platform runs the case. `run.py --list`
+shows the cases for the current platform. Windows runs the 23 portable cases.
+The POSIX-only cases cover integrated-terminal POSIX shell commands
+(`terminal`, `terminal-suggest`, `extension-host-restart`), editor
+undo/close control chords (`basic-editing`, `editor`, `dirty-buffer-close`),
+the task picker (`tasks`), external URL opener capture (`markdown`),
+workspace-settings EOL formatting (`editor-guide-settings`), and the SCM hunk
+workflow (`scm-workflow`).
 
 ## Syntax
 

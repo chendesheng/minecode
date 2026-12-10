@@ -1,3 +1,4 @@
+# platforms: linux, macos
 settings {"files.hotExit":"off"}
 
 # Manually restore the saved text without Undo, leaving the buffer dirty.

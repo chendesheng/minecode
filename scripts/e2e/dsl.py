@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 import json
 import math
+import os
 from pathlib import Path
 import re
 
@@ -597,9 +598,16 @@ def fixture_path(base, name):
     path_name(name)
     # Base paths come from the fixture, never from an argument. Resolve the
     # candidate to reject traversal through existing symlinks as well.
-    base = Path(base)
+    base = Path(base).resolve()
     path = (base / name).resolve()
-    if not path.is_relative_to(base.absolute()):
+    if os.name == "nt":
+        # Windows paths are case-insensitive, and resolve() may canonicalize
+        # the case of an existing parent component.
+        base_text = os.path.normcase(str(base))
+        path_text = os.path.normcase(str(path))
+        if path_text != base_text and not path_text.startswith(base_text + os.sep):
+            raise ValueError(f"path escapes fixture directory: {name!r}")
+    elif not path.is_relative_to(base):
         raise ValueError(f"path escapes fixture directory: {name!r}")
     return path
 
@@ -720,7 +728,12 @@ class Interpreter:
             return any(y == cursor.y and x <= col < x + cell_width(text) for y, x, text in rows)
         if cmd == "expect file":
             path = self.workspace_path(args[0])
-            return path.is_file() and path.read_bytes() == args[1].encode("utf-8")
+            try:
+                return path.is_file() and path.read_bytes() == args[1].encode("utf-8")
+            except PermissionError:
+                # Windows file sharing can briefly deny a read while the editor
+                # or its extension host has the file open.
+                return False
         if cmd in {"expect extension-host ready", "expect log"}:
             log = self.log_path("main.log" if cmd == "expect extension-host ready" else args[0])
             needles = ["startup: extension-host-ready="] if cmd == "expect extension-host ready" else args[1:]

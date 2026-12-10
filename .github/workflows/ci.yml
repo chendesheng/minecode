@@ -224,8 +224,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-      # The installed application driver currently uses POSIX PTY APIs.
-      # Keep the complete native and extension-host suite above on all OSes.
+      # The installed application driver runs on native PTYs here and on
+      # ConPTY in the Windows (e2e) job; keep the full native suite on POSIX.
       - name: Test installed TUI workflows (POSIX)
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         timeout-minutes: 30
@@ -430,6 +430,44 @@ jobs:
             }
             exit $code
           }
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Test installed TUI workflows (Windows)
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv "$env:RUNNER_TEMP\minecode-e2e-venv"
+          $py = "$env:RUNNER_TEMP\minecode-e2e-venv\Scripts\python.exe"
+          & $py -m pip install -r scripts\e2e\requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $py -m unittest discover -s scripts\e2e -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The e2e runner launches the installed binary, so build and stage it
+          # outside the checkout just like the POSIX native job does.
+          zig build exe -Dcpu=baseline -Dstrip=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = (Join-Path $env:RUNNER_TEMP 'minecode-e2e').Replace('\', '/')
+          zig build builtin-extensions host -Dcpu=baseline -Dstrip=true --prefix $package -Dgallery-extensions=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force (Join-Path $package 'bin') | Out-Null
+          Copy-Item zig-out\bin\minecode.exe (Join-Path $package 'bin') -Force
+          & $py scripts\e2e\run.py --package-dir $package --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -and (Test-Path "$env:RUNNER_TEMP\minecode-e2e-artifacts")) {
+            Get-ChildItem "$env:RUNNER_TEMP\minecode-e2e-artifacts" -Recurse -Filter failure.txt -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Output ("::error::" + $_.FullName); Get-Content $_.FullName | Select-Object -First 30 }
+          }
+          exit $code
+      - name: Preserve installed TUI failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: installed-tui-e2e-Windows
+          path: ${{ runner.temp }}/minecode-e2e-artifacts/
+          if-no-files-found: ignore
       - name: Preserve extension-host logs on failure
         if: failure()
         uses: actions/upload-artifact@v6

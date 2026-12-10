@@ -1,10 +1,13 @@
-"""Black-box POSIX PTY driver for the installed Minecode launcher."""
+"""Black-box pseudo-terminal driver for the installed Minecode launcher.
+
+POSIX uses a native PTY (`pty`/`termios`); Windows uses a directly created
+ConPTY so the editor inherits the caller's token and integrity level. Screen
+parsing, key encoding, hit testing and process tracking are shared.
+"""
 import errno
-import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import shutil
@@ -12,11 +15,19 @@ import signal
 import struct
 import subprocess
 import sys
-import termios
 import time
 
 import psutil
 import pyte
+
+WINDOWS = sys.platform == "win32"
+
+if WINDOWS:
+    from conpty import ConPtyProcess
+else:
+    import fcntl
+    import pty
+    import termios
 
 ENTER = b"\r"
 ESC = b"\x1b"
@@ -30,6 +41,27 @@ RIGHT = b"\x1b[C"
 HOME = b"\x1b[H"
 END = b"\x1b[F"
 WHEEL_CODES = {"up": 64, "down": 65, "left": 66, "right": 67}
+
+
+def _find_posix_shell():
+    """Return a POSIX shell for fixture scripts on Windows.
+
+    The workflow cases create Git repositories and hooks with `sh` blocks;
+    Git for Windows provides the bash/sh pair used by CI.
+    """
+    if not WINDOWS:
+        return "/bin/sh"
+    candidates = [shutil.which("bash"), shutil.which("sh")]
+    for base in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles")):
+        if base:
+            candidates.extend([
+                str(Path(base) / "Git" / "bin" / "bash.exe"),
+                str(Path(base) / "Git" / "usr" / "bin" / "bash.exe"),
+            ])
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
 
 
 class TerminalScreen:
@@ -85,8 +117,11 @@ class TerminalScreen:
 class Installation:
     def __init__(self, prefix, *, staged=False):
         self.prefix = Path(prefix).resolve(strict=True)
-        self.launcher = self.prefix / "bin/minecode"
-        self.package = self.launcher.resolve(strict=True).parent.parent
+        launcher = self.prefix / ("bin/minecode.exe" if WINDOWS else "bin/minecode")
+        if WINDOWS and not launcher.is_file():
+            launcher = self.prefix / "bin/minecode"
+        self.launcher = launcher.resolve(strict=True)
+        self.package = self.launcher.parent.parent
         if staged and self.package != self.prefix:
             raise ValueError(f"Launcher is outside the staged package: {self.launcher}")
         if not staged and not self.package.is_relative_to(self.prefix / "opt/minecode"):
@@ -94,7 +129,7 @@ class Installation:
         for asset in ("share/minecode/extensions", "lib/minecode/extensionHost.mjs"):
             if not (self.package / asset).exists():
                 raise ValueError(f"Required installed asset missing: {self.package / asset}")
-        if not os.access(self.launcher, os.X_OK):
+        if not WINDOWS and not os.access(self.launcher, os.X_OK):
             raise ValueError(f"Launcher is not executable: {self.launcher}")
 
 
@@ -107,70 +142,142 @@ class Fixture:
         self.profile = root / "profile"
         self.home = root / "home"
         self.extensions = root / "extensions"
-        for directory in (self.workspace, self.profile / "User", self.home, self.extensions):
-            directory.mkdir(parents=True)
-        # Keep desktop URL opens inside the fixture and record their exact argument.
+        self.tmp_dir = root / "tmp"
+        self.shell = _find_posix_shell()
+        directories = [self.workspace, self.profile / "User", self.profile / "logs",
+                       self.home, self.extensions, self.tmp_dir]
+        if WINDOWS:
+            self.appdata = self.home / "AppData/Roaming"
+            self.local_appdata = self.home / "AppData/Local"
+            directories.extend((self.appdata, self.local_appdata))
+        else:
+            self.appdata = None
+            self.local_appdata = None
+        for directory in directories:
+            directory.mkdir(parents=True, exist_ok=True)
+        # Keep desktop URL opens inside the fixture where the platform uses an
+        # external opener; Windows shells may open URLs through ShellExecute.
         helpers = root / "bin"
-        helpers.mkdir()
-        opener = helpers / ("open" if sys.platform == "darwin" else "xdg-open")
-        opener.write_text(
-            '#!/bin/sh\n[ "$#" -eq 1 ] || exit 1\n'
-            'printf "<%s>\\n" "$1" >> "$MINECODE_E2E_OPEN_LOG"\n'
-        )
-        opener.chmod(0o755)
+        helpers.mkdir(exist_ok=True)
+        if WINDOWS:
+            log = "%MINECODE_E2E_OPEN_LOG%"
+            for name in ("xdg-open.cmd", "open.cmd"):
+                (helpers / name).write_text(
+                    f'@echo off\r\necho ^<%~1^> >> "{log}"\r\n', encoding="ascii"
+                )
+        else:
+            opener = helpers / ("open" if sys.platform == "darwin" else "xdg-open")
+            opener.write_text(
+                '#!/bin/sh\n[ "$#" -eq 1 ] || exit 1\n'
+                'printf "<%s>\\n" "$1" >> "$MINECODE_E2E_OPEN_LOG"\n'
+            )
+            opener.chmod(0o755)
         self.settings({
             "workbench.iconMode": "plain",
             "files.autoSave": "off",
             "editor.quickSuggestions": False,
             "editor.wordBasedSuggestions": "off",
+            "extensions.autoCheckUpdates": False,
+            "extensions.autoUpdate": False,
+            "files.eol": "\n",
             "terminal.integrated.defaultProfile.linux": "bash",
             "terminal.integrated.defaultProfile.osx": "bash",
         })
+        self.env = self._environment(helpers)
+        self.session_count = 0
+
+    def _environment(self, helpers):
         # Do not inherit user profiles, extension paths, credentials or Git
         # settings; only explicitly required process/locale settings.
-        self.env = {
-            "PATH": os.pathsep.join((str(helpers), os.environ["PATH"])), "HOME": str(self.home),
+        common = {
             "MINECODE_E2E_OPEN_LOG": str(self.profile / "logs/external-opens.log"),
-            "XDG_CONFIG_HOME": str(self.home / "config"),
-            "XDG_DATA_HOME": str(self.home / "data"),
-            "XDG_CACHE_HOME": str(self.home / "cache"),
             "TERM": "xterm-256color", "COLORTERM": "truecolor",
-            "LANG": "en_US.UTF-8", "SHELL": "/bin/bash",
-            "BASH_SILENCE_DEPRECATION_WARNING": "1",
+            "LANG": "en_US.UTF-8",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
         }
-        if "TMPDIR" in os.environ:
-            self.env["TMPDIR"] = os.environ["TMPDIR"]
-        self.session_count = 0
+        if not WINDOWS:
+            env = {
+                "PATH": os.pathsep.join((str(helpers), os.environ["PATH"])),
+                "HOME": str(self.home),
+                "XDG_CONFIG_HOME": str(self.home / "config"),
+                "XDG_DATA_HOME": str(self.home / "data"),
+                "XDG_CACHE_HOME": str(self.home / "cache"),
+                "SHELL": "/bin/bash",
+                "BASH_SILENCE_DEPRECATION_WARNING": "1",
+                **common,
+            }
+            if "TMPDIR" in os.environ:
+                env["TMPDIR"] = os.environ["TMPDIR"]
+            return env
+
+        env = {
+            key: os.environ[key]
+            for key in (
+                "SystemRoot", "windir", "COMSPEC", "PATHEXT",
+                "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
+                "NUMBER_OF_PROCESSORS", "OS", "PROGRAMDATA", "PROGRAMFILES",
+                "PROGRAMFILES(X86)", "PROGRAMW6432", "USERNAME", "USERDOMAIN",
+            )
+            if key in os.environ
+        }
+        path_parts = [str(helpers)]
+        if self.shell:
+            root = Path(self.shell).parent
+            while root.parent != root and root.name.lower() != "git":
+                root = root.parent
+            if root.name.lower() == "git":
+                path_parts.extend(str(root / sub) for sub in
+                                  ("usr/bin", "mingw64/bin", "cmd", "bin"))
+        path_parts.append(os.environ.get("PATH", ""))
+        env.update({
+            **common,
+            "PATH": os.pathsep.join(path_parts),
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            "APPDATA": str(self.appdata),
+            "LOCALAPPDATA": str(self.local_appdata),
+            "TEMP": str(self.tmp_dir),
+            "TMP": str(self.tmp_dir),
+            "SHELL": self.shell or "",
+        })
+        return env
 
     def settings(self, values):
         path = self.profile / "User/settings.json"
-        settings = json.loads(path.read_text()) if path.exists() else {}
+        settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         settings.update(values)
-        path.write_text(json.dumps(settings))
+        path.write_text(json.dumps(settings), encoding="utf-8")
 
     def file(self, name, text):
         path = self.workspace / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        # Write exact bytes: text-mode writes translate LF to CRLF on Windows,
+        # which would change the EOL the editor detects for every fixture.
+        path.write_bytes(text.encode("utf-8"))
         return path
 
     def sh(self, script):
         """Run a POSIX shell script in the fixture workspace and environment."""
-        result = subprocess.run(["/bin/sh", "-c", script], cwd=self.workspace,
+        if self.shell is None:
+            raise AssertionError("No POSIX shell is available for the fixture")
+        result = subprocess.run([self.shell, "-c", script], cwd=self.workspace,
                                 env=self.env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace")
         if result.returncode:
             raise AssertionError(f"shell script exited {result.returncode}\n{result.stdout}")
-        return result.stdout
+        return result.stdout.replace("\r\n", "\n") if WINDOWS else result.stdout
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.workspace,
-                                       env=self.env, text=True, stderr=subprocess.STDOUT)
+        output = subprocess.check_output(
+            ["git", *args], cwd=self.workspace, env=self.env, text=True,
+            encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
+        )
+        return output.replace("\r\n", "\n") if WINDOWS else output
 
     def cli(self, *args):
-        return [self.installation.launcher, "--user-data-dir", self.profile,
-                "--extensions-dir", self.extensions, *args]
+        return [str(self.installation.launcher), "--user-data-dir", str(self.profile),
+                "--extensions-dir", str(self.extensions), *(str(arg) for arg in args)]
 
     def install_extension(self, spec, timeout):
         try:
@@ -185,7 +292,7 @@ class Fixture:
         # The CLI can return success for an already bundled extension. Require
         # the requested user installation in this fixture's actual inventory.
         inventory = self.extensions / "extensions.json"
-        entries = json.loads(inventory.read_text()) if inventory.is_file() else []
+        entries = json.loads(inventory.read_text(encoding="utf-8")) if inventory.is_file() else []
         identifier, _, version = spec.partition("@")
         if not any(entry["identifier"]["id"].lower() == identifier.lower() and
                    (not version or version == "prerelease" or entry["version"] == version)
@@ -226,7 +333,7 @@ class ProcessTree:
     def running(self, match=None):
         alive = []
         for child, args in self.children.items():
-            if match is not None and not any(arg == match or arg.endswith("/" + match) for arg in args):
+            if match is not None and not self._matches(args, match):
                 continue
             try:
                 if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
@@ -234,6 +341,19 @@ class ProcessTree:
             except psutil.NoSuchProcess:
                 continue
         return alive
+
+    @staticmethod
+    def _matches(args, match):
+        if WINDOWS:
+            target = match.lower()
+            target_exe = target if target.endswith(".exe") else target + ".exe"
+            for arg in args:
+                normalized = arg.replace("\\", "/").lower()
+                base = normalized.rsplit("/", 1)[-1]
+                if normalized == target or normalized.endswith("/" + target) or base in (target, target_exe):
+                    return True
+            return False
+        return any(arg == match or arg.endswith("/" + match) for arg in args)
 
     def expect_stopped(self, match, timeout):
         deadline = time.monotonic() + timeout
@@ -260,18 +380,25 @@ class Session:
         self.transcript = bytearray()
         self.inputs = []
         self.expected_crash = False
-        self.master, slave = pty.openpty()
-        try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-            self.process = subprocess.Popen(
-                fixture.cli(*files),
-                cwd=fixture.workspace, env=fixture.env, stdin=slave,
-                stdout=slave, stderr=slave, start_new_session=True)
-        except BaseException:
-            os.close(self.master)
-            raise
-        finally:
-            os.close(slave)
+        if WINDOWS:
+            self.pty = ConPtyProcess(fixture.cli(*files), cwd=str(fixture.workspace),
+                                     env=fixture.env, cols=cols, rows=rows)
+            self.master = None
+            self.process = self.pty
+        else:
+            self.pty = None
+            self.master, slave = pty.openpty()
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                self.process = subprocess.Popen(
+                    fixture.cli(*files),
+                    cwd=fixture.workspace, env=fixture.env, stdin=slave,
+                    stdout=slave, stderr=slave, start_new_session=True)
+            except BaseException:
+                os.close(self.master)
+                raise
+            finally:
+                os.close(slave)
 
         self.process_tree = ProcessTree(self.process.pid)
 
@@ -279,23 +406,36 @@ class Session:
     def text(self):
         return "\n".join(self.screen.display)
 
+    def _readable(self, timeout):
+        try:
+            return bool(select.select([self.master], [], [], timeout)[0])
+        except (OSError, ValueError):
+            return False
+
     def pump(self, timeout=0.05):
-        if not select.select([self.master], [], [], timeout)[0]:
+        if WINDOWS:
+            data = self.pty.read(timeout)
+            if not data:
+                return
+            self.transcript.extend(data)
+            self.terminal.feed(data)
+            return
+        if not self._readable(timeout):
             return
         # Drain everything already available before evaluating a predicate.
         # Bound each batch so a noisy child cannot starve the timeout.
         for _ in range(32):
             try:
-                data = os.read(self.master, 65536)
+                data = self.master.recv(65536) if WINDOWS else os.read(self.master, 65536)
             except OSError as error:
-                if error.errno == errno.EIO:  # PTY slave closed
+                if WINDOWS or error.errno == errno.EIO:  # PTY slave closed
                     return
                 raise
             if not data:
                 return
             self.transcript.extend(data)
             self.terminal.feed(data)
-            if not select.select([self.master], [], [], 0)[0]:
+            if not self._readable(0):
                 return
 
     def wait(self, predicate, description, timeout=20):
@@ -316,12 +456,19 @@ class Session:
 
     def wait_host(self):
         log = self.fixture.profile / "logs/main.log"
-        self.wait(lambda: log.exists() and "startup: extension-host-ready=" in log.read_text(),
+        self.wait(lambda: log.exists() and "startup: extension-host-ready=" in log.read_text(
+            encoding="utf-8", errors="replace"),
                   "installed Node extension host ready", timeout=45)
 
     def send(self, *keys):
         data = b"".join(key.encode() if isinstance(key, str) else key for key in keys)
         self.inputs.append(repr(data))
+        if WINDOWS:
+            try:
+                self.pty.write(data)
+            except OSError as error:
+                raise AssertionError(f"Failed to write to the ConPTY: {error}") from error
+            return
         view = memoryview(data)
         while view:
             view = view[os.write(self.master, view):]
@@ -410,8 +557,11 @@ class Session:
     def resize(self, cols, rows):
         frames = self.terminal.frames
         self.screen.resize(lines=rows, columns=cols)
-        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-        os.kill(self.process.pid, signal.SIGWINCH)
+        if WINDOWS:
+            self.pty.resize(cols, rows)
+        else:
+            fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            os.kill(self.process.pid, signal.SIGWINCH)
         self.wait(lambda: self.terminal.frames > frames, "repaint after terminal resize")
 
     def expect_process(self, match, present, timeout):
@@ -446,6 +596,20 @@ class Session:
         self.process_tree.observe()
         if self.process.poll() is not None:
             raise AssertionError("Fixture already stopped before crash")
+        if WINDOWS:
+            try:
+                for child in psutil.Process(self.process.pid).children(recursive=True):
+                    child.kill()
+            except psutil.NoSuchProcess:
+                pass
+            self.process.kill()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired as error:
+                raise AssertionError("Fixture did not terminate after the crash") from error
+            self.expected_crash = True
+            self.process_tree.cleanup()
+            return
         self.process.kill()
         if self.process.wait(timeout=10) != -signal.SIGKILL:
             raise AssertionError(f"Fixture did not terminate with SIGKILL: {self.process.returncode}")
@@ -461,9 +625,9 @@ class Session:
 
     def dump(self):
         self.artifacts.mkdir(parents=True, exist_ok=True)
-        (self.artifacts / "screen.txt").write_text(self.text)
+        (self.artifacts / "screen.txt").write_text(self.text, encoding="utf-8")
         (self.artifacts / "terminal.ansi").write_bytes(self.transcript)
-        (self.artifacts / "input.txt").write_text("\n".join(self.inputs))
+        (self.artifacts / "input.txt").write_text("\n".join(self.inputs), encoding="utf-8")
         logs = self.fixture.profile / "logs"
         if logs.exists():
             shutil.copytree(logs, self.artifacts / "logs", dirs_exist_ok=True)
@@ -483,12 +647,24 @@ class Session:
                         self.terminate_group(signal.SIGKILL)
                         self.process.wait()
         finally:
-            os.close(self.master)
+            if WINDOWS:
+                self.pty.close()
+            else:
+                os.close(self.master)
 
     def terminate_group(self, sig):
         # Never signal a PGID after the leader has been reaped: the OS can
         # reuse that identifier for an unrelated process group.
         if self.process.poll() is not None:
+            return
+        if WINDOWS:
+            try:
+                process = psutil.Process(self.process.pid)
+                for child in process.children(recursive=True):
+                    child.kill()
+                process.kill()
+            except psutil.NoSuchProcess:
+                pass
             return
         try:
             os.killpg(self.process.pid, sig)

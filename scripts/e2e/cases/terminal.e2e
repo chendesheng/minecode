@@ -1,3 +1,4 @@
+# platforms: linux, macos
 file terminal.txt "TerminalFixtureText\n"
 launch terminal.txt
 expect screen() "TerminalFixtureText"

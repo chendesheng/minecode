@@ -1,3 +1,4 @@
+# platforms: linux, macos
 file restart-editor.txt "RestartEditorOriginal\n"
 launch restart-editor.txt
 expect screen(.editor) "RestartEditorOriginal"

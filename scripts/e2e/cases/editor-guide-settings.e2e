@@ -1,3 +1,4 @@
+# platforms: linux, macos
 file guides.zig "fn root() {\n    if (foo) {\n        while (bar) {\n            baz();\n        }\n    }\n}\n"
 file .minecode/settings.json "{}\n"
 settings {"workbench.colorCustomizations":{"editorBracketPairGuide.background1":"#ab0000","editorBracketPairGuide.activeBackground1":"#ab0000","editorBracketPairGuide.background2":"#00ab00","editorBracketPairGuide.activeBackground2":"#00ab00","editorBracketPairGuide.background3":"#0000ab","editorBracketPairGuide.activeBackground3":"#0000ab","editorIndentGuide.background1":"#444444","editorIndentGuide.activeBackground1":"#777777"}}

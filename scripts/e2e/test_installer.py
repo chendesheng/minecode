@@ -13,6 +13,7 @@ import unittest
 INSTALLER = Path(__file__).resolve().parents[2] / "scripts/install.sh"
 
 
+@unittest.skipUnless(os.name == "posix", "POSIX installer script")
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

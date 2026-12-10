@@ -1,3 +1,4 @@
+# platforms: linux, macos
 file first.txt <<TEXT
 alpha needle
 bravo needle

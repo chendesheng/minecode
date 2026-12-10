@@ -12,6 +12,7 @@ OLD = "a" * 40
 NEW = "b" * 40
 
 
+@unittest.skipUnless(os.name == "posix", "POSIX nightly publisher script")
 class PublisherTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
