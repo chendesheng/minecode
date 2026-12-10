@@ -297,7 +297,7 @@ for Linux (x86_64 and aarch64 musl), macOS (Apple Silicon) and Windows
 Main builds update a rolling [`nightly` prerelease](https://github.com/chendesheng/minecode/releases/tag/nightly);
 the default install script still selects the latest stable release.
 Pass `--prerelease` to select the advertised nightly commit's archive and checksum for your platform
-(requires `jq` or Python 3):
+(requires `jq` or a POSIX `awk`):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh -s -- --prerelease

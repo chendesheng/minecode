@@ -71,19 +71,21 @@ class InstallerTests(unittest.TestCase):
         return subprocess.check_output([prefix / "bin/minecode"], cwd=self.root,
                                        env=self.env, text=True).strip()
 
-    def restricted_path(self):
-        """PATH without a system unzip/PowerShell so the zip fallbacks run."""
+    def restricted_path(self, *, extra=(), python=True):
+        """PATH with only the listed tools, so the fallbacks run."""
         restricted = self.root / "restricted-bin"
         restricted.mkdir(exist_ok=True)
         for command in ("sh", "dirname", "mkdir", "mktemp", "grep", "cut",
                         "cp", "sha256sum", "shasum", "tar", "ln", "mv",
                         "rm", "rmdir", "readlink", "sed", "chmod", "gzip",
-                        "perl"):
+                        "perl") + tuple(extra):
             path = shutil.which(command)
             if path is not None:
                 (restricted / command).symlink_to(path)
-        (restricted / "python3").symlink_to(sys.executable)
+        if python:
+            (restricted / "python3").symlink_to(sys.executable)
         self.env["PATH"] = str(self.bin) + os.pathsep + str(restricted)
+        return restricted
 
     def test_relative_custom_dir_reinstall_and_default_isolation(self):
         prefix = self.repo / "install with spaces"
@@ -165,24 +167,37 @@ class InstallerTests(unittest.TestCase):
 
     def make_prerelease(self, sha, *, complete=True, prerelease=True, draft=False,
                         asset_sha=None, tag="nightly", target="macos-arm64",
-                        extension="tar.gz"):
+                        extension="tar.gz", archive_state="uploaded",
+                        checksum_state="uploaded",
+                        published_at="2026-01-01T00:00:00Z"):
         package = "minecode-1.2.3-g" + (asset_sha or sha)[:12] + "-" + target
         archive = package + "." + extension
+        assets = [{"name": archive, "state": archive_state,
+                   "uploader": {"login": "github-actions[bot]", "id": 1}}]
+        if complete:
+            assets.append({"name": archive + ".sha256",
+                           "state": checksum_state})
+        # Release notes are JSON strings in the API response. Text that looks
+        # like metadata must not be treated as fields by the fallback scanner.
+        body = ('Development notes {"assets": ['
+                '{"name": "minecode-9.9.9-g' + sha[:12] + '-' + target + '.' + extension + '", "state": "uploaded"},'
+                '{"name": "minecode-9.9.9-g' + sha[:12] + '-' + target + '.' + extension + '.sha256", "state": "uploaded"}'
+                ']}')
         metadata = {
+            "assets": assets,
             "tag_name": tag, "name": "Main build " + sha,
             "prerelease": prerelease, "draft": draft,
-            "published_at": "2026-01-01T00:00:00Z",
-            "assets": [{"name": archive, "state": "uploaded"}],
+            "published_at": published_at, "body": body,
+            "author": {"login": "github-actions[bot]"},
         }
-        if complete:
-            metadata["assets"].append({"name": archive + ".sha256", "state": "uploaded"})
         return metadata, package
 
     def prerelease_fixture(self, release, package, *, target="macos-arm64",
-                           extension="tar.gz", executable_name="minecode"):
+                           extension="tar.gz", executable_name="minecode",
+                           indent=2):
         assets = self.root / "prerelease-assets"
         assets.mkdir(exist_ok=True)
-        (assets / "nightly.json").write_text(json.dumps(release))
+        (assets / "nightly.json").write_text(json.dumps(release, indent=indent))
         self.env["FIXTURE_ASSETS"] = str(assets)
         if package:
             stage = assets / package
@@ -291,22 +306,43 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Authorization: Bearer fixture-token", requests[0])
         self.assertNotIn("fixture-token", "\n".join(requests[1:]))
 
-    def test_prerelease_python_fallback(self):
-        # Run with a deliberately restricted fixture PATH without jq.
-        for command in ("sh", "dirname", "mkdir", "mktemp", "grep", "cut",
-                        "cp", "sha256sum", "shasum", "tar", "ln", "mv",
-                        "rm", "rmdir", "readlink", "sed", "chmod", "gzip",
-                        "perl"):
-            path = shutil.which(command)
-            if path is not None:
-                (self.bin / command).symlink_to(path)
-        (self.bin / "python3").symlink_to(sys.executable)
-        self.env["PATH"] = str(self.bin)
-        selected, package = self.make_prerelease("b" * 40)
-        self.prerelease_fixture(selected, package)
-        prefix = self.root / "python prerelease"
-        self.install("--prerelease", "--output-dir", str(prefix))
-        self.assertEqual(self.launch(prefix), "prerelease")
+    def test_prerelease_awk_fallback(self):
+        # jq is absent from PATH; the installer must not invoke Python at all.
+        restricted = self.restricted_path(extra=("awk",), python=False)
+        python_log = self.root / "python.log"
+        self.env["PYTHON_LOG"] = str(python_log)
+        for name in ("python", "python3"):
+            trap = restricted / name
+            trap.write_text("#!/bin/sh\n"
+                            "printf '%s\\n' \"$0\" >> \"$PYTHON_LOG\"\n"
+                            "exit 1\n")
+            trap.chmod(0o700)
+
+        for indent in (None, 2):
+            with self.subTest(indent=indent):
+                selected, package = self.make_prerelease("b" * 40)
+                self.prerelease_fixture(selected, package, indent=indent)
+                prefix = self.root / f"awk prerelease {indent}"
+                self.install("--prerelease", "--output-dir", str(prefix))
+                self.assertEqual(self.launch(prefix), "prerelease")
+
+        for options in ({"draft": True}, {"archive_state": "starter"},
+                        {"checksum_state": "starter"},
+                        {"published_at": None}, {"published_at": ""}):
+            with self.subTest(options=options):
+                invalid, _ = self.make_prerelease("a" * 40, **options)
+                self.prerelease_fixture(invalid, None)
+                result = self.install("--prerelease", success=False)
+                self.assertIn("No complete published main-branch prerelease",
+                              result.stderr)
+        self.assertFalse(python_log.exists())
+
+    def test_prerelease_requires_jq_or_awk(self):
+        self.restricted_path(python=False)
+        selected, _ = self.make_prerelease("b" * 40)
+        self.prerelease_fixture(selected, None)
+        result = self.install("--prerelease", success=False)
+        self.assertIn("requires jq or awk", result.stderr)
 
     def test_prerelease_missing_and_conflicting_modes(self):
         for args in (("--local", "--prerelease"), ("--prerelease", "--local"),
@@ -314,7 +350,9 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.install(*args, success=False)
         for options in ({"complete": False}, {"draft": True}, {"prerelease": False},
-                        {"asset_sha": "f" * 40}, {"tag": "main-" + "a" * 40}):
+                        {"asset_sha": "f" * 40}, {"tag": "main-" + "a" * 40},
+                        {"archive_state": "starter"}, {"checksum_state": "starter"},
+                        {"published_at": None}, {"published_at": ""}):
             with self.subTest(options=options):
                 invalid, _ = self.make_prerelease("a" * 40, **options)
                 self.prerelease_fixture(invalid, None)

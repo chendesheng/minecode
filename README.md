@@ -52,8 +52,8 @@ Successful builds of `main` update a single rolling
 [`nightly` prerelease](https://github.com/chendesheng/minecode/releases/tag/nightly)
 with commit-versioned development archives.
 Stable version-tagged releases remain the default for the installer.
-To install or update to the newest published main build (requires `jq` or
-Python 3):
+To install or update to the newest published main build (requires `jq` or a
+POSIX `awk`):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh -s -- --prerelease
