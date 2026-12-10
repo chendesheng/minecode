@@ -924,13 +924,54 @@ fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usi
     return .{ .owned = true, .text = try out.toOwnedSlice(allocator), .used = last_start + 1 };
 }
 
+/// One header line: a fixed-width clipping block with the full text; the
+/// shared text ellipsis trims it at the line edge.
 fn appendEllipsizedText(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, max_width: usize, value: []const u8, style: TextStyle) !usize {
     if (value.len == 0 or max_width == 0) return 0;
-    const text = try ellipsizeText(doc.allocator, value, max_width);
-    defer text.deinit(doc.allocator);
-    if (text.used == 0) return 0;
-    _ = try appendTextRun(doc, parent, left, top, text.used, text.text, style);
-    return text.used;
+    var scratch = std.heap.ArenaAllocator.init(doc.allocator);
+    defer scratch.deinit();
+    const text_value = try singleLineText(scratch.allocator(), value);
+    const line = try doc.createElement(.span);
+    try line.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(max_width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .user_select = style.user_select,
+        .color = style.color,
+        .background = style.background,
+        .bold = style.bold,
+        .italic = style.italic,
+        .underline = style.underline,
+    });
+    _ = try line.appendChild(try doc.createText(text_value));
+    _ = try parent.appendChild(line);
+    return @min(ui.text.width(text_value), max_width);
+}
+
+/// Control characters become spaces so a gallery string cannot break a
+/// single-line header block.
+fn singleLineText(allocator: std.mem.Allocator, value: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var offset: usize = 0;
+    var buffer: [4]u8 = undefined;
+    while (offset < value.len) {
+        const decoded = ui.dom.decodeAt(value, offset);
+        var cp = decoded.cp;
+        if (cp < 0x20 or cp == 0x7f) cp = ' ';
+        const len = std.unicode.utf8Encode(cp, &buffer) catch {
+            offset += if (decoded.len == 0) 1 else decoded.len;
+            continue;
+        };
+        try out.appendSlice(allocator, buffer[0..len]);
+        offset += if (decoded.len == 0) 1 else decoded.len;
+    }
+    return out.toOwnedSlice(allocator);
 }
 
 fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, style: TextStyle) !*ui.Node {
