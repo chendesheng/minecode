@@ -620,9 +620,7 @@ pub const OutlinePane = struct {
 
     fn appendMessage(self: *OutlinePane, doc: *ui.Document, root: *ui.Node, width: usize, message: []const u8) !void {
         const max_width = width -| 1;
-        const fitted = try fitText(self.allocator, message, max_width, true);
-        defer self.allocator.free(fitted);
-        try appendCellText(doc, root, 1, 0, max_width, fitted, self.foreground(), false, true, null);
+        try appendCellText(doc, root, 1, 0, max_width, message, self.foreground(), false, true, null);
     }
 
     /// Port of the terminal list-row painter as DOM nodes: prefix padding,
@@ -684,18 +682,13 @@ pub const OutlinePane = struct {
         }
         if (col < width) {
             const glyph = languages.SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
-            const fitted = try fitText(self.allocator, glyph, width - col, true);
-            defer self.allocator.free(fitted);
-            const drawn = ui.text.width(fitted);
-            try appendCellText(doc, row, col, 0, @max(drawn, 1), fitted, paint.fg, false, false, null);
-            col += drawn;
+            const available = width - col;
+            try appendCellText(doc, row, col, 0, available, glyph, paint.fg, false, false, null);
+            col += @min(ui.text.width(glyph), available);
             if (col < width) col += 1;
         }
         if (col < width) {
-            const fitted = try fitText(self.allocator, item.label, width - col, true);
-            defer self.allocator.free(fitted);
-            const drawn = ui.text.width(fitted);
-            try appendCellText(doc, row, col, 0, @max(drawn, 1), fitted, paint.fg, false, false, null);
+            try appendCellText(doc, row, col, 0, width - col, item.label, paint.fg, false, false, null);
         }
         if (item.marker_severity) |severity| {
             var buffer: [8]u8 = undefined;
@@ -707,10 +700,7 @@ pub const OutlinePane = struct {
             if (width > badge_width + 1) {
                 const badge_col = width -| badge_width -| 1;
                 const max_width = width -| badge_col;
-                const fitted = try fitText(self.allocator, badge, max_width, true);
-                defer self.allocator.free(fitted);
-                const drawn = ui.text.width(fitted);
-                try appendCellText(doc, row, badge_col, 0, @max(drawn, 1), fitted, self.markerColor(severity), false, false, null);
+                try appendCellText(doc, row, badge_col, 0, max_width, badge, self.markerColor(severity), false, false, null);
             }
         }
     }
@@ -1024,32 +1014,12 @@ fn appendCellText(
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
+        .text_overflow = .ellipsis,
     });
     const text_node = try doc.createText(text);
     try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
     _ = try span.appendChild(text_node);
     _ = try parent.appendChild(span);
-}
-
-/// Port of the old `drawTextClipped`: emit clusters until the next one would
-/// cross `max_width`, then append an ellipsis when the text was cut short.
-fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
-    if (max_width == 0) return allocator.dupe(u8, "");
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len and width < max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width + cell_width > max_width) break;
-        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
-        width += cell_width;
-        offset += decoded.len;
-    }
-    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice(allocator, "\u{2026}");
-    return out.toOwnedSlice(allocator);
 }
 
 fn matchesFilter(filter: []const u8, label: []const u8) bool {
@@ -1229,6 +1199,16 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     try std.testing.expectEqual(@as(usize, 2), pane.rowCount());
     try std.testing.expectEqualStrings("Root", pane.rowLabel(0).?);
     try std.testing.expectEqualStrings("zeta", pane.rowLabel(1).?);
+
+    // A row that cannot fit its label keeps the full text in the DOM and clips
+    // with the shared text ellipsis at the row edge.
+    var narrow = try ui.CellGrid.init(allocator, 10, 5);
+    defer narrow.deinit();
+    try pane.render(&narrow, ui.Rect.fromFloats(0, 0, 10, 5), true);
+    const narrow_row = try narrow.rowText(allocator, 1);
+    defer allocator.free(narrow_row);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "zeta") == null);
 
     pane.outline = null;
 }
