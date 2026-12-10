@@ -435,6 +435,17 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
     frame.begin();
     try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(0, 1)]);
+
+    // A narrow row is one inline line: the edit runs keep their paint and the
+    // tail ends in the shared text ellipsis instead of a hard cut.
+    var narrow = try ui.Frame.init(a, 20, 12);
+    defer narrow.deinit();
+    narrow.begin();
+    try tree.render(&narrow.next, ui.Rect.fromFloats(0, 0, 20, 10), true, null);
+    const narrow_row = try narrow.next.rowText(a, 1);
+    defer a.free(narrow_row);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "beta") != null);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
 }
 
 test "BulkEditPreview: pane renders its empty message as DOM" {

@@ -436,36 +436,48 @@ pub const BulkEditTree = struct {
         try appendGlyph(doc, row, if (element.isChecked(self.operations)) '☑' else '☐', x, fg, dim);
         x += 2;
         if (x >= right) return;
+        // The browser row is one clipping line of inline label/description
+        // spans; the shared text ellipsis trims the tail at the row edge.
+        const line = try doc.createElement(.div);
+        try line.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(right -| x) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .color = fg,
+            .dim = dim,
+        });
+        _ = try row.appendChild(line);
+        const run_allocator = scratch.allocator();
         switch (element.*) {
             .category => |category| {
-                const label = try clipText(scratch.allocator(), category.category.metadata.label, right - x, false);
-                try appendTextSpan(doc, row, x, right - x, label.text, .{ .color = fg, .dim = dim });
+                try appendRun(doc, run_allocator, line, category.category.metadata.label, .{ .color = fg });
             },
             .file => |file| {
                 const deleted = file.operation.type_mask & @backingInt(preview.BulkFileOperationType.Delete) != 0;
-                const label = try clipText(scratch.allocator(), file.label, right - x, false);
-                try appendTextSpan(doc, row, x, right - x, label.text, .{ .color = fg, .dim = dim, .strikethrough = deleted });
-                x += label.width;
-                if (x < right -| 1) {
-                    const description = try clipText(scratch.allocator(), file.description, right - x - 1, false);
-                    try appendTextSpan(doc, row, x + 1, right - x - 1, description.text, .{ .color = self.color("descriptionForeground", .{ 145, 145, 145 }) });
+                try appendRun(doc, run_allocator, line, file.label, .{ .color = fg, .strikethrough = deleted });
+                if (file.description.len > 0) {
+                    try appendRun(doc, run_allocator, line, " ", .{ .color = fg });
+                    try appendRun(doc, run_allocator, line, file.description, .{
+                        .color = self.color("descriptionForeground", .{ 145, 145, 145 }),
+                        .dim = false,
+                    });
                 }
             },
             .text => |text| {
-                const prefix = try clipText(scratch.allocator(), text.prefix, right - x, false);
-                try appendTextSpan(doc, row, x, right - x, prefix.text, .{ .color = fg, .dim = dim });
-                x += prefix.width;
-                const selecting_width = right -| x;
-                const selecting = try clipText(scratch.allocator(), text.selecting, selecting_width, false);
-                try appendTextSpan(doc, row, x, selecting_width, selecting.text, .{ .color = self.color("diffEditor.removedTextForeground", .{ 245, 120, 120 }), .dim = dim, .strikethrough = true });
-                x += selecting.width;
-                const inserting_width = right -| x;
-                const inserting = try clipText(scratch.allocator(), text.inserting, inserting_width, false);
-                try appendTextSpan(doc, row, x, inserting_width, inserting.text, .{ .color = self.color("diffEditor.insertedTextForeground", .{ 129, 184, 139 }), .dim = dim });
-                x += inserting.width;
-                const suffix_width = right -| x;
-                const suffix = try clipText(scratch.allocator(), text.suffix, suffix_width, false);
-                try appendTextSpan(doc, row, x, suffix_width, suffix.text, .{ .color = fg, .dim = dim });
+                try appendRun(doc, run_allocator, line, text.prefix, .{ .color = fg });
+                try appendRun(doc, run_allocator, line, text.selecting, .{
+                    .color = self.color("diffEditor.removedTextForeground", .{ 245, 120, 120 }),
+                    .strikethrough = true,
+                });
+                try appendRun(doc, run_allocator, line, text.inserting, .{
+                    .color = self.color("diffEditor.insertedTextForeground", .{ 129, 184, 139 }),
+                });
+                try appendRun(doc, run_allocator, line, text.suffix, .{ .color = fg });
             },
         }
     }
@@ -517,42 +529,28 @@ fn appendGlyph(doc: *ui.Document, parent: *ui.Node, glyph: u21, left: usize, col
     try appendTextSpan(doc, parent, left, 1, buffer[0..len], .{ .color = color, .dim = dim });
 }
 
-const ClippedText = struct { text: []const u8, width: usize };
-
-fn hasControlCharacters(text: []const u8) bool {
-    for (text) |byte| if (byte == '\n' or byte == '\r' or byte == '\t') return true;
-    return false;
-}
-
-/// Fits `text` into `max_width` cells and reports the painted width, like the
-/// removed cell `drawText` helper. Control characters become spaces; the
-/// multi-diff list enables the trailing ellipsis, the bulk edit rows do not.
-fn clipText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) !ClippedText {
-    if (max_width == 0 or text.len == 0) return .{ .text = text, .width = 0 };
-    const scrub = hasControlCharacters(text);
-    const full_width = if (scrub) 0 else ui.text.width(text);
-    if (!scrub and full_width <= max_width) return .{ .text = text, .width = full_width };
-    var out: std.ArrayList(u8) = .empty;
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const control = decoded.cp == '\n' or decoded.cp == '\r' or decoded.cp == '\t';
-        const cp = if (control) ' ' else decoded.cp;
-        const size = ui.dom.defaultMeasureWidth(cp);
-        if (width + size > max_width) break;
-        if (control) {
-            try out.append(allocator, ' ');
-        } else {
-            try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
+/// Appends one inline run to the row line. Control characters become spaces so
+/// a label can never break the single-line block; `white-space: pre` keeps the
+/// rest literal.
+fn appendRun(doc: *ui.Document, allocator: Allocator, parent: *ui.Node, text: []const u8, paint: ui.Style) !void {
+    if (text.len == 0) return;
+    var has_control = false;
+    for (text) |byte| {
+        if (byte == '\n' or byte == '\r' or byte == '\t') {
+            has_control = true;
+            break;
         }
-        width += size;
-        offset += decoded.len;
     }
-    if (ellipsis and offset < text.len and width < max_width) {
-        try out.appendSlice(allocator, "…");
-        width += 1;
-    }
-    return .{ .text = try out.toOwnedSlice(allocator), .width = width };
+    var owned: []u8 = &.{};
+    defer if (owned.len > 0) allocator.free(owned);
+    const value = if (has_control) blk: {
+        owned = try allocator.dupe(u8, text);
+        for (owned) |*byte| {
+            if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') byte.* = ' ';
+        }
+        break :blk owned;
+    } else text;
+    const node = try doc.createText(value);
+    try node.setStyle(paint);
+    _ = try parent.appendChild(node);
 }
