@@ -107,6 +107,8 @@ Motions (normal mode replaces the selection; select mode extends it):
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
 - `Home`/`End`, `Ctrl-o`/`Ctrl-i` (editor navigation history), `Ctrl-s` (save
   the current selection to the history jumplist).
+- `]d`/`[d` move to the next/previous diagnostic in the current document through
+  the editor's marker navigation commands.
 
 Selection manipulation:
 
@@ -152,6 +154,9 @@ Changes:
   `gf` file under cursor, `gn`/`gp` next/previous buffer, `gv` last selection.
   `0`, `$` and `^` are TUI aliases for `gh`, `gl` and `gs`; `V` is a TUI alias
   for `X`.
+- `[`/`]` bracket prefix: only `[d`/`]d` previous/next diagnostic are
+  supported. The other unimpaired (`[`/`]`) motions are not ported; Escape or
+  an unknown key cancels the prefix.
 - `m` match mode: `mm` matching bracket, `ms`/`md`/`mr` add/delete/replace a
   simple bracket or quote surround, and `mi`/`ma` select inside/around a
   text object. Text objects are `w`/`W` (word/WORD), `p` (paragraph), a
@@ -167,11 +172,13 @@ Changes:
   because the terminal has no horizontal scroll.
 - `Ctrl-w` window mode: `w` navigate groups, `v` vertical split, `s` horizontal
   split, `h/j/k/l` navigate, `q` close, `o` close others, `=` even widths.
-- Space mode maps to existing workbench commands only: `space f`/`space b`
-  quick open, `space e` explorer, `space s` go-to-symbol, `space /` find in
-  files, `space d` markers, `space k` hover, `space c` line comment, `space C`
-  block comment, `space h` references, `space w` window mode, `space ?` command
-  palette.
+- Space mode maps to existing workbench and editor commands: `space f`/`space b`
+  quick open, `space e` explorer, `space s` document symbols, `space S`
+  workspace symbols, `space /` find in files, `space d`/`space D` Problems
+  (workspace diagnostics; the port has no document-only filter), `space a` code
+  actions, `space r` rename, `space k` hover, `space h` references, `space c`
+  line comment, `space C` block comment, `space w` window mode, `space ?`
+  command palette.
 
 ### Insert mode
 
@@ -213,14 +220,16 @@ Changes:
 These are documented gaps, not hidden behavior:
 
 - Tree-sitter syntax nodes, the tree-sitter-only text objects (`f`, `t`, `a`,
-  `c`, `T`, `g`, `x`), syntax-aware expand/shrink, and unimpaired `[`/`]`
-  motions.
+  `c`, `T`, `g`, `x`), syntax-aware expand/shrink, and the unimpaired `[`/`]`
+  motions other than `[d`/`]d`.
 - Shell integration (`|`, `!`, `$`, `:sh`, `:pipe`, `:read`, `:write`).
 - System clipboard registers; only the internal unnamed/named and black-hole
   registers are implemented.
-- LSP pickers (file/buffer/jumplist/symbol/diagnostic pickers), rename, code
-  actions and workspace diagnostics. Only existing workbench commands are
-  mapped from the goto and space modes.
+- LSP actions without an existing editor/workbench command: the jumplist
+  (`space j`), changed-file (`space g`) and last-picker (`space '`) pickers, and
+  first/last diagnostic (`[D`/`]D`). Rename, code actions, document and
+  workspace symbols, document/workspace diagnostics and `[d`/`]d` navigation
+  map to the existing commands listed above.
 - Sticky view mode `Z` (the `Z` key enters plain view mode), horizontal
   scrolling `zm`, relative line numbers, themes and `config.toml`.
 - Insert-mode completion (`Ctrl-x`).
@@ -252,7 +261,7 @@ Run the focused suites with:
 
 ```sh
 zig build test-helix          # native engine unit tests
-zig build test-oracle-helix   # strict reference cassettes (210/210)
+zig build test-oracle-helix   # strict reference cassettes (250/250)
 ```
 
 ## Reference cassettes
@@ -289,6 +298,15 @@ The corpus covers the reference's bracket/quote/word text objects, surround
 add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
 `Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals).
 
+Fifteen `helix_lsp_*` cases cover the LSP action key sequences: goto
+definition/declaration/type definition/references/implementation, hover, code
+actions, rename, document and workspace symbols, document and workspace
+diagnostics, select references, and `]d`/`[d` navigation. The pinned Helix
+harness runs with `lsp.enable = false`, so these record the key sequence's
+effect on editor state (unchanged). The command each key dispatches is asserted
+by the engine tests, not by the cassette. Their states are local candidates
+until the `record-cassettes` check confirms them.
+
 Three additional workbench cases cover vertical splits and buffer switching
 (`C-w v`, `g n`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Helix
@@ -296,7 +314,7 @@ extension active. Besides text/cursor, they assert split orientation, spatial
 group order, tab order and the active tab/group. They run in the full
 `zig build test` suite and the focused `zig build test-window-cassettes` lane.
 
-The Helix lane is green (210/210) and is gated in CI by the
+The Helix lane is green (250/250) and is gated in CI by the
 `cassette-conformance` job; the Vim lane is also green (346/346) and gated by
 `vim-cassette-conformance`. No cases or assertions are excluded from either
 lane. See
@@ -309,6 +327,6 @@ variants, line selection/delete/extend, change (including linewise change),
 replace, case toggling, text objects, registers, surround, search selection,
 join, split selections on lines, copy selection to the next line (`C`), macros,
 undo/redo, dot repeat, and multi-cursor edits. Remaining gaps are the
-documented non-goals below (tree-sitter objects, LSP pickers, shell
+documented non-goals below (tree-sitter objects, the remaining LSP pickers, shell
 integration, broader window/split behavior); they are engine gaps or UI-only
 features, not silently skipped requirements.

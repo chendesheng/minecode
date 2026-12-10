@@ -42,6 +42,8 @@ pub const Mode = enum {
     view_mode,
     window_mode,
     space_mode,
+    left_bracket_mode,
+    right_bracket_mode,
     command_line,
     search_forward,
     search_backward,
@@ -328,6 +330,8 @@ pub const HelixEngine = struct {
             .view_mode => "z",
             .window_mode => "<C-w>",
             .space_mode => " ",
+            .left_bracket_mode => "[",
+            .right_bracket_mode => "]",
             .command_line => std.fmt.bufPrint(&self.status_buf, ":{s}", .{self.command_buffer.items}) catch ":",
             .search_forward => std.fmt.bufPrint(&self.status_buf, "/{s}", .{self.search_buffer.items}) catch "/",
             .search_backward => std.fmt.bufPrint(&self.status_buf, "?{s}", .{self.search_buffer.items}) catch "?",
@@ -1225,6 +1229,8 @@ pub const HelixEngine = struct {
             .view_mode => return self.handleViewKey(event),
             .window_mode => return self.handleWindowKey(event),
             .space_mode => return self.handleSpaceKey(event),
+            .left_bracket_mode => return self.handleBracketKey(event, false),
+            .right_bracket_mode => return self.handleBracketKey(event, true),
             .surround_add, .surround_delete, .surround_replace => return self.handleSurroundInput(event),
             else => {},
         }
@@ -1350,6 +1356,14 @@ pub const HelixEngine = struct {
             'm' => {
                 self.minor_select = self.extendMode();
                 self.mode = .match_mode;
+            },
+            '[' => {
+                self.minor_select = self.extendMode();
+                self.mode = .left_bracket_mode;
+            },
+            ']' => {
+                self.minor_select = self.extendMode();
+                self.mode = .right_bracket_mode;
             },
             ' ' => {
                 self.minor_select = self.extendMode();
@@ -3858,9 +3872,13 @@ pub const HelixEngine = struct {
                     'f', 'F' => _ = try self.commands.execute("workbench.action.quickOpen"),
                     'b' => _ = try self.commands.execute("workbench.action.quickOpen"),
                     'e' => _ = try self.commands.execute("workbench.view.explorer"),
-                    's', 'S' => _ = try self.commands.execute("workbench.action.gotoSymbol"),
+                    's' => _ = try self.commands.execute("workbench.action.gotoSymbol"),
+                    'S' => _ = try self.commands.execute("workbench.action.showAllSymbols"),
                     '/' => _ = try self.commands.execute("workbench.action.findInFiles"),
                     'd' => _ = try self.commands.execute("workbench.panel.markers"),
+                    'D' => _ = try self.commands.execute("workbench.panel.markers"),
+                    'a' => _ = try self.commands.execute("editor.action.codeAction"),
+                    'r' => _ = try self.commands.execute("editor.action.rename"),
                     'k' => _ = try self.commands.execute("editor.action.showHover"),
                     'h' => _ = try self.commands.execute("editor.action.findReferences"),
                     'c' => try self.toggleComments(),
@@ -3879,6 +3897,30 @@ pub const HelixEngine = struct {
                 if (text.len > 0) {
                     var char_event = KeyInputEvent{ .key = .{ .char = text[0] } };
                     _ = try self.handleSpaceKey(&char_event);
+                }
+            },
+            else => self.finishMinor(),
+        }
+        return true;
+    }
+
+    /// `[` and `]` prefix modes. Helix binds `[d`/`]d` to the previous and
+    /// next diagnostic; the other unimpaired motions are not ported.
+    fn handleBracketKey(self: *HelixEngine, event: *const KeyInputEvent, forward: bool) !bool {
+        switch (event.key) {
+            .escape => self.finishMinor(),
+            .char => |char| {
+                if (char == 'd') {
+                    _ = try self.commands.execute(if (forward) "editor.action.marker.next" else "editor.action.marker.prev");
+                }
+                self.finishMinor();
+            },
+            .text => |text| {
+                if (text.len > 0) {
+                    var char_event = KeyInputEvent{ .key = .{ .char = text[0] } };
+                    _ = try self.handleBracketKey(&char_event, forward);
+                } else {
+                    self.finishMinor();
                 }
             },
             else => self.finishMinor(),

@@ -21,6 +21,14 @@ quotes, word/paragraph), surround add/delete/replace, multiple cursors,
 scrolling (`Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `z` view commands) and the
 basic edit/motion surface.
 
+Fifteen `helix_lsp_*` cases record the LSP action key sequences (goto
+definition/declaration/type definition/references/implementation, hover, code
+actions, rename, document and workspace symbols, document and workspace
+diagnostics, select references, and `]d`/`[d`). The pinned Helix integration
+harness disables LSP (`lsp.enable = false`), so these cases record unchanged
+editor state; the native engine tests assert the command each key dispatches.
+Their states are candidates pending verification by the pinned recorder.
+
 The character-find/till and additional basic-command cases were captured
 locally from the installed Helix 25.07.1 release binary (`2d903f82`), without
 building Helix or running the remote workflow. Their cursor and mode were

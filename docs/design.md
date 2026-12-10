@@ -357,8 +357,12 @@ buffer texts, split orientation, spatial group order, per-group tab order and
 the active tab/group through the real terminal workbench. The editor replay
 also asserts the rendered caret and painted selection, not only the raw
 `selections` fields, so the block cursor's screen position is part of the
-conformance contract. The Helix pin is coupled to its patch and the committed
-cassettes; bump them together.
+conformance contract. The pinned Helix harness disables LSP, so the
+`helix_lsp_*` LSP-action cassettes assert that the key sequence leaves editor
+state unchanged; the command mapping is covered by `helixEngine.test.zig`, and
+server-backed LSP semantics remain in the extension-host mock-LSP suite. The
+Helix pin is coupled to its patch and the committed cassettes; bump them
+together.
 
 The reference replay uses the pinned Helix scratch buffer's tab indentation
 default. In the application the Helix indent/unindent commands use the active

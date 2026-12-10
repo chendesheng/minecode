@@ -3,6 +3,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const HelixEngine = @import("../../browser/helixEngine.zig").HelixEngine;
+const Mode = @import("../../browser/helixEngine.zig").Mode;
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
 const Selection = @import("../../../../common/core/selection.zig").Selection;
@@ -381,12 +382,90 @@ test "Helix: Ctrl-c dispatches the comment command" {
     try h.expectValue("abc");
 }
 
-test "Helix: goto definition dispatches the editor command" {
-    const h = try Harness.init(std.testing.allocator, "abc");
-    defer h.deinit();
-    try h.sendChar('g');
-    try h.sendChar('d');
-    try std.testing.expectEqualStrings("editor.action.revealDefinition", h.commands.last.?);
+test "Helix: goto mode dispatches the LSP navigation commands" {
+    const cases = [_]struct { keys: []const u8, command: []const u8 }{
+        .{ .keys = "gd", .command = "editor.action.revealDefinition" },
+        .{ .keys = "gD", .command = "editor.action.revealDeclaration" },
+        .{ .keys = "gy", .command = "editor.action.goToTypeDefinition" },
+        .{ .keys = "gr", .command = "editor.action.goToReferences" },
+        .{ .keys = "gi", .command = "editor.action.goToImplementation" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        for (case.keys) |key| try h.sendChar(key);
+        try std.testing.expectEqualStrings(case.command, h.commands.last.?);
+        try std.testing.expectEqual(Mode.normal, h.mode());
+    }
+    // Goto actions push the current position onto the jumplist before the
+    // editor command navigates.
+    const jump = try Harness.init(std.testing.allocator, "abc");
+    defer jump.deinit();
+    try jump.sendChar('g');
+    try jump.sendChar('d');
+    try std.testing.expectEqual(@as(usize, 1), jump.history.records);
+}
+
+test "Helix: space mode dispatches the LSP commands" {
+    const cases = [_]struct { key: u8, command: []const u8 }{
+        .{ .key = 's', .command = "workbench.action.gotoSymbol" },
+        .{ .key = 'S', .command = "workbench.action.showAllSymbols" },
+        .{ .key = 'd', .command = "workbench.panel.markers" },
+        .{ .key = 'D', .command = "workbench.panel.markers" },
+        .{ .key = 'a', .command = "editor.action.codeAction" },
+        .{ .key = 'r', .command = "editor.action.rename" },
+        .{ .key = 'k', .command = "editor.action.showHover" },
+        .{ .key = 'h', .command = "editor.action.findReferences" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        try h.sendChar(' ');
+        try h.sendChar(case.key);
+        try std.testing.expectEqualStrings(case.command, h.commands.last.?);
+        try std.testing.expectEqual(Mode.normal, h.mode());
+        // Hover, references, code actions and rename do not push a jump.
+        try std.testing.expectEqual(@as(usize, 0), h.history.records);
+    }
+}
+
+test "Helix: bracket modes dispatch diagnostic navigation" {
+    const next = try Harness.init(std.testing.allocator, "abc");
+    defer next.deinit();
+    try next.sendChar(']');
+    try next.sendChar('d');
+    try std.testing.expectEqualStrings("editor.action.marker.next", next.commands.last.?);
+    try std.testing.expectEqual(Mode.normal, next.mode());
+    try std.testing.expectEqual(@as(usize, 0), next.history.records);
+
+    const previous = try Harness.init(std.testing.allocator, "abc");
+    defer previous.deinit();
+    try previous.sendChar('[');
+    try previous.sendChar('d');
+    try std.testing.expectEqualStrings("editor.action.marker.prev", previous.commands.last.?);
+    try std.testing.expectEqual(Mode.normal, previous.mode());
+
+    const unknown = try Harness.init(std.testing.allocator, "abc");
+    defer unknown.deinit();
+    try unknown.sendChar('[');
+    try unknown.sendChar('x');
+    try std.testing.expectEqual(@as(?[]const u8, null), unknown.commands.last);
+    try std.testing.expectEqual(Mode.normal, unknown.mode());
+
+    const cancel = try Harness.init(std.testing.allocator, "abc");
+    defer cancel.deinit();
+    try cancel.sendChar(']');
+    try cancel.send(.escape);
+    try std.testing.expectEqual(@as(?[]const u8, null), cancel.commands.last);
+    try std.testing.expectEqual(Mode.normal, cancel.mode());
+
+    const select = try Harness.init(std.testing.allocator, "abc");
+    defer select.deinit();
+    try select.sendChar('v');
+    try select.sendChar(']');
+    try select.sendChar('d');
+    try std.testing.expectEqualStrings("editor.action.marker.next", select.commands.last.?);
+    try std.testing.expectEqual(Mode.select, select.mode());
 }
 
 test "Helix: gv restores the last selection" {

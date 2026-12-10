@@ -1,0 +1,64 @@
+{
+  "case": "helix_lsp_rename",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "<Space>",
+    "r"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          2,
+          9
+        ],
+        "text": "fn main() {\n    let value = 1;\n    value\n}\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            9
+          ],
+          "cursors": [
+            [
+              2,
+              9
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                2,
+                9
+              ],
+              "head": [
+                2,
+                10
+              ]
+            }
+          ],
+          "text": "fn main() {\n    let value = 1;\n    value\n}\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

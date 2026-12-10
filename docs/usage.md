@@ -1035,7 +1035,9 @@ the selection, `x` selects a line, `%` selects the file, `s` selects regex
 matches, and editing commands work on every selection. The normal/insert/select
 modes, multiple selections, registers, macros, `.` repeat, incremental search
 with find-match highlighting, command line,
-goto/match/view/window/space minor modes, linewise, surround and text-object
+goto/match/view/window/space minor modes, LSP navigation (`gd`/`gD`/`gy`/`gr`/
+`gi`), hover, rename, code actions, document/workspace symbols and diagnostics
+(`space s`/`S`/`d`/`D`/`a`/`r`/`k`, `[d`/`]d`), linewise, surround and text-object
 operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 `:reload`, `:bn`, `:bp`, `:bd`, `:sp`, `:vsp`, `:noh`, `:set`) are implemented
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
