@@ -3,6 +3,9 @@
 // visible Markdown rows are DOM nodes on a retained `ui.Window`; the shared
 // Markdown document layout replaces the README/changelog webviews. Local
 // or gallery manifest/README/changelog data is displayed without executing HTML.
+// README images are published as replaced `img` elements over the row layout
+// through a pane-owned image store; as in the details webview's `renderBody`,
+// only `https:` and `data:` sources are displayable.
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -18,6 +21,7 @@ const document = @import("../../markdown/browser/markdownPreviewDocument.zig");
 const theme = @import("../../../browser/themeColors.zig");
 const grapheme = @import("../../../../base/common/graphemeBreak.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 
 pub const Tab = enum {
     readme,
@@ -96,12 +100,44 @@ pub const ExtensionEditor = struct {
     body: ?*ui.Node = null,
     asset_job: ?*AssetJob = null,
     remote_assets: ?RemoteAssets = null,
+    /// The README/changelog webview's `img-src https: data:` policy. Sources
+    /// outside it keep their alt text, exactly as the browser webview does.
+    images: *ui.ImageStore,
+    image_runtime: ?*ui.image.Runtime = null,
+    /// Sizes the store resolved. The row projection reserves these images as
+    /// blocks; unresolved sources keep the Markdown alt text.
+    image_specs: std.array_list.Managed(document.ImageSpec),
+    request_service: ?RequestService = null,
+    image_changed: bool = false,
+    image_completion: dispatch.Task = .{},
     opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, service: *service_mod.ExtensionsWorkbenchService, input: *input_mod.ExtensionsInput, window: ?*dispatch.Queue) !*ExtensionEditor {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, service: *service_mod.ExtensionsWorkbenchService, input: *input_mod.ExtensionsInput, window: ?*dispatch.Queue, runtime: ?*ui.image.Runtime) !*ExtensionEditor {
         const self = try allocator.create(ExtensionEditor);
-        self.* = .{ .allocator = allocator, .io = io, .service = service, .input = input, .arena = std.heap.ArenaAllocator.init(allocator), .window = window, .feature_tab = features.ExtensionFeaturesTab.init(allocator, &service.feature_registry) };
+        self.* = .{
+            .allocator = allocator,
+            .io = io,
+            .service = service,
+            .input = input,
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .window = window,
+            .feature_tab = features.ExtensionFeaturesTab.init(allocator, &service.feature_registry),
+            .images = undefined,
+            .image_specs = std.array_list.Managed(document.ImageSpec).init(allocator),
+        };
+        self.images = ui.ImageStore.init(allocator, runtime, "") catch |err| {
+            self.image_specs.deinit();
+            allocator.destroy(self);
+            return err;
+        };
         errdefer self.deinit();
+        self.image_runtime = runtime;
+        self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        if (window) |queue| {
+            self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
+            self.request_service = RequestService.init(allocator, dispatch.backingIo(io));
+            self.images.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
+        }
         self.setThemeColors(null);
         if (input.snapshot.state == .Uninstalled and window != null) try self.requestRemote();
         try self.update();
@@ -113,6 +149,13 @@ pub const ExtensionEditor = struct {
         self.selection.clear();
         if (self.listener) |listener| listener.dispose();
         self.cancelRemote();
+        self.image_completion.detach();
+        // The store joins in-flight loads; their host fetch borrows the
+        // request service, so the store goes first.
+        self.images.deinit();
+        if (self.request_service) |*service| service.deinit();
+        self.request_service = null;
+        self.image_specs.deinit();
         if (self.body) |body| {
             body.remove();
             body.release();
@@ -163,6 +206,136 @@ pub const ExtensionEditor = struct {
         self.update() catch {
             self.status = "Unable to load extension details.";
         };
+    }
+
+    /// `renderBody` in extensionEditor.ts serves the Markdown webview with
+    /// `img-src https: data:`; every other scheme keeps its alt text.
+    fn displayableImageSource(url: []const u8) bool {
+        return std.ascii.startsWithIgnoreCase(url, "https://") or std.ascii.startsWithIgnoreCase(url, "data:image/");
+    }
+
+    /// The window-owned Io (`ui.WorkerIo`). Image sources load as fibers on the
+    /// window thread; a pane without a window keeps the alt text.
+    fn imageIo(self: *const ExtensionEditor) ?std.Io {
+        const window = self.window orelse return null;
+        const scheduler = window.scheduler orelse return null;
+        return scheduler.io();
+    }
+
+    /// Routes a README image request through the ported request service, so the
+    /// same proxy policy and 30 s deadline as the Markdown preview apply. The
+    /// status and headers travel with the body for the store's HTTP cache.
+    fn fetchRemoteImage(
+        context: *anyopaque,
+        allocator: std.mem.Allocator,
+        _: std.Io,
+        request: ui.HttpRequest,
+    ) anyerror!ui.HttpResponse {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        const service = if (self.request_service) |*value| value else return error.NoRequestService;
+        const request_types = @import("../../../../base/parts/request/common/request.zig");
+        var headers = request_types.IHeaders.init(allocator);
+        defer headers.deinit();
+        for (request.headers) |header| try headers.append(header.name, header.value);
+        const options = request_types.IRequestOptions{
+            .url = request.url,
+            .headers = &headers,
+            .call_site = "extensionEditor.image",
+            .timeout = 30_000,
+        };
+        var request_context = service.request(options) catch return error.FetchFailed;
+        defer request_context.deinit();
+        var response_headers = ui.http_cache.HeaderList.init(allocator);
+        errdefer response_headers.deinit();
+        for (request_context.headers.items.items) |header| {
+            try response_headers.append(header.name, header.value);
+        }
+        const status = request_context.status_code orelse return error.FetchFailed;
+        const body = try allocator.dupe(u8, request_context.body.bytes);
+        return .{ .status = status, .headers = response_headers, .body = body };
+    }
+
+    fn onImagesChanged(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        self.image_changed = true;
+        self.image_completion.post();
+    }
+
+    fn onImageCompletion(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        if (!self.image_changed) return false;
+        self.image_changed = false;
+        self.rebuildImageBlocks();
+        return true;
+    }
+
+    fn cellSize(self: *const ExtensionEditor) document.CellSize {
+        if (self.image_runtime) |runtime| return .{ .width_px = runtime.cell_width_px, .height_px = runtime.cell_height_px };
+        return .{};
+    }
+
+    fn buildOptions(self: *const ExtensionEditor) document.BuildOptions {
+        return .{ .images = self.image_specs.items, .cell = self.cellSize() };
+    }
+
+    /// Queries the store for the README images the row projection can display.
+    /// Unknown displayable sources start a load; until it completes the
+    /// Markdown alt text is laid out. Mirrors `MarkdownPreview.syncImages`.
+    fn syncImages(self: *ExtensionEditor) !void {
+        self.image_specs.clearRetainingCapacity();
+        const runtime = self.image_runtime orelse return;
+        if (!runtime.enabled()) return;
+        const content = if (self.content) |*value| value else return;
+        const io = self.imageIo() orelse return;
+        const store = self.images;
+        var seen = std.StringHashMap(void).init(self.allocator);
+        defer seen.deinit();
+        for (content.lines) |line| {
+            for (line.spans) |span| {
+                const image = span.image orelse continue;
+                const url = std.mem.trim(u8, image.url, " \t\r\n");
+                if (!displayableImageSource(url)) continue;
+                if (seen.contains(url)) continue;
+                try seen.put(url, {});
+                if (store.entryForSrc(url)) |entry| {
+                    try self.image_specs.append(.{ .url = url, .width = entry.width_px, .height = entry.height_px });
+                    continue;
+                }
+                if (store.statusForSrc(url) != .unknown) continue;
+                _ = store.request(url, io);
+            }
+        }
+    }
+
+    /// Rebuilds the Markdown row projection after the image store resolved a
+    /// source or the terminal image protocol/cell size changed. The image rows
+    /// stay part of the same document, so scrolling keeps using the shared
+    /// layout; a row-count change resets the body selection.
+    fn rebuildImageBlocks(self: *ExtensionEditor) void {
+        self.syncImages() catch {
+            self.status = "Unable to load extension details.";
+            return;
+        };
+        if (self.width == 0) return;
+        const content = if (self.content) |*value| value else return;
+        const previous_rows = if (self.layout) |*layout| layout.rows.len else 0;
+        if (self.layout) |*layout| layout.deinit();
+        self.layout = null;
+        self.layout = document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions()) catch null;
+        // Resolving an image inserts its block rows, which invalidates the
+        // body selection's row indices. An unchanged row count (protocol or
+        // cell-size refresh) keeps the selection.
+        if (self.layout == null or self.layout.?.rows.len != previous_rows) {
+            if (self.selection_area == .body) self.selection.clear();
+        }
+        self.clampScroll();
+    }
+
+    /// Drops the terminal image data after a protocol or cell-size change and
+    /// recomputes the reserved rows; the next paint re-uploads the images.
+    pub fn invalidateImages(self: *ExtensionEditor) void {
+        self.images.invalidateTerminal();
+        self.rebuildImageBlocks();
     }
 
     fn clearContent(self: *ExtensionEditor) void {
@@ -312,7 +485,8 @@ pub const ExtensionEditor = struct {
         };
         defer self.allocator.free(source);
         self.content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
-        if (self.width > 0) self.layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, .{});
+        try self.syncImages();
+        if (self.width > 0) self.layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, self.buildOptions());
         self.clampScroll();
     }
 
@@ -684,7 +858,7 @@ pub const ExtensionEditor = struct {
             if (self.layout) |*layout| layout.deinit();
             self.layout = null;
             self.width = w;
-            if (self.content) |*content| self.layout = try document.build(self.allocator, content, self.documentWidth() -| 2, .{});
+            if (self.content) |*content| self.layout = try document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions());
             if (self.additional_layout) |*layout| layout.deinit();
             self.additional_layout = null;
             if (self.additionalWidth() > 0) if (self.additional_content) |*content| {
@@ -819,11 +993,47 @@ pub const ExtensionEditor = struct {
             for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);
         }
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
-        if (self.layout) |*layout| try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+        if (self.layout) |*layout| {
+            try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+            // The row projection reserves image blocks; publish the replaced
+            // `img` elements over those grids, as the preview does.
+            try self.appendImageNodes(doc, body, layout, self.scroll, self.viewport, document_x);
+        }
         if (self.additional_layout) |*layout| {
             const left = self.bodyWidth();
             for (0..self.viewport) |row| try appendGlyph(doc, body, left, row, '│', dim);
             try renderSelectedDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+        }
+    }
+
+    /// Publishes every displayable README image intersecting the viewport as a
+    /// replaced `img` element positioned over its reserved `cols x rows` grid.
+    /// The store owns the kitty upload/placement; an unresolved source keeps
+    /// the alt text the row projection already laid out.
+    fn appendImageNodes(self: *ExtensionEditor, doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize) !void {
+        const viewport_end = scroll + viewport;
+        for (layout.images) |placement| {
+            if (placement.row + placement.rows <= scroll or placement.row >= viewport_end) continue;
+            const node = try doc.createElement(.img);
+            if (placement.url.len > 0) try node.setAttribute("src", placement.url);
+            if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
+            try node.setStyle(.{
+                .position = .absolute,
+                .display = .block,
+                .left = .{ .cells = @floatFromInt(left + 1 + placement.col) },
+                .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(scroll))) },
+                .width = .{ .cells = @floatFromInt(placement.cols) },
+                .height = .{ .cells = @floatFromInt(placement.rows) },
+                .pointer = if (placement.href != null) .pointer else null,
+            });
+            if (self.images.entryForSrc(placement.url)) |entry| {
+                const id = try self.images.ensureUploaded(entry);
+                if (id != 0) {
+                    try self.images.ensurePlaced(entry, placement.cols, placement.rows);
+                    try node.setImage(.{ .image_id = id, .width = placement.cols, .height = placement.rows });
+                }
+            }
+            _ = try parent.appendChild(node);
         }
     }
 };
@@ -1138,7 +1348,7 @@ pub const PaneFactory = struct {
 
 fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchService, base: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement, clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !*pane_mod.Tab {
     const input: *input_mod.ExtensionsInput = @ptrCast(@alignCast(base.impl orelse return error.InvalidEditorInput));
-    const pane = try ExtensionEditor.init(opening.allocator, opening.io, service, input, opening.window_events);
+    const pane = try ExtensionEditor.init(opening.allocator, opening.io, service, input, opening.window_events, opening.images);
     errdefer pane.deinit();
     pane.opener = opening.external_opener;
     pane.clipboard = clipboard;

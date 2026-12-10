@@ -8079,6 +8079,103 @@ test "Workbench: markdown preview shows displayable images" {
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
 }
 
+test "Workbench: extension detail shows README images" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // The extension-detail webview allows `img-src https: data:` only, so a
+    // data URL is the deterministic displayable source in a test.
+    const encoded = try allocator.alloc(u8, std.base64.standard.Encoder.calcSize(test_png_1x1.len));
+    defer allocator.free(encoded);
+    _ = std.base64.standard.Encoder.encode(encoded, &test_png_1x1);
+    const image_url = try std.fmt.allocPrint(allocator, "data:image/png;base64,{s}", .{encoded});
+    defer allocator.free(image_url);
+    const readme = try std.fmt.allocPrint(allocator, "# Image guide\n\n![shot]({s})\n\n![local](shot.png)\n", .{image_url});
+    defer allocator.free(readme);
+
+    try tmp.dir.createDirPath(io, "system");
+    try tmp.dir.createDirPath(io, "user/pub.image-ext-1.0.0");
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/package.json", .data =
+        \\{"name":"image-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Image Ext","description":"Image extension."}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/README.md", .data = readme });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/shot.png", .data = &test_png_1x1 });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_length = try tmp.dir.realPath(io, &path_buffer);
+    const root = try allocator.dupe(u8, path_buffer[0..path_length]);
+    defer allocator.free(root);
+    const system_dir = try std.fs.path.join(allocator, &.{ root, "system" });
+    defer allocator.free(system_dir);
+    const user_dir = try std.fs.path.join(allocator, &.{ root, "user" });
+    defer allocator.free(user_dir);
+
+    var enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    var service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{
+        .system_location = system_dir,
+        .user_location = user_dir,
+        .enablement = enablement,
+    });
+    defer service.deinit();
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    workbench.setExtensionsService(service);
+
+    const detail_mod = @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig");
+    try detail_mod.openExtension(&workbench.editor_opening, service, "pub.image-ext");
+    pumpOpenForTests(workbench);
+    const detail = detail_mod.fromTab(workbench.activeTab() orelse return error.TestUnexpectedResult) orelse return error.TestUnexpectedResult;
+
+    // Before the terminal image probe the Markdown alt text is laid out and no
+    // image block is reserved.
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(detail.layout != null);
+    try std.testing.expectEqual(@as(usize, 0), detail.layout.?.images.len);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "shot") != null);
+
+    // The protocol and cell-size change invalidates the pane through the
+    // registered-pane hook, which re-syncs the store and reserves the rows.
+    terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
+    terminal_workbench.setCellPixelSize(workbench, 8, 16);
+    out.clearRetainingCapacity();
+    for (0..2000) |_| {
+        while (workbench.window_events.nextTimeout(time_compat.milliTimestamp(std.testing.io), 1) == 0) _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        try renderFrame(workbench, &out.writer);
+        if (std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null) break;
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
+
+    // The README's data image is reserved in the row layout and published as
+    // the ui replaced `img` element; the local relative image stays alt text
+    // because the detail webview's CSP only allows `https:` and `data:`.
+    try std.testing.expect(detail.layout != null);
+    try std.testing.expectEqual(@as(usize, 1), detail.layout.?.images.len);
+    const placement = detail.layout.?.images[0];
+    try std.testing.expectEqualStrings(image_url, placement.url);
+    try std.testing.expect(detail.images.entryForSrc(image_url) != null);
+    var image_nodes: usize = 0;
+    if (detail.body) |body| {
+        var section = body.firstChild();
+        while (section) |node| : (section = node.nextSibling()) {
+            var child = node.firstChild();
+            while (child) |candidate| : (child = candidate.nextSibling()) {
+                if (!candidate.isElement() or candidate.asElement().tag != .img) continue;
+                image_nodes += 1;
+                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
+                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), image_nodes);
+}
+
 test "Workbench: closing an image tab releases the terminal image" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
