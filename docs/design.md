@@ -1114,6 +1114,15 @@ Regular face is downloaded/cached in CI rather than checked in.
   idle; a closed peer fails the peek and still stops the window. The deadline
   shortens to 16 ms while a host process or terminal instance exists so
   terminal output stays timely.
+- The Windows console input handle has the same readiness trap as the named
+  pipe: `WaitForSingleObject` reports it signaled for every queued
+  `INPUT_RECORD`, including window-buffer-size and menu records that the VT
+  input read cannot turn into bytes. A terminal that did not answer the startup
+  DA1 probe (or a ConPTY test host) then blocked in the frame read. `pollInput`
+  and `pollInputWithHandles` now peek the console queue, keep key-down and
+  mouse records, drain non-data records, and wait again until the deadline.
+  Redirected stdin keeps its historical signal semantics, and terminal focus
+  remains driven by the VT focus sequences rather than console records.
 - `ui.WorkerIo` is the thread-affine implementation of Zig 0.17's
   `std.Io` for owner-thread async tasks (both the window thread and dedicated
   worker threads via `ui.WorkerIo.Thread`). Its fibers yield on waits and resume

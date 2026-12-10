@@ -48,6 +48,22 @@ const ConsoleScreenBufferInfo = extern struct {
     maximum_window_size: COORD,
 };
 
+/// `INPUT_RECORD` from wincon.h. The union body is opaque here; readiness
+/// checks only need `EventType` and the key-down flag at the start of the
+/// body. The remaining 12 bytes keep the record at the Win32 size of 20.
+const ConsoleInputRecord = extern struct {
+    event_type: u16,
+    padding: u16,
+    key_down: u32,
+    body: [12]u8,
+};
+
+const key_event: u16 = 0x0001;
+const mouse_event: u16 = 0x0002;
+const window_buffer_size_event: u16 = 0x0004;
+const menu_event: u16 = 0x0008;
+const focus_event: u16 = 0x0010;
+
 extern "kernel32" fn GetStdHandle(std_handle: windows.DWORD) callconv(.winapi) windows.HANDLE;
 extern "kernel32" fn GetConsoleMode(handle: windows.HANDLE, mode: *windows.DWORD) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn SetConsoleMode(handle: windows.HANDLE, mode: windows.DWORD) callconv(.winapi) windows.BOOL;
@@ -57,6 +73,9 @@ extern "kernel32" fn SetConsoleCP(code_page: windows.UINT) callconv(.winapi) win
 extern "kernel32" fn SetConsoleOutputCP(code_page: windows.UINT) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn WriteConsoleW(handle: windows.HANDLE, buffer: [*]const u16, chars_to_write: windows.DWORD, chars_written: *windows.DWORD, reserved: ?*anyopaque) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn GetConsoleScreenBufferInfo(handle: windows.HANDLE, info: *ConsoleScreenBufferInfo) callconv(.winapi) windows.BOOL;
+extern "kernel32" fn PeekConsoleInputW(handle: windows.HANDLE, records: [*]ConsoleInputRecord, length: windows.DWORD, read: *windows.DWORD) callconv(.winapi) windows.BOOL;
+extern "kernel32" fn ReadConsoleInputW(handle: windows.HANDLE, records: [*]ConsoleInputRecord, length: windows.DWORD, read: *windows.DWORD) callconv(.winapi) windows.BOOL;
+extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
 extern "kernel32" fn WaitForSingleObject(handle: windows.HANDLE, milliseconds: windows.DWORD) callconv(.winapi) windows.DWORD;
 extern "kernel32" fn WaitForMultipleObjects(
     count: windows.DWORD,
@@ -548,13 +567,70 @@ pub fn readFd(allocator: std.mem.Allocator, io: Io, fd: anytype, buffer: *std.Ar
     return buffer.items;
 }
 
+/// True when the console has a record that the VT input read can turn into
+/// bytes. A console handle is signaled for *any* queued record; window and
+/// menu records have no VT encoding, so a `ReadFile` that sees only those
+/// blocks forever. Non-data records are drained here before waiting again.
+fn consoleInputReady(handle: windows.HANDLE) bool {
+    var records: [32]ConsoleInputRecord = undefined;
+    while (true) {
+        var read: windows.DWORD = 0;
+        if (PeekConsoleInputW(handle, &records, records.len, &read) == .FALSE) return false;
+        if (read == 0) return false;
+        var data_index: ?usize = null;
+        for (records[0..read], 0..) |record, index| {
+            switch (record.event_type) {
+                key_event => if (record.key_down != 0) {
+                    data_index = index;
+                },
+                mouse_event => data_index = index,
+                else => {},
+            }
+            if (data_index != null) break;
+        }
+        if (data_index) |index| {
+            if (index != 0) {
+                // Drop only the non-data prefix. New records appended after the
+                // peek are left for the next wait.
+                var consumed: windows.DWORD = 0;
+                _ = ReadConsoleInputW(handle, &records, @intCast(index), &consumed);
+            }
+            return true;
+        }
+        var consumed: windows.DWORD = 0;
+        if (ReadConsoleInputW(handle, &records, read, &consumed) == .FALSE) return false;
+        if (read < records.len) return false;
+    }
+}
+
+fn windowsDeadline(timeout_ms: i32) ?u64 {
+    if (timeout_ms < 0) return null;
+    return GetTickCount64() + @as(u64, @intCast(timeout_ms));
+}
+
+fn remainingMilliseconds(deadline: ?u64) windows.DWORD {
+    const end = deadline orelse return INFINITE;
+    const now = GetTickCount64();
+    if (now >= end) return 0;
+    return @intCast(@min(end - now, std.math.maxInt(windows.DWORD)));
+}
+
 pub fn pollInput(timeout_ms: i32) !bool {
     if (is_windows) {
         const handle = GetStdHandle(STD_INPUT_HANDLE);
         if (handle == windows.INVALID_HANDLE_VALUE) return false;
-        const milliseconds: windows.DWORD = if (timeout_ms < 0) INFINITE else @intCast(timeout_ms);
-        const result = WaitForSingleObject(handle, milliseconds);
-        return result == WAIT_OBJECT_0;
+        var mode: windows.DWORD = 0;
+        const console = GetConsoleMode(handle, &mode) != .FALSE;
+        const deadline = windowsDeadline(timeout_ms);
+        while (true) {
+            const result = WaitForSingleObject(handle, remainingMilliseconds(deadline));
+            if (result != WAIT_OBJECT_0) return false;
+            // Redirected pipes/files keep their historical signal semantics.
+            if (!console) return true;
+            if (consoleInputReady(handle)) return true;
+            const end = deadline orelse continue;
+            if (GetTickCount64() >= end) return false;
+        }
     }
     var fds = [_]posix.pollfd{.{
         .fd = posix.STDIN_FILENO,
@@ -591,6 +667,8 @@ pub fn pollInputWithHandles(extra_handle: ?windows.HANDLE, worker_handle: window
     if (stdin == windows.INVALID_HANDLE_VALUE) {
         return .{ .input = false, .extra = false };
     }
+    var mode: windows.DWORD = 0;
+    const console = GetConsoleMode(stdin, &mode) != .FALSE;
     handles[0] = stdin;
     var count: windows.DWORD = 1;
     if (extra_handle) |handle| {
@@ -601,14 +679,24 @@ pub fn pollInputWithHandles(extra_handle: ?windows.HANDLE, worker_handle: window
     const worker_index = count;
     handles[count] = worker_handle;
     count += 1;
-    const milliseconds: windows.DWORD = if (timeout_ms < 0) INFINITE else @intCast(timeout_ms);
-    const result = WaitForMultipleObjects(count, &handles, .FALSE, milliseconds);
-    if (result == WAIT_TIMEOUT or result == WAIT_FAILED) {
-        return .{ .input = false, .extra = false };
+    const deadline = windowsDeadline(timeout_ms);
+    while (true) {
+        const result = WaitForMultipleObjects(count, &handles, .FALSE, remainingMilliseconds(deadline));
+        if (result == WAIT_TIMEOUT or result == WAIT_FAILED) {
+            return .{ .input = false, .extra = false };
+        }
+        if (result == WAIT_OBJECT_0) {
+            if (!console) return .{ .input = true, .extra = false };
+            if (consoleInputReady(stdin)) return .{ .input = true, .extra = false };
+            const end = deadline orelse continue;
+            if (GetTickCount64() >= end) return .{ .input = false, .extra = false };
+            continue;
+        }
+        const index = result - WAIT_OBJECT_0;
+        return .{
+            .input = false,
+            .extra = extra_handle != null and index == 1,
+            .worker = index == worker_index,
+        };
     }
-    return .{
-        .input = result == WAIT_OBJECT_0,
-        .extra = extra_handle != null and result == WAIT_OBJECT_0 + 1,
-        .worker = result == WAIT_OBJECT_0 + worker_index,
-    };
 }
