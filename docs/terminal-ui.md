@@ -511,6 +511,21 @@ line boxes are `pre`, so edge text is not wrapped twice. Single-line chrome in
 the TUI and ported widgets is `pre` as well, preserving literal spacing. The
 generic `ui` engine follows CSS/TermDOM instead.
 
+A block container's inline formatting context is the browser model: text nodes
+and inline elements share one line, every inline element splits into per-line
+fragments with its own background, border and hit target, and the container's
+`white-space` selects the flow (`normal` wraps and collapses, `nowrap` and
+`pre` do not wrap, `pre-wrap`/`pre-line`/`break-spaces` preserve spaces while
+wrapping). An inline-level child of a flex container is blockified (CSS
+Display §2.7) before its boxes are derived, so a label built from a text run
+and inline spans establishes one inline formatting context instead of one
+block per child. Clipping belongs to the containing block: `overflow: hidden`
+with `text-overflow: ellipsis` records one display-only `…` per overflowing
+inline line and the DOM keeps the full text. Ported widgets therefore keep
+their labels whole and choose `white-space` for the row kind (single-row
+chrome stays `pre`; wrapping content uses `normal` or `pre-wrap`), rather than
+slicing strings before they reach the document.
+
 Ported widgets use flex where upstream does: the find bar is a flex column with
 one row per input, the suggest widget is a flex column with flex rows and a
 flex list/detail split, and the hover status bar is a flex row. The

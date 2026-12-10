@@ -41,6 +41,17 @@ Initial values are the previous `Style` defaults. `display` defaults per tag:
 `div`/`generic` are block, `span` and `img` are inline. `border_style` keeps the
 terminal initial value `single` (a deviation from CSS `none`).
 
+CSS Display blockification follows the box derivation: an inline-level child of
+a flex container, and an absolutely positioned inline box, is laid out as a
+block container, so its text and inline children form one inline formatting
+context. A plain `span` line inside a block is therefore the browser's inline
+model: each fragment keeps its own background, border and hit target, and the
+container's `white-space` decides whether the line wraps. `text-overflow:
+ellipsis` belongs to the clipping block (`overflow: hidden`); it records one
+display-only marker per horizontally overflowing inline line and never changes
+the DOM text. Single-row chrome uses `white-space: pre`; wrapping content uses
+`normal`, `pre-wrap`, `pre-line` or `break-spaces`.
+
 Cascade order for one element:
 
 1. initial values,

@@ -2363,6 +2363,36 @@ disposing a view body.
   (`Element.focusable` / `Element.tab_index`). See
   [`ui/README.md`](../ui/README.md) and [terminal-ui.md](terminal-ui.md) §4.4.
 
+### Text clipping and wrapping
+
+- Rows and labels keep their upstream text and let the UI library clip it. The
+  browser model is a plain inline line (text nodes and `span`s) inside a block
+  with `overflow: hidden` and `text-overflow: ellipsis`; the container's
+  `white-space` decides the flow (`pre` for the single-row chrome, `normal` or
+  `pre-wrap` where the browser wraps). The marker is display-only, takes the
+  containing line's paint, and the DOM text is never pre-sliced. Widgets no
+  longer carry private cluster walkers or append their own `…`.
+- Converted surfaces: quick-pick rows, the Problems and Outline tree rows, the
+  breadcrumb picker rows and editor-type button, search file/match rows, status
+  bar items, Extensions list rows and detail-editor header lines, SCM view rows
+  and history subject/author/ref badges, editor tabs and the tab drag image,
+  the bulk-edit preview rows and the multi-diff file list. The extension detail
+  README body is the deliberate exception: its per-run column spans feed the
+  text-selection projection, so it keeps the shared cell walker
+  (`ellipsizeText`). Non-UI truncation (Git short hashes, test previews, search
+  replace confirmation) is unchanged.
+- `ui` blockifies an inline-level child of a flex container (CSS Display §2.7)
+  before deriving its boxes, so a flex label's text run and inline spans form
+  one inline formatting context; previously the block layout treated each text
+  child as its own line, which hid the author line and skipped the marker.
+- Markdown tables remain a cell-grid layout with the 24-cell column cap and
+  96-cell total cap. Each cell wraps at its column width using the UAX #14
+  opportunities a browser table cell uses (words stay whole, hyphens permit a
+  break); a word with no break opportunity overflows and is clipped by the
+  shared marker. Every wrapped line carries the logical row's block metadata,
+  alignment and header paint, so preview scroll sync and hover geometry are
+  unchanged.
+
 
 ## Tokenizer
 
