@@ -131,6 +131,8 @@ pub const AbstractTaskService = struct {
     next_handle: usize = 0,
     next_execution_id: usize = 1,
     automatic_tasks_started: bool = false,
+    choose_task: Window.Task = .{},
+    choose_pending: bool = false,
     execution_context: contracts.ExecutionContext = .{},
     pending: ?std.Io.Future(anyerror!void) = null,
     completion: Window.Task = .{},
@@ -676,11 +678,13 @@ pub const AbstractTaskService = struct {
             .on_did_state_change = .init(allocator),
         };
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
+        self.choose_task = .{ .queue = host.window, .context = self, .run = runDeferredChooseType, .progress = true };
         try self.registerCommands();
     }
 
     pub fn deinit(self: *@This()) void {
         self.cancelPending();
+        self.choose_task.cancel();
         self.execution_context.deinit();
         if (self.quick_input.isVisible() and self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         for (command_ids) |id| {
@@ -1646,6 +1650,29 @@ pub const AbstractTaskService = struct {
 
     fn chooseType(context: *anyopaque) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
+        // A command palette accept still owns its picker. Opening the task
+        // picker from inside that callback is then hidden by the palette's own
+        // session cleanup, so defer every interactive invocation to the next
+        // window turn. Service-only tests have no window and stay synchronous.
+        if (self.host.window != null) {
+            self.choose_pending = true;
+            self.choose_task.post();
+            return;
+        }
+        try self.openTypePicker();
+    }
+
+    fn runDeferredChooseType(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *AbstractTaskService = @ptrCast(@alignCast(context));
+        if (!self.choose_pending) return false;
+        self.choose_pending = false;
+        self.openTypePicker() catch {
+            self.logOutput("Task system: could not open the task picker\n");
+        };
+        return true;
+    }
+
+    fn openTypePicker(self: *@This()) !void {
         self.cancelPending();
         _ = self.choices.reset(.retain_capacity);
         self.tasks = &.{};

@@ -52,6 +52,7 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
     defer service.on_did_state_change.unlisten(listener);
 
     try wb.commands.execute("workbench.action.tasks.runTask");
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
     const picker = wb.quick_access.inputService().pickerRef();
     try std.testing.expect(picker.isVisible());
     try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
@@ -75,7 +76,8 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
     try std.testing.expectEqual(@as(usize, 1), service.active.count());
 
     const deadline = time_compat.milliTimestamp(io) + 10_000;
-    while (!recorder.ended and time_compat.milliTimestamp(io) < deadline) {
+    var first_disposed = false;
+    while ((!recorder.ended or !first_disposed) and time_compat.milliTimestamp(io) < deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         if (wb.terminal_service) |terminal_service| {
             if (terminal_service.active()) |instance| {
@@ -84,6 +86,7 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
                 if (instance.waitForExit(0)) {
                     instance.onProcessExit();
                     try wb.disposeExitedTerminal(instance);
+                    first_disposed = true;
                 }
             }
         }
@@ -120,7 +123,8 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
     recorder.exit_code = null;
     try service.interface().runTask(task);
     const rerun_deadline = time_compat.milliTimestamp(io) + 10_000;
-    while (!recorder.ended and time_compat.milliTimestamp(io) < rerun_deadline) {
+    var second_disposed = false;
+    while ((!recorder.ended or !second_disposed) and time_compat.milliTimestamp(io) < rerun_deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         if (wb.terminal_service) |terminal_service| {
             if (terminal_service.active()) |instance| {
@@ -129,6 +133,7 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
                 if (instance.waitForExit(0)) {
                     instance.onProcessExit();
                     try wb.disposeExitedTerminal(instance);
+                    second_disposed = true;
                 }
             }
         }
