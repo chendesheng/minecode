@@ -50,6 +50,7 @@ const editor_type_picker = @import("editorTypePicker.zig");
 const resolver_common = @import("../../../services/editor/common/editorResolverService.zig");
 const IEditorResolverService = resolver_common.IEditorResolverService;
 const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 const Capabilities = @import("../../../common/editor.zig").EditorInputCapabilities;
 
 pub const SelectMode = enum { pick, reveal };
@@ -697,6 +698,13 @@ pub const BreadcrumbsControlCollection = struct {
         editor_resolver: ?IEditorResolverService = null,
         context_view: ?@import("../../../../platform/contextview/browser/contextView.zig").IContextViewService = null,
         context_menu: ?context_menus.IContextMenuService = null,
+        /// Focus registration for the shared list commands. The picker is
+        /// created per open, so the host only supplies the service it must
+        /// register with.
+        list_service: ?*list_service.ListService = null,
+        /// Recomputes the derived focus context keys when a picker opens or
+        /// closes; the workbench owns the `breadcrumbsPickerFocus` key.
+        context_changed: ?*const fn (*anyopaque) void = null,
         reopen_editor_with: ?*const fn (*anyopaque, GroupIdentifier, ?usize, []const u8) anyerror!void = null,
         open_editor_to_side: ?*const fn (*anyopaque, GroupIdentifier, []const u8, []const u8) anyerror!void = null,
         open_resource: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
@@ -896,6 +904,7 @@ pub const BreadcrumbsControlCollection = struct {
         });
         self.picker = picker;
         picker.setThemeColors(self.theme);
+        try picker.registerList(self.host.list_service);
         const anchor_y = pane.rect.y.snap() + pane.titleHeight();
         switch (selection) {
             .file => |file| if (file.kind == .ROOT_FOLDER) {
@@ -913,6 +922,7 @@ pub const BreadcrumbsControlCollection = struct {
             try service.showContextView(.{ .context = self, .render = renderPicker, .on_hide = hidePicker });
         }
         self.host.request_render(self.host.context);
+        if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
     fn renderPicker(context: *anyopaque, parent: *ui.Node) !void {
@@ -928,6 +938,7 @@ pub const BreadcrumbsControlCollection = struct {
     fn pickerDidHide(context: *anyopaque) void {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         if (self.host.context_view) |service| service.hideContextView();
+        if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
     fn openFile(context: *anyopaque, path: []const u8) anyerror!void {

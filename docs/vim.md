@@ -110,9 +110,9 @@ Command surface:
 VSCodeVim contributes the `h`/`j`/`k`/`l`/`o` list bindings from its
 `package.json`; VS Code core has none. The terminal ships the same defaults for
 lists registered with `IListService` (Explorer/Outline, Search results, Source
-Control changes/history and the multi-diff file list), always on and
-independent of `vim.enabled`, because an installed VSCodeVim also applies them
-outside Vim mode:
+Control changes/history, the multi-diff file list and the anchored breadcrumb
+file/symbol pickers), always on and independent of `vim.enabled`, because an
+installed VSCodeVim also applies them outside Vim mode:
 
 | Key | Command |
 | --- | --- |
@@ -129,7 +129,11 @@ opens a file or toggles a folder, `o` toggles a folder, `g g`/`G` go to the
 first/last row and `Ctrl+D`/`Ctrl+U` page. On a file, `o` only selects; it does
 not open an editor. The keys are skipped while a text input owns the keyboard
 (`inputFocus`) and in views without a registered list (Extensions, Timeline and
-the panel lists).
+the panel lists, including Problems). The anchored breadcrumb pickers register
+their visible tree with `IListService` like the Explorer tree, and unhandled
+popup keys bubble to the shared resolver, so the same defaults (including the
+`g g` chord and `keybindings.json` overrides) apply there. `/` is unavailable
+in the pickers because their trees have no type-navigation callback.
 
 `/` opens the terminal's type-navigation input over the side bar title row for
 the focused list (currently the Explorer and Outline). Typing prefix-matches

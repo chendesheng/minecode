@@ -43,6 +43,10 @@ pub const WindowContextState = struct {
     active_activity: []const u8,
     search_results_focused: bool,
     list_search_active: bool = false,
+    /// The anchored breadcrumb picker tree owns the keyboard. This is the
+    /// terminal stand-in for upstream's scoped `listFocus` on the picker's
+    /// workbench data tree, which has no separate window context key.
+    breadcrumbs_picker_focused: bool = false,
     statusbar_focused: bool,
     terminal_focused: bool,
     panel_focused: bool,
@@ -104,6 +108,7 @@ const WindowContextKeys = struct {
     active_custom_editor_id: contextkeys.IContextKey,
     input_focus: contextkeys.IContextKey,
     list_focus: contextkeys.IContextKey,
+    breadcrumbs_picker_focus: contextkeys.IContextKey,
     focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
     status_bar_focus: contextkeys.IContextKey,
@@ -178,6 +183,7 @@ const WindowContextKeys = struct {
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
             .input_focus = try service.createKey("inputFocus", .{ .boolean = false }),
             .list_focus = try service.createKey("listFocus", .{ .boolean = false }),
+            .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
             .status_bar_focus = try service.createKey("statusBarFocused", .{ .boolean = false }),
@@ -338,14 +344,15 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.list_focus.set(.{ .boolean = state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
+        keys.list_focus.set(.{ .boolean = state.breadcrumbs_picker_focused or state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
+        keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"
         else if (state.repl_view_focused)
             "workbench.panel.repl.view"
         else
             "" });
-        keys.input_focus.set(.{ .boolean = state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused) });
+        keys.input_focus.set(.{ .boolean = !state.breadcrumbs_picker_focused and (state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused)) });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.terminal_focus.set(.{ .boolean = state.terminal_focused });

@@ -183,6 +183,13 @@ pub const KeybindingService = struct {
         return prevented or self.last_command != null or self.service.inChordMode();
     }
 
+    /// True while a multi-chord keybinding is partially typed. Hosts that
+    /// forward keys around the service (the breadcrumb picker) use this to let
+    /// the service finish or cancel the chord before the widget sees the key.
+    pub fn inChordMode(self: *const KeybindingService) bool {
+        return self.service.inChordMode();
+    }
+
     /// Resolve the same key without consuming a chord or executing a command.
     pub fn softDispatch(self: *KeybindingService, event: input.KeyEvent) @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");

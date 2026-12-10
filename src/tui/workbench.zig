@@ -2638,11 +2638,35 @@ pub fn handleDialogMouse(self: *Workbench, event: *ui.MouseEvent) bool {
     return self.dialog_handler.handleMouse(event);
 }
 
-pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) bool {
+/// Routes one key to the visible breadcrumb picker. The tree owns its own
+/// navigation keys, then unhandled keys bubble to the shared keybinding
+/// resolver (like the side bar), where the registered picker list receives the
+/// ported VSCodeVim `list.*` defaults.
+pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
+    // The quick pick is a modal input above the picker and keeps the keyboard.
+    if (self.quick_access.isOpen()) return false;
     const popup = self.breadcrumbs.picker orelse return false;
     if (!popup.isVisible()) return false;
-    _ = popup.handleKey(event);
-    if (!popup.isVisible() and self.focus == .breadcrumbs) self.focusEditor();
+
+    // A partially typed chord owns the next key, like the browser keybinding
+    // service: it must resolve or cancel before the tree sees Enter/Escape.
+    if (self.global_service) |service| {
+        if (service.inChordMode()) {
+            _ = service.dispatch(event.*);
+            self.requestFrame();
+            return true;
+        }
+    }
+
+    if (!popup.handleKey(event)) {
+        if (try handleGlobalKey(self, event)) {
+            self.requestFrame();
+            return true;
+        }
+    }
+    // A global command can replace or destroy the picker; re-read the
+    // collection instead of using the captured pointer.
+    if (!self.breadcrumbs.pickerVisible() and self.focus == .breadcrumbs) self.focusEditor();
     self.requestFrame();
     return true;
 }

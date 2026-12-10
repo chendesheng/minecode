@@ -1310,7 +1310,7 @@ const InputDelivery = struct {
                 // including the global quit shortcut.
                 if (terminal_workbench.handleDialogKey(workbench, event)) return;
                 if (workbench.context_menu_service.handleKey(event)) return;
-                if (terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
+                if (try terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
                 if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
                     if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
                     if (try workbench.accessible_view.handleKey(event)) return;

@@ -14,8 +14,10 @@
 // supports it, glyph corners otherwise) because the terminal has no CSS context
 // view or CSS pointer. Rows are one-cell text spans; labels keep their full
 // text in the DOM and use the UI text ellipsis, like the browser icon labels.
-// The tree still owns scrolling, selection, expansion and input. The tree
-// behavior and data flow stay upstream-shaped.
+// The tree still owns scrolling, selection, expansion and input. The visible
+// picker tree registers with `IListService` through the shared `Picker` shell,
+// so the VSCodeVim `list.*` keybindings reach it like upstream's workbench data
+// trees. The tree behavior and data flow stay upstream-shaped.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -153,6 +155,7 @@ const async_tree_mod = @import("../../../../base/browser/ui/tree/asyncDataTree.z
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const SymbolKinds = @import("../../../../editor/common/languages.zig").SymbolKinds;
 const markerSeverity = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity;
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 pub const FileNode = struct {
     path: []const u8,
@@ -405,6 +408,18 @@ pub const FilePicker = struct {
     pub fn selectedPath(self: *const FilePicker) ?[]const u8 {
         const element = self.tree.selectionElement() orelse return null;
         return element.path;
+    }
+
+    /// `list.toggleExpand` on the picker tree. A file is not activated: the
+    /// Vim binding only selects trees, and the Explorer's `runListCommand`
+    /// applies the same rule so `o` never opens an editor.
+    fn toggleExpanded(self: *FilePicker) bool {
+        const node = self.tree.selectionNode() orelse return false;
+        const element = node.element orelse return false;
+        if (!element.is_dir) return true;
+        _ = self.tree.toggleCollapsed(element, false);
+        self.dom.dirty = true;
+        return true;
     }
 
     fn selectPath(self: *FilePicker, path: []const u8) void {
@@ -721,6 +736,17 @@ pub const OutlinePicker = struct {
         return element.label;
     }
 
+    /// `list.toggleExpand` on the symbol tree: toggle a collapsible node and
+    /// leave a leaf selected without revealing it.
+    fn toggleExpanded(self: *OutlinePicker) bool {
+        const node = self.tree.selectionNode() orelse return false;
+        const element = node.element orelse return false;
+        if (!node.has_children) return true;
+        _ = self.tree.toggleCollapsed(element, false);
+        self.dom.dirty = true;
+        return true;
+    }
+
     /// Builds the picker as overlay DOM nodes. See `FilePicker.renderDom`.
     pub fn renderDom(self: *OutlinePicker, parent: *ui.Node, cell_borders: bool) !void {
         const doc = parent.document;
@@ -923,7 +949,9 @@ pub const OutlinePicker = struct {
 };
 
 /// Terminal shell around the two upstream picker classes. It owns one tree at a
-/// time; the workbench routes keys, mouse and rendering through it.
+/// time; the workbench routes keys, mouse and rendering through it and registers
+/// it with `IListService` while a picker is open, like upstream's picker data
+/// trees.
 pub const Picker = struct {
     allocator: Allocator,
     file: ?*FilePicker = null,
@@ -931,13 +959,19 @@ pub const Picker = struct {
     file_host: FileHost,
     outline_host: OutlineHost,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    /// Focus ownership reported to `IListService`. The shared `list.*` commands
+    /// reach the visible picker tree through `runListCommand`, so the
+    /// VSCodeVim list bindings need no separate key translation here.
+    list_focus: list_service.ListFocus,
 
     pub fn init(allocator: Allocator, file_host: FileHost, outline_host: OutlineHost) !*Picker {
         const self = try allocator.create(Picker);
+        errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .file_host = file_host,
             .outline_host = outline_host,
+            .list_focus = list_service.ListFocus.init(allocator),
         };
         return self;
     }
@@ -947,7 +981,52 @@ pub const Picker = struct {
         if (self.outline) |picker| picker.deinit();
         self.file = null;
         self.outline = null;
+        self.list_focus.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// Registers the shell as the focused list while either picker is visible.
+    /// Upstream's `Workbench{Async}DataTree` constructors register with
+    /// `IListService`; the terminal shell owns both trees, so it registers once
+    /// and forwards each navigation to the visible one.
+    pub fn registerList(self: *Picker, service: ?*list_service.ListService) !void {
+        const lists = service orelse return;
+        try lists.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+        });
+    }
+
+    /// Mirrors the tree visibility into the list focus registration so the
+    /// shared list commands only target an open picker.
+    fn syncListFocus(self: *Picker) void {
+        self.list_focus.setFocused(self.isVisible());
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) {
+                if (operation == .toggle_expand) {
+                    _ = picker.toggleExpanded();
+                } else {
+                    _ = picker.handleKey(&.{ .key = operation.key() });
+                }
+                self.syncListFocus();
+                return;
+            }
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) {
+                if (operation == .toggle_expand) {
+                    _ = picker.toggleExpanded();
+                } else {
+                    _ = picker.handleKey(&.{ .key = operation.key() });
+                }
+                self.syncListFocus();
+            }
+        }
     }
 
     pub fn setThemeColors(self: *Picker, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -965,6 +1044,7 @@ pub const Picker = struct {
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showWorkspace(folders, focus_path);
+        self.syncListFocus();
     }
 
     pub fn showFileDirectory(self: *Picker, directory: []const u8, focus_path: ?[]const u8, anchor: Anchor, anchor_y: usize) !void {
@@ -976,6 +1056,7 @@ pub const Picker = struct {
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showDirectory(directory, focus_path);
+        self.syncListFocus();
     }
 
     pub fn showOutline(self: *Picker, outline: *outline_mod.IOutline, element: ?*anyopaque, anchor: Anchor, anchor_y: usize) !void {
@@ -987,6 +1068,7 @@ pub const Picker = struct {
         self.outline.?.anchor = anchor;
         self.outline.?.anchor_y = anchor_y;
         try self.outline.?.show(outline, element);
+        self.syncListFocus();
     }
 
     pub fn isVisible(self: *const Picker) bool {
@@ -998,6 +1080,7 @@ pub const Picker = struct {
     pub fn close(self: *Picker) void {
         self.closeFile();
         self.closeOutline();
+        self.syncListFocus();
     }
 
     fn closeFile(self: *Picker) void {
@@ -1016,43 +1099,28 @@ pub const Picker = struct {
         if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
     }
 
-    /// VSCodeVim's list j/k bindings require IListService focus; the anchored
-    /// breadcrumb picker is outside that registry, so translate the two
-    /// navigation keys into its tree keys here. The picker has no text input,
-    /// so this cannot steal typing.
-    fn listNavigationKey(event: *const ui.KeyEvent) ?ui.Key {
-        if (event.mods.ctrl or event.mods.alt or event.mods.shift) return null;
-        const codepoint: u21 = switch (event.key) {
-            .char => |value| value,
-            // The terminal decoder emits ordinary printable input as a text
-            // run, not a char key event.
-            .text => |text| if (text.len == 1) text[0] else return null,
-            else => return null,
-        };
-        return switch (codepoint) {
-            'j' => .down,
-            'k' => .up,
-            else => null,
-        };
-    }
-
     pub fn handleKey(self: *Picker, event: *const ui.KeyEvent) bool {
-        if (listNavigationKey(event)) |key| {
-            var translated = event.*;
-            translated.key = key;
-            if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
-            if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
-            return false;
+        var handled = false;
+        if (self.file) |picker| {
+            if (picker.isVisible()) handled = picker.handleKey(event);
         }
-        if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(event);
-        if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(event);
-        return false;
+        if (self.outline) |picker| {
+            if (picker.isVisible()) handled = picker.handleKey(event);
+        }
+        self.syncListFocus();
+        return handled;
     }
 
     pub fn handleMouse(self: *Picker, event: *const ui.MouseEvent) bool {
-        if (self.file) |picker| if (picker.isVisible()) return picker.handleMouse(event);
-        if (self.outline) |picker| if (picker.isVisible()) return picker.handleMouse(event);
-        return false;
+        var handled = false;
+        if (self.file) |picker| {
+            if (picker.isVisible()) handled = picker.handleMouse(event);
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) handled = picker.handleMouse(event);
+        }
+        self.syncListFocus();
+        return handled;
     }
 };
 

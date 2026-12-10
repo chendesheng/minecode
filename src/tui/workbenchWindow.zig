@@ -497,6 +497,10 @@ pub const TerminalWorkbench = struct {
     editor_keybinding_target: ?*Editor = null,
     global_service: ?*keybinding_service.KeybindingService,
     context_keys: ?*context_key_mod.ContextKeyService,
+    /// True while `workbench_context` is bound to the live key service.
+    /// Breadcrumb picker visibility can change during teardown (after the
+    /// handler is disposed), so derived context updates must stop there.
+    workbench_context_bound: bool = false,
     tab_focus: @import("../vs/editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../vs/platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     workbench_context: @import("../vs/workbench/browser/contextkeys.zig").WorkbenchContextKeysHandler,
@@ -691,6 +695,7 @@ pub const TerminalWorkbench = struct {
         self.editor_keybinding_target = null;
         self.global_service = null;
         self.context_keys = null;
+        self.workbench_context_bound = false;
         self.word_wrap_context_tracker = .{};
         self.secret_backend = null;
         self.history_initialized = false;
@@ -1067,6 +1072,13 @@ pub const TerminalWorkbench = struct {
             .editor_resolver = self.editor_resolver_api,
             .context_view = self.context_view_api,
             .context_menu = self.context_menu_api,
+            .list_service = &self.lists,
+            .context_changed = struct {
+                fn run(context: *anyopaque) void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    host.updateContextKeys();
+                }
+            }.run,
             .reopen_editor_with = reopenEditorWithArgs,
             .open_editor_to_side = openEditorTypeToSide,
             .open_resource = struct {
@@ -2541,6 +2553,9 @@ pub const TerminalWorkbench = struct {
         if (self.context_keys != null) {
             self.word_wrap_context_tracker.deinit();
             self.terminal_context.deinit();
+            // Closing the breadcrumb picker during teardown must not touch the
+            // disposed window context handler.
+            self.workbench_context_bound = false;
             self.workbench_context.deinit();
         }
         self.saveSidebarViewStates() catch {};
@@ -6234,13 +6249,14 @@ pub const TerminalWorkbench = struct {
         if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
         try self.testing_contribution.bindContextKeys(service.interface());
         self.context_keys = service;
+        self.workbench_context_bound = true;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
         return service;
     }
 
     fn updateContextKeys(self: *TerminalWorkbench) void {
-        if (self.context_keys == null) return;
+        if (self.context_keys == null or !self.workbench_context_bound) return;
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
@@ -6282,6 +6298,7 @@ pub const TerminalWorkbench = struct {
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
             .list_search_active = self.list_search.active,
+            .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
             .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel) and geometry_value.panelShown(),

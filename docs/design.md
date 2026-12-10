@@ -1246,6 +1246,11 @@ in [terminal-ui.md](terminal-ui.md).
   lazy-loading their children, and a file activates on Enter. Clicking a symbol
   opens the ported `BreadcrumbsOutlinePicker` over the same outline tree,
   revealing the clicked element. This replaces the earlier quick-pick fallback.
+  The visible picker tree registers with `IListService` while the popup is open
+  and the workbench sets `breadcrumbsPickerFocus`, so the shared VSCodeVim
+  `list.*` bindings (`h`/`j`/`k`/`l`/`o`, `g g`/`G`, `Ctrl+D`/`Ctrl+U`) and
+  `keybindings.json` overrides reach it like any other ported list; keys the
+  tree does not handle bubble to the global resolver.
   The terminal uses a continuous rounded frame in place of the browser context
   view's border and CSS pointer.
   Symbol segments are supplied by the ported `IOutlineService`/`IOutline`

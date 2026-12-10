@@ -9,6 +9,8 @@ const ui = @import("ui");
 const picker = @import("../../../../browser/parts/editor/breadcrumbsPicker.zig");
 const FileElement = @import("../../../../browser/parts/editor/breadcrumbsModel.zig").FileElement;
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
+const outline_mod = @import("../../../../services/outline/browser/outline.zig");
+const list_service = @import("../../../../../platform/list/browser/listService.zig");
 const inputDirectory = picker.inputDirectory;
 const list = picker.list;
 const freeEntries = picker.freeEntries;
@@ -180,9 +182,146 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expect(!file_picker.isVisible());
 }
 
+test "breadcrumbsPicker: registered list runs the Vim list navigation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "nav/folder");
+    var nested = try tmp.dir.createFile(io, "nav/folder/inner.txt", .{});
+    nested.close(io);
+    var first = try tmp.dir.createFile(io, "nav/a.txt", .{});
+    first.close(io);
+    var last = try tmp.dir.createFile(io, "nav/z.txt", .{});
+    last.close(io);
+
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &path_buffer);
+    const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "nav" });
+    defer allocator.free(root);
+
+    const FileState = struct {
+        opened: usize = 0,
+        fn open(context: *anyopaque, _: []const u8) anyerror!void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.opened += 1;
+        }
+        fn icon(_: *anyopaque) file_icon.FileIconThemeData {
+            return .{};
+        }
+        fn render(_: *anyopaque) void {}
+    };
+    const OutlineState = struct {
+        revealed: usize = 0,
+        fn reveal(context: *anyopaque, _: *outline_mod.IOutline, _: *anyopaque) anyerror!void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.revealed += 1;
+        }
+        fn render(_: *anyopaque) void {}
+    };
+    const Fixture = struct {
+        var token: u8 = 0;
+        var child: [1]outline_mod.TreeElement = undefined;
+        var roots: [2]outline_mod.TreeElement = undefined;
+
+        fn getRoots(_: *anyopaque) []const outline_mod.TreeElement {
+            child[0] = .{ .element = @ptrCast(&token), .label = "child" };
+            roots[0] = .{ .element = @ptrCast(&token), .label = "parent", .children = &child };
+            roots[1] = .{ .element = @ptrCast(&token), .label = "leaf" };
+            return &roots;
+        }
+        fn breadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
+            return &.{};
+        }
+        fn revealOutline(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) anyerror!void {}
+        fn dispose(_: *anyopaque) void {}
+    };
+
+    var file_state = FileState{};
+    var outline_state = OutlineState{};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    const popup = try picker.Picker.init(allocator, .{
+        .context = &file_state,
+        .io = io,
+        .arena = arena.allocator(),
+        .open_file = FileState.open,
+        .file_icon_theme = FileState.icon,
+        .request_render = FileState.render,
+    }, .{
+        .context = &outline_state,
+        .arena = arena.allocator(),
+        .reveal = OutlineState.reveal,
+        .request_render = OutlineState.render,
+    });
+    var popup_deinited = false;
+    defer if (!popup_deinited) popup.deinit();
+    try popup.registerList(&lists);
+
+    // The picker exposes the visible tree as the last-focused list, so the
+    // shared `list.*` command handlers target it.
+    try popup.showFileDirectory(root, null, .{ .start = 0, .end = 0 }, 0);
+    const registered = lists.lastFocusedList() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(registered.focus.focused);
+    const file_picker = popup.file.?;
+    const collapsed_count = file_picker.count();
+    try std.testing.expectEqual(@as(usize, 3), collapsed_count);
+
+    try registered.run(registered.context, .focus_first);
+    try std.testing.expectEqualStrings("folder", std.fs.path.basename(file_picker.selectedPath().?));
+    try registered.run(registered.context, .toggle_expand);
+    try std.testing.expectEqual(collapsed_count + 1, file_picker.count());
+    try registered.run(registered.context, .focus_next);
+    try std.testing.expectEqualStrings("inner.txt", std.fs.path.basename(file_picker.selectedPath().?));
+    try registered.run(registered.context, .collapse);
+    try std.testing.expectEqualStrings("folder", std.fs.path.basename(file_picker.selectedPath().?));
+    try registered.run(registered.context, .collapse);
+    try std.testing.expectEqual(collapsed_count, file_picker.count());
+    try registered.run(registered.context, .focus_last);
+    try std.testing.expectEqualStrings("z.txt", std.fs.path.basename(file_picker.selectedPath().?));
+
+    // `list.select` activates the focused file and hides the picker.
+    try registered.run(registered.context, .select);
+    try std.testing.expectEqual(@as(usize, 1), file_state.opened);
+    try std.testing.expect(!popup.isVisible());
+    try std.testing.expect(!registered.focus.focused);
+
+    // The same registration drives the outline picker when it is the visible
+    // one; `toggleExpand` expands a symbol group and `select` reveals it.
+    var outline_token: u8 = 0;
+    var outline = outline_mod.IOutline{
+        .context = @ptrCast(&outline_token),
+        .uri = null,
+        .outline_kind = "test",
+        .config = .{
+            .breadcrumbs_data_source = .{ .context = @ptrCast(&outline_token), .get_breadcrumb_elements = Fixture.breadcrumbs },
+            .tree_data_source = .{ .context = @ptrCast(&outline_token), .get_roots = Fixture.getRoots },
+        },
+        .revealFn = Fixture.revealOutline,
+        .disposeFn = Fixture.dispose,
+    };
+    try popup.showOutline(&outline, null, .{ .start = 0, .end = 0 }, 0);
+    const outline_picker = popup.outline.?;
+    try std.testing.expect(registered.focus.focused);
+    try std.testing.expectEqual(@as(usize, 2), outline_picker.count());
+    try registered.run(registered.context, .focus_first);
+    try registered.run(registered.context, .toggle_expand);
+    try std.testing.expectEqual(@as(usize, 3), outline_picker.count());
+    try registered.run(registered.context, .select);
+    try std.testing.expectEqual(@as(usize, 1), outline_state.revealed);
+    try std.testing.expect(!popup.isVisible());
+
+    // Disposing the picker unregisters it from the list service.
+    popup.deinit();
+    popup_deinited = true;
+    try std.testing.expect(lists.lastFocusedList() == null);
+}
+
 test "breadcrumbsPicker: outline rows keep a trailing ellipsis" {
     const allocator = std.testing.allocator;
-    const outline_mod = @import("../../../../services/outline/browser/outline.zig");
     const long_label = "setBoolean replaces and appends without wrapping the picker row";
 
     const Fixture = struct {

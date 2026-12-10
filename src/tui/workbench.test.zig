@@ -6331,13 +6331,13 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
         }
     }
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     // Reopening creates a fresh data tree before reclaiming the old nodes.
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
-    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
     try workbench.commands.execute("breadcrumbs.focus");
     try std.testing.expectEqual(Focus.breadcrumbs, workbench.focus);
     try std.testing.expectEqual(control.widget.itemCount() - 1, control.widget.getFocused().?);
@@ -6345,40 +6345,147 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try workbench.commands.execute("breadcrumbs.focusAndSelect");
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
-    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
 }
 
-test "Workbench: breadcrumb picker j/k navigate the list" {
+test "Workbench: Vim list keys navigate the breadcrumb picker" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, "src");
+    // The picker opens on `src`; directories sort first, then files by name.
+    try tmp.dir.createDirPath(io, "src/dir");
+    var inner = try tmp.dir.createFile(io, "src/dir/inner.ts", .{});
+    inner.close(io);
     const path_a = try seedFile(allocator, io, &tmp, "src/a.ts", "a");
     defer allocator.free(path_a);
-    const path_b = try seedFile(allocator, io, &tmp, "src/b.ts", "b");
+    for ([_][]const u8{ "b", "c", "d", "e", "f", "g", "h", "i", "j" }) |name| {
+        const relative = try std.fmt.allocPrint(allocator, "src/{s}.ts", .{name});
+        defer allocator.free(relative);
+        var file = try tmp.dir.createFile(io, relative, .{});
+        file.close(io);
+    }
+    const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/src", .{tmp.sub_path});
+    defer allocator.free(base);
+    const path_b = try std.fmt.allocPrint(allocator, "{s}/b.ts", .{base});
     defer allocator.free(path_b);
+    const path_j = try std.fmt.allocPrint(allocator, "{s}/j.ts", .{base});
+    defer allocator.free(path_j);
+    const path_dir = try std.fmt.allocPrint(allocator, "{s}/dir", .{base});
+    defer allocator.free(path_dir);
+    const path_inner = try std.fmt.allocPrint(allocator, "{s}/dir/inner.ts", .{base});
+    defer allocator.free(path_inner);
 
     const window = try TestWindow.init(allocator, io, &.{path_a}, 90, 20);
     defer window.deinit();
     const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
     try wb.commands.execute("breadcrumbs.focusAndSelect");
     try std.testing.expect(wb.breadcrumbs.pickerVisible());
     const picker = wb.breadcrumbs.picker.?.file.?;
-    const before = try allocator.dupe(u8, picker.selectedPath().?);
-    defer allocator.free(before);
+    try std.testing.expectEqualStrings(path_a, picker.selectedPath().?);
+    // The picker tree is the registered focused list, so the shared list
+    // bindings (and user keybindings) apply while it is open.
+    try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
+    try std.testing.expect(keys.getContextKeyValue("breadcrumbsPickerFocus").boolean);
+    try std.testing.expect(wb.lists.lastFocusedList() != null);
+    try std.testing.expect(wb.lists.lastFocusedList().?.focus.focused);
+    const collapsed_count = picker.count();
 
     // The terminal decoder emits printable input as a one-character text run.
     var j = ui.KeyEvent{ .key = .{ .text = "j" } };
-    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
-    const after = try allocator.dupe(u8, picker.selectedPath().?);
-    defer allocator.free(after);
-    try std.testing.expect(!std.mem.eql(u8, before, after));
-
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
+    try std.testing.expectEqualStrings(path_b, picker.selectedPath().?);
     var k = ui.KeyEvent{ .key = .{ .text = "k" } };
-    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &k));
-    try std.testing.expectEqualStrings(before, picker.selectedPath().?);
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &k));
+    try std.testing.expectEqualStrings(path_a, picker.selectedPath().?);
+    // The direct `Key.char` shape resolves through the same bindings.
+    var char_j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &char_j));
+    try std.testing.expectEqualStrings(path_b, picker.selectedPath().?);
+
+    // `g g` is a real resolver chord and lands on the first row.
+    var first_g = ui.KeyEvent{ .key = .{ .text = "g" } };
+    var second_g = ui.KeyEvent{ .key = .{ .text = "g" } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &first_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &second_g));
+    try std.testing.expectEqualStrings(path_dir, picker.selectedPath().?);
+
+    // `l` expands a folder; `j` enters it, `h` selects the parent and then
+    // collapses it again, exactly like the Explorer's list bindings.
+    var l = ui.KeyEvent{ .key = .{ .text = "l" } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &l));
+    try std.testing.expectEqual(collapsed_count + 1, picker.count());
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
+    try std.testing.expectEqualStrings(path_inner, picker.selectedPath().?);
+    var h = ui.KeyEvent{ .key = .{ .text = "h" } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &h));
+    try std.testing.expectEqualStrings(path_dir, picker.selectedPath().?);
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &h));
+    try std.testing.expectEqual(collapsed_count, picker.count());
+
+    // `G` is the last row; `o` toggles the folder but never opens a file.
+    var shift_g = ui.KeyEvent{ .key = .{ .text = "G" } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &shift_g));
+    try std.testing.expectEqualStrings(path_j, picker.selectedPath().?);
+    const tabs_before = wb.tabCount();
+    var o = ui.KeyEvent{ .key = .{ .text = "o" } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &o));
+    try std.testing.expectEqual(tabs_before, wb.tabCount());
+    try std.testing.expect(wb.breadcrumbs.pickerVisible());
+    try std.testing.expectEqualStrings(path_j, picker.selectedPath().?);
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &first_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &second_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &o));
+    try std.testing.expectEqual(collapsed_count + 1, picker.count());
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &o));
+    try std.testing.expectEqual(collapsed_count, picker.count());
+
+    // Ctrl-D/Ctrl-U page through the registered list.
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &first_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &second_g));
+    var ctrl_d = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &ctrl_d));
+    const page_down_node = picker.tree.selectionNode().?;
+    var page_down_index: usize = picker.count();
+    for (0..picker.count()) |index| {
+        if (picker.tree.renderedNode(index)) |node| {
+            if (node == page_down_node) {
+                page_down_index = index;
+                break;
+            }
+        }
+    }
+    var ctrl_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &ctrl_u));
+    const page_up_node = picker.tree.selectionNode().?;
+    var page_up_index: usize = picker.count();
+    for (0..picker.count()) |index| {
+        if (picker.tree.renderedNode(index)) |node| {
+            if (node == page_up_node) {
+                page_up_index = index;
+                break;
+            }
+        }
+    }
+    try std.testing.expect(page_up_index < page_down_index);
+
+    // A pasted "j" is text input and does not move the tree.
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &first_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &second_g));
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
+    const before_paste = picker.tree.selectionNode().?;
+    var pasted_j = ui.KeyEvent{ .key = .{ .text = "j" }, .from_paste = true };
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &pasted_j));
+    try std.testing.expectEqual(before_paste, picker.tree.selectionNode().?);
+
+    // `l` on a file opens it and leaves the list registration inert.
+    try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &l));
+    try std.testing.expect(!wb.breadcrumbs.pickerVisible());
+    try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("breadcrumbsPickerFocus").boolean);
+    if (wb.lists.lastFocusedList()) |list| try std.testing.expect(!list.focus.focused);
 }
 
 test "Workbench: breadcrumb symbols come from a registered outline provider" {
