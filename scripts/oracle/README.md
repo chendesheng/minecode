@@ -76,9 +76,9 @@ The index check validates the Git index as well as the directory, so it rejects
 case aliases even if a case-insensitive checkout hides one of them.
 
 The corpus is a curated set plus generated coverage variants (348 Vim and 255
-Helix cassettes, including 28 local-release candidate Helix recordings and 15
-LSP-action recordings whose unchanged states are pending verification against
-the pinned harness). Every case has `seed.buffers` and `states[].buffers`; a
+Helix cassettes, including 28 local-release candidate Helix recordings; the 15
+LSP-action recordings' unchanged states are verified by the pinned `check`).
+Every case has `seed.buffers` and `states[].buffers`; a
 single-document case is simply a one-item array. `kind` is `editor` for the
 single-editor oracle lanes and `workbench` for split/buffer cases that replay
 through the terminal workbench. `zig build test-oracle-helix` and

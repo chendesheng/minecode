@@ -304,8 +304,8 @@ actions, rename, document and workspace symbols, document and workspace
 diagnostics, select references, and `]d`/`[d` navigation. The pinned Helix
 harness runs with `lsp.enable = false`, so these record the key sequence's
 effect on editor state (unchanged). The command each key dispatches is asserted
-by the engine tests, not by the cassette. Their states are local candidates
-until the `record-cassettes` check confirms them.
+by the engine tests, not by the cassette. The pinned `record-cassettes` check
+verifies the recorded states.
 
 Three additional workbench cases cover vertical splits and buffer switching
 (`C-w v`, `g n`). They use the same buffer-array schema with

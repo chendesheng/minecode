@@ -27,7 +27,7 @@ actions, rename, document and workspace symbols, document and workspace
 diagnostics, select references, and `]d`/`[d`). The pinned Helix integration
 harness disables LSP (`lsp.enable = false`), so these cases record unchanged
 editor state; the native engine tests assert the command each key dispatches.
-Their states are candidates pending verification by the pinned recorder.
+The pinned `record-cassettes` check verifies their states.
 
 The character-find/till and additional basic-command cases were captured
 locally from the installed Helix 25.07.1 release binary (`2d903f82`), without
