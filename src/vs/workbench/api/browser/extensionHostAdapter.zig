@@ -10378,7 +10378,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The e2e harness drives a real PTY, which is covered by the TUI
             // task suite; on GitHub the child stays attached to the test
             // runner's output pipes and keeps the step alive.
-            if (std.posix.getenv("GITHUB_ACTIONS") != null) return error.SkipZigTest;
+            if (std.process.Environ.contains(std.testing.environ, std.testing.allocator, "GITHUB_ACTIONS") catch false) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -10484,7 +10484,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Extensions: terminal API observes native shell output, environment, PID and exit" {
             if (!build_options.e2e or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
-            if (std.posix.getenv("GITHUB_ACTIONS") != null) return error.SkipZigTest;
+            if (std.process.Environ.contains(std.testing.environ, std.testing.allocator, "GITHUB_ACTIONS") catch false) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
