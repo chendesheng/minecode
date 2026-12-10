@@ -57,7 +57,10 @@ gallery replacement. Exact-ID queries keep installed results and resolve
 remaining IDs through the gallery; dependency/pack navigation uses a separate
 identifier lookup rather than replacing the sidebar query.
 `extensionEditor.zig` supplies the tab bar, Markdown
-documentation, actions and responsive additional details.
+documentation, actions and responsive additional details. README/changelog
+images use the shared Markdown image blocks: only `https:` and `data:` sources
+render, matching the details webview's `img-src` policy, through a pane-owned
+`ui.ImageStore` that reads remote bytes with the ported request service.
 `extensionFeatures.zig` provides a window-owned feature registry with
 renderers registered by their upstream contribution owners, including command,
 configuration, language, theme/color, JSON validation, debugger, view/container,

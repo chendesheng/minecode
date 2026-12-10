@@ -776,8 +776,11 @@ The contribution tables describe manifests; they do not imply that all of
 those contribution runtimes are implemented. The responsive additional
 details pane shows installation information, Marketplace dates, categories and
 resource links. The terminal uses shared Markdown layout rather than browser
-webviews, fetching gallery documentation asynchronously. Arrow keys switch tabs
-or scroll; Tab moves between content, actions and navigation. List and editor
+webviews, fetching gallery documentation asynchronously. README images render
+through the terminal image layer when the terminal supports kitty graphics;
+only `https:` and `data:` sources display, matching the details webview's
+`img-src` policy, while local/relative sources keep their alt text. Arrow keys
+switch tabs or scroll; Tab moves between content, actions and navigation. List and editor
 actions expose Enable/Disable (global and workspace), Install/Update,
 Uninstall, release/pre-release switching, and specific version selection. The
 shared management menu (the detail editor gear and row context menu) includes

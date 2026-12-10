@@ -3260,6 +3260,14 @@ a palette item.
   and resolves through the product icon theme. Switching extensions publishes
   the new preview before disposing the old one. The window event fiber waits
   for canceled gallery I/O while other input and frame delivery continue.
+  The README/changelog body is a Markdown row projection like the preview.
+  Images the details webview CSP allows (`https:` and `data:`) reserve block
+  rows and are published as ui `img` elements through a pane-owned
+  `ui.ImageStore`; the host fetch uses the ported request service with the
+  same 30 s deadline, so README screenshots on CDNs render as terminal images.
+  Relative or local sources keep their alt text, a failed or
+  undecodable source keeps its alt text, and a terminal protocol or cell-size
+  change drops the uploads and rebuilds the rows.
 
 - The workbench editor-group model is ported at
   `src/vs/workbench/common/editor/editorGroupModel.zig` with an
