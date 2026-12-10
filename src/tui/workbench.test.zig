@@ -20302,3 +20302,53 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
     try std.testing.expect(editor.getSelection().isEmpty());
 }
+
+test "Workbench: quick pick input is painted with the side bar hidden" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var file = try tmp.dir.createFile(io, "first.txt", .{});
+    try file.writeStreamingAll(io, "first");
+    file.close(io);
+    file = try tmp.dir.createFile(io, "second.txt", .{});
+    try file.writeStreamingAll(io, "second");
+    file.close(io);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setWorkspaceFolders(&.{root});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try workbench.toggleSidebar();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(!workbench.geometry().sidebarShown());
+
+    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &ctrl_p));
+    try std.testing.expect(workbench.isQuickAccessOpen());
+    const picker = workbench.quick_access.controller.pickerRef();
+    try picker.setValue("second.txt");
+    var guard: usize = 0;
+    while (picker.rows.items.len == 0 and guard < 2000) : (guard += 1) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (picker.rows.items.len == 0) time_compat.sleepMillis(std.testing.io, 1);
+    }
+    try renderFrame(workbench, &out.writer);
+
+    // Hiding the side bar widens the editor but must not move the picker's
+    // input row above the overlay's rounded frame.
+    const layout = workbench.quick_access.widget.layout;
+    const input_row_index = layout.y + layout.inset + layout.header_rows;
+    const input_row = try workbench.frame.prev.rowText(allocator, input_row_index);
+    defer allocator.free(input_row);
+    try std.testing.expect(std.mem.indexOf(u8, input_row, "second.txt") != null);
+}
