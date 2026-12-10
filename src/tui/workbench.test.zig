@@ -6707,6 +6707,8 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     inner.close(io);
     const path_a = try seedFile(allocator, io, &tmp, "src/a.ts", "a");
     defer allocator.free(path_a);
+    const path_a_expected = try nativeTestPath(allocator, path_a);
+    defer allocator.free(path_a_expected);
     for ([_][]const u8{ "b", "c", "d", "e", "f", "g", "h", "i", "j" }) |name| {
         const relative = try std.fmt.allocPrint(allocator, "src/{s}.ts", .{name});
         defer allocator.free(relative);
@@ -6733,7 +6735,7 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     try wb.commands.execute("breadcrumbs.focusAndSelect");
     try std.testing.expect(wb.breadcrumbs.pickerVisible());
     const picker = wb.breadcrumbs.picker.?.file.?;
-    try std.testing.expectEqualStrings(path_a, picker.selectedPath().?);
+    try std.testing.expectEqualStrings(path_a_expected, picker.selectedPath().?);
     // The picker tree is the registered focused list, so the shared list
     // bindings (and user keybindings) apply while it is open.
     try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
@@ -6748,7 +6750,7 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     try std.testing.expectEqualStrings(path_b, picker.selectedPath().?);
     var k = ui.KeyEvent{ .key = .{ .text = "k" } };
     try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &k));
-    try std.testing.expectEqualStrings(path_a, picker.selectedPath().?);
+    try std.testing.expectEqualStrings(path_a_expected, picker.selectedPath().?);
     // The direct `Key.char` shape resolves through the same bindings.
     var char_j = ui.KeyEvent{ .key = .{ .char = 'j' } };
     try std.testing.expect(try terminal_workbench.handleBreadcrumbPopupKey(wb, &char_j));
@@ -12098,9 +12100,7 @@ fn nativeTestPath(allocator: Allocator, path: []const u8) ![]u8 {
 }
 
 fn seedFile(allocator: Allocator, io: Io, tmp: *std.testing.TmpDir, name: []const u8, contents: []const u8) ![]u8 {
-    const raw = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
-    defer allocator.free(raw);
-    const path = try nativeTestPath(allocator, raw);
+    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
     errdefer allocator.free(path);
     if (std.fs.path.dirname(path)) |directory| {
         Io.Dir.cwd().createDirPath(io, directory) catch {};
