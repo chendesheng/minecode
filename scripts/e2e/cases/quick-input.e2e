@@ -31,27 +31,26 @@ expect screen(.picker) "Toggle Primary Side Bar Visibility"
 type Enter
 expect-not screen() "EXPLORER"
 
-# Restore the side bar before the multi-click block: the hidden-sidebar
-# picker layout clips its input row off the top, so the fixed screen(:2)
-# click would land on the result list.
-type Ctrl+P ">Toggle Primary Side Bar Visibility"
-expect screen(.picker) "Toggle Primary Side Bar Visibility"
-type Enter
-expect screen() "EXPLORER"
-
 # Double/triple click in the Quick Open query: word selection replaces the
 # clicked word; paragraph selection replaces the whole single-line value.
+# Wait for the picker overlay before clicking: the editor tab strip behind it
+# also contains the file names, so a bare screen(:2) can match too early and
+# let the click dismiss the picker instead of selecting the query.
 type Ctrl+P "second.txt"
+expect screen(.picker) "second.txt"
 expect screen(:2) "second.txt"
 click :2, text="second" --count 2
 type "first"
+expect screen(.picker) "first.txt"
 expect screen(:2) "first.txt"
 type Escape
 type Ctrl+P "second.txt"
+expect screen(.picker) "second.txt"
 expect screen(:2) "second.txt"
 click :2, text="second" --count 3
 type "first"
 expect-all
+    expect screen(.picker) "first"
     expect screen(:2) "first"
     expect-not screen(:2) "first.txt"
 end
