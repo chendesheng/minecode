@@ -40,7 +40,7 @@ pub const Server = struct {
 
     pub fn listen(allocator: Allocator, io: Io, env: std.process.Environ) !Server {
         const path = try createRandomIPCHandle(allocator, io, env);
-        errdefer allocator.free(path);
+        defer allocator.free(path);
         return listenAt(allocator, io, path);
     }
 
