@@ -109,7 +109,7 @@ expect screen() "Python"
 | `crash` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
-| `click [locator,] text="text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
+| `click [locator,] text="text" [--right] [--count N] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. `--count N` sends N press/release pairs at that cell as one multi-click gesture (2 = word, 3 = paragraph). |
 | `hover [locator,] text="text" [--timeout N]` | Move the mouse to the first matching cell without pressing a button. |
 | `drag [locator,] text="text" [--timeout N]` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
@@ -220,7 +220,9 @@ with the sidebar beside the activity bar. An unrecognized layout yields no rows.
 
 A click waits for a match, then clicks its first terminal cell. For example,
 `click .picker, text="View: Close Editor Group"` selects that result even when it
-appears below another command.
+appears below another command. `--count 2` and `--count 3` issue a double or
+triple click in one gesture, which select a word or paragraph in selectable
+text.
 
 Row and column filters can follow a region and precede `, text=...`, as in
 `click .picker, on-row="app.ts", text="Open"`, or stand alone. Use the same

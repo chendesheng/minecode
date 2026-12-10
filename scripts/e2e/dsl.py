@@ -245,7 +245,7 @@ SPECS = {
     "expect app stopped": (0, 0, TIMEOUT), "expect children stopped": (0, 0, TIMEOUT),
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
-    "click": (1, 1, {**TIMEOUT, "right": None}),
+    "click": (1, 1, {**TIMEOUT, "right": None, "count": integer}),
     "hover": (1, 1, TIMEOUT), "drag": (1, 1, TIMEOUT), "scroll": (2, 3, TIMEOUT),
     "expect has-cursor": (1, 2, TIMEOUT),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
@@ -816,7 +816,11 @@ class Interpreter:
             self.app.resize(*args)
         elif cmd == "click":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
-            self.app.click(*step.locator.find(self.app, args[0]), right=options.get("right", False))
+            self.app.click(
+                *step.locator.find(self.app, args[0]),
+                right=options.get("right", False),
+                count=options.get("count", 1),
+            )
         elif cmd == "hover":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             self.app.hover(*step.locator.find(self.app, args[0]))

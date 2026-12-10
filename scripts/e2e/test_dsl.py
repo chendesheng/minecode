@@ -40,8 +40,8 @@ class FakeSession:
     def wait_for_exit(self, timeout):
         self.events.append(("exit", timeout))
 
-    def click(self, row, col, *, right=False):
-        self.events.append(("right-click" if right else "click", row, col))
+    def click(self, row, col, *, right=False, count=1):
+        self.events.append(("right-click" if right else "click", row, col, count))
 
     def hover(self, row, col):
         self.events.append(("hover", row, col))
@@ -215,9 +215,9 @@ class DSLTests(unittest.TestCase):
         session = self.fixture.sessions[0]
         self.assertIn(("send", ("--version",)), session.events)
         self.assertIn(("send", (HOME, "Enter", b"\x13", b"\x1bf", "界", b"\x00", ENTER)), session.events)
-        self.assertIn(("click", 1, 2), session.events)
-        self.assertIn(("click", 4, 0), session.events)
-        self.assertIn(("click", 3, 14), session.events)
+        self.assertIn(("click", 1, 2, 1), session.events)
+        self.assertIn(("click", 4, 0, 1), session.events)
+        self.assertIn(("click", 3, 14, 1), session.events)
         self.assertIn(("wait", 3.0), session.events)
         self.assertIn(("resize", 90, 24), session.events)
         self.assertIsNone(interpreter.app)
@@ -423,12 +423,24 @@ class DSLTests(unittest.TestCase):
 
     def test_click_defaults_to_the_screen_and_preserves_quoted_targets(self):
         self.run_script('launch\nclick text="Ready"\nclick text="Ready" --right\n')
-        self.assertIn(("right-click", 3, 6), self.fixture.sessions[0].events)
-        self.assertIn(("click", 3, 6), self.fixture.sessions[0].events)
+        self.assertIn(("right-click", 3, 6, 1), self.fixture.sessions[0].events)
+        self.assertIn(("click", 3, 6, 1), self.fixture.sessions[0].events)
         for target in (".picker", ":2", "on-row=stockCount"):
             with self.subTest(target=target):
                 _, step = self.parse(f'launch\nclick text="{target}"\n')
                 self.assertEqual((step.locator, step.args), (Locator(), [target]))
+
+    def test_click_count_repeats_the_click_gesture(self):
+        self.run_script('launch\nclick text="Ready" --count 3\n')
+        self.assertIn(("click", 3, 6, 3), self.fixture.sessions[0].events)
+
+    def test_click_count_sends_one_multi_click_gesture(self):
+        with patch.object(FakeSession, "click", Session.click, create=True):
+            self.run_script('launch\nclick text="Ready" --count 3\n')
+        press = "\x1b[<0;7;4M"
+        release = "\x1b[<0;7;4m"
+        self.assertIn(("send", tuple(event for _ in range(3) for event in (press, release))),
+                      self.fixture.sessions[0].events)
 
     def test_row_filter_selects_the_same_match_for_assertions_and_clicks(self):
         with patch.object(FakeSession, "picker_rows", return_value=[
@@ -438,7 +450,7 @@ class DSLTests(unittest.TestCase):
                 'expect screen(.picker, on-row="stock, \\"count\\" (left)") "42" --count 1\n'
                 'expect-not screen(.picker, on-row="stock, \\"count\\" (left)") "other"\n'
                 'click .picker, on-row="stock, \\"count\\" (left)", text="42"\n')
-        self.assertIn(("click", 3, 8 + len('stock, "count" (left): ')), self.fixture.sessions[0].events)
+        self.assertIn(("click", 3, 8 + len('stock, "count" (left): '), 1), self.fixture.sessions[0].events)
 
     def test_named_terminal_keys(self):
         self.assertEqual(key_bytes("F1"), b"\x1b[11~")
@@ -536,6 +548,9 @@ class DSLTests(unittest.TestCase):
             ('launch\nexpect screen(unknown="a") x\n', "unknown or duplicate screen filter"),
             ('launch\nclick unknown="a", text="x"\n', "unknown or duplicate screen filter"),
             ('launch\nclick text="x" --on-row "a"\n', "unknown or duplicate option"),
+            ('launch\nclick text="x" --count 0\n', "expected integer >= 1"),
+            ('launch\nclick text="x" --count nope\n', "invalid literal"),
+            ('launch\nclick text="x" --count\n', "missing value"),
             ('launch\nexpect screen() x --unknown 1\n', "unknown or duplicate option"),
             ('launch\nexpect screen() x --timeout\n', "missing value"),
             ('launch\nexpect screen() x --timeout 1 --timeout 2\n', "duplicate option"),

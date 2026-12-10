@@ -326,10 +326,14 @@ class Session:
         while view:
             view = view[os.write(self.master, view):]
 
-    def click(self, row, col, *, right=False):
+    def click(self, row, col, *, right=False, count=1):
         # SGR mouse coordinates are 1-based; screen coordinates are 0-based.
+        # Repeated press/release pairs at one cell are one multi-click gesture
+        # in the UI's click tracker.
         button = 2 if right else 0
-        self.send(f"\x1b[<{button};{col + 1};{row + 1}M", f"\x1b[<{button};{col + 1};{row + 1}m")
+        press = f"\x1b[<{button};{col + 1};{row + 1}M"
+        release = f"\x1b[<{button};{col + 1};{row + 1}m"
+        self.send(*(event for _ in range(count) for event in (press, release)))
 
     def hover(self, row, col):
         # SGR all-motion event with no button held.

@@ -1,4 +1,4 @@
-settings {"markdown.validate.enabled": true}
+settings {"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678"}}
 file README.md <<MD
 # Target Guide
 
@@ -255,6 +255,18 @@ expect-all
     expect screen(:2) "Preview guide.md"
     expect screen(ltrb=[71,4,,]) "Section 01"
     expect-not screen(ltrb=[71,4,,]) "## Section 01"
+end
+
+# Browser-style double/triple click selects a word/paragraph in the preview.
+click ltrb=[71,4,,], text="Section 01" --count 2
+expect-all
+    expect screen(ltrb=[71,4,,], on-row="Section 01") "Section" --bg "#345678"
+    expect-not screen(ltrb=[71,4,,], on-row="Section 01") "01" --bg "#345678"
+end
+click ltrb=[71,4,,], text="Section 01" --count 3
+expect-all
+    expect screen(ltrb=[71,4,,], on-row="Section 01") "Section" --bg "#345678"
+    expect screen(ltrb=[71,4,,], on-row="Section 01") "01" --bg "#345678"
 end
 
 # Editor wheel scroll syncs the adjacent Markdown preview down.
