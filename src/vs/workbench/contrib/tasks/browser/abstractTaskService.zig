@@ -1670,7 +1670,9 @@ pub const AbstractTaskService = struct {
         if (!self.choose_pending) return false;
         if (self.host.is_quick_input_visible) |is_visible| {
             if (is_visible(self.host.context)) {
-                self.choose_task.post();
+                // Leave a render turn for the command palette to finish
+                // closing; reposting immediately can starve the frame loop.
+                self.choose_task.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.host.window.?.io) + 50);
                 return true;
             }
         }
