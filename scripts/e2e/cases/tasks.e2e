@@ -6,7 +6,7 @@ JSON
 launch task.txt
 expect screen() "TaskFixtureText"
 expect extension-host() ready
-type Ctrl+P ">Tasks: Run Task"
+type Ctrl+P ">workbench.action.tasks.runTask"
 expect screen(.picker) "Tasks: Run Task"
 type Enter
 expect screen() "Select a task type"
