@@ -45,6 +45,7 @@ click :2, text="second", ltrb=[30,,,] --count 2
 type "first"
 expect screen(:2, ltrb=[30,,,]) "first.txt"
 type Escape
+expect-not screen(.picker) "first.txt"
 type Ctrl+P "second.txt"
 expect screen(.picker) "second.txt"
 expect screen(:2, ltrb=[30,,,]) "second.txt"
