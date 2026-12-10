@@ -3,6 +3,25 @@ file second.txt "SecondUniqueContents\n"
 launch first.txt
 expect screen() "FirstUniqueContents"
 
+
+# Double/triple click in the Quick Open query: word selection replaces the
+# clicked word; paragraph selection replaces the whole single-line value.
+type Ctrl+P "second.txt"
+expect screen(:2) "second.txt"
+click :2, text="second" --count 2
+type "first"
+expect screen(:2) "first.txt"
+type Escape
+type Ctrl+P "second.txt"
+expect screen(:2) "second.txt"
+click :2, text="second" --count 3
+type "first"
+expect-all
+    expect screen(:2) "first"
+    expect-not screen(:2) "first.txt"
+end
+type Escape
+
 # The Quick Open input shows its caret after dismissing a breadcrumb picker.
 type Ctrl+P ">Focus and Select Breadcrumbs"
 expect screen(.picker) "Focus and Select Breadcrumbs"
@@ -30,21 +49,3 @@ type Ctrl+P ">Toggle Primary Side Bar Visibility"
 expect screen(.picker) "Toggle Primary Side Bar Visibility"
 type Enter
 expect-not screen() "EXPLORER"
-
-# Double/triple click in the Quick Open query: word selection replaces the
-# clicked word; paragraph selection replaces the whole single-line value.
-type Ctrl+P "second.txt"
-expect screen(:2) "second.txt"
-click :2, text="second" --count 2
-type "first"
-expect screen(:2) "first.txt"
-type Escape
-type Ctrl+P "second.txt"
-expect screen(:2) "second.txt"
-click :2, text="second" --count 3
-type "first"
-expect-all
-    expect screen(:2) "first"
-    expect-not screen(:2) "first.txt"
-end
-type Escape

@@ -89,7 +89,9 @@ end
 click .editor, text="copy sample here" --count 3
 expect-all
     expect screen(.status) "17 selected"
-    expect screen(.editor, on-row="copy sample here") "copy sample here" --bg "#345678"
+    # The default renderWhitespace=selection shows the selected spaces as
+    # middots, so match a word rather than the source text.
+    expect screen(.editor, on-row="copy") "copy" --bg "#345678"
 end
 
 # Reload the window before saving and recover the complete dirty buffer.
