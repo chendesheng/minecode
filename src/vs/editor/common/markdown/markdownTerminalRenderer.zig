@@ -24,7 +24,8 @@
 //!    shared text-overflow marker. The hover caps columns because it does not
 //!    know its width; the preview re-lays every table at the pane width from
 //!    the columns' min-content/max-content widths;
-//!  * raw HTML is dropped (there is no sanitizer/HTML renderer);
+//!  * raw HTML is dropped (there is no sanitizer/HTML renderer), except
+//!    `<img>` tags, whose source and alt text keep the preview picture;
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
 //!  * a tab is expanded to four spaces so cell width and painted width agree;
@@ -557,7 +558,12 @@ fn renderBlock(
                 try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), &.{.{ .text = copy, .style = .{ .color = code_color } }}, 0, false, false));
             }
         },
-        .html, .definition, .yaml, .toml => {},
+        .html => |html| {
+            var builder = InlineBuilder.init(allocator, ctx.withBlock(nextBlock(ctx, node, .paragraph, depth)), out);
+            try builder.appendHtmlImages(html);
+            if (builder.spans.items.len > 0) try builder.finish();
+        },
+        .definition, .yaml, .toml => {},
         .mdx_flow_expression, .mdx_text_expression, .mdx_jsx_flow_element, .mdx_jsx_text_element => {},
         else => {},
     }
@@ -1439,6 +1445,23 @@ const InlineBuilder = struct {
         try self.spans.append(self.allocator, .{ .text = expanded, .style = style, .link = self.link });
     }
 
+    /// Raw HTML is not rendered, but an `<img>` tag keeps its image so a
+    /// document preview shows the same picture the browser preview would.
+    fn appendHtmlImages(self: *InlineBuilder, html: []const u8) !void {
+        var cursor: usize = 0;
+        while (findHtmlImg(html, cursor)) |tag| {
+            cursor = tag.end;
+            const src = htmlAttr(tag.tag, "src") orelse continue;
+            const alt = htmlAttr(tag.tag, "alt") orelse "";
+            const title = htmlAttr(tag.tag, "title");
+            if (isDocument(self.ctx)) {
+                try self.appendImage(src, alt, title);
+            } else if (alt.len > 0) {
+                try self.appendText(alt, .{ .dim = true, .color = text_color });
+            }
+        }
+    }
+
     fn appendImage(self: *InlineBuilder, url: []const u8, alt: []const u8, title: ?[]const u8) !void {
         const expanded_alt = try expandTabs(self.allocator, alt);
         try self.spans.append(self.allocator, .{
@@ -1479,6 +1502,55 @@ const InlineBuilder = struct {
         return try self.spans.toOwnedSlice(self.allocator);
     }
 };
+
+const HtmlImgTag = struct { tag: []const u8, end: usize };
+
+/// Finds the next `<img ...>` tag at or after `start`, if any. Other raw HTML
+/// stays dropped.
+fn findHtmlImg(html: []const u8, start: usize) ?HtmlImgTag {
+    var i = start;
+    while (i + 4 <= html.len) : (i += 1) {
+        if (!std.ascii.eqlIgnoreCase(html[i .. i + 4], "<img")) continue;
+        const after = i + 4;
+        if (after < html.len and !(html[after] == '>' or html[after] == '/' or std.ascii.isWhitespace(html[after]))) continue;
+        const close = std.mem.indexOfScalarPos(u8, html, after, '>') orelse return null;
+        return .{ .tag = html[i .. close + 1], .end = close + 1 };
+    }
+    return null;
+}
+
+fn htmlAttr(tag: []const u8, name: []const u8) ?[]const u8 {
+    var i: usize = 4; // skip `<img`
+    while (i < tag.len) {
+        while (i < tag.len and (std.ascii.isWhitespace(tag[i]) or tag[i] == '/')) i += 1;
+        if (i >= tag.len or tag[i] == '>') return null;
+        const name_start = i;
+        while (i < tag.len and (std.ascii.isAlphanumeric(tag[i]) or tag[i] == '-' or tag[i] == ':' or tag[i] == '_')) i += 1;
+        const attr_name = tag[name_start..i];
+        while (i < tag.len and std.ascii.isWhitespace(tag[i])) i += 1;
+        if (i >= tag.len or tag[i] != '=') {
+            if (std.ascii.eqlIgnoreCase(attr_name, name)) return "";
+            continue;
+        }
+        i += 1;
+        while (i < tag.len and std.ascii.isWhitespace(tag[i])) i += 1;
+        if (i >= tag.len) return null;
+        if (tag[i] == '"' or tag[i] == '\'') {
+            const quote = tag[i];
+            i += 1;
+            const value_start = i;
+            while (i < tag.len and tag[i] != quote) i += 1;
+            const value = tag[value_start..i];
+            if (i < tag.len) i += 1;
+            if (std.ascii.eqlIgnoreCase(attr_name, name)) return value;
+        } else {
+            const value_start = i;
+            while (i < tag.len and !std.ascii.isWhitespace(tag[i]) and tag[i] != '>') i += 1;
+            if (std.ascii.eqlIgnoreCase(attr_name, name)) return tag[value_start..i];
+        }
+    }
+    return null;
+}
 
 fn renderInlineChildren(
     allocator: Allocator,
@@ -1577,7 +1649,8 @@ fn renderInline(
             const text = if (builder.ctx.math) |renderer| renderer.lookup(renderer.context, math) orelse math else math;
             try builder.appendText(text, withColor(style, code_color));
         },
-        .html, .mdx_text_expression, .mdx_jsx_text_element => {},
+        .html => |html| try builder.appendHtmlImages(html),
+        .mdx_text_expression, .mdx_jsx_text_element => {},
         else => try renderInlineChildren(allocator, builder, node, style, definitions, depth),
     }
 }
@@ -1995,12 +2068,14 @@ test "markdown: links, autolinks and reference links" {
     try testing.expect(saw_reference_url);
 }
 
-test "markdown: images use alt text and raw HTML is dropped" {
+test "markdown: images use alt text and raw HTML images render" {
     const testing = std.testing;
     var content = try parse(testing.allocator, std.testing.io,
         \\![alt text](https://example.com/x.png)
         \\
         \\<span>hidden?</span> visible
+        \\
+        \\<img src="images/logo.jpg" alt="minecode" width="300">
         \\
         \\<div>block html</div>
     );
@@ -2009,7 +2084,24 @@ test "markdown: images use alt text and raw HTML is dropped" {
     try testing.expect(findLine(&content, "alt text") != null);
     try testing.expect(findLine(&content, "visible") != null);
     try testing.expect(findLine(&content, "hidden?") != null);
+    // A raw HTML image keeps its alt text in the hover renderer.
+    try testing.expect(findLine(&content, "minecode") != null);
     try testing.expect(findLine(&content, "block html") == null);
+}
+
+test "markdown: raw HTML images keep their source in document mode" {
+    var content = try parseDocument(std.testing.allocator, std.testing.io,
+        \\before <img src="images/logo.jpg" alt="logo" width="300"> after
+    , .{});
+    defer content.deinit();
+
+    const line = findLine(&content, "logo").?;
+    var found = false;
+    for (line.spans) |span| {
+        const image = span.image orelse continue;
+        if (std.mem.eql(u8, image.url, "images/logo.jpg") and std.mem.eql(u8, image.alt, "logo")) found = true;
+    }
+    try std.testing.expect(found);
 }
 
 test "markdown: soft breaks, tabs, entities and escapes" {

@@ -576,6 +576,27 @@ test "previewDocument: long lines wrap and keep block geometry" {
     try std.testing.expect(document.elements[1].height > 1);
 }
 
+test "previewDocument: a raw HTML image reserves a block" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\<img src="images/logo.jpg" alt="logo" width="300">
+    , .{});
+    defer content.deinit();
+
+    const specs = [_]ImageSpec{.{
+        .url = "images/logo.jpg",
+        .width = 80,
+        .height = 40,
+    }};
+    var document = try build(std.testing.allocator, &content, 40, .{
+        .images = &specs,
+        .cell = .{ .width_px = 8, .height_px = 16 },
+    });
+    defer document.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), document.images.len);
+    try std.testing.expectEqual(@as(usize, 10), document.images[0].cols);
+}
+
 test "previewDocument: displayable images reserve block rows and placements" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\before [![shot](images/shot.png)](https://example.com/) after
