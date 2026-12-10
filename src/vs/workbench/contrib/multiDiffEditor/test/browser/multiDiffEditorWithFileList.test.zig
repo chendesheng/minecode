@@ -234,10 +234,13 @@ pub fn Tests(comptime View: type) type {
                 defer testing.allocator.free(first_row);
                 // The default file-list column is narrow enough that the long
                 // names are clipped to their visible prefix.
-                try testing.expect(std.mem.indexOf(u8, first_row, "$(zap).p") != null);
+                try testing.expect(std.mem.indexOf(u8, first_row, "$(zap).") != null);
+                // The clipped line ends in the shared text ellipsis.
+                try testing.expect(std.mem.indexOf(u8, first_row, "\u{2026}") != null);
                 const deleted_row = try frame.next.rowText(testing.allocator, 2);
                 defer testing.allocator.free(deleted_row);
-                try testing.expect(std.mem.indexOf(u8, deleted_row, "deleted.") != null);
+                try testing.expect(std.mem.indexOf(u8, deleted_row, "deleted") != null);
+                try testing.expect(std.mem.indexOf(u8, deleted_row, "\u{2026}") != null);
             }
             // Hovering a row repaints its background from the tree's hover
             // state; the pointer itself stays owned by the file list.

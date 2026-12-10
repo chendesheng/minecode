@@ -413,15 +413,16 @@ pub const MultiDiffEditorFileList = struct {
                 }
                 const status_x = right -| 1;
                 if (x < status_x -| css.status_gap) {
-                    const available = status_x - css.status_gap - x;
-                    const label = try clipText(scratch.allocator(), file.name, available, true);
-                    try appendTextSpan(doc, row, x, available, label.text, .{ .color = fg, .strikethrough = file.status == .deleted });
-                    x += label.width;
-                    if (self.mode == .list and file.description.len != 0 and x + 1 < status_x) {
-                        x += 1;
-                        const description_available = status_x -| x;
-                        const description = try clipText(scratch.allocator(), file.description, description_available, true);
-                        try appendTextSpan(doc, row, x, description_available, description.text, .{ .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }) });
+                    const line = try appendLine(doc, row, x, status_x - css.status_gap - x, fg);
+                    try appendRun(doc, scratch.allocator(), line, file.name, .{
+                        .color = fg,
+                        .strikethrough = file.status == .deleted,
+                    });
+                    if (self.mode == .list and file.description.len != 0) {
+                        try appendRun(doc, scratch.allocator(), line, " ", .{ .color = fg });
+                        try appendRun(doc, scratch.allocator(), line, file.description, .{
+                            .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }),
+                        });
                     }
                 }
                 const status_color = switch (file.status) {
@@ -436,18 +437,12 @@ pub const MultiDiffEditorFileList = struct {
                     try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
                     x += 2;
                 }
+                // The path is one inline line: separator and segment runs flow
+                // together and the shared ellipsis trims the tail.
+                const line = try appendLine(doc, row, x, right -| x, fg);
                 for (actual.elements, 0..) |part, part_index| {
-                    if (x >= right) break;
-                    if (part_index != 0) {
-                        try appendGlyph(doc, row, '/', x, fg, false);
-                        x += 1;
-                    }
-                    if (part.* == .folder) {
-                        const available = right -| x;
-                        const clipped = try clipText(scratch.allocator(), part.folder.name, available, true);
-                        try appendTextSpan(doc, row, x, available, clipped.text, .{ .color = fg });
-                        x += clipped.width;
-                    }
+                    if (part_index != 0) try appendRun(doc, scratch.allocator(), line, "/", .{ .color = fg });
+                    if (part.* == .folder) try appendRun(doc, scratch.allocator(), line, part.folder.name, .{ .color = fg });
                 }
             },
         }
@@ -552,29 +547,46 @@ fn appendGlyph(doc: *ui.Document, parent: *ui.Node, glyph: u21, left: usize, col
     try appendTextSpan(doc, parent, left, 1, buffer[0..len], .{ .color = color, .bold = bold });
 }
 
-const ClippedText = struct { text: []const u8, width: usize };
+/// One inline text line inside a row: the browser's label container, clipped
+/// with the shared text ellipsis at `width` cells.
+fn appendLine(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, color: ui.Color) !*ui.Node {
+    const line = try doc.createElement(.div);
+    try line.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .color = color,
+    });
+    _ = try parent.appendChild(line);
+    return line;
+}
 
-/// Fits `text` into `max_width` cells and reports the painted width, like the
-/// removed cell `drawText` helper, including its trailing ellipsis.
-fn clipText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) !ClippedText {
-    if (max_width == 0 or text.len == 0) return .{ .text = text, .width = 0 };
-    const full_width = ui.text.width(text);
-    if (full_width <= max_width) return .{ .text = text, .width = full_width };
-    var out: std.ArrayList(u8) = .empty;
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const size = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width + size > max_width) break;
-        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
-        width += size;
-        offset += decoded.len;
+/// Appends one inline run; control characters become spaces so a name cannot
+/// break the single-line block.
+fn appendRun(doc: *ui.Document, allocator: Allocator, parent: *ui.Node, text: []const u8, paint: ui.Style) !void {
+    if (text.len == 0) return;
+    var has_control = false;
+    for (text) |byte| {
+        if (byte == '\n' or byte == '\r' or byte == '\t') {
+            has_control = true;
+            break;
+        }
     }
-    if (ellipsis and offset < text.len and width < max_width) {
-        try out.appendSlice(allocator, "…");
-        width += 1;
-    }
-    return .{ .text = try out.toOwnedSlice(allocator), .width = width };
+    var owned: []u8 = &.{};
+    defer if (owned.len > 0) allocator.free(owned);
+    const value = if (has_control) blk: {
+        owned = try allocator.dupe(u8, text);
+        for (owned) |*byte| {
+            if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') byte.* = ' ';
+        }
+        break :blk owned;
+    } else text;
+    const node = try doc.createText(value);
+    try node.setStyle(paint);
+    _ = try parent.appendChild(node);
 }
