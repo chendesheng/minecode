@@ -20,7 +20,8 @@
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as `img` elements;
 //!  * tables render as box-drawing grids with width-capped columns; a cell
-//!    that overflows its column ends in the shared text-overflow marker;
+//!    wraps within its column at browser break opportunities, and a word that
+//!    cannot fit ends in the shared text-overflow marker;
 //!  * raw HTML is dropped (there is no sanitizer/HTML renderer);
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
@@ -71,10 +72,11 @@ const max_block_depth: usize = 64;
 const max_inline_depth: usize = 64;
 
 /// Tables are laid out without knowing the hover width. Columns are capped so
-/// a single long cell cannot make the natural width unbounded; an overlong
-/// cell keeps the cell's paint and drops its last content cell for the same
-/// `…` marker the shared text overflow uses. The participant clips a table
-/// that is still wider than the hover box.
+/// a single long cell cannot make the natural width unbounded; a cell wraps
+/// within its column with the UAX #14 break opportunities a browser table cell
+/// uses, and only a word with no break opportunity overflows the cell, where
+/// it ends in the same `…` marker the shared text overflow uses. The
+/// participant clips a table that is still wider than the hover box.
 const max_table_column_width: usize = 24;
 const max_table_width: usize = 96;
 
@@ -143,7 +145,8 @@ pub const Line = struct {
     indent: usize = 0,
     /// A horizontal rule; the widget draws it to the available width.
     rule: bool = false,
-    /// A table row: keep it on one physical row and clip it instead of wrapping.
+    /// A table row line: already wrapped by the table renderer, so the widget
+    /// keeps it on one physical row instead of wrapping it again.
     no_wrap: bool = false,
     /// Document-mode source/block metadata. Hover leaves this at the default.
     block: BlockInfo = .{},
@@ -890,7 +893,7 @@ fn renderFootnoteDefinition(
 }
 
 const Cell = struct {
-    spans: []Span,
+    spans: []const Span,
     width: usize,
 };
 
@@ -942,16 +945,132 @@ fn renderTable(
     const table_ctx = ctx.withBlock(table_block);
     const header_block = nextBlock(ctx, row_nodes.items[0], .table_row, depth + 1);
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
-    try out.append(allocator, try makeLine(allocator, ctx.withBlock(header_block), try rowSpans(allocator, rows.items[0], widths, alignments, true), 0, false, true));
+    try appendPhysicalTableRow(allocator, out, ctx.withBlock(header_block), rows.items[0], widths, alignments, true);
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
     for (rows.items[1..], 1..) |row, row_index| {
         const block = if (row_index < row_nodes.items.len)
             nextBlock(ctx, row_nodes.items[row_index], .table_row, depth + 1)
         else
             table_block;
-        try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), try rowSpans(allocator, row, widths, alignments, false), 0, false, true));
+        try appendPhysicalTableRow(allocator, out, ctx.withBlock(block), row, widths, alignments, false);
     }
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
+}
+
+/// A browser table cell wraps at its column width; a word that cannot fit
+/// still overflows and is clipped by `rowSpans` with the shared marker. Emit
+/// one physical row per wrapped line, top-aligned, every line keeping the
+/// logical row's block metadata.
+fn appendPhysicalTableRow(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    ctx: Context,
+    row: []const Cell,
+    widths: []const usize,
+    alignments: []const Align,
+    header: bool,
+) !void {
+    var wrapped = try allocator.alloc([]const []const Span, widths.len);
+    var max_lines: usize = 1;
+    for (widths, 0..) |width, column| {
+        const cell = if (column < row.len) row[column] else Cell{ .spans = &.{}, .width = 0 };
+        wrapped[column] = try wrapCell(allocator, cell.spans, width);
+        max_lines = @max(max_lines, wrapped[column].len);
+    }
+    const line_cells = try allocator.alloc(Cell, widths.len);
+    for (0..max_lines) |line_index| {
+        for (wrapped, 0..) |cell_lines, column| {
+            const spans: []const Span = if (line_index < cell_lines.len) cell_lines[line_index] else &.{};
+            line_cells[column] = .{ .spans = spans, .width = spansWidth(spans) };
+        }
+        try out.append(allocator, try makeLine(allocator, ctx, try rowSpans(allocator, line_cells, widths, alignments, header), 0, false, true));
+    }
+}
+
+/// Wraps a table cell at the column width using the UAX #14 break
+/// opportunities, like a browser table cell: words stay whole, a hyphenated
+/// word may break after the hyphen, and a word with no opportunity overflows
+/// its line so `rowSpans` clips it with the shared marker. Trailing spaces hang
+/// and are not painted.
+fn wrapCell(allocator: Allocator, spans: []const Span, width: usize) ![]const []const Span {
+    var joined: std.ArrayList(u8) = .empty;
+    defer joined.deinit(allocator);
+    for (spans) |span| try joined.appendSlice(allocator, span.text);
+    if (joined.items.len == 0 or width == 0) return try oneEmptyCellRow(allocator);
+
+    const tables = ui.linebreak.LineBreakTables.value();
+    var breaks: std.ArrayList(ui.linebreak.Break) = .empty;
+    defer breaks.deinit(allocator);
+    try ui.linebreak.collect(allocator, &tables, joined.items, &breaks);
+
+    const Range = struct { start: usize, end: usize };
+    var ranges: std.ArrayList(Range) = .empty;
+
+    var start: usize = 0;
+    var break_index: usize = 0;
+    while (start < joined.items.len) {
+        var chosen: ?usize = null;
+        var overflow: ?usize = null;
+        var index = break_index;
+        while (index < breaks.items.len) : (index += 1) {
+            const position = breaks.items[index].position;
+            if (position <= start) continue;
+            const trimmed = trimTrailingSpaces(joined.items[start..position]);
+            if (trimmed.len == 0) {
+                chosen = position;
+                continue;
+            }
+            if (textWidth(trimmed) <= width) {
+                chosen = position;
+            } else {
+                overflow = position;
+                break;
+            }
+        }
+        const end = chosen orelse overflow orelse joined.items.len;
+        if (end <= start) break;
+        const visible = trimTrailingSpaces(joined.items[start..end]);
+        if (visible.len > 0) try ranges.append(allocator, .{ .start = start, .end = end });
+        start = end;
+        while (break_index < breaks.items.len and breaks.items[break_index].position <= start) : (break_index += 1) {}
+    }
+    if (ranges.items.len == 0) return try oneEmptyCellRow(allocator);
+
+    const rows = try allocator.alloc([]const Span, ranges.items.len);
+    for (ranges.items, 0..) |range, row_index| {
+        rows[row_index] = try sliceCellSpans(allocator, spans, range.start, range.end);
+    }
+    return rows;
+}
+
+fn oneEmptyCellRow(allocator: Allocator) ![]const []const Span {
+    const rows = try allocator.alloc([]const Span, 1);
+    rows[0] = &.{};
+    return rows;
+}
+
+fn sliceCellSpans(allocator: Allocator, spans: []const Span, line_start: usize, line_end: usize) ![]const Span {
+    var out: std.ArrayList(Span) = .empty;
+    var offset: usize = 0;
+    for (spans) |span| {
+        const span_start = offset;
+        const span_end = span_start + span.text.len;
+        offset = span_end;
+        if (span_end <= line_start or span_start >= line_end) continue;
+        const local_start = if (line_start > span_start) line_start - span_start else 0;
+        const local_end = if (line_end < span_end) line_end - span_start else span.text.len;
+        const text = span.text[local_start..local_end];
+        const value = if (span_end >= line_end) trimTrailingSpaces(text) else text;
+        if (value.len == 0) continue;
+        try out.append(allocator, .{ .text = value, .style = span.style, .link = span.link });
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+fn trimTrailingSpaces(text: []const u8) []const u8 {
+    var end = text.len;
+    while (end > 0 and (text[end - 1] == ' ' or text[end - 1] == '\t')) end -= 1;
+    return text[0..end];
 }
 
 fn spansWidth(spans: []const Span) usize {
@@ -1512,7 +1631,7 @@ test "markdown: headings, nested lists and code blocks" {
     try testing.expectEqual(test_code_background, code.spans[0].style.background.?);
 }
 
-test "markdown: GFM table renders a clipped box grid" {
+test "markdown: GFM table wraps cells like a browser" {
     const testing = std.testing;
     var content = try parse(testing.allocator, std.testing.io,
         \\| name-with-a-very-long-header | value |
@@ -1526,42 +1645,68 @@ test "markdown: GFM table renders a clipped box grid" {
     try testing.expect(findLine(&content, "┬") != null);
     try testing.expect(findLine(&content, "├") != null);
     try testing.expect(findLine(&content, "└") != null);
-    try testing.expect(findLine(&content, "name-with") != null);
-    try testing.expect(findLine(&content, "alpha") != null);
 
-    const header = findLine(&content, "name-with").?;
-    try testing.expect(header.no_wrap);
+    // The header wraps after the hyphen instead of splitting "header" and
+    // stays on one physical row per wrapped line (no wrapping by the widget).
+    const header_first = findLine(&content, "name-with-a-very-long-").?;
+    try testing.expect(header_first.no_wrap);
     var saw_bold = false;
-    for (header.spans) |span| {
-        if (std.mem.indexOf(u8, span.text, "name-with") != null) saw_bold = span.style.bold orelse false;
+    for (header_first.spans) |span| {
+        if (std.mem.indexOf(u8, span.text, "name-with-a-very-long-") != null) saw_bold = span.style.bold orelse false;
     }
     try testing.expect(saw_bold);
-    try testing.expect(findLine(&content, "alpha").?.no_wrap);
-
-    // The clipped cells end in the same marker the shared text overflow draws:
-    // the cell's own paint (bold in the header, plain in a body cell), never a
-    // dim span style and never a link target.
-    const MarkerStyle = struct {
-        fn find(line: Line) ?ui.Style {
-            for (line.spans) |span| {
-                if (std.mem.eql(u8, span.text, "…")) return span.style;
-            }
-            return null;
-        }
-    };
-    const header_marker = MarkerStyle.find(header) orelse return error.TestUnexpectedResult;
-    try testing.expectEqual(@as(?ui.Color, text_color), header_marker.color);
-    try testing.expectEqual(@as(?bool, true), header_marker.bold);
-    try testing.expect(header_marker.dim != true);
-
-    const body = findLine(&content, "beta").?;
-    const body_marker = MarkerStyle.find(body) orelse return error.TestUnexpectedResult;
-    try testing.expectEqual(@as(?ui.Color, text_color), body_marker.color);
-    try testing.expect(body_marker.bold != true);
-    try testing.expect(body_marker.dim != true);
-    for (body.spans) |span| {
-        if (std.mem.eql(u8, span.text, "…")) try testing.expect(span.link == null);
+    const header_second = findLine(&content, "header").?;
+    try testing.expect(header_second.no_wrap);
+    var second_bold = false;
+    for (header_second.spans) |span| {
+        if (std.mem.eql(u8, span.text, "header")) second_bold = span.style.bold orelse false;
     }
+    try testing.expect(second_bold);
+
+    // The long value wraps at its hyphens; nothing in the table is clipped.
+    try testing.expect(findLine(&content, "this-value-is-too-long-") != null);
+    try testing.expect(findLine(&content, "for-the-column-cap") != null);
+    const alpha = findLine(&content, "alpha").?;
+    try testing.expect(alpha.no_wrap);
+    // The numeric column is right aligned on every wrapped line: the single
+    // digit is the last content span of its cell.
+    const numeric = findTextLine(testing.allocator, &content, "1 │").?;
+    var saw_digit = false;
+    for (numeric.spans, 0..) |span, span_index| {
+        if (!std.mem.eql(u8, span.text, "1")) continue;
+        saw_digit = true;
+        try testing.expectEqual(numeric.spans.len - 1, span_index + 2);
+    }
+    try testing.expect(saw_digit);
+    for (content.lines) |line| {
+        for (line.spans) |span| try testing.expect(!std.mem.eql(u8, span.text, "…"));
+    }
+}
+
+test "markdown: an unbreakable table cell clips with the marker" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io,
+        \\| abcdefghijklmnopqrstuvwxyz0123456789 | value |
+        \\|:-----|------:|
+        \\| short | 1 |
+    );
+    defer content.deinit();
+
+    // A word with no break opportunity overflows its 24-cell column and is
+    // clipped by the shared marker, which takes the header's bold paint.
+    const header = findLine(&content, "abcdefghijklmnopqrstuvw").?;
+    var marker: ?Span = null;
+    for (header.spans) |span| {
+        if (std.mem.eql(u8, span.text, "…")) marker = span;
+    }
+    const marker_span = marker orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(?ui.Color, text_color), marker_span.style.color);
+    try testing.expectEqual(@as(?bool, true), marker_span.style.bold);
+    try testing.expect(marker_span.style.dim != true);
+    try testing.expect(marker_span.link == null);
+
+    // The short body row still renders normally.
+    try testing.expect(findLine(&content, "short") != null);
 }
 
 test "markdown: thematic breaks keep their block prefix" {
