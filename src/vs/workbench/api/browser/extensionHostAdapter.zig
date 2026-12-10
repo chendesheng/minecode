@@ -5037,6 +5037,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tree = point.getTreeView(focus_id.?).?;
             try std.testing.expect(tree.body_visible and tree.tree.count() > 0);
             try wb.commands.execute("workbench.action.tasks.runTask");
+            time_compat.sleepMillis(io, 20);
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             const picker = wb.quick_access.inputService().pickerRef();
             try picker.setValue("gradle");
@@ -5710,6 +5711,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const listener = try host.services.task_service.on_did_state_change.listen(&result, TaskResult.changed);
             defer host.services.task_service.on_did_state_change.unlisten(listener);
             try wb.commands.execute("workbench.action.tasks.runTask");
+            time_compat.sleepMillis(io, 20);
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
             picker.accept();
@@ -10195,6 +10197,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer ext.deinit();
 
             try workbench.commands.execute("workbench.action.tasks.runTask");
+            time_compat.sleepMillis(io, 20);
             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
             const picker = workbench.quick_access.inputService().pickerRef();
             try std.testing.expectEqualStrings("fixture", picker.activeItem().?.id);
@@ -10402,7 +10405,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
-            while ((!result.done or (comptime builtin.os.tag != .windows and (ext.services.task_service.active.count() > 0 or service.instanceCount() > 0))) and time_compat.milliTimestamp(io) < deadline) {
+            const pump_terminals = comptime builtin.os.tag != .windows;
+            while ((!result.done or (pump_terminals and (ext.services.task_service.active.count() > 0 or service.instanceCount() > 0))) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 if (comptime builtin.os.tag != .windows) {
                     var index: usize = 0;
@@ -10420,6 +10424,24 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 time_compat.sleepMillis(io, 5);
             }
+            if (comptime builtin.os.tag == .windows) {
+                var cleanup: usize = 0;
+                while (cleanup < 200) : (cleanup += 1) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    var index: usize = 0;
+                    while (index < service.instanceCount()) {
+                        const instance = service.instanceAt(index) orelse break;
+                        _ = try instance.feedOutput();
+                        if (instance.waitForExit(0)) {
+                            instance.onProcessExit();
+                            try wb.disposeExitedTerminal(instance);
+                            continue;
+                        }
+                        index += 1;
+                    }
+                    time_compat.sleepMillis(io, 1);
+                }
+            }
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
             try std.testing.expectEqual(@as(usize, 0), ext.services.task_service.active.count());
@@ -10431,6 +10453,24 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while ((!result.done or ext.services.task_service.active.count() > 0 or service.instanceCount() > 0) and time_compat.milliTimestamp(io) < custom_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 5);
+            }
+            if (comptime builtin.os.tag == .windows) {
+                var cleanup: usize = 0;
+                while (cleanup < 200) : (cleanup += 1) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    var index: usize = 0;
+                    while (index < service.instanceCount()) {
+                        const instance = service.instanceAt(index) orelse break;
+                        _ = try instance.feedOutput();
+                        if (instance.waitForExit(0)) {
+                            instance.onProcessExit();
+                            try wb.disposeExitedTerminal(instance);
+                            continue;
+                        }
+                        index += 1;
+                    }
+                    time_compat.sleepMillis(io, 1);
+                }
             }
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
@@ -10471,7 +10511,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
             var saw_panel = false;
-            while ((!result.done or (comptime builtin.os.tag != .windows and service.instanceCount() > 0)) and time_compat.milliTimestamp(io) < deadline) {
+            const pump_terminals = comptime builtin.os.tag != .windows;
+            while ((!result.done or (pump_terminals and service.instanceCount() > 0)) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 if (wb.terminalPanelActive()) saw_panel = true;
                 // The application's descriptor-ready loop drives these same
@@ -10491,6 +10532,24 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     }
                 }
                 time_compat.sleepMillis(io, 5);
+            }
+            if (comptime builtin.os.tag == .windows) {
+                var cleanup: usize = 0;
+                while (cleanup < 200) : (cleanup += 1) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    var index: usize = 0;
+                    while (index < service.instanceCount()) {
+                        const instance = service.instanceAt(index) orelse break;
+                        _ = try instance.feedOutput();
+                        if (instance.waitForExit(0)) {
+                            instance.onProcessExit();
+                            try wb.disposeExitedTerminal(instance);
+                            continue;
+                        }
+                        index += 1;
+                    }
+                    time_compat.sleepMillis(io, 1);
+                }
             }
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
