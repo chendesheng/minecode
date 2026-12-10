@@ -144,7 +144,12 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     });
 
     const ranges = [_]SearchRange{SearchRange.init(0, 0, 0, 5)};
-    const raw_match = try search.TextSearchMatch.init(allocator, "alpha beta", &ranges, .{ .match_lines = 1, .chars_per_line = 1000 });
+    const raw_match = try search.TextSearchMatch.init(
+        allocator,
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu xi omicron",
+        &ranges,
+        .{ .match_lines = 1, .chars_per_line = 1000 },
+    );
     var raw_file = search.SearchFileResult{
         .allocator = allocator,
         .resource = try allocator.dupe(u8, "/root/a.txt"),
@@ -191,6 +196,8 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     defer allocator.free(status_row);
     try std.testing.expect(std.mem.indexOf(u8, status_row, "2 results in 1 file - Open in editor") != null);
     try std.testing.expect(std.mem.indexOf(u8, match_text, "1: alpha beta") != null);
+    // The clipped line ends in the shared marker at the row edge.
+    try std.testing.expect(std.mem.indexOf(u8, match_text, "\u{2026}") != null);
     const match_bg = ui.cell.packColor(ui.Color{ .r = 88, .g = 71, .b = 47 });
     try std.testing.expectEqual(match_bg, grid.bg[grid.index(6, search_view.results_y + 1)]);
 

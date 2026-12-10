@@ -2019,6 +2019,9 @@ fn appendCellText(
 
 /// Port of `drawTextEllipsis` for DOM text: reserves the last cell for `…`
 /// when the runs overflow, exactly like the previous cell painter.
+/// One inline line of result runs clipped to `width` cells. The browser's
+/// `.line-match` content is a single text line; the shared text ellipsis
+/// trims it at the row edge and takes the line's base paint.
 fn appendEllipsisText(
     doc: *ui.Document,
     parent: *ui.Node,
@@ -2029,23 +2032,35 @@ fn appendEllipsisText(
     base: DomTextStyle,
 ) !usize {
     if (width == 0) return 0;
-    var total: usize = 0;
-    for (runs) |run| total += textWidth(run.text);
-    const truncated = total > width;
-    const end = left + width - @intFromBool(truncated);
-    var cursor = left;
+    const line = try doc.createElement(.div);
+    try line.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .color = base.fg,
+        .background = base.bg,
+    });
+    _ = try parent.appendChild(line);
     var used: usize = 0;
     for (runs) |run| {
-        const available = end -| cursor;
-        const taken = trimRightToFit(run.text, available);
-        const cells = textWidth(taken);
-        _ = try appendCellText(doc, parent, cursor, top, available, taken, run.paint);
-        cursor += cells;
-        used += cells;
-        if (cells < textWidth(run.text)) break;
+        if (run.text.len == 0) continue;
+        const node = try doc.createText(run.text);
+        try node.setStyle(.{
+            .color = run.paint.fg,
+            .background = run.paint.bg,
+            .bold = run.paint.bold,
+            .underline = run.paint.underline,
+            .strikethrough = run.paint.strikethrough,
+        });
+        _ = try line.appendChild(node);
+        used += textWidth(run.text);
     }
-    if (truncated) used += try appendCellText(doc, parent, cursor, top, 1, "…", base);
-    return used;
+    return @min(used, width);
 }
 
 /// Width measurement for the DOM body. Private-use codepoints (file/folder
