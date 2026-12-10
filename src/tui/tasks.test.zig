@@ -418,3 +418,34 @@ test "Output: clearing a file-backed channel resumes at the current end" {
     try wb.output_service.update("file-log", .Append, null);
     try std.testing.expectEqualStrings("new\n", wb.output_service.getChannel("file-log").?.model.content);
 }
+
+test "Tasks: Run Task from the command palette leaves the task picker visible" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, ".minecode");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = ".minecode/tasks.json",
+        .data = "{\"version\":\"2.0.0\",\"tasks\":[{\"label\":\"palette-task\",\"type\":\"shell\",\"command\":\"echo palette\"}]}",
+    });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 30, .{ .initial_workspace_folders = &.{root} }, null);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.quick_access.showCommandPicker();
+    const commands = wb.quick_access.controller.pickerRef();
+    try commands.setValue(">Tasks: Run Task");
+    for (commands.items.items, 0..) |item, index| {
+        if (item != .item or !std.mem.eql(u8, item.item.label, "Tasks: Run Task")) continue;
+        commands.setActiveIndex(index);
+        commands.accept();
+        break;
+    }
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+    const picker = wb.quick_access.inputService().pickerRef();
+    try std.testing.expect(picker.isVisible());
+    try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
+}

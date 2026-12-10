@@ -3573,6 +3573,7 @@ pub const TerminalWorkbench = struct {
             .is_resource_open = isTaskResourceOpen,
             .save_all = saveEditorsBeforeTaskHost,
             .set_configuration = setTaskConfigurationHost,
+            .is_quick_input_visible = taskQuickInputVisibleHost,
         });
         errdefer service.deinit();
         self.task_service = service;
@@ -3614,6 +3615,11 @@ pub const TerminalWorkbench = struct {
         try array.appendSlice(tasks);
         const text = try std.json.Stringify.valueAlloc(a, std.json.Value{ .array = array }, .{});
         try self.storage_api.store(task_recent_storage_key, .{ .string = text }, .profile, .user);
+    }
+
+    fn taskQuickInputVisibleHost(context: *anyopaque) bool {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        return self.quick_access.isOpen();
     }
 
     fn setTaskConfigurationHost(context: *anyopaque, key: []const u8, value: []const u8) anyerror!void {
