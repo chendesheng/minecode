@@ -23,6 +23,10 @@ pub const ResolvedIconDefinition = struct {
     from_theme: bool,
 };
 
+/// Upstream `DEFAULT_PRODUCT_ICON_THEME_ID`; the picker's Default entry uses
+/// this id and the setting stores `ThemeSettingDefaults.PRODUCT_ICON_THEME`.
+pub const DEFAULT_PRODUCT_ICON_THEME_ID = "";
+
 pub const ProductIconThemeData = struct {
     allocator: Allocator,
     id: []const u8,
@@ -34,8 +38,8 @@ pub const ProductIconThemeData = struct {
     pub fn init(allocator: Allocator) ProductIconThemeData {
         return .{
             .allocator = allocator,
-            .id = "default",
-            .label = "",
+            .id = DEFAULT_PRODUCT_ICON_THEME_ID,
+            .label = "Default",
             .icon_definitions = std.StringHashMap(IconDefinition).init(allocator),
         };
     }

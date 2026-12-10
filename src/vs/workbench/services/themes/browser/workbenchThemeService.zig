@@ -18,6 +18,7 @@ const theme_service = @import("../../../../platform/theme/common/themeService.zi
 const theme_mod = @import("../../../../platform/theme/common/theme.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const color_theme = @import("../common/colorThemeData.zig");
+const theme_configuration = @import("../common/themeConfiguration.zig");
 const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const scheme_service = @import("../common/hostColorSchemeService.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -25,7 +26,8 @@ const WindowQueue = dispatch.Queue;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 
 const FileIconThemeData = @import("fileIconThemeData.zig").FileIconThemeData;
-const ProductIconThemeData = @import("productIconThemeData.zig").ProductIconThemeData;
+const product_icon_theme_data = @import("productIconThemeData.zig");
+const ProductIconThemeData = product_icon_theme_data.ProductIconThemeData;
 const ConfigurationService = @import("../../configuration/browser/configurationService.zig").ConfigurationService;
 const ExtensionRegistry = @import("../../extensions/common/extensionsRegistry.zig").Registry;
 const extension_points = @import("../../extensions/common/extensionsRegistry.zig");
@@ -43,6 +45,13 @@ const StorageService = storage_mod.StorageService;
 
 pub const STORAGE_KEY = "workbench.theme.activeId";
 
+/// Port of upstream `ThemeSettingTarget`: where a theme selection is written.
+/// `auto` resolves to the workspace or user settings target that already
+/// carries the setting; `null` (upstream `undefined`) applies the theme and
+/// refreshes storage without touching settings; `preview` applies without
+/// persisting anything.
+pub const ThemeSettingTarget = enum { auto, user, workspace, preview };
+
 pub const ThemeEntry = struct {
     label: []const u8,
     theme_type: ColorScheme,
@@ -50,6 +59,21 @@ pub const ThemeEntry = struct {
     /// empty fallback entries used by tests and the no-submodule path.
     root: ?[]const u8 = null,
     path: ?[]const u8 = null,
+    /// Upstream `IThemeExtensionPoint.description` (usually absent).
+    description: []const u8 = "",
+    /// Owning extension identifier (`publisher.name`), used by the theme
+    /// picker's "Manage Extension" action.
+    extension_id: ?[]const u8 = null,
+};
+
+/// One selectable theme as the picker sees it. Mirrors the portable subset of
+/// upstream `IWorkbenchTheme` (id/label/description/extension data).
+pub const WorkbenchTheme = struct {
+    id: []const u8,
+    label: []const u8,
+    description: []const u8 = "",
+    theme_type: ColorScheme = .DARK,
+    extension_id: ?[]const u8 = null,
 };
 
 /// Maps a contributed `uiTheme` to the ported color scheme enum.
@@ -309,6 +333,7 @@ pub const ThemeService = struct {
     // Upstream installConfigurationListener: settings selection restores the
     // color theme; customization changes update the current theme directly.
     fn onConfigurationChanged(change: configuration_mod.Change, self: *ThemeService) !void {
+        var color_selection_changed = false;
         for ([_][]const u8{
             ThemeSettings.COLOR_THEME,
             ThemeSettings.PREFERRED_DARK_THEME,
@@ -320,11 +345,15 @@ pub const ThemeService = struct {
             ThemeSettings.SYSTEM_COLOR_THEME,
         }) |key| {
             if (configuration_mod.affectsConfiguration(change, key)) {
-                self.restoreColorThemeAsync();
+                color_selection_changed = true;
                 break;
             }
         }
-        if (configuration_mod.affectsConfiguration(change, ThemeSettings.FILE_ICON_THEME)) self.restoreFileIconTheme();
+        // Upstream returns early when the configured theme already is the
+        // current theme data. This also prevents a redundant reload directly
+        // after the picker writes the selection.
+        if (color_selection_changed and !self.configuredThemeMatchesActive()) self.restoreColorThemeAsync();
+        if (configuration_mod.affectsConfiguration(change, ThemeSettings.FILE_ICON_THEME) and !self.configuredFileIconThemeMatchesActive()) self.restoreFileIconTheme();
         const config = self.configuration orelse return;
         var changed = false;
         if (configuration_mod.affectsConfiguration(change, ThemeSettings.COLOR_CUSTOMIZATIONS)) {
@@ -358,7 +387,7 @@ pub const ThemeService = struct {
     }
 
     fn restoreFileIconTheme(self: *ThemeService) void {
-        var id: ?[]const u8 = "vs-seti";
+        var id: ?[]const u8 = ThemeSettingDefaults.FILE_ICON_THEME;
         if (self.configuration) |config| {
             if (config.getValue(ThemeSettings.FILE_ICON_THEME, .{})) |value| {
                 switch (value.*) {
@@ -368,13 +397,21 @@ pub const ThemeService = struct {
                 }
             }
         }
+        self.installFileIconTheme(id, true);
+    }
+
+    /// Installs a file icon theme. `fallback_to_default` mirrors the upstream
+    /// restore fallback (an unknown configured id keeps the default theme);
+    /// selection passes false so an unknown id disables the icons.
+    fn installFileIconTheme(self: *ThemeService, requested: ?[]const u8, fallback_to_default: bool) void {
         const previous = self.current_file_icon_theme;
         var previous_arena: ?std.heap.ArenaAllocator = null;
         defer if (previous_arena) |*arena| arena.deinit();
 
-        var data: FileIconThemeData = if (id == null) .{ .disabled = true } else .{};
-        if (id != null) {
-            const entry = resolveFileIconThemeEntry(self.file_icon_registry, id) orelse resolveFileIconThemeEntry(self.file_icon_registry, "vs-seti");
+        var data: FileIconThemeData = if (requested == null) .{ .disabled = true } else .{};
+        if (requested) |id| {
+            var entry = resolveFileIconThemeEntry(self.file_icon_registry, id);
+            if (entry == null and fallback_to_default) entry = resolveFileIconThemeEntry(self.file_icon_registry, ThemeSettingDefaults.FILE_ICON_THEME);
             if (entry) |theme| {
                 const theme_data: ?std.json.Value = if (theme.data) |inline_data|
                     inline_data
@@ -438,12 +475,16 @@ pub const ThemeService = struct {
         theme_type: ColorScheme,
         root: []const u8,
         path: []const u8,
+        description: []const u8,
+        extension_id: ?[]const u8,
     ) !void {
         try self.themes.put(settings_id, .{
             .label = label,
             .theme_type = theme_type,
             .root = root,
             .path = path,
+            .description = description,
+            .extension_id = extension_id,
         });
     }
 
@@ -481,9 +522,10 @@ pub const ThemeService = struct {
         return null;
     }
 
-    /// Loads and applies a registered theme. A missing/broken file leaves the
-    /// previous theme active.
-    pub fn activate(self: *ThemeService, id: []const u8) !void {
+    /// Loads a registered theme (including its `include` chain) without
+    /// installing it. A missing/broken file leaves the previous theme active
+    /// because the caller swaps only after this succeeds.
+    fn loadRegisteredTheme(self: *ThemeService, id: []const u8) !*ColorThemeData {
         const entry = self.themes.get(id) orelse return error.UnknownTheme;
         const theme = try ColorThemeData.createUnloadedTheme(self.allocator, self.colors, id, &.{});
         errdefer theme.deinit();
@@ -500,10 +542,238 @@ pub const ThemeService = struct {
             defer reader.arena.deinit();
             try theme.ensureLoaded(reader.interface());
         }
+        return theme;
+    }
 
+    /// Swaps the active theme. `persist` mirrors upstream's
+    /// `settingsTarget !== 'preview'` storage write.
+    fn swapActiveTheme(self: *ThemeService, id: []const u8, theme: *ColorThemeData, persist: bool) !void {
+        const id_copy = try self.allocator.dupe(u8, id);
+        self.allocator.free(self.active_id);
+        self.active_id = id_copy;
         self.active.deinit();
         self.active = theme;
-        try self.applyThemeId(id);
+        if (persist) {
+            if (self.storage) |service| {
+                service.store(STORAGE_KEY, .{ .string = id }, .profile, .user) catch {};
+            }
+        }
+    }
+
+    /// Loads and applies a registered theme. A missing/broken file leaves the
+    /// previous theme active.
+    pub fn activate(self: *ThemeService, id: []const u8) !void {
+        const theme = try self.loadRegisteredTheme(id);
+        self.swapActiveTheme(id, theme, true) catch |err| {
+            theme.deinit();
+            return err;
+        };
+        self.updateFileIconColors();
+        try self.onDidColorThemeChange.fire({});
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.setColorTheme` for the
+    /// installed catalog. `id` is the contributed settings id (the value
+    /// `workbench.colorTheme` stores); legacy ids and labels are resolved.
+    /// Unknown ids are ignored, as upstream returns `null`.
+    pub fn setColorTheme(self: *ThemeService, id: []const u8, target: ?ThemeSettingTarget) !void {
+        const resolved = self.findThemeSettingsId(id) orelse return;
+        const preview = target != null and target.? == .preview;
+        // A picker selection is authoritative: drop a configuration-driven
+        // worker load that was queued before it.
+        self.cancelColorThemeLoad();
+        if (!self.active.is_loaded or !std.mem.eql(u8, resolved, self.active_id)) {
+            const theme = try self.loadRegisteredTheme(resolved);
+            self.swapActiveTheme(resolved, theme, !preview) catch |err| {
+                theme.deinit();
+                return err;
+            };
+            self.applyConfiguredCustomizations();
+            self.updateFileIconColors();
+            self.onDidColorThemeChange.fire({}) catch {};
+        } else if (!preview) {
+            // Upstream fast path: same loaded theme, refresh storage only.
+            if (self.storage) |service| service.store(STORAGE_KEY, .{ .string = resolved }, .profile, .user) catch {};
+        }
+        if (preview or target == null) return;
+        if (self.writtenThemeSettings()) |settings| try settings.setColorTheme(resolved, target);
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.setFileIconTheme`. Unknown and
+    /// empty ids select the "None" theme (icons disabled); `preview` applies
+    /// without writing the setting.
+    pub fn setFileIconTheme(self: *ThemeService, id: ?[]const u8, target: ?ThemeSettingTarget) !void {
+        const resolved: ?[]const u8 = if (id) |value| blk: {
+            if (value.len == 0 or resolveFileIconThemeEntry(self.file_icon_registry, value) == null) break :blk null;
+            break :blk value;
+        } else null;
+        const preview = target != null and target.? == .preview;
+        if (!self.fileIconThemeMatches(resolved)) self.installFileIconTheme(resolved, false);
+        if (preview or target == null) return;
+        if (self.writtenThemeSettings()) |settings| try settings.setFileIconTheme(resolved, target);
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.setProductIconTheme` for the
+    /// terminal's single Default theme. Contributed product icon themes are
+    /// not loaded because the terminal cannot load their icon fonts.
+    pub fn setProductIconThemeId(self: *ThemeService, id: ?[]const u8, target: ?ThemeSettingTarget) !void {
+        if (id != null and id.?.len > 0) return;
+        const preview = target != null and target.? == .preview;
+        if (!std.mem.eql(u8, self.current_product_icon_theme.id, product_icon_theme_data.DEFAULT_PRODUCT_ICON_THEME_ID)) {
+            try self.setProductIconTheme(ProductIconThemeData.init(self.allocator));
+        }
+        if (preview or target == null) return;
+        if (self.writtenThemeSettings()) |settings| try settings.setProductIconTheme(ThemeSettingDefaults.PRODUCT_ICON_THEME, target);
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.getColorThemes` for the
+    /// installed catalog. Entries and their strings are owned by `allocator`.
+    ///
+    /// Terminal adaptation: the path-less registrations are fallback themes
+    /// (for example the `vs-dark` entry installed before the built-in catalog
+    /// is available). They are only selectable when no file-backed theme is
+    /// registered, so the normal picker matches the upstream list.
+    pub fn getColorThemes(self: *const ThemeService, allocator: Allocator) ![]const WorkbenchTheme {
+        var has_file_backed = false;
+        var probe = self.themes.iterator();
+        while (probe.next()) |entry| {
+            if (entry.value_ptr.path != null) {
+                has_file_backed = true;
+                break;
+            }
+        }
+        var themes: std.ArrayList(WorkbenchTheme) = .empty;
+        errdefer {
+            for (themes.items) |theme| freeWorkbenchTheme(allocator, theme);
+            themes.deinit(allocator);
+        }
+        var iterator = self.themes.iterator();
+        while (iterator.next()) |entry| {
+            const value = entry.value_ptr.*;
+            if (has_file_backed and value.path == null) continue;
+            try themes.append(allocator, .{
+                .id = try allocator.dupe(u8, entry.key_ptr.*),
+                .label = try allocator.dupe(u8, value.label),
+                .description = try allocator.dupe(u8, value.description),
+                .theme_type = value.theme_type,
+                .extension_id = if (value.extension_id) |extension_id| try allocator.dupe(u8, extension_id) else null,
+            });
+        }
+        return themes.toOwnedSlice(allocator);
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.getFileIconThemes`. Later
+    /// registrations win for duplicate ids, matching the restore lookup.
+    pub fn getFileIconThemes(self: *const ThemeService, allocator: Allocator) ![]const WorkbenchTheme {
+        const catalog = self.file_icon_registry orelse return &.{};
+        var last_indices = std.StringHashMap(usize).init(allocator);
+        defer last_indices.deinit();
+        for (catalog.icon_themes, 0..) |theme, index| try last_indices.put(theme.id, index);
+        var themes: std.ArrayList(WorkbenchTheme) = .empty;
+        errdefer {
+            for (themes.items) |theme| freeWorkbenchTheme(allocator, theme);
+            themes.deinit(allocator);
+        }
+        for (catalog.icon_themes, 0..) |theme, index| {
+            if (last_indices.get(theme.id).? != index) continue;
+            try themes.append(allocator, .{
+                .id = try allocator.dupe(u8, theme.id),
+                .label = try allocator.dupe(u8, theme.label),
+                .description = try allocator.dupe(u8, theme.description),
+                .extension_id = if (theme.extension_id) |extension_id| try allocator.dupe(u8, extension_id) else null,
+            });
+        }
+        return themes.toOwnedSlice(allocator);
+    }
+
+    /// The terminal cannot load custom icon fonts, so no product icon theme is
+    /// contributed: the picker only offers the Default theme.
+    pub fn getProductIconThemes(self: *const ThemeService, allocator: Allocator) ![]const WorkbenchTheme {
+        _ = self;
+        _ = allocator;
+        return &.{};
+    }
+
+    /// Port of upstream `IWorkbenchThemeService.getPreferredColorScheme`.
+    pub fn getPreferredColorScheme(self: *ThemeService) ?ColorScheme {
+        const settings = self.themeSettings() orelse return null;
+        return settings.getPreferredColorScheme();
+    }
+
+    fn freeWorkbenchTheme(allocator: Allocator, theme: WorkbenchTheme) void {
+        allocator.free(theme.id);
+        allocator.free(theme.label);
+        allocator.free(theme.description);
+        if (theme.extension_id) |extension_id| allocator.free(extension_id);
+    }
+
+    /// The configuration-backed theme settings. Requires both the attached
+    /// configuration service and the window color-scheme host.
+    fn themeSettings(self: *ThemeService) ?theme_configuration.ThemeConfiguration {
+        const config = self.configuration orelse return null;
+        const runtime = self.theme_runtime orelse return null;
+        return theme_configuration.ThemeConfiguration.init(config.interface(), runtime.scheme);
+    }
+
+    fn writtenThemeSettings(self: *ThemeService) ?theme_configuration.ThemeConfiguration {
+        var settings = self.themeSettings() orelse return null;
+        settings.writer = .{ .context = self.configuration.?, .write = writeThemeSetting };
+        return settings;
+    }
+
+    /// Terminal adaptation for nullable theme settings: write a literal JSON
+    /// `null` (`workbench.iconTheme: null` disables file icons) instead of
+    /// removing the property.
+    fn writeThemeSetting(context: *anyopaque, key: []const u8, value: Value, target: ThemeSettingTarget) anyerror!void {
+        const config: *ConfigurationService = @ptrCast(@alignCast(context));
+        const concrete: configuration_mod.ConfigurationTarget = switch (target) {
+            .user => .USER,
+            .workspace => .WORKSPACE,
+            .auto, .preview => return error.UnsupportedConfigurationTarget,
+        };
+        try config.updateValuePreservingNull(key, value, concrete);
+    }
+
+    /// True when the configured preferred theme already is the loaded active
+    /// theme. Upstream returns early without reloading in this case; matching
+    /// it also avoids a second load/event right after the picker writes the
+    /// selection.
+    fn configuredThemeMatchesActive(self: *ThemeService) bool {
+        if (!self.active.is_loaded) return false;
+        const settings = self.themeSettings() orelse return false;
+        const value = settings.getColorTheme() orelse return false;
+        const id = self.findThemeSettingsId(value) orelse return false;
+        return std.mem.eql(u8, id, self.active_id);
+    }
+
+    /// True when the configured file icon theme already is installed.
+    fn configuredFileIconThemeMatchesActive(self: *ThemeService) bool {
+        var id: ?[]const u8 = ThemeSettingDefaults.FILE_ICON_THEME;
+        if (self.configuration) |config| {
+            if (config.getValue(ThemeSettings.FILE_ICON_THEME, .{})) |value| {
+                switch (value.*) {
+                    .null => id = null,
+                    .string => id = value.string,
+                    else => {},
+                }
+            }
+        }
+        if (id) |value| {
+            if (resolveFileIconThemeEntry(self.file_icon_registry, value) == null) {
+                if (resolveFileIconThemeEntry(self.file_icon_registry, ThemeSettingDefaults.FILE_ICON_THEME) == null) return false;
+                id = ThemeSettingDefaults.FILE_ICON_THEME;
+            }
+        }
+        return self.fileIconThemeMatches(id);
+    }
+
+    fn fileIconThemeMatches(self: *const ThemeService, id: ?[]const u8) bool {
+        if (id) |value| {
+            if (self.current_file_icon_theme.disabled) return false;
+            const settings_id = self.current_file_icon_theme.settings_id orelse return false;
+            return std.mem.eql(u8, settings_id, value);
+        }
+        return self.current_file_icon_theme.disabled;
     }
 
     /// Copied registration data for a worker-thread theme load. The request
@@ -582,14 +852,7 @@ pub const ThemeService = struct {
     }
 
     fn installPreparedTheme(self: *ThemeService, id: []const u8, theme: *ColorThemeData) !void {
-        const id_copy = try self.allocator.dupe(u8, id);
-        self.allocator.free(self.active_id);
-        self.active_id = id_copy;
-        self.active.deinit();
-        self.active = theme;
-        if (self.storage) |service| {
-            service.store(STORAGE_KEY, .{ .string = id }, .profile, .user) catch {};
-        }
+        return self.swapActiveTheme(id, theme, true);
     }
 
     pub fn registerThemeSources(self: *ThemeService, themes: []const @import("../../extensions/common/extensionsRegistry.zig").Theme) !void {
@@ -600,7 +863,15 @@ pub const ThemeService = struct {
                 const original = if (self.themes.getEntry(id)) |entry| OriginalTheme{ .id = entry.key_ptr.*, .entry = entry.value_ptr.* } else null;
                 try self.source_overrides.put(a, id, original);
             }
-            try self.registerThemeFile(id, try a.dupe(u8, theme.label), colorSchemeForUiTheme(theme.ui_theme), try a.dupe(u8, theme.root), try a.dupe(u8, theme.path));
+            try self.registerThemeFile(
+                id,
+                try a.dupe(u8, theme.label),
+                colorSchemeForUiTheme(theme.ui_theme),
+                try a.dupe(u8, theme.root),
+                try a.dupe(u8, theme.path),
+                try a.dupe(u8, theme.description),
+                if (theme.extension_id) |extension_id| try a.dupe(u8, extension_id) else null,
+            );
         }
     }
 
@@ -622,7 +893,7 @@ pub const ThemeService = struct {
             if (self.base_file_icon_registry) |catalog| {
                 if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
             }
-            try themes.appendSlice(a, try extension_points.collectThemes(a, self.io, user.description.location, user.value));
+            try themes.appendSlice(a, try extension_points.collectThemes(a, self.io, user.description.location, user.description.identifier, user.value));
         }
         if (self.base_file_icon_registry) |catalog| {
             for (catalog.themes) |theme| {
@@ -656,7 +927,7 @@ pub const ThemeService = struct {
             if (self.base_file_icon_registry) |catalog| {
                 if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
             }
-            try themes.appendSlice(a, try extension_points.collectIconThemes(a, self.io, user.description.location, user.value));
+            try themes.appendSlice(a, try extension_points.collectIconThemes(a, self.io, user.description.location, user.description.identifier, user.value));
         }
         if (self.base_file_icon_registry) |catalog| {
             for (catalog.icon_themes) |theme| {
@@ -686,9 +957,7 @@ pub const ThemeService = struct {
     }
 
     fn configuredThemeValues(self: *ThemeService) ?[3][]const u8 {
-        const config = self.configuration orelse return null;
-        const runtime = self.theme_runtime orelse return null;
-        const settings = @import("../common/themeConfiguration.zig").ThemeConfiguration.init(config.interface(), runtime.scheme);
+        const settings = self.themeSettings() orelse return null;
         return .{ settings.getColorTheme() orelse ThemeSettingDefaults.COLOR_THEME_DARK, ThemeSettingDefaults.COLOR_THEME_DARK, "vs-dark" };
     }
 
@@ -802,11 +1071,15 @@ pub const ThemeService = struct {
         }
     }
 
-    fn finishConfiguredTheme(self: *ThemeService) void {
+    fn applyConfiguredCustomizations(self: *ThemeService) void {
         const config = self.configuration orelse return;
         self.applyColorCustomizations(self.allocator, config.getValue(ThemeSettings.COLOR_CUSTOMIZATIONS, .{})) catch {};
         self.applyTokenColorCustomizations(self.allocator, config.getValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, .{})) catch {};
         self.applySemanticTokenColorCustomizations(self.allocator, config.getValue(ThemeSettings.SEMANTIC_TOKEN_COLOR_CUSTOMIZATIONS, .{})) catch {};
+    }
+
+    fn finishConfiguredTheme(self: *ThemeService) void {
+        self.applyConfiguredCustomizations();
         self.updateFileIconColors();
         self.onDidColorThemeChange.fire({}) catch {};
     }
@@ -964,6 +1237,8 @@ pub const ThemeSettingDefaults = struct {
     pub const COLOR_THEME_LIGHT = "Light 2026";
     pub const COLOR_THEME_HC_DARK = "Default High Contrast";
     pub const COLOR_THEME_HC_LIGHT = "Default High Contrast Light";
+    pub const FILE_ICON_THEME = "vs-seti";
+    pub const PRODUCT_ICON_THEME = "Default";
 };
 
 pub const ThemeSettings = struct {
@@ -1090,7 +1365,7 @@ test "theme service loads a file-backed theme and applies customizations" {
     const service = try ThemeService.init(allocator, std.testing.io, &registry, null);
     defer service.deinit();
 
-    try service.registerThemeFile("Custom Theme", "Custom Theme", .DARK, root, "custom.json");
+    try service.registerThemeFile("Custom Theme", "Custom Theme", .DARK, root, "custom.json", "", null);
     try std.testing.expectEqualStrings("Custom Theme", service.findThemeSettingsId("Custom Theme").?);
     try std.testing.expect(try service.activateSettingsId("Custom Theme"));
     const background = service.getActiveTheme().getColor("editor.background", false).?;

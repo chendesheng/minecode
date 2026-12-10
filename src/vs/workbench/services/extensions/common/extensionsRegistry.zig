@@ -246,12 +246,24 @@ pub const Theme = struct {
     label: []const u8,
     ui_theme: []const u8,
     path: []const u8,
+    /// Upstream `IThemeExtensionPoint.description`; usually absent for the
+    /// built-in themes, so the picker falls back to the settings id.
+    description: []const u8 = "",
+    /// Owning extension identifier (`publisher.name`), matching upstream
+    /// `ExtensionData.extensionId`. Used by the picker's manage action.
+    extension_id: ?[]const u8 = null,
 };
 
 pub const IconTheme = struct {
     root: []const u8 = "",
     id: []const u8,
+    /// NLS-resolved label, or the path basename when the contribution has no
+    /// label (upstream `FileIconThemeData.fromExtensionTheme`).
+    label: []const u8 = "",
+    description: []const u8 = "",
     path: []const u8 = "",
+    /// Owning extension identifier (`publisher.name`).
+    extension_id: ?[]const u8 = null,
     data: ?std.json.Value = null,
 };
 
@@ -517,8 +529,8 @@ fn collectContributions(
 
     if (points.get("languages")) |items| try contributions.languages.appendSlice(try collectLanguages(scratch, root_copy, items));
     if (points.get("grammars")) |items| try contributions.grammars.appendSlice(try collectGrammars(scratch, root_copy, items));
-    if (points.get("themes")) |items| try contributions.themes.appendSlice(try collectThemes(scratch, io, root_copy, items));
-    if (points.get("iconThemes")) |items| try contributions.icon_themes.appendSlice(try collectIconThemes(scratch, io, root_copy, items));
+    if (points.get("themes")) |items| try contributions.themes.appendSlice(try collectThemes(scratch, io, root_copy, extension_description.identifier, items));
+    if (points.get("iconThemes")) |items| try contributions.icon_themes.appendSlice(try collectIconThemes(scratch, io, root_copy, extension_description.identifier, items));
     if (points.get("snippets")) |items| try contributions.snippets.appendSlice(try collectSnippets(scratch, root_copy, items));
 }
 
@@ -568,33 +580,13 @@ pub fn collectGrammars(a: Allocator, root: []const u8, items: std.json.Value) ![
 }
 
 /// Used by the installed catalog and the live theme registry.
-pub fn collectThemes(a: Allocator, io: std.Io, root: []const u8, items: std.json.Value) ![]const Theme {
+pub fn collectThemes(a: Allocator, io: std.Io, root: []const u8, extension_id: []const u8, items: std.json.Value) ![]const Theme {
     var temporary_arena = std.heap.ArenaAllocator.init(a);
     defer temporary_arena.deinit();
     const temporary = temporary_arena.allocator();
     var themes: std.ArrayList(Theme) = .empty;
     if (items == .array and items.array.items.len > 0) {
-        // VS Code manifests store theme labels as `%nlsKey%`; load the
-        // default `package.nls.json` only when a contributed theme label
-        // actually references an NLS key.
-        var needs_nls = false;
-        for (items.array.items) |item| {
-            if (item != .object) continue;
-            const raw_label = stringField(item.object, "label") orelse continue;
-            if (raw_label.len >= 3 and raw_label[0] == '%' and raw_label[raw_label.len - 1] == '%') {
-                needs_nls = true;
-                break;
-            }
-        }
-        var nls: ?std.json.ObjectMap = null;
-        if (needs_nls) {
-            const nls_path = try std.fs.path.join(temporary, &.{ root, "package.nls.json" });
-            if (std.Io.Dir.cwd().readFileAlloc(io, nls_path, temporary, .unlimited)) |nls_text| {
-                if (std.json.parseFromSliceLeaky(std.json.Value, temporary, nls_text, .{})) |nls_value| {
-                    if (nls_value == .object) nls = nls_value.object;
-                } else |_| {}
-            } else |_| {}
-        }
+        const nls = try loadNlsForLabels(io, temporary, root, items);
         for (items.array.items) |item| {
             if (item != .object) continue;
             const theme = item.object;
@@ -609,26 +601,42 @@ pub fn collectThemes(a: Allocator, io: std.Io, root: []const u8, items: std.json
                 .label = try a.dupe(u8, label),
                 .ui_theme = try a.dupe(u8, ui_theme),
                 .path = try a.dupe(u8, path),
+                .description = try a.dupe(u8, stringField(theme, "description") orelse ""),
+                .extension_id = if (extension_id.len > 0) try a.dupe(u8, extension_id) else null,
             });
         }
     }
     return themes.toOwnedSlice(a);
 }
 
-pub fn collectIconThemes(a: Allocator, io: std.Io, root: []const u8, items: std.json.Value) ![]const IconTheme {
-    _ = io;
+pub fn collectIconThemes(a: Allocator, io: std.Io, root: []const u8, extension_id: []const u8, items: std.json.Value) ![]const IconTheme {
+    var temporary_arena = std.heap.ArenaAllocator.init(a);
+    defer temporary_arena.deinit();
+    const temporary = temporary_arena.allocator();
     var themes: std.ArrayList(IconTheme) = .empty;
-    if (items == .array) for (items.array.items) |item| {
-        if (item != .object) continue;
-        const id = stringField(item.object, "id") orelse continue;
-        const relative = stringField(item.object, "path") orelse continue;
-        try themes.append(a, .{
-            .root = try a.dupe(u8, root),
-            .id = try a.dupe(u8, id),
-            .path = try a.dupe(u8, relative),
-            .data = null,
-        });
-    };
+    if (items == .array and items.array.items.len > 0) {
+        const nls = try loadNlsForLabels(io, temporary, root, items);
+        for (items.array.items) |item| {
+            if (item != .object) continue;
+            const icon_theme = item.object;
+            const id = stringField(icon_theme, "id") orelse continue;
+            const relative = stringField(icon_theme, "path") orelse continue;
+            const label = blk: {
+                const raw = stringField(icon_theme, "label") orelse break :blk std.fs.path.basename(relative);
+                const resolved = resolveNls(nls, raw);
+                break :blk if (resolved.len > 0) resolved else std.fs.path.basename(relative);
+            };
+            try themes.append(a, .{
+                .root = try a.dupe(u8, root),
+                .id = try a.dupe(u8, id),
+                .label = try a.dupe(u8, label),
+                .description = try a.dupe(u8, stringField(icon_theme, "description") orelse ""),
+                .path = try a.dupe(u8, relative),
+                .extension_id = if (extension_id.len > 0) try a.dupe(u8, extension_id) else null,
+                .data = null,
+            });
+        }
+    }
     return themes.toOwnedSlice(a);
 }
 
@@ -657,6 +665,27 @@ pub fn collectSnippets(a: Allocator, root: []const u8, items: std.json.Value) ![
         try snippets.append(a, .{ .root = try a.dupe(u8, root), .language = try a.dupe(u8, language), .path = try a.dupe(u8, path) });
     }
     return snippets.toOwnedSlice(a);
+}
+
+/// Loads `package.nls.json` for a contribution array when any entry's `label`
+/// is an NLS key. VS Code manifests store theme and icon-theme labels as
+/// `%nlsKey%`; the map is owned by `temporary`.
+fn loadNlsForLabels(io: std.Io, temporary: Allocator, root: []const u8, items: std.json.Value) !?std.json.ObjectMap {
+    if (items != .array) return null;
+    var needs_nls = false;
+    for (items.array.items) |item| {
+        if (item != .object) continue;
+        const raw_label = stringField(item.object, "label") orelse continue;
+        if (raw_label.len >= 3 and raw_label[0] == '%' and raw_label[raw_label.len - 1] == '%') {
+            needs_nls = true;
+            break;
+        }
+    }
+    if (!needs_nls) return null;
+    const nls_path = try std.fs.path.join(temporary, &.{ root, "package.nls.json" });
+    const nls_text = std.Io.Dir.cwd().readFileAlloc(io, nls_path, temporary, .unlimited) catch return null;
+    const nls_value = std.json.parseFromSliceLeaky(std.json.Value, temporary, nls_text, .{}) catch return null;
+    return if (nls_value == .object) nls_value.object else null;
 }
 
 fn resolveNls(nls: ?std.json.ObjectMap, raw: []const u8) []const u8 {
@@ -707,6 +736,60 @@ test "declarative scanner reads markdown-basics and theme-defaults" {
     const theme = registry.theme("Dark+") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("vs-dark", theme.ui_theme);
     try std.testing.expect(std.mem.endsWith(u8, theme.path, "dark_plus.json"));
+    try std.testing.expectEqualStrings("vscode.theme-defaults", theme.extension_id.?);
+
+    const icons = registry.icon_themes[0];
+    try std.testing.expectEqualStrings("vs-minimal", icons.id);
+    try std.testing.expectEqualStrings("Minimal (Visual Studio Code)", icons.label);
+    try std.testing.expectEqualStrings("vscode.theme-defaults", icons.extension_id.?);
+}
+
+test "declarative scanner resolves theme and icon theme metadata" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "themed");
+    try writeTestManifest(&tmp, io, "themed",
+        \\{
+        \\  "name": "themed",
+        \\  "version": "1.0.0",
+        \\  "publisher": "example",
+        \\  "engines": { "vscode": "*" },
+        \\  "contributes": {
+        \\    "themes": [
+        \\      { "id": "example-dark", "label": "%dark%", "description": "A dark theme", "uiTheme": "vs-dark", "path": "./dark.json" }
+        \\    ],
+        \\    "iconThemes": [
+        \\      { "id": "example-icons", "label": "%icons%", "path": "./icons.json" },
+        \\      { "id": "example-unlabeled", "path": "./icons2.json" }
+        \\    ]
+        \\  }
+        \\}
+    );
+    var nls_file = try tmp.dir.createFile(io, "themed/package.nls.json", .{});
+    defer nls_file.close(io);
+    try nls_file.writeStreamingAll(io, "{\"dark\":\"Example Dark\",\"icons\":\"Example Icons\"}");
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &buffer);
+    const root = try std.fs.path.join(allocator, &.{ buffer[0..root_len], "themed" });
+    defer allocator.free(root);
+
+    var registry = try scan(allocator, io, &.{root});
+    defer registry.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), registry.themes.len);
+    const theme = registry.themes[0];
+    try std.testing.expectEqualStrings("Example Dark", theme.label);
+    try std.testing.expectEqualStrings("example-dark", theme.settings_id);
+    try std.testing.expectEqualStrings("A dark theme", theme.description);
+    try std.testing.expectEqualStrings("example.themed", theme.extension_id.?);
+
+    try std.testing.expectEqual(@as(usize, 2), registry.icon_themes.len);
+    try std.testing.expectEqualStrings("Example Icons", registry.icon_themes[0].label);
+    try std.testing.expectEqualStrings("icons2.json", registry.icon_themes[1].label);
+    try std.testing.expectEqualStrings("example.themed", registry.icon_themes[0].extension_id.?);
 }
 
 test "declarative scanner reads a directory of bundled extensions" {
