@@ -245,7 +245,7 @@ pub const OverviewRulerFeature = struct {
                 self.hovered = offset >= state.getSliderPosition() and offset < state.getSliderPosition() + state.getSliderSize();
                 return true;
             },
-            .up, .click => {
+            .up, .click, .dblclick => {
                 if (self.drag != null) {
                     self.cancelDrag();
                     return true;

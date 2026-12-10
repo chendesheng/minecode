@@ -2318,7 +2318,13 @@ disposing a view body.
 
 - Mouse input is wired through the library: SGR reports in mode 1003/1006 become
   `ui.MouseEvent`s, `Window.elementFromPoint` hit-tests the box tree, and a
-  press focuses the element under the cell. In the editor, left-click places the
+  press focuses the element under the cell. The terminal loop stamps
+  `MouseEvent.detail` with `ui.ClickTracker` (same cell/button within 500 ms);
+  a left double-click is detail 2 and a triple click detail >= 3, and the
+  document emits the separate `dblclick` event after even click counts.
+  Selectable text and one-line inputs select a word on detail 2 and a
+  paragraph on detail >= 3, with a drag extending by that granularity.
+  In the editor, left-click places the
   caret, Shift-click extends, dragging selects (a selecting drag is not a
   click), the wheel scrolls three view lines in the pane under the pointer
   without moving the caret or changing keyboard focus, and the
@@ -2583,8 +2589,12 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   selects rendered text, not Markdown markup; Ctrl+C writes the selected
   text through `IClipboardService`. Soft wrapping retains its separator so
   copied paragraphs do not acquire viewport-dependent line breaks.
-  Link and double-click source navigation occur only for completed clicks,
-  not selection drags.
+  A double-click selects a word and detail >= 3 selects a paragraph, following
+  Chrome/WebKit granularity. `markdown.preview.doubleClickToSwitchToEditor`
+  keeps its upstream meaning: when enabled, the word is selected on the press
+  and the completed double-click switches to the source editor; when disabled,
+  the word selection remains. Link and double-click source navigation occur
+  only for completed clicks, not selection drags.
 - Preview links use the rendered text or image as the click target. Local
   links resolve against the preview document through the native Markdown
   language client, including workspace-relative paths, extensionless Markdown

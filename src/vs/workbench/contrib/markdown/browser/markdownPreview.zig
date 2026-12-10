@@ -127,8 +127,6 @@ pub const MarkdownPreview = struct {
     scroll_disabled: bool = false,
     pending_reveal: bool = false,
     selection: ui.text_selection.Projection = .{},
-    last_down_ms: ?i64 = null,
-    last_down_row: usize = 0,
 
     monitor: topmost.TopmostLineMonitor = .{},
     monitor_task: dispatch.Task = .{},
@@ -526,11 +524,13 @@ pub const MarkdownPreview = struct {
     }
 
     /// Translate the virtual preview viewport to the UI selection provider.
-    /// Only completed clicks reach Markdown link and double-click behavior.
-    pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent, now_ms: i64) ?Click {
+    /// The browser expands the selection to a word or paragraph on the press;
+    /// completed clicks then resolve links and the upstream double-click
+    /// switch-to-editor setting. Only completed clicks reach those actions.
+    pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent) ?Click {
         if (!self.visible) return null;
         if (event.kind == .wheel) {
-            self.scrollBy(event.delta_y, now_ms);
+            self.scrollBy(event.delta_y);
             return null;
         }
         if (event.kind == .down and event.button == .left and event.x >= self.width -| 1) {
@@ -540,6 +540,28 @@ pub const MarkdownPreview = struct {
             return null;
         }
         const document = &(self.document orelse return null);
+        const row = self.scroll + event.y;
+        // A selecting drag is not a click: it must not open a link or switch
+        // to the source editor on release.
+        if ((event.kind == .up or event.kind == .click) and !self.selection.selection.moved) {
+            const link = document.linkAt(row, event.x -| 1);
+            // Multi-click selection wins over link navigation, as before;
+            // only a plain click follows a link.
+            if (event.detail <= 1) {
+                if (link) |href| {
+                    self.selection.clear();
+                    self.dirty = true;
+                    return .{ .open_link = href };
+                }
+            }
+            if (event.detail == 2 and self.options.double_click_to_switch_to_editor) {
+                // Upstream ignores the double-click switch on links.
+                if (link != null) return null;
+                self.selection.clear();
+                self.dirty = true;
+                return .{ .show_source = self.sourceLineAt(row) orelse return null };
+            }
+        }
         switch (self.selection.handleMouse(document.rowSource(false), self.allocator, .{
             .left = 1,
             .width = self.content_width,
@@ -547,32 +569,11 @@ pub const MarkdownPreview = struct {
             .first_row = self.scroll,
         }, event) catch .ignored) {
             .ignored => return null,
-            .changed => {
+            .changed, .click => {
                 self.dirty = true;
-                if (event.kind == .up) self.last_down_ms = null;
                 return null;
             },
-            .click => self.dirty = true,
         }
-
-        const row = self.scroll + event.y;
-        if (document.linkAt(row, event.x -| 1)) |href| {
-            self.last_down_ms = null;
-            return .{ .open_link = href };
-        }
-        const double_click = if (self.last_down_ms) |last|
-            now_ms - last <= 500 and self.last_down_row == row
-        else
-            false;
-        if (double_click) {
-            self.last_down_ms = null;
-            self.selection.clear();
-            if (self.options.double_click_to_switch_to_editor) return .{ .show_source = self.sourceLineAt(row) orelse return null };
-        } else {
-            self.last_down_ms = now_ms;
-            self.last_down_row = row;
-        }
-        return null;
     }
 
     fn updatePreview(self: *MarkdownPreview, force: bool) !void {
@@ -653,8 +654,7 @@ pub const MarkdownPreview = struct {
         }
     }
 
-    fn scrollBy(self: *MarkdownPreview, delta: i32, now_ms: i64) void {
-        _ = now_ms;
+    fn scrollBy(self: *MarkdownPreview, delta: i32) void {
         if (delta == 0) return;
         const target: isize = @as(isize, @intCast(self.scroll)) + delta;
         self.setScroll(@intCast(@max(target, 0)), .preview);
@@ -1260,4 +1260,53 @@ pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: 
         self.view.detach();
     }
     self.layoutCells(self.last_width, self.last_height);
+}
+
+test "markdownPreview: double and triple click select word and paragraph units" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(
+        allocator,
+        io,
+        "alpha beta gamma. Second sentence.",
+        "/tmp/docs/selection.md",
+        40,
+        10,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, null);
+    defer preview.deinit();
+    try preview.resize(40, 10);
+    try preview.open(null);
+    preview.options.double_click_to_switch_to_editor = false;
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 7, .y = 0, .detail = 2 };
+    var up = down;
+    up.kind = .up;
+    try std.testing.expect(preview.handleMouse(&down) == null);
+    try std.testing.expect(preview.handleMouse(&up) == null);
+    const word = try preview.selection.copyText(preview.document.?.rowSource(false), allocator);
+    defer allocator.free(word);
+    try std.testing.expectEqualStrings("beta", word);
+
+    down.detail = 3;
+    down.x = 7;
+    up.detail = 3;
+    up.x = 7;
+    _ = preview.handleMouse(&down);
+    _ = preview.handleMouse(&up);
+    const paragraph = try preview.selection.copyText(preview.document.?.rowSource(false), allocator);
+    defer allocator.free(paragraph);
+    try std.testing.expectEqualStrings("alpha beta gamma. Second sentence.", paragraph);
+
+    preview.options.double_click_to_switch_to_editor = true;
+    down.detail = 2;
+    up.detail = 2;
+    _ = preview.handleMouse(&down);
+    const action = preview.handleMouse(&up) orelse return error.ExpectedShowSource;
+    try std.testing.expect(action == .show_source);
+    try std.testing.expect(!preview.selection.selection.nonempty());
 }

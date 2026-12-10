@@ -25,6 +25,11 @@
 //! declarations do cascade, but there is no selector engine, no transition and
 //! no implicit enter/leave synthesis; the host decides what motion means
 //! beyond the hover chain.
+//!
+//! Terminals report presses but no click count, so the host stamps
+//! `MouseEvent.detail` with `ClickTracker`. A left click whose count is even
+//! then synthesizes the separate `dblclick` event, as browsers do; triple
+//! clicks remain `click` with detail 3.
 
 const std = @import("std");
 const css = @import("../style/css.zig");
@@ -387,7 +392,7 @@ pub const UiEvent = struct {
 /// released, not `none`, and motion names the button held during the drag.
 pub const MouseButton = enum { none, left, middle, right };
 
-pub const MouseKind = enum { down, move, up, click, wheel };
+pub const MouseKind = enum { down, move, up, click, dblclick, wheel };
 
 /// A mouse event in terminal-cell coordinates, both zero-based.
 pub const MouseEvent = struct {
@@ -396,6 +401,11 @@ pub const MouseEvent = struct {
     y: usize = 0,
     button: MouseButton = .none,
     mods: Modifiers = .{},
+    /// UI Events' click count: 1 for a single click, 2 for a double click,
+    /// 3 for a triple click, and so on. Motion, wheel and programmatic events
+    /// carry 0. A terminal reports no count, so a host derives it with
+    /// `ClickTracker` and stamps it before dispatching.
+    detail: usize = 0,
     /// Wheel distance in lines (TermDOM reports three lines per notch). Positive
     /// scrolls down or right.
     delta_x: i32 = 0,
@@ -423,6 +433,63 @@ pub const MouseEvent = struct {
     }
 };
 
+/// UI Events' click count for a terminal pointer. A terminal reports presses
+/// but no count, so the host stamps `MouseEvent.detail` before dispatching.
+/// Consecutive presses count only at the same cell, with the same button and
+/// within `interval_ms`; modifiers do not reset the count. This matches the
+/// terminal input layer TermDOM uses.
+pub const ClickTracker = struct {
+    pub const default_interval_ms: i64 = 500;
+
+    interval_ms: i64 = default_interval_ms,
+    count: usize = 0,
+    last_x: usize = 0,
+    last_y: usize = 0,
+    last_time_ms: i64 = 0,
+    last_button: MouseButton = .none,
+    has_last: bool = false,
+
+    /// Records a press and returns its click count.
+    pub fn press(self: *ClickTracker, now_ms: i64, x: usize, y: usize, button: MouseButton) usize {
+        const consecutive = self.has_last and
+            button == self.last_button and
+            x == self.last_x and
+            y == self.last_y and
+            now_ms >= self.last_time_ms and
+            now_ms - self.last_time_ms <= self.interval_ms;
+        if (consecutive and self.count != std.math.maxInt(usize)) {
+            self.count += 1;
+        } else {
+            self.count = 1;
+        }
+        self.last_x = x;
+        self.last_y = y;
+        self.last_time_ms = now_ms;
+        self.last_button = button;
+        self.has_last = true;
+        return self.count;
+    }
+
+    /// The count of the most recent press, or 0 before the first one.
+    pub fn current(self: *const ClickTracker) usize {
+        return self.count;
+    }
+
+    /// Stamps a decoded terminal event. A host calls this before routing.
+    pub fn stamp(self: *ClickTracker, now_ms: i64, event: *MouseEvent) void {
+        switch (event.kind) {
+            .down => event.detail = self.press(now_ms, event.x, event.y, event.button),
+            .up => event.detail = self.count,
+            .move, .wheel => event.detail = 0,
+            .click, .dblclick => {},
+        }
+    }
+
+    pub fn reset(self: *ClickTracker) void {
+        self.* = .{};
+    }
+};
+
 /// A listener callback plus the optional context passed back to it.
 ///
 /// Key, mouse, input/change and focusin/focusout listeners run in the capture
@@ -438,6 +505,7 @@ pub const Listener = struct {
     mouse_move: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_up: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     click: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    dblclick: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     wheel: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     focus: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
     blur: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
@@ -455,6 +523,7 @@ pub const Listener = struct {
             a.mouse_move == b.mouse_move and
             a.mouse_up == b.mouse_up and
             a.click == b.click and
+            a.dblclick == b.dblclick and
             a.wheel == b.wheel and
             a.focus == b.focus and
             a.blur == b.blur and
@@ -791,13 +860,31 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         if (input.isCheckbox()) {
             if (event.default_prevented) input.setChecked(previous) else if (input.isChecked() != previous) dispatchInputChange(input);
         }
-        return;
-    }
-    if (!event.default_prevented) {
+    } else if (!event.default_prevented) {
         // Complete the press focus action first: a non-focusable text
         // element may use its enclosing focusable container.
         runMouseDefaultAction(document, event);
         if (lifetime.isCurrent() and isConnected(document, target)) document.text_selection.mouseDown(target, event);
+    }
+
+    // UI Events: a double click is its own event, after the click and after
+    // the click's default action. `dblclick` listeners on selected text still
+    // run; the selection itself was already applied on the press.
+    if (event.kind == .click and event.button == .left and
+        event.detail >= 2 and event.detail % 2 == 0 and
+        lifetime.isCurrent() and isConnected(document, target))
+    {
+        var dbl = MouseEvent{
+            .kind = .dblclick,
+            .x = event.x,
+            .y = event.y,
+            .button = event.button,
+            .mods = event.mods,
+            .detail = event.detail,
+            .delta_x = event.delta_x,
+            .delta_y = event.delta_y,
+        };
+        dispatchMouse(document, target, &dbl);
     }
 }
 
@@ -862,6 +949,7 @@ fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
         .move => listener.mouse_move,
         .up => listener.mouse_up,
         .click => listener.click,
+        .dblclick => listener.dblclick,
         .wheel => listener.wheel,
     } orelse return;
     handler(listener.context, event);

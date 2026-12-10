@@ -1194,6 +1194,7 @@ pub const View = struct {
         x: usize,
         y: usize,
         mods: ui.Modifiers,
+        detail: usize,
     ) void {
         const self: *View = @ptrCast(@alignCast(context));
         const target = self.elementAt(x, y) catch null;
@@ -1207,6 +1208,7 @@ pub const View = struct {
             .y = y,
             .button = .left,
             .mods = mods,
+            .detail = detail,
         };
         self.dispatchAt(click_target, &click);
     }

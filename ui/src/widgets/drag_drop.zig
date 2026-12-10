@@ -69,6 +69,7 @@ pub fn DragSession(comptime Source: type, comptime Target: type, comptime Payloa
                     self.cancel(host);
                     return was_active;
                 },
+                .dblclick => return false,
                 .up => {
                     if (mouse.button != .left and mouse.button != .none) return self.active;
                     if (!self.active) {

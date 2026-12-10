@@ -1147,7 +1147,7 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                 self.pointer = self.part.sashPointer(split);
                 return true;
             },
-            .up, .click => {
+            .up, .click, .dblclick => {
                 self.part.resizeSash(split, event.x, event.y);
                 self.part.active_sash = null;
                 if (self.part.dividerAt(event.x, event.y)) |still_over| {
@@ -1956,7 +1956,7 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
             }
             return true;
         },
-        .up, .click => {
+        .up, .click, .dblclick => {
             self.pointer = part.pointerAt(event.x, event.y) catch .default;
             return true;
         },

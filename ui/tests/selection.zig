@@ -1,0 +1,190 @@
+const std = @import("std");
+const ui = @import("ui");
+const ts = ui.text_selection;
+
+const Row = struct {
+    text: []const u8,
+    join: ts.Join = .newline,
+};
+
+const Source = struct {
+    rows: []const Row,
+
+    fn get(context: *const anyopaque, allocator: std.mem.Allocator, index: usize) !ts.ProjectedRow {
+        const self: *const Source = @ptrCast(@alignCast(context));
+        return .{
+            .text = try allocator.dupe(u8, self.rows[index].text),
+            .info = .{ .join = self.rows[index].join },
+        };
+    }
+
+    fn source(self: *const Source) ts.RowSource {
+        return .{ .context = self, .count = self.rows.len, .get = Source.get };
+    }
+};
+
+fn expectRange(range: ts.TextRange, start: usize, end: usize) !void {
+    try std.testing.expectEqual(start, range.start);
+    try std.testing.expectEqual(end, range.end);
+}
+
+test "selection: word, sentence and paragraph byte bounds" {
+    const a = std.testing.allocator;
+    try expectRange(try ts.textUnitBounds(a, "alpha beta gamma", 7, .word), 6, 10);
+    try expectRange(try ts.textUnitBounds(a, "one,two", 5, .word), 4, 7);
+    try expectRange(try ts.textUnitBounds(a, "don't", 2, .word), 0, 5);
+    try expectRange(try ts.textUnitBounds(a, "a  b", 1, .word), 1, 3);
+    try expectRange(try ts.textUnitBounds(a, "word", 4, .word), 0, 4);
+
+    try expectRange(try ts.textUnitBounds(a, "One. Two! Three?", 6, .sentence), 5, 9);
+    try expectRange(try ts.textUnitBounds(a, "A. \"Go.\" Then", 5, .sentence), 3, 8);
+    try expectRange(try ts.textUnitBounds(a, "No punctuation", 5, .sentence), 0, 14);
+    try expectRange(try ts.textUnitBounds(a, "你好。世界。", 2, .sentence), 0, 9);
+
+    try expectRange(try ts.textUnitBounds(a, "a\nb", 2, .paragraph), 2, 3);
+    try expectRange(try ts.textUnitBounds(a, "a\nb", 0, .paragraph), 0, 1);
+}
+
+test "selection: paragraph and word spans cross soft-wrapped rows" {
+    const a = std.testing.allocator;
+    const rows = [_]Row{
+        .{ .text = "One sentence that" },
+        .{ .text = "wraps here. Second", .join = .space },
+        .{ .text = "sentence!", .join = .space },
+    };
+    var source = Source{ .rows = &rows };
+
+    const paragraph = (try ts.unitSelection(source.source(), a, 1, 3, .paragraph)).?;
+    try std.testing.expectEqual(@as(usize, 0), paragraph.anchor.row);
+    try std.testing.expectEqual(@as(usize, 0), paragraph.anchor.column);
+    try std.testing.expectEqual(@as(usize, 2), paragraph.head.row);
+    try std.testing.expectEqual(@as(usize, 9), paragraph.head.column);
+
+    const sentence = (try ts.unitSelection(source.source(), a, 1, 1, .sentence)).?;
+    try std.testing.expectEqual(@as(usize, 0), sentence.anchor.row);
+    try std.testing.expectEqual(@as(usize, 0), sentence.anchor.column);
+    try std.testing.expectEqual(@as(usize, 1), sentence.head.row);
+    try std.testing.expectEqual(@as(usize, 11), sentence.head.column);
+
+    const second = (try ts.unitSelection(source.source(), a, 1, 13, .sentence)).?;
+    try std.testing.expectEqual(@as(usize, 1), second.anchor.row);
+    try std.testing.expectEqual(@as(usize, 12), second.anchor.column);
+    try std.testing.expectEqual(@as(usize, 2), second.head.row);
+    try std.testing.expectEqual(@as(usize, 9), second.head.column);
+
+    const word = (try ts.unitSelection(source.source(), a, 1, 6, .word)).?;
+    try std.testing.expectEqual(@as(usize, 1), word.anchor.row);
+    try std.testing.expectEqual(@as(usize, 6), word.anchor.column);
+    try std.testing.expectEqual(@as(usize, 10), word.head.column);
+
+    const joined = [_]Row{
+        .{ .text = "hel" },
+        .{ .text = "lo!", .join = .contiguous },
+    };
+    var joined_source = Source{ .rows = &joined };
+    const split_word = (try ts.unitSelection(joined_source.source(), a, 1, 0, .word)).?;
+    try std.testing.expectEqual(@as(usize, 0), split_word.anchor.row);
+    try std.testing.expectEqual(@as(usize, 0), split_word.anchor.column);
+    try std.testing.expectEqual(@as(usize, 1), split_word.head.row);
+    try std.testing.expectEqual(@as(usize, 2), split_word.head.column);
+
+    const hard = [_]Row{
+        .{ .text = "No period" },
+        .{ .text = "Still" },
+    };
+    var hard_source = Source{ .rows = &hard };
+    const one = (try ts.unitSelection(hard_source.source(), a, 0, 0, .paragraph)).?;
+    try std.testing.expectEqual(@as(usize, 0), one.anchor.row);
+    try std.testing.expectEqual(@as(usize, 0), one.head.row);
+    try std.testing.expectEqual(@as(usize, 9), one.head.column);
+}
+
+test "selection: controller double and triple click select units" {
+    const a = std.testing.allocator;
+    var surface = try ui.Window.init(a, .{ .cols = 40, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .user_select = .text });
+    root.asElement().focusable = true;
+    doc.setRoot(root);
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{ .display = .block, .height = .{ .cells = 1 }, .white_space = .pre });
+    try ts.markRow(row);
+    _ = try root.appendChild(row);
+    _ = try row.appendText("alpha beta gamma");
+    try surface.paintFrame();
+
+    const rect = row.boundingRect();
+    const y = rect.y.snap();
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = rect.x.snap() + 7, .y = y, .detail = 2 };
+    var up = down;
+    up.kind = .up;
+    doc.dispatchMouse(row, &down);
+    doc.dispatchMouse(row, &up);
+    const word = try ts.copy(root, doc.text_selection.selection, a);
+    defer a.free(word);
+    try std.testing.expectEqualStrings("beta", word);
+
+    // Blink keeps an existing range when another double-click starts.
+    var other = down;
+    other.x = rect.x.snap() + 1;
+    var other_up = other;
+    other_up.kind = .up;
+    doc.dispatchMouse(row, &other);
+    doc.dispatchMouse(row, &other_up);
+    const kept = try ts.copy(root, doc.text_selection.selection, a);
+    defer a.free(kept);
+    try std.testing.expectEqualStrings("beta", kept);
+
+    down = .{ .kind = .down, .button = .left, .x = rect.x.snap() + 7, .y = y, .detail = 3 };
+    up = down;
+    up.kind = .up;
+    doc.dispatchMouse(row, &down);
+    doc.dispatchMouse(row, &up);
+    const paragraph = try ts.copy(root, doc.text_selection.selection, a);
+    defer a.free(paragraph);
+    try std.testing.expectEqualStrings("alpha beta gamma", paragraph);
+
+    // A unit drag extends a whole word at a time.
+    down = .{ .kind = .down, .button = .left, .x = rect.x.snap() + 7, .y = y, .detail = 1 };
+    doc.dispatchMouse(row, &down);
+    down.detail = 2;
+    doc.dispatchMouse(row, &down);
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = rect.x.snap() + 13, .y = y, .detail = 0 };
+    doc.dispatchMouse(row, &move);
+    up = down;
+    up.kind = .up;
+    up.x = move.x;
+    doc.dispatchMouse(row, &up);
+    const dragged = try ts.copy(root, doc.text_selection.selection, a);
+    defer a.free(dragged);
+    try std.testing.expectEqualStrings("beta gamma", dragged);
+}
+
+test "selection: projection double and triple click select units" {
+    const a = std.testing.allocator;
+    const rows = [_]Row{
+        .{ .text = "alpha beta gamma" },
+    };
+    var source = Source{ .rows = &rows };
+    var projection = ts.Projection{};
+    const viewport = ts.Viewport{ .left = 0, .top = 0, .width = 20, .height = 2, .first_row = 0 };
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 7, .y = 0, .detail = 2 };
+    var up = down;
+    up.kind = .up;
+    try std.testing.expectEqual(ts.MouseResult.changed, try projection.handleMouse(source.source(), a, viewport, &down));
+    try std.testing.expectEqual(ts.MouseResult.changed, try projection.handleMouse(source.source(), a, viewport, &up));
+    const word = try projection.copyText(source.source(), a);
+    defer a.free(word);
+    try std.testing.expectEqualStrings("beta", word);
+
+    down.detail = 3;
+    up.detail = 3;
+    try std.testing.expectEqual(ts.MouseResult.changed, try projection.handleMouse(source.source(), a, viewport, &down));
+    try std.testing.expectEqual(ts.MouseResult.changed, try projection.handleMouse(source.source(), a, viewport, &up));
+    const paragraph = try projection.copyText(source.source(), a);
+    defer a.free(paragraph);
+    try std.testing.expectEqualStrings("alpha beta gamma", paragraph);
+}

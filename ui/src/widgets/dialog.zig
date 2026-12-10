@@ -280,6 +280,7 @@ pub const Dialog = struct {
                 if (event.button != .left) return null;
                 return self.buttonAt(event.x, event.y);
             },
+            .dblclick => return null,
             .wheel => return null,
         }
     }

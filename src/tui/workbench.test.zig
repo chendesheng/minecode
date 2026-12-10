@@ -868,9 +868,9 @@ fn clickMarkdownLink(wb: *Workbench, href: []const u8) !void {
     for (preview.document.?.links) |link| {
         if (!std.mem.eql(u8, href, link.href)) continue;
         var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1 + link.start, .y = link.row - preview.scroll };
-        try std.testing.expect(preview.handleMouse(&event, 100) == null);
+        try std.testing.expect(preview.handleMouse(&event) == null);
         event.kind = .up;
-        const action = preview.handleMouse(&event, 150) orelse return error.LinkClickNotDelivered;
+        const action = preview.handleMouse(&event) orelse return error.LinkClickNotDelivered;
         try wb.markdown_previews.handlePreviewClick(tab, action);
         return;
     }
@@ -1045,7 +1045,7 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
         .y = 1,
         .delta_y = 20,
     };
-    _ = preview.handleMouse(&wheel, wheel_time);
+    _ = preview.handleMouse(&wheel);
     try std.testing.expect(tab.editor.topViewLine() != before);
 }
 
@@ -20223,9 +20223,9 @@ test "Workbench: markdown selection in rendered preview copies only rendered tex
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 7, .y = 0 };
     var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 12, .y = 0 };
     var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 12, .y = 0 };
-    _ = preview.handleMouse(&down, 100);
-    _ = preview.handleMouse(&move, 150);
-    _ = preview.handleMouse(&up, 200);
+    _ = preview.handleMouse(&down);
+    _ = preview.handleMouse(&move);
+    _ = preview.handleMouse(&up);
     try renderFrame(wb, &frame.writer);
     try std.testing.expectEqual(preview, terminal_markdown_preview.fromTab(wb.activeTab().?).?);
     const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
@@ -20237,9 +20237,9 @@ test "Workbench: markdown selection in rendered preview copies only rendered tex
     try std.testing.expect(grid.bg[grid.index(origin.x.snap() + 7, origin.y.snap())] != grid.bg[grid.index(origin.x.snap() + 6, origin.y.snap())]);
     // A later plain click collapses the selection.
     down.x = 1;
-    _ = preview.handleMouse(&down, 800);
+    _ = preview.handleMouse(&down);
     up.x = 1;
-    _ = preview.handleMouse(&up, 850);
+    _ = preview.handleMouse(&up);
     try std.testing.expect(!preview.selection.selection.nonempty());
 }
 

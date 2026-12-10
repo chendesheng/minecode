@@ -16,10 +16,11 @@
 //! horizontal wheel scrolls the visible window.
 //!
 //! Terminal constraints: no system clipboard (the host wires `on_copy` /
-//! `on_paste`, e.g. OSC 52), no double-click counts (the decoder reports no
-//! click counts, so word selection by double-click is absent), no grapheme
-//! segmentation (editing and selection are codepoint based), and Up/Down stay
-//! host-owned for list/history navigation. Validation messages, action bars,
+//! `on_paste`, e.g. OSC 52), no grapheme segmentation (editing and selection
+//! are codepoint based), and Up/Down stay host-owned for list/history
+//! navigation. A double-click selects a word and a triple-click selects the
+//! single-line paragraph (the whole value); the same word/paragraph
+//! granularity extends a held-button drag. Validation messages, action bars,
 //! tooltips and browser form types belong to the host or the browser layer.
 
 const std = @import("std");
@@ -108,6 +109,12 @@ pub const InputBox = struct {
     last_width: usize = 0,
     last_focused: bool = false,
     mouse_selecting: bool = false,
+    /// The word/paragraph selected by the press and extended by a drag.
+    mouse_unit: ?struct {
+        granularity: selection.Granularity,
+        press: usize,
+        range: selection.TextRange,
+    } = null,
 
     undo_stack: std.ArrayList(Snapshot) = .empty,
     redo_stack: std.ArrayList(Snapshot) = .empty,
@@ -185,6 +192,7 @@ pub const InputBox = struct {
         self.scroll_x.offset = 0;
         self.follow_caret = true;
         self.last_edit_group = .none;
+        self.mouse_unit = null;
         self.notifyChange();
     }
 
@@ -459,12 +467,31 @@ pub const InputBox = struct {
 
                 if (event.kind == .down) {
                     self.mouse_selecting = true;
+                    self.mouse_unit = null;
                     const position = self.caretAtCell(doc, local);
                     if (event.mods.shift) {
                         self.cursor = position;
                     } else {
-                        self.anchor = position;
-                        self.cursor = position;
+                        const granularity: ?selection.Granularity = if (event.detail >= 3)
+                            .paragraph
+                        else if (event.detail == 2)
+                            .word
+                        else
+                            null;
+                        if (granularity) |unit| {
+                            const range = self.unitRangeAt(position, unit);
+                            if (range.end > range.start) {
+                                self.anchor = range.start;
+                                self.cursor = range.end;
+                                self.mouse_unit = .{ .granularity = unit, .press = position, .range = range };
+                            } else {
+                                self.anchor = position;
+                                self.cursor = position;
+                            }
+                        } else {
+                            self.anchor = position;
+                            self.cursor = position;
+                        }
                     }
                     self.follow_caret = true;
                     self.last_edit_group = .none;
@@ -474,7 +501,7 @@ pub const InputBox = struct {
                 if (event.x < left) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, -1);
-                        self.cursor = self.view_start;
+                        self.applyMousePosition(self.caretAtCell(doc, 0));
                         self.follow_caret = true;
                     }
                     return true;
@@ -482,7 +509,7 @@ pub const InputBox = struct {
                 if (self.last_width > 0 and local >= self.last_width) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, 1);
-                        self.cursor = self.caretAtCell(doc, self.last_width);
+                        self.applyMousePosition(self.caretAtCell(doc, self.last_width));
                         self.follow_caret = true;
                     }
                     return true;
@@ -490,7 +517,7 @@ pub const InputBox = struct {
 
                 const position = self.caretAtCell(doc, local);
                 if (self.mouse_selecting) {
-                    self.cursor = position;
+                    self.applyMousePosition(position);
                 } else {
                     self.anchor = position;
                     self.cursor = position;
@@ -499,6 +526,29 @@ pub const InputBox = struct {
                 return true;
             },
             else => return false,
+        }
+    }
+
+    fn unitRangeAt(self: *const InputBox, position: usize, granularity: selection.Granularity) selection.TextRange {
+        if (self.password) return .{ .start = 0, .end = self.value.items.len };
+        return selection.textUnitBounds(self.allocator, self.value.items, position, granularity) catch .{
+            .start = position,
+            .end = position,
+        };
+    }
+
+    fn applyMousePosition(self: *InputBox, position: usize) void {
+        const unit = self.mouse_unit orelse {
+            self.cursor = position;
+            return;
+        };
+        const focus = self.unitRangeAt(position, unit.granularity);
+        if (position >= unit.press) {
+            self.anchor = unit.range.start;
+            self.cursor = @max(focus.end, unit.range.end);
+        } else {
+            self.anchor = unit.range.end;
+            self.cursor = @min(focus.start, unit.range.start);
         }
     }
 
@@ -1100,6 +1150,7 @@ fn onBlur(context: ?*anyopaque, event: *FocusEvent) void {
     self.focused = false;
     if (event.target) |node| node.document.clearTextCursor(node);
     self.mouse_selecting = false;
+    self.mouse_unit = null;
     self.last_edit_group = .none;
     self.updateRootStyle();
 }

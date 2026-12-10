@@ -276,8 +276,8 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
 
 - Every node has a listener list (`addEventListener` /
   `removeEventListener`). A listener is a struct of optional callbacks
-  (`key_down`, `mouse_down`, `mouse_move`, `mouse_up`, `click`, `wheel`,
-  `focus`, `blur`, `focus_in`, `focus_out`, `input`, `change`) plus an
+  (`key_down`, `mouse_down`, `mouse_move`, `mouse_up`, `click`, `dblclick`,
+  `wheel`, `focus`, `blur`, `focus_in`, `focus_out`, `input`, `change`) plus an
   optional context. There is no `Event` inheritance tree and no per-type `on*`
   property; form controls use the small bubbling `UiEvent` for
   `input`/`change` (§4.5). Entries are stable and
@@ -303,7 +303,14 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   Click synthesis, drag state and the wheel's effect stay in the host, as
   TermDOM keeps them in `Input`: the TUI view tracks the press cell, drags a
   selection, clicks the press/release common ancestor, and scrolls three view
-  lines per notch. Motion is the all-motion report of mode 1003: button-held
+  lines per notch. The host also stamps `MouseEvent.detail` with
+  `ui.event.ClickTracker`: consecutive left presses at the same cell, with the
+  same button and within 500 ms, count 1, 2, 3, and so on. `Document.dispatchMouse`
+  turns a left click with an even detail >= 2 into a separate `dblclick` event
+  after the click. Triple click is the third click's detail 3; there is no
+  `tripleclick` event. Mouse-selected text uses the browser granularities:
+  detail 2 selects a word and detail >= 3 selects a paragraph, and a drag keeps
+  that granularity. Motion is the all-motion report of mode 1003: button-held
   motion drives drags, and idle motion updates the library's hover target.
   `Document.hoverTarget` and `Node.isHovered` expose the CSS-like inclusive
   ancestor chain, and `Element.hover_style` (a paint-only `HoverStyle`) is
@@ -1788,8 +1795,10 @@ Library constraints:
   padding and a focus border color, mirroring the select control's two styles.
   Up/Down and Tab stay host-owned; the find widget owns its search
   history, other input validation/history stays host-owned, and action bars
-  remain host concerns. Terminal limits: no double-click word
-  selection (reports carry no click counts) and no grapheme/IME segmentation.
+  remain host concerns. A double-click selects a word and a triple-click
+  selects the paragraph; for a single-line input that is the whole value, as
+  in a browser input. A held-button drag extends by the same unit. Terminal
+  limits: no grapheme/IME segmentation.
 - `src/vs/editor/contrib/find/browser/replacePattern.zig` and
   `src/vs/base/common/search.zig` port the replace-string parser and
   case-preserving replacement, with the upstream test cases.
@@ -2844,21 +2853,23 @@ listed in [DOM view bodies](#83-dom-view-bodies).
   are implemented; see `docs/css.md`.
 - No RTL/bidi visual reordering, grapheme segmentation, combining-mark cell
   composition, ligatures, or terminal width negotiation (mode 2027) in the POC.
-- Mouse press/release, click, idle and button-held motion and wheel are in.
-  Hover is widget state derived from idle motion: find toggles/`All` highlight,
-  and the input box maps clicks/drags to its byte selection. CSS-style
-  `:hover`, enter/leave events, double/triple click counts, context menus,
-  middle-click paste, legacy X10 reports, terminal focus reporting, editor
-  drag auto-scroll and generic `overflow: auto` scrolling are not. IME,
-  scheduler and `Range`/`Selection` are still absent. Keyboard events and
-  focus are in; key release/repeat, CSI u/kitty reports are not. Focus events
-  are not cancelable and there are no `:focus`-style selectors; focus is
-  explicit state plus listeners. Hiding or removing focusability from the
-  focused element keeps it focused, matching Chrome's dynamic behavior; only
-  removing the node clears focus (silently).
-- The one-line input has no system clipboard (host hooks only), no
-  double-click word selection and no validation
-  message/context view; history (`HistoryInputBox`) stays host-owned. Its
+- Mouse press/release, click, dblclick, idle and button-held motion and wheel
+  are in. Hover is widget state derived from idle motion: find toggles/`All`
+  highlight, and the input box maps clicks/drags to its byte selection.
+  CSS-style `:hover`, enter/leave events, context menus, middle-click paste,
+  legacy X10 reports, terminal focus reporting, editor drag auto-scroll and
+  generic `overflow: auto` scrolling are not. IME, scheduler and a DOM
+  `Range`/`Selection` facade are still absent; the internal
+  `ui.text_selection` engine provides word, paragraph and programmatic
+  sentence granularity. Keyboard events and focus are in; key
+  release/repeat, CSI u/kitty reports are not. Focus events are not cancelable
+  and there are no `:focus`-style selectors; focus is explicit state plus
+  listeners. Hiding or removing focusability from the focused element keeps it
+  focused, matching Chrome's dynamic behavior; only removing the node clears
+  focus (silently).
+- The one-line input has no system clipboard (host hooks only) and no
+  validation message/context view; history (`HistoryInputBox`) stays
+  host-owned. Its
   selection and editing are codepoint based, so combining marks/graphemes are
   not grouped. For a box built into a `Document`, focus/blur listeners keep
   `InputBox.focused` in sync with `document.activeElement`, and the retained
@@ -3079,6 +3090,11 @@ altering layout. Grapheme boundaries preserve wide and combining characters.
 Virtualized Markdown preview and extension-detail documents use the same
 UI-owned `Projection` controller with a row source and viewport: copy reads
 off-screen source rows, not painted cells, and scrolling preserves the range.
+A double-click expands to a word and detail >= 3 to a paragraph, following
+Chrome/WebKit's selection granularity; soft-wrapped rows join into one
+paragraph, while a hard row break starts a new one. The projection also
+implements a punctuation-based sentence granularity for programmatic callers,
+but triple-click uses paragraph. A drag keeps the granularity of its press.
 Copy snapshots the selected range and paints a 150 ms highlight above the
 ordinary selection. `ui.SelectionFlash` runs a cancellable one-shot timer on
 the window's WorkerIo. Documents and directly hosted input boxes borrow the

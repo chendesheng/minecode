@@ -1221,6 +1221,7 @@ const InputDelivery = struct {
     needs_render: *bool,
     refresh_editor: bool = false,
     failure: *?anyerror,
+    click_tracker: ui.ClickTracker = .{},
 
     fn restore(self: *InputDelivery, timer: *@import("../vs/base/common/async.zig").WindowTimer, idle: bool) void {
         timer.dispatch(idle) catch |err| {
@@ -1243,6 +1244,7 @@ const InputDelivery = struct {
     fn handle(self: *InputDelivery, decoded: input.Item, now_ms: i64) void {
         defer if (decoded == .key and decoded.key.key == .text) self.workbench.allocator.free(decoded.key.key.text);
         var item = decoded;
+        if (item == .mouse) self.click_tracker.stamp(now_ms, &item.mouse);
         var context = @import("../vs/base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
             .key => .keyboard,
             .mouse => .mouse,
@@ -1267,6 +1269,7 @@ const InputDelivery = struct {
             .focus => |focused| {
                 try workbench.host_service.setFocus(focused);
                 if (!focused) {
+                    self.click_tracker.reset();
                     workbench.window_events.fireWindowEvent(.pointer_up);
                     if (workbench.context_menu_service.current != null) {
                         workbench.context_menu_service.hideContextMenu();
@@ -1375,7 +1378,7 @@ const InputDelivery = struct {
             .mouse => |*event| {
                 switch (event.kind) {
                     .down => workbench.window_events.fireWindowEvent(.pointer_down),
-                    .up, .click => workbench.window_events.fireWindowEvent(.pointer_up),
+                    .up, .click, .dblclick => workbench.window_events.fireWindowEvent(.pointer_up),
                     else => {},
                 }
                 // Deliver captured window gestures before any pane or
@@ -1387,6 +1390,7 @@ const InputDelivery = struct {
                         .move => .move,
                         .up => .up,
                         .click => .click,
+                        .dblclick => .click,
                         .wheel => .wheel,
                     },
                     .x = event.x,
@@ -1456,7 +1460,7 @@ const InputDelivery = struct {
                     if (modal_host) |host| host.resetKeyInput();
                 }
                 if (terminal_markdown_preview.fromTab(current)) |preview| {
-                    if (preview.handleMouse(adjusted, now_ms)) |click| {
+                    if (preview.handleMouse(adjusted)) |click| {
                         workbench.markdown_previews.handlePreviewClick(current, click) catch |err|
                             workbench.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
                     }
@@ -3278,4 +3282,31 @@ test "app: reload joins configured autosave before taking backups" {
     const contents = try tmp.dir.readFileAlloc(io, "auto.txt", a, .unlimited);
     defer a.free(contents);
     try std.testing.expectEqualStrings("saved original", contents);
+}
+
+test "app: decoded mouse reports carry UI click counts" {
+    const allocator = std.testing.allocator;
+    var items = try ui.input.decode(
+        allocator,
+        "\x1b[<0;3;2M\x1b[<0;3;2m\x1b[<0;3;2M\x1b[<0;3;2m",
+    );
+    defer items.deinit(allocator);
+
+    var tracker = ui.ClickTracker{};
+    var details: [4]usize = undefined;
+    var count: usize = 0;
+    for (items.items) |*item| switch (item.*) {
+        .key, .focus => return error.TestUnexpectedResult,
+        .mouse => |*mouse| {
+            tracker.stamp(1000, mouse);
+            if (count == details.len) return error.TestUnexpectedResult;
+            details[count] = mouse.detail;
+            count += 1;
+        },
+    };
+    try std.testing.expectEqual(@as(usize, 4), count);
+    try std.testing.expectEqual(@as(usize, 1), details[0]);
+    try std.testing.expectEqual(@as(usize, 1), details[1]);
+    try std.testing.expectEqual(@as(usize, 2), details[2]);
+    try std.testing.expectEqual(@as(usize, 2), details[3]);
 }

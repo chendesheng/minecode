@@ -270,6 +270,7 @@ fn kindName(kind: ui.MouseKind) []const u8 {
         .move => "move",
         .up => "up",
         .click => "click",
+        .dblclick => "dblclick",
         .wheel => "wheel",
     };
 }

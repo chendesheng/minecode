@@ -101,6 +101,7 @@ pub const Key = event.Key;
 pub const KeyEvent = event.KeyEvent;
 pub const LayoutBox = box.LayoutBox;
 pub const Listener = event.Listener;
+pub const ClickTracker = event.ClickTracker;
 pub const Margin = style.Margin;
 pub const MarginDecl = style.MarginDecl;
 pub const MarginEdge = style.MarginEdge;

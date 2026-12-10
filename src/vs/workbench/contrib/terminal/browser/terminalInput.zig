@@ -90,7 +90,7 @@ pub const Encoder = struct {
                     return false;
                 }
             },
-            .click => return false,
+            .click, .dblclick => return false,
         }
         var buffer: [128]u8 = undefined;
         var encoded = abi.Output.init(&buffer);

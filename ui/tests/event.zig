@@ -420,6 +420,7 @@ const MouseLog = struct {
     kinds: [16]MouseKind = @splat(.down),
     nodes: [16]?*dom.Node = @splat(null),
     phases: [16]Phase = @splat(.target),
+    details: [16]usize = @splat(0),
     count: usize = 0,
 
     fn record(self: *MouseLog, event: *MouseEvent) void {
@@ -427,6 +428,7 @@ const MouseLog = struct {
         self.kinds[self.count] = event.kind;
         self.nodes[self.count] = event.current_target;
         self.phases[self.count] = event.phase;
+        self.details[self.count] = event.detail;
         self.count += 1;
     }
 
@@ -436,6 +438,11 @@ const MouseLog = struct {
     }
 
     fn onClick(context: ?*anyopaque, event: *MouseEvent) void {
+        const self: *MouseLog = @ptrCast(@alignCast(context orelse return));
+        self.record(event);
+    }
+
+    fn onDblClick(context: ?*anyopaque, event: *MouseEvent) void {
         const self: *MouseLog = @ptrCast(@alignCast(context orelse return));
         self.record(event);
     }
@@ -559,6 +566,108 @@ test "event: click listeners run only for click and common ancestors are found" 
     try std.testing.expectEqual(root, commonInclusiveAncestor(left, right).?);
     try std.testing.expectEqual(left, commonInclusiveAncestor(left, left).?);
     try std.testing.expectEqual(root, commonInclusiveAncestor(left, root).?);
+}
+
+test "event: click tracker counts consecutive presses at one cell" {
+    var tracker = ui.ClickTracker{};
+    try std.testing.expectEqual(@as(usize, 1), tracker.press(1000, 2, 3, .left));
+    try std.testing.expectEqual(@as(usize, 2), tracker.press(1200, 2, 3, .left));
+    try std.testing.expectEqual(@as(usize, 3), tracker.press(1300, 2, 3, .left));
+    try std.testing.expectEqual(@as(usize, 4), tracker.press(1800, 2, 3, .left));
+
+    // The interval is inclusive, then a new sequence starts.
+    try std.testing.expectEqual(@as(usize, 1), tracker.press(2301, 2, 3, .left));
+    // A different cell or button resets, and time never counts backwards.
+    try std.testing.expectEqual(@as(usize, 1), tracker.press(2400, 3, 3, .left));
+    try std.testing.expectEqual(@as(usize, 1), tracker.press(2500, 3, 3, .right));
+    try std.testing.expectEqual(@as(usize, 1), tracker.press(2400, 3, 3, .right));
+
+    var down = MouseEvent{ .kind = .down, .x = 4, .y = 5, .button = .left };
+    var up = MouseEvent{ .kind = .up, .x = 4, .y = 5, .button = .left };
+    var move = MouseEvent{ .kind = .move, .x = 4, .y = 5 };
+    tracker.reset();
+    tracker.stamp(3000, &down);
+    try std.testing.expectEqual(@as(usize, 1), down.detail);
+    tracker.stamp(3100, &up);
+    try std.testing.expectEqual(@as(usize, 1), up.detail);
+    tracker.stamp(3150, &move);
+    try std.testing.expectEqual(@as(usize, 0), move.detail);
+    tracker.stamp(3200, &down);
+    try std.testing.expectEqual(@as(usize, 2), down.detail);
+    try std.testing.expectEqual(@as(usize, 2), tracker.current());
+}
+
+test "event: an even click count dispatches dblclick after the click" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 5 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+
+    var log = MouseLog{};
+    try root.addEventListener(.{
+        .context = &log,
+        .click = MouseLog.onClick,
+        .dblclick = MouseLog.onDblClick,
+    });
+
+    var click = MouseEvent{ .kind = .click, .x = 1, .y = 1, .button = .left, .detail = 1 };
+    doc.dispatchMouse(child, &click);
+    try std.testing.expectEqual(@as(usize, 1), log.count);
+
+    click.detail = 2;
+    doc.dispatchMouse(child, &click);
+    try std.testing.expectEqual(@as(usize, 3), log.count);
+    try std.testing.expectEqual(MouseKind.click, log.kinds[1]);
+    try std.testing.expectEqual(MouseKind.dblclick, log.kinds[2]);
+    try std.testing.expectEqual(@as(usize, 2), log.details[1]);
+    try std.testing.expectEqual(@as(usize, 2), log.details[2]);
+    try std.testing.expectEqual(Phase.bubble, log.phases[2]);
+
+    // Three clicks have no dblclick; four do.
+    click.detail = 3;
+    doc.dispatchMouse(child, &click);
+    try std.testing.expectEqual(@as(usize, 4), log.count);
+    click.detail = 4;
+    doc.dispatchMouse(child, &click);
+    try std.testing.expectEqual(@as(usize, 6), log.count);
+    try std.testing.expectEqual(MouseKind.dblclick, log.kinds[5]);
+
+    // Only the main button can double-click.
+    click.button = .right;
+    click.detail = 2;
+    doc.dispatchMouse(child, &click);
+    try std.testing.expectEqual(@as(usize, 7), log.count);
+}
+
+test "event: canceling the click does not suppress dblclick" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 5 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+
+    const Canceller = struct {
+        fn onClick(_: ?*anyopaque, event: *MouseEvent) void {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    };
+    var log = MouseLog{};
+    try child.addEventListener(.{ .click = Canceller.onClick });
+    try root.addEventListener(.{ .context = &log, .dblclick = MouseLog.onDblClick });
+
+    var click = MouseEvent{ .kind = .click, .x = 1, .y = 1, .button = .left, .detail = 2 };
+    doc.dispatchMouse(child, &click);
+    try std.testing.expect(click.default_prevented);
+    try std.testing.expectEqual(@as(usize, 1), log.count);
+    try std.testing.expectEqual(MouseKind.dblclick, log.kinds[0]);
 }
 
 test "event: motion updates the hover target, other mouse events do not" {

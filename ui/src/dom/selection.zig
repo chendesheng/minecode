@@ -1,6 +1,10 @@
 //! Read-only text selection for cell-row projections of browser text.
 //! Positions are cell boundaries; selected text is copied from the original
 //! UTF-8 runs, never from terminal escape sequences or painted decorations.
+//! A pointer press with click detail 2 expands to a word and detail >= 3 to a
+//! paragraph, following Chrome/WebKit; a sentence granularity is available to
+//! callers but is not the default triple-click unit. A drag keeps the
+//! granularity it started with.
 const std = @import("std");
 const SelectionFlash = @import("selection_flash.zig").SelectionFlash;
 const dom = @import("dom.zig");
@@ -14,6 +18,31 @@ pub const Position = struct {
     fn less(a: Position, b: Position) bool {
         return a.row < b.row or (a.row == b.row and a.column < b.column);
     }
+};
+
+/// What a multi-click selects and what the following drag extends by.
+/// `sentence` is available to callers but is not the default triple-click
+/// granularity; Chrome/WebKit use `paragraph` there.
+pub const Granularity = enum { word, sentence, paragraph };
+
+/// A byte range in one UTF-8 run.
+pub const TextRange = struct {
+    start: usize,
+    end: usize,
+};
+
+/// A selection span across rows. The row indices match the selection's row
+/// order, so `anchor`/`head` use the same `Position` contract as `Selection`.
+pub const UnitRange = struct {
+    anchor: Position,
+    head: Position,
+};
+
+pub const UnitSelection = struct {
+    granularity: Granularity,
+    /// Where the unit was first selected. A drag extends relative to it.
+    press: Position,
+    range: UnitRange,
 };
 
 pub const Range = struct {
@@ -51,15 +80,42 @@ pub const Selection = struct {
     anchor: ?Position = null,
     head: ?Position = null,
     dragging: bool = false,
+    /// Set while a word/paragraph gesture is active. The drag then extends
+    /// whole units instead of by character, as browsers do.
+    unit: ?UnitSelection = null,
+    /// Whether the pointer moved during the current gesture. A multi-click
+    /// that did not drag must not consume the following click.
+    moved: bool = false,
 
     pub fn begin(self: *Selection, position: Position, extend: bool) void {
         if (!extend or self.anchor == null) self.anchor = position;
         self.head = position;
         self.dragging = true;
+        self.unit = null;
+        self.moved = false;
     }
 
     pub fn update(self: *Selection, position: Position) void {
-        if (self.dragging) self.head = position;
+        if (self.dragging) {
+            if (self.head == null or !std.meta.eql(self.head.?, position)) self.moved = true;
+            self.head = position;
+        }
+    }
+
+    /// Extends a word/paragraph gesture one unit at a time, from the range
+    /// selected on the initial press to the unit under `focus`. This mirrors
+    /// selection expansion in Blink/TermDOM: forward drags grow from the
+    /// original start, backward drags shrink from the original end.
+    pub fn extendUnit(self: *Selection, focus: Position, focus_range: UnitRange) void {
+        const unit = self.unit orelse return;
+        if (!std.meta.eql(focus, unit.press)) self.moved = true;
+        if (!Position.less(focus, unit.press)) {
+            self.anchor = unit.range.anchor;
+            self.head = if (Position.less(focus_range.head, unit.range.head)) unit.range.head else focus_range.head;
+        } else {
+            self.anchor = unit.range.head;
+            self.head = if (Position.less(focus_range.anchor, unit.range.anchor)) focus_range.anchor else unit.range.anchor;
+        }
     }
 
     pub fn clear(self: *Selection) void {
@@ -131,6 +187,356 @@ pub fn slice(text: []const u8, range: Range) ![]const u8 {
         col = next;
     }
     return text[start..@max(start, end)];
+}
+
+const ClusterClass = enum { whitespace, word, separator };
+
+const ClusterInfo = struct {
+    start: usize,
+    end: usize,
+    columns: usize,
+    class: ClusterClass,
+    first: u21,
+};
+
+fn firstCodepoint(text: []const u8) u21 {
+    return dom.decodeAt(text, 0).cp;
+}
+
+fn classify(cp: u21) ClusterClass {
+    if (isSpace(cp)) return .whitespace;
+    if (isWordCharacter(cp)) return .word;
+    return .separator;
+}
+
+fn isSpace(cp: u21) bool {
+    return switch (cp) {
+        ' ', '\t', '\n', '\r', 0x0b, 0x0c => true,
+        0x00a0, 0x1680, 0x202f, 0x205f, 0x3000 => true,
+        else => cp >= 0x2000 and cp <= 0x200a,
+    };
+}
+
+fn isWordCharacter(cp: u21) bool {
+    if (cp < 0x80) return std.ascii.isAlphanumeric(@intCast(cp)) or cp == '_';
+    return switch (cp) {
+        0x3001, 0x3002, 0x300c, 0x300d, 0x3008, 0x3009, 0x3010, 0x3011 => false,
+        0xff08, 0xff09, 0xff0c, 0xff1a, 0xff1b, 0xff01, 0xff1f => false,
+        else => true,
+    };
+}
+
+/// An apostrophe or hyphen between two word characters belongs to the word.
+fn isWordJoiner(cp: u21) bool {
+    return cp == '\'' or cp == '-';
+}
+
+fn isSentenceTerminator(cp: u21) bool {
+    return cp == '.' or cp == '!' or cp == '?' or cp == 0x3002 or cp == 0xff01 or cp == 0xff1f;
+}
+
+fn isCjkTerminator(cp: u21) bool {
+    return cp == 0x3002 or cp == 0xff01 or cp == 0xff1f;
+}
+
+fn isSentenceCloser(cp: u21) bool {
+    return cp == '"' or cp == '\'' or cp == ')' or cp == ']' or cp == '}' or
+        cp == 0x201d or cp == 0x2019 or cp == 0xff09 or cp == 0x3011 or cp == 0x300d;
+}
+
+fn collectClusters(allocator: std.mem.Allocator, text: []const u8) ![]ClusterInfo {
+    var list: std.ArrayList(ClusterInfo) = .empty;
+    errdefer list.deinit(allocator);
+    var it = width.iterator(text);
+    defer it.deinit();
+    var byte: usize = 0;
+    while (try it.next()) |cluster| {
+        const cp = firstCodepoint(cluster.bytes);
+        try list.append(allocator, .{
+            .start = byte,
+            .end = byte + cluster.bytes.len,
+            .columns = cluster.columns,
+            .class = classify(cp),
+            .first = cp,
+        });
+        byte += cluster.bytes.len;
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+fn clusterIndexAt(clusters: []const ClusterInfo, byte: usize) usize {
+    for (clusters, 0..) |cluster, index| {
+        if (byte < cluster.end) return index;
+    }
+    return clusters.len -| 1;
+}
+
+fn byteAtColumn(text: []const u8, column: usize) !usize {
+    var it = width.iterator(text);
+    defer it.deinit();
+    var byte: usize = 0;
+    var col: usize = 0;
+    while (try it.next()) |cluster| {
+        if (col + cluster.columns > column) return byte;
+        col += cluster.columns;
+        byte += cluster.bytes.len;
+        if (col == column) return byte;
+    }
+    return text.len;
+}
+
+fn columnAtByte(text: []const u8, byte: usize) !usize {
+    var it = width.iterator(text);
+    defer it.deinit();
+    var col: usize = 0;
+    var at: usize = 0;
+    while (try it.next()) |cluster| {
+        if (at >= byte) break;
+        col += cluster.columns;
+        at += cluster.bytes.len;
+    }
+    return col;
+}
+
+/// The byte range a word, sentence or paragraph occupies in one UTF-8 run.
+/// `byte_index` is clamped and snapped to a grapheme boundary. Sentence
+/// granularity is a small punctuation heuristic, not Unicode sentence
+/// segmentation; see `docs/terminal-ui.md`.
+pub fn textUnitBounds(
+    allocator: std.mem.Allocator,
+    text: []const u8,
+    byte_index: usize,
+    granularity: Granularity,
+) !TextRange {
+    if (text.len == 0) return .{ .start = 0, .end = 0 };
+    const index = @min(byte_index, text.len);
+    if (granularity == .paragraph) return paragraphRange(text, index);
+    const clusters = try collectClusters(allocator, text);
+    defer allocator.free(clusters);
+    if (clusters.len == 0) return .{ .start = 0, .end = 0 };
+    return switch (granularity) {
+        .word => wordRange(clusters, index),
+        .sentence => sentenceRange(clusters, text, index),
+        .paragraph => unreachable,
+    };
+}
+
+fn paragraphRange(text: []const u8, index: usize) TextRange {
+    const at = @min(index, text.len);
+    const start = if (std.mem.lastIndexOfScalar(u8, text[0..at], '\n')) |newline| newline + 1 else 0;
+    const end = if (std.mem.indexOfScalar(u8, text[at..], '\n')) |newline| at + newline else text.len;
+    return .{ .start = start, .end = @max(start, end) };
+}
+
+fn wordPart(clusters: []const ClusterInfo, index: usize) bool {
+    if (index >= clusters.len) return false;
+    const cluster = clusters[index];
+    if (cluster.class == .word) return true;
+    if (!isWordJoiner(cluster.first)) return false;
+    if (index == 0 or index + 1 >= clusters.len) return false;
+    return clusters[index - 1].class == .word and clusters[index + 1].class == .word;
+}
+
+fn wordRange(clusters: []const ClusterInfo, index: usize) TextRange {
+    const at = clusterIndexAt(clusters, index);
+    if (wordPart(clusters, at)) {
+        var start = at;
+        while (start > 0 and wordPart(clusters, start - 1)) start -= 1;
+        var end = at;
+        while (end + 1 < clusters.len and wordPart(clusters, end + 1)) end += 1;
+        return .{ .start = clusters[start].start, .end = clusters[end].end };
+    }
+
+    const class = clusters[at].class;
+    var start = at;
+    while (start > 0 and clusters[start - 1].class == class) start -= 1;
+    var end = at;
+    while (end + 1 < clusters.len and clusters[end + 1].class == class) end += 1;
+    return .{ .start = clusters[start].start, .end = clusters[end].end };
+}
+
+fn sentenceBoundaryEnd(clusters: []const ClusterInfo, terminator: usize) ?usize {
+    const cp = clusters[terminator].first;
+    var next = terminator + 1;
+    while (next < clusters.len and isSentenceCloser(clusters[next].first)) next += 1;
+    const end = if (next == terminator + 1) clusters[terminator].end else clusters[next - 1].end;
+    if (isCjkTerminator(cp)) return end;
+    if (next == clusters.len or clusters[next].class == .whitespace) return end;
+    return null;
+}
+
+fn sentenceRange(clusters: []const ClusterInfo, text: []const u8, index: usize) TextRange {
+    var at = clusterIndexAt(clusters, index);
+    if (clusters[at].class == .whitespace) {
+        var previous: ?usize = null;
+        var cursor = at;
+        while (cursor > 0) {
+            cursor -= 1;
+            if (clusters[cursor].class != .whitespace) {
+                previous = cursor;
+                break;
+            }
+        }
+        if (previous) |found| {
+            at = found;
+        } else {
+            while (at < clusters.len and clusters[at].class == .whitespace) at += 1;
+            if (at == clusters.len) return paragraphRange(text, index);
+        }
+    }
+
+    var start: usize = 0;
+    var terminator: usize = 0;
+    while (terminator < at) : (terminator += 1) {
+        if (isSentenceTerminator(clusters[terminator].first)) {
+            if (sentenceBoundaryEnd(clusters, terminator)) |end| start = end;
+        }
+    }
+    while (start < text.len and isSpace(firstCodepoint(text[start..]))) {
+        const decoded = dom.decodeAt(text, start);
+        if (decoded.len == 0) break;
+        start += decoded.len;
+    }
+
+    var end = text.len;
+    var cursor = at;
+    while (cursor < clusters.len) : (cursor += 1) {
+        if (isSentenceTerminator(clusters[cursor].first)) {
+            if (sentenceBoundaryEnd(clusters, cursor)) |boundary_end| {
+                end = boundary_end;
+                break;
+            }
+        }
+    }
+
+    while (end > start) {
+        const found = clusterIndexAt(clusters, end - 1);
+        if (clusters[found].class != .whitespace) break;
+        end = clusters[found].start;
+    }
+    if (end <= start) return paragraphRange(text, index);
+    return .{ .start = start, .end = end };
+}
+
+/// The rows a `unitSelection` span covers, in joined-text byte coordinates.
+const RunRow = struct {
+    row: usize,
+    text_start: usize,
+    text_len: usize,
+};
+
+fn rowText(source: RowSource, allocator: std.mem.Allocator, index: usize) !ProjectedRow {
+    return source.get(source.context, allocator, index);
+}
+
+fn positionAtRunOffset(
+    source: RowSource,
+    allocator: std.mem.Allocator,
+    spans: []const RunRow,
+    offset: usize,
+    prefer_next: bool,
+) !Position {
+    if (spans.len == 0) return .{ .row = 0, .column = 0 };
+    if (prefer_next) {
+        for (spans) |span| {
+            if (offset <= span.text_start) return .{ .row = span.row, .column = 0 };
+            if (offset <= span.text_start + span.text_len) {
+                const value = try rowText(source, allocator, span.row);
+                defer allocator.free(value.text);
+                return .{ .row = span.row, .column = try columnAtByte(value.text, offset - span.text_start) };
+            }
+        }
+        return rowEnd(source, allocator, spans[spans.len - 1]);
+    }
+
+    var previous: ?RunRow = null;
+    for (spans) |span| {
+        if (offset < span.text_start) {
+            if (previous) |value| return rowEnd(source, allocator, value);
+            return .{ .row = span.row, .column = 0 };
+        }
+        if (offset <= span.text_start + span.text_len) {
+            const value = try rowText(source, allocator, span.row);
+            defer allocator.free(value.text);
+            return .{ .row = span.row, .column = try columnAtByte(value.text, offset - span.text_start) };
+        }
+        previous = span;
+    }
+    return rowEnd(source, allocator, spans[spans.len - 1]);
+}
+
+fn rowEnd(source: RowSource, allocator: std.mem.Allocator, span: RunRow) !Position {
+    const value = try rowText(source, allocator, span.row);
+    defer allocator.free(value.text);
+    return .{ .row = span.row, .column = try columnAtByte(value.text, value.text.len) };
+}
+
+/// Selects the word, sentence or paragraph around `row`/`column` across the
+/// logical run of soft-wrapped rows. `RowInfo.join == .newline` starts a new
+/// run, so a paragraph never crosses a hard row break. Fetched row text is
+/// freed, and an invalid/empty source returns null instead of failing the
+/// click.
+pub fn unitSelection(
+    source: RowSource,
+    allocator: std.mem.Allocator,
+    row: usize,
+    column: usize,
+    granularity: Granularity,
+) !?UnitRange {
+    if (source.count == 0 or row >= source.count) return null;
+
+    var start = row;
+    while (start > 0) {
+        const value = try rowText(source, allocator, start);
+        defer allocator.free(value.text);
+        if (value.info.join == .newline) break;
+        start -= 1;
+    }
+
+    var end = row;
+    while (end + 1 < source.count) {
+        const value = try rowText(source, allocator, end + 1);
+        defer allocator.free(value.text);
+        if (value.info.join == .newline) break;
+        end += 1;
+    }
+
+    var joined: std.ArrayList(u8) = .empty;
+    defer joined.deinit(allocator);
+    var spans: std.ArrayList(RunRow) = .empty;
+    defer spans.deinit(allocator);
+    for (start..end + 1) |index| {
+        const value = try rowText(source, allocator, index);
+        defer allocator.free(value.text);
+        if (index != start) try joined.appendSlice(allocator, value.info.join.text());
+        const text_start = joined.items.len;
+        try joined.appendSlice(allocator, value.text);
+        try spans.append(allocator, .{
+            .row = index,
+            .text_start = text_start,
+            .text_len = value.text.len,
+        });
+    }
+
+    const clicked = try rowText(source, allocator, row);
+    defer allocator.free(clicked.text);
+    // `column` is already text-relative: both `Projection.positionAt` and the
+    // retained row hit test subtract any leading indent before this call.
+    const local_byte = try byteAtColumn(clicked.text, column);
+
+    var clicked_span: ?RunRow = null;
+    for (spans.items) |span| {
+        if (span.row == row) {
+            clicked_span = span;
+            break;
+        }
+    }
+    const origin = clicked_span orelse return null;
+    const range = try textUnitBounds(allocator, joined.items, origin.text_start + local_byte, granularity);
+    return .{
+        .anchor = try positionAtRunOffset(source, allocator, spans.items, range.start, true),
+        .head = try positionAtRunOffset(source, allocator, spans.items, range.end, false),
+    };
 }
 
 /// A row is marked explicitly, so buttons, icons, and hover status actions
@@ -214,6 +620,19 @@ pub fn isCopyKey(event: *const dom.KeyEvent) bool {
 
 /// Hit-test the marked rows against laid-out geometry. Coordinates are
 /// relative to the document, not the editor or scroll viewport.
+const NodeRowSource = struct {
+    rows: []const *dom.Node,
+
+    fn get(context: *const anyopaque, allocator: std.mem.Allocator, index: usize) !ProjectedRow {
+        const self: *const NodeRowSource = @ptrCast(@alignCast(context));
+        const node = self.rows[index];
+        return .{
+            .text = try node.textContentAlloc(allocator),
+            .info = node.selectableTextRowInfo() orelse .{},
+        };
+    }
+};
+
 fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !bool {
     if (event.kind != .down and event.kind != .move and event.kind != .up) return false;
     if (event.kind == .down and event.button != .left) return false;
@@ -258,14 +677,66 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     defer allocator.free(value);
     const col: usize = @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
     const pos: Position = .{ .row = index, .column = try boundary(value, col) };
+    const had_range = selection.nonempty();
+    var node_source = NodeRowSource{ .rows = rows.items };
+    const source = RowSource{
+        .context = &node_source,
+        .count = rows.items.len,
+        .get = NodeRowSource.get,
+    };
+
     if (event.kind == .down) {
-        selection.begin(pos, event.mods.shift);
-        // Keep normal focus and click defaults for a collapsed selection, in
-        // particular following a link on a plain click.
+        const granularity: ?Granularity = if (event.mods.shift)
+            null
+        else if (event.detail >= 3)
+            .paragraph
+        else if (event.detail == 2)
+            .word
+        else
+            null;
+        if (granularity) |unit| {
+            if (unit == .word and had_range) {
+                // Blink: a double-click while a range is already selected
+                // keeps that range instead of selecting a new word.
+                const anchor = selection.anchor.?;
+                const head = selection.head.?;
+                const range_start = if (Position.less(head, anchor)) head else anchor;
+                const range_end = if (Position.less(head, anchor)) anchor else head;
+                selection.unit = .{
+                    .granularity = unit,
+                    .press = pos,
+                    .range = .{ .anchor = range_start, .head = range_end },
+                };
+                selection.dragging = true;
+                selection.moved = false;
+            } else {
+                selection.begin(pos, false);
+                if (try unitSelection(source, allocator, index, pos.column, unit)) |unit_range| {
+                    selection.anchor = unit_range.anchor;
+                    selection.head = unit_range.head;
+                    selection.unit = .{ .granularity = unit, .press = pos, .range = unit_range };
+                }
+            }
+        } else {
+            selection.begin(pos, event.mods.shift);
+        }
     } else {
-        selection.update(pos);
-        if (event.kind == .up) selection.dragging = false;
-        if (selection.nonempty()) {
+        if (event.kind == .up) {
+            // A unit selection is final on the last move; releasing must not
+            // re-expand it from the release cell. Plain selections still
+            // follow the release position, as before.
+            if (selection.unit == null) selection.update(pos);
+            selection.dragging = false;
+        } else if (selection.unit) |unit| {
+            if (try unitSelection(source, allocator, index, pos.column, unit.granularity)) |unit_range| {
+                selection.extendUnit(pos, unit_range);
+            } else {
+                selection.update(pos);
+            }
+        } else {
+            selection.update(pos);
+        }
+        if (selection.nonempty() and (selection.unit == null or selection.moved)) {
             event.preventDefault();
             event.stopPropagation();
         }
@@ -531,12 +1002,52 @@ pub const Projection = struct {
         } else return .ignored;
         const position = try positionAt(source, allocator, viewport.first_row + @min(event.y -| viewport.top, viewport.height -| 1), @min(event.x -| viewport.left, viewport.width)) orelse return .ignored;
         if (event.kind == .down) {
-            self.selection.begin(position, event.mods.shift);
+            const had_range = self.selection.nonempty();
+            const granularity: ?Granularity = if (event.mods.shift)
+                null
+            else if (event.detail >= 3)
+                .paragraph
+            else if (event.detail == 2)
+                .word
+            else
+                null;
+            if (granularity) |unit| {
+                if (unit == .word and had_range) {
+                    const anchor = self.selection.anchor.?;
+                    const head = self.selection.head.?;
+                    const range_start = if (Position.less(head, anchor)) head else anchor;
+                    const range_end = if (Position.less(head, anchor)) anchor else head;
+                    self.selection.unit = .{
+                        .granularity = unit,
+                        .press = position,
+                        .range = .{ .anchor = range_start, .head = range_end },
+                    };
+                    self.selection.dragging = true;
+                    self.selection.moved = false;
+                } else {
+                    self.selection.begin(position, false);
+                    if (try unitSelection(source, allocator, position.row, position.column, unit)) |unit_range| {
+                        self.selection.anchor = unit_range.anchor;
+                        self.selection.head = unit_range.head;
+                        self.selection.unit = .{ .granularity = unit, .press = position, .range = unit_range };
+                    }
+                }
+            } else {
+                self.selection.begin(position, event.mods.shift);
+            }
         } else {
-            self.selection.update(position);
             if (event.kind == .up) {
+                if (self.selection.unit == null) self.selection.update(position);
                 self.selection.dragging = false;
                 if (!self.selection.nonempty()) return .click;
+            } else if (self.selection.unit) |unit| {
+                if (try unitSelection(source, allocator, position.row, position.column, unit.granularity)) |unit_range| {
+                    self.selection.extendUnit(position, unit_range);
+                } else {
+                    self.selection.update(position);
+                }
+            } else {
+                self.selection.update(position);
             }
         }
         return .changed;

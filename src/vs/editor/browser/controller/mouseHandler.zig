@@ -41,11 +41,14 @@ pub const TerminalMouseHost = struct {
         x: usize,
         y: usize,
         mods: ui.Modifiers,
+        detail: usize,
     ) void,
 };
 
 /// Port of MouseDownState: terminal mouse reports do not carry the browser's
-/// click detail, so derive it using the same 400ms/position boundary.
+/// click detail, so derive it using the same 400ms/position boundary. This
+/// state still drives editor word/line selection; the UI host's click count
+/// is forwarded separately to the synthesized click event.
 pub const MouseDownState = struct {
     mods: ui.Modifiers = .{},
     button: ui.MouseButton = .none,
@@ -170,12 +173,12 @@ pub const TerminalMouseHandler = struct {
                         self.press = null;
                         const drag_moved = self.drag_moved;
                         self.drag_moved = false;
-                        if (!drag_moved and !event.default_prevented) host.dispatch_click(host.context, press.x, press.y, event.x, event.y, event.mods);
+                        if (!drag_moved and !event.default_prevented) host.dispatch_click(host.context, press.x, press.y, event.x, event.y, event.mods, event.detail);
                     }
                 }
                 return false;
             },
-            .wheel, .click => return false,
+            .wheel, .click, .dblclick => return false,
         }
     }
 };
@@ -216,7 +219,7 @@ test "terminal mouse handler tracks a press, drag and release" {
         fn now(_: *anyopaque) i64 {
             return 1;
         }
-        fn click(context: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: ui.Modifiers) void {
+        fn click(context: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: ui.Modifiers, _: usize) void {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.clicks += 1;
         }
@@ -253,4 +256,67 @@ test "terminal mouse handler tracks a press, drag and release" {
     try testing.expect(!try handler.dispatch(host, &up, .{}));
     try testing.expectEqual(@as(usize, 0), state.clicks);
     try testing.expect(handler.press == null);
+}
+
+test "terminal mouse handler forwards the click count to the synthesized click" {
+    const testing = std.testing;
+    const State = struct {
+        detail: usize = 0,
+        clicks: usize = 0,
+
+        fn noElement(_: *anyopaque, _: usize, _: usize) ?*ui.Node {
+            return null;
+        }
+        fn noRoot(_: *anyopaque) ?*ui.Node {
+            return null;
+        }
+        fn noScrollbar(_: *anyopaque, _: usize, _: usize) bool {
+            return false;
+        }
+        fn noDrag(_: *anyopaque, _: usize, _: usize) void {}
+        fn noEnd(_: *anyopaque) void {}
+        fn notDragging(_: *anyopaque) bool {
+            return false;
+        }
+        fn noWheel(_: *anyopaque, _: usize, _: usize) void {}
+        fn noFold(_: *anyopaque, _: usize, _: usize) anyerror!bool {
+            return false;
+        }
+        fn noNavigation(_: *anyopaque, _: controller.IMouseDispatchData) void {}
+        fn selectLines(_: *anyopaque) bool {
+            return true;
+        }
+        fn now(_: *anyopaque) i64 {
+            return 1;
+        }
+        fn click(context: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: ui.Modifiers, detail: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.clicks += 1;
+            self.detail = detail;
+        }
+    };
+
+    var state = State{};
+    const host = TerminalMouseHost{
+        .context = &state,
+        .element_from_point = State.noElement,
+        .root_node = State.noRoot,
+        .is_scrollbar_hit = State.noScrollbar,
+        .begin_scrollbar_drag = State.noDrag,
+        .end_scrollbar_drag = State.noEnd,
+        .scrollbar_dragging = State.notDragging,
+        .drag_scrollbar = State.noWheel,
+        .toggle_fold = State.noFold,
+        .dispatch_navigation = State.noNavigation,
+        .select_on_line_numbers = State.selectLines,
+        .now_ms = State.now,
+        .dispatch_click = State.click,
+    };
+    var handler = TerminalMouseHandler{};
+    var down = ui.MouseEvent{ .kind = .down, .x = 2, .y = 0, .button = .left, .detail = 1 };
+    var up = ui.MouseEvent{ .kind = .up, .x = 2, .y = 0, .button = .left, .detail = 2 };
+    try testing.expect(try handler.dispatch(host, &down, .{ .type = .content_text, .view_position = Position.init(1, 3), .mouse_column = 3 }));
+    try testing.expect(!try handler.dispatch(host, &up, .{}));
+    try testing.expectEqual(@as(usize, 1), state.clicks);
+    try testing.expectEqual(@as(usize, 2), state.detail);
 }

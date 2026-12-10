@@ -88,7 +88,7 @@ pub fn handleMouseEvent(
             .status, .unknown, .textarea, .outside_editor => controller.onEditorMouseLeave(hover_event),
             else => controller.onMouseMove(hover_event),
         },
-        .wheel, .click => {},
+        .wheel, .click, .dblclick => {},
     };
     if (hover) |controller| switch (event.kind) {
         .down => controller.onMouseDown(hover_event),
@@ -101,7 +101,7 @@ pub fn handleMouseEvent(
             .content_text, .content_empty, .content_widget, .gutter_line_numbers, .gutter_glyph_margin, .gutter_line_decorations, .gutter_view_zone, .content_view_zone, .scrollbar, .overview_ruler, .overlay_widget => controller.onMouseMove(hover_event),
             .status, .unknown, .textarea, .outside_editor => controller.onEditorMouseLeave(hover_event),
         },
-        .wheel, .click => {},
+        .wheel, .click, .dblclick => {},
     };
 
     if (event.kind == .down and target.type != .content_widget) {

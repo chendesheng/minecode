@@ -1162,3 +1162,56 @@ test "InputBox: copied range flashes across scrolling, restarts, and expires on 
     // Disposing the owner while feedback is active removes its pending timer.
     try std.testing.expect(input.handleKey(&event));
 }
+
+test "InputBox: double click selects a word and triple click the paragraph" {
+    const a = std.testing.allocator;
+    var surface = try Surface.init(a, .{ .cols = 20, .rows = 1 });
+    defer surface.deinit();
+    var input = InputBox.init(a);
+    defer input.deinit();
+    input.focused = true;
+    try input.setValue("alpha beta gamma");
+    try expectRow(&surface, &input, a, 20, "alpha beta gamma");
+
+    var down = MouseEvent{ .kind = .down, .x = 7, .y = 0, .button = .left, .detail = 2 };
+    try std.testing.expect(input.handleMouse(&down));
+    var selected = input.getSelection().?;
+    try std.testing.expectEqual(@as(usize, 6), selected.start);
+    try std.testing.expectEqual(@as(usize, 10), selected.end);
+
+    // A held-button drag extends one word at a time.
+    var move = MouseEvent{ .kind = .move, .x = 13, .y = 0, .button = .left, .detail = 0 };
+    try std.testing.expect(input.handleMouse(&move));
+    selected = input.getSelection().?;
+    try std.testing.expectEqual(@as(usize, 6), selected.start);
+    try std.testing.expectEqual(@as(usize, 16), selected.end);
+
+    // Triple click selects the single-line paragraph, the whole value.
+    down.detail = 3;
+    down.x = 7;
+    try std.testing.expect(input.handleMouse(&down));
+    selected = input.getSelection().?;
+    try std.testing.expectEqual(@as(usize, 0), selected.start);
+    try std.testing.expectEqual(@as(usize, 16), selected.end);
+
+    // A later plain click collapses the selection.
+    down.detail = 1;
+    try std.testing.expect(input.handleMouse(&down));
+    selected = input.getSelection().?;
+    try std.testing.expectEqual(selected.start, selected.end);
+
+    var password_surface = try Surface.init(a, .{ .cols = 12, .rows = 1 });
+    defer password_surface.deinit();
+    var password = InputBox.init(a);
+    defer password.deinit();
+    password.focused = true;
+    password.password = true;
+    try password.setValue("secret words");
+    const password_row = try renderRow(&password_surface, &password, a, 12);
+    defer a.free(password_row);
+    var password_down = MouseEvent{ .kind = .down, .x = 3, .y = 0, .button = .left, .detail = 2 };
+    try std.testing.expect(password.handleMouse(&password_down));
+    const all = password.getSelection().?;
+    try std.testing.expectEqual(@as(usize, 0), all.start);
+    try std.testing.expectEqual(@as(usize, 12), all.end);
+}

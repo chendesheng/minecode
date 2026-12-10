@@ -328,7 +328,7 @@ pub const Window = struct {
         self.doc.dispatchMouse(target, event);
         if (control != null and event.button == .left) {
             if (event.kind == .up and std.meta.eql(pressed, control_id)) {
-                var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods };
+                var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods, .detail = event.detail };
                 // A mouseup listener may have removed or replaced the control.
                 if (try self.elementFromPoint(event.x, event.y)) |hit| {
                     if (activationControl(hit)) |current| {

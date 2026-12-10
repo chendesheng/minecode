@@ -260,6 +260,15 @@ Set `editor.scrollbar.horizontal` to `hidden` to hide the bar without disabling
 horizontal scrolling; `editor.scrollbar.scrollByPage` makes track clicks page
 instead of jump.
 
+Double-click selects a word and triple-click selects a paragraph in Markdown
+previews, extension documentation and other selectable text; a held-button drag
+extends by the same unit. One-line inputs such as Find and Replace select a word
+on double-click and their whole value on triple-click. In a Markdown preview,
+`markdown.preview.doubleClickToSwitchToEditor` still switches to the source
+editor on a double-click; set it to `false` to keep the word selected instead.
+The editor keeps its own double/triple-click line and document selection
+described above.
+
 In Source Control, use the row’s `+` or `−` to stage or unstage a file. Open a
 working-tree diff and click a changed line to reveal its **Stage Block**
 (`+`) gutter button. To unstage lines, open the file under **Staged Changes**,

@@ -386,6 +386,7 @@ pub const ContextMenu = struct {
             },
             .up => return self.mouseRelease(mouse_event.x, mouse_event.y, mods),
             .click => return self.mouseClick(mouse_event.x, mouse_event.y, mods),
+            .dblclick => return .none,
             .wheel => {
                 self.wheel(mouse_event);
                 return .none;
