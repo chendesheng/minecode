@@ -269,4 +269,8 @@ test "Extension list row measures CJK text in terminal cells" {
     try testing.expectEqual(@as(usize, 2), grid.widthAt(2, 1));
     try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 1)]);
     for (20..60) |col| try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(col, 1)]);
+    // The clipped line ends in the shared text ellipsis at the row edge.
+    const description_row = try grid.rowText(allocator, 1);
+    defer allocator.free(description_row);
+    try testing.expect(std.mem.indexOf(u8, description_row, "\u{2026}") != null);
 }

@@ -901,10 +901,9 @@ pub const ExtensionsListView = struct {
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
         });
-        const trimmed = try self.ellipsize(message, width -| 2);
-        defer self.allocator.free(trimmed);
-        const text = try doc.createText(trimmed);
+        const text = try doc.createText(message);
         try text.setStyle(.{ .color = palette.dim });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
@@ -929,27 +928,6 @@ pub const ExtensionsListView = struct {
         self.list.view.setDomRenderer(extensionDomRenderer(self));
         try self.list.view.renderDom(doc, root, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), palette.background);
         try self.list_body.paint(grid);
-    }
-
-    fn ellipsize(self: *ExtensionsListView, text: []const u8, max_width: usize) ![]u8 {
-        const allocator = self.allocator;
-        if (max_width == 0) return allocator.dupe(u8, "");
-        if (ui.text.width(text) <= max_width) return allocator.dupe(u8, text);
-        var out: std.ArrayList(u8) = .empty;
-        errdefer out.deinit(allocator);
-        var width: usize = 0;
-        var offset: usize = 0;
-        while (offset < text.len) {
-            const decoded = ui.dom.decodeAt(text, offset);
-            if (decoded.len == 0) break;
-            const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-            if (width + cell_width + 1 > max_width) break;
-            try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
-            width += cell_width;
-            offset += decoded.len;
-        }
-        try out.appendSlice(allocator, "…");
-        return out.toOwnedSlice(allocator);
     }
 
     const ExtensionDomTemplate = struct {
@@ -1218,6 +1196,7 @@ pub const ExtensionsListView = struct {
             .bold = true,
             .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
             .color = color,
         };
     }
@@ -1246,6 +1225,7 @@ pub const ExtensionsListView = struct {
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
             .color = color,
         };
     }
@@ -1270,6 +1250,7 @@ pub const ExtensionsListView = struct {
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
             .color = color,
         };
     }
@@ -1354,9 +1335,7 @@ pub const ExtensionsListView = struct {
         const disabled_suffix = if (display.state == .Uninstalled or display.isEnabled()) "" else " (disabled)";
         var name_buffer: [256]u8 = undefined;
         const name_text = std.fmt.bufPrint(&name_buffer, "{s}{s}", .{ display.display_name, disabled_suffix }) catch display.display_name;
-        const name_trimmed = try self.ellipsize(name_text, name_space);
-        defer self.allocator.free(name_trimmed);
-        try template.name.setTextContent(name_trimmed);
+        try template.name.setTextContent(name_text);
         try template.name.setStyle(extensionNameStyle(name_space, foreground));
         if (metrics_width > 0) {
             try template.metrics.setTextContent(metrics);
@@ -1366,9 +1345,7 @@ pub const ExtensionsListView = struct {
         }
 
         const detail = if (display.description.len > 0) display.description else display.identifier;
-        const detail_trimmed = try self.ellipsize(detail, content_width);
-        defer self.allocator.free(detail_trimmed);
-        try template.description.setTextContent(detail_trimmed);
+        try template.description.setTextContent(detail);
         try template.description.setStyle(extensionDescriptionStyle(content_width, dim));
 
         try template.footer.setStyle(extensionFooterStyle(content_width));
@@ -1394,9 +1371,7 @@ pub const ExtensionsListView = struct {
         const button_width = if (button_text.len != 0) ui.text.width(button_text) + 2 else 0;
         const action_width = manage_width + button_width;
         const publisher_width = content_width -| action_width;
-        const publisher_trimmed = try self.ellipsize(publisher_text, publisher_width);
-        defer self.allocator.free(publisher_trimmed);
-        try template.publisher.setTextContent(publisher_trimmed);
+        try template.publisher.setTextContent(publisher_text);
         try template.publisher.setStyle(extensionPublisherStyle(publisher_width, dim));
         if (button_width > 0 and content_width >= action_width) {
             try template.button.setTextContent(button_text);
