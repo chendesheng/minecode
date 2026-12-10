@@ -425,7 +425,7 @@ pub const FilePicker = struct {
     fn selectPath(self: *FilePicker, path: []const u8) void {
         for (0..self.tree.count()) |index| {
             const element = self.tree.renderedItem(index) orelse continue;
-            if (std.mem.eql(u8, element.path, path)) {
+            if (samePath(self.allocator, element.path, path)) {
                 self.tree.setSelectionElement(element);
                 return;
             }
@@ -1162,6 +1162,15 @@ fn appendDirectory(self: *FilePicker, result: *std.array_list.Managed(*const Fil
 
 /// The ported async tree still requires a cell-row renderer contract, but the
 /// picker paints rows as DOM nodes in `renderDom`; the tree only supplies the
+fn samePath(allocator: Allocator, left: []const u8, right: []const u8) bool {
+    if (std.mem.eql(u8, left, right)) return true;
+    const resolved_left = std.fs.path.resolve(allocator, &.{left}) catch return false;
+    defer allocator.free(resolved_left);
+    const resolved_right = std.fs.path.resolve(allocator, &.{right}) catch return false;
+    defer allocator.free(resolved_right);
+    return std.mem.eql(u8, resolved_left, resolved_right);
+}
+
 /// visible row projection, selection and expansion state.
 fn ignoreFileRow(_: *anyopaque, _: *const list_mod.Row, _: *const FileTree.Node, _: []const *FileTree.Node) void {}
 
