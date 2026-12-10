@@ -380,14 +380,22 @@ pub const QuickPickWidget = struct {
         return raw[0..length];
     }
 
+    /// Item buttons are toolbar children in the browser: hidden until the row
+    /// is hovered/focused unless the button is `always_visible`. Hidden
+    /// buttons take no cell; `data-button-index` still indexes the item list.
     fn buildFlexButtons(
         self: *QuickPickWidget,
         doc: *ui.Document,
         parent: *ui.Node,
         buttons: []const model.Button,
         item: ?usize,
+        show_all: bool,
+        limit: usize,
     ) !void {
+        var built: usize = 0;
         for (buttons, 0..) |button, index| {
+            if (built >= limit) break;
+            if (!show_all and !button.always_visible) continue;
             var button_paint = SpanPaint{ .fg = if (item != null) self.colors.foreground else self.colors.dim_foreground };
             if (self.focused_button) |focus| {
                 if (focus.item == item and focus.index == index) button_paint.reverse = true;
@@ -398,6 +406,7 @@ pub const QuickPickWidget = struct {
                 var digits: [20]u8 = undefined;
                 try node.setAttribute("data-button-index", try std.fmt.bufPrint(&digits, "{d}", .{index}));
             }
+            built += 1;
         }
     }
 
@@ -576,12 +585,12 @@ pub const QuickPickWidget = struct {
 
         const show_actions = is_active or is_hover;
         const actions = actionCount(entry, show_actions, row_width);
-        const buttons = buttonCount(entry.buttons, row_width);
+        const buttons = rowButtonCount(entry, show_actions, row_width);
         if (actions > 0 or buttons > 0) {
             const bar = try doc.createElement(.div);
             try bar.addClass(css.Class.action_bar);
             _ = try entry_node.appendChild(bar);
-            try self.buildFlexButtons(doc, bar, entry.buttons[0..buttons], index);
+            try self.buildFlexButtons(doc, bar, entry.buttons, index, show_actions, buttons);
             for (entry.actions[0..actions], 0..) |action, action_index| {
                 const action_icon: icon_presentation.Icon = switch (action) {
                     .open_side => if (self.open_to_bottom)
@@ -777,6 +786,7 @@ pub const QuickPickWidget = struct {
                     fp.addInt(entry.buttons.len);
                     for (entry.buttons) |button| {
                         fp.addU64(@bitCast(button.handle));
+                        fp.addBool(button.always_visible);
                         fp.addInt(button.glyph);
                         if (button.checked) |checked| {
                             fp.addBool(true);
@@ -1349,6 +1359,15 @@ fn buttonCount(buttons: []const model.Button, width: usize) usize {
     return @min(buttons.len, (width -| 3) / 3);
 }
 
+/// Follows the browser toolbar: hidden buttons occupy no cells.
+fn rowButtonCount(entry: model.Item, show: bool, width: usize) usize {
+    var count: usize = 0;
+    for (entry.buttons) |button| {
+        if (show or button.always_visible) count += 1;
+    }
+    return @min(count, (width -| 3) / 3);
+}
+
 fn glyphLine(allocator: Allocator, left: []const u8, middle: []const u8, right: []const u8, count: usize) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -1606,35 +1625,50 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     try std.testing.expect(frame.next.borderSetAt(right, bottom).joints & joint.bottom_right != 0);
 }
 
-test "QuickPickWidget: quick access rows ellipsize label and description" {
+test "QuickPickWidget: quick access rows keep one clipped icon-label line" {
     const allocator = std.testing.allocator;
     var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
-    const label = "a label that is much wider than the picker";
+    const long_label = "a-file-name-that-is-quite-long.ts";
+    const short_label = "alpha";
     const description = "src/vs/workbench/contrib/quickaccess/browser";
-    try picker.setItems(&.{.{ .item = .{ .id = "a", .label = label, .description = description } }});
+    try picker.setItems(&.{
+        .{ .item = .{ .id = "a", .label = long_label, .description = description } },
+        .{ .item = .{ .id = "b", .label = short_label, .description = description } },
+    });
 
-    var window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 6 });
+    var window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 7 });
     defer window.deinit();
     window.document().setRoot(try window.document().createElement(.div));
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
 
-    var frame = try ui.Frame.init(allocator, 24, 6);
+    var frame = try ui.Frame.init(allocator, 24, 7);
     defer frame.deinit();
     frame.begin();
     const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
 
-    const row = try frame.next.rowText(allocator, layout.content().y + 1);
-    defer allocator.free(row);
-    // The row keeps the full label/description in the DOM and clips both with
-    // the UI text ellipsis, matching the browser's icon-label `text-overflow`.
-    try std.testing.expect(std.mem.indexOf(u8, row, "a label") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "src/vs") != null);
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, row, "\u{2026}"));
+    // The icon label is one inline line: a long name keeps the row and clips
+    // the description behind it, instead of shrinking the name by a share.
+    const long_row = try frame.next.rowText(allocator, layout.content().y + 1);
+    defer allocator.free(long_row);
+    try std.testing.expect(std.mem.indexOf(u8, long_row, "a-file-name-that-is") != null);
+    try std.testing.expect(std.mem.indexOf(u8, long_row, "src/vs") == null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, long_row, "\u{2026}"));
+
+    // A short name leaves the inline description visible, clipped with the
+    // same UI text ellipsis.
+    const short_row = try frame.next.rowText(allocator, layout.content().y + 2);
+    defer allocator.free(short_row);
+    try std.testing.expect(std.mem.indexOf(u8, short_row, "alpha") != null);
+    try std.testing.expect(std.mem.indexOf(u8, short_row, "src/vs") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, short_row, "\u{2026}"));
+
+    // The DOM keeps both full strings; truncation is paint-only.
     const content = try widget.controller.container.?.textContentAlloc(allocator);
     defer allocator.free(content);
-    try std.testing.expect(std.mem.indexOf(u8, content, label) != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, long_label) != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, short_label) != null);
     try std.testing.expect(std.mem.indexOf(u8, content, description) != null);
 }
 
@@ -1843,6 +1877,40 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
     try std.testing.expect(widget.handleKey(&picker, &enter));
     try std.testing.expectEqual(@as(?i64, 2), receiver.handle);
     try std.testing.expect(receiver.is_item);
+}
+
+test "QuickPickWidget: item buttons are hidden until their row is active" {
+    const allocator = std.testing.allocator;
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const plain = [_]model.Button{.{ .handle = 1, .tooltip = "Configure" }};
+    const always = [_]model.Button{.{ .handle = 2, .tooltip = "Remove", .always_visible = true }};
+    try picker.setItems(&.{
+        .{ .item = .{ .id = "a", .label = "first", .buttons = &plain } },
+        .{ .item = .{ .id = "b", .label = "second", .buttons = &always } },
+        .{ .item = .{ .id = "c", .label = "third", .buttons = &plain } },
+    });
+
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+
+    var frame = try ui.Frame.init(allocator, 40, 10);
+    defer frame.deinit();
+    frame.begin();
+    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    const root = window.document().root.?;
+    // The active first row and the always-visible button of the second row
+    // take a cell; the third row's idle button is hidden like the upstream
+    // toolbar (`display: none` until hover/focus).
+    try std.testing.expectEqual(@as(usize, 2), countPart(root, "button"));
+
+    widget.hover_index = 2;
+    frame.begin();
+    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    try std.testing.expectEqual(@as(usize, 3), countPart(root, "button"));
 }
 
 test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {

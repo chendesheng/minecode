@@ -22,7 +22,15 @@ pub const ValueSelection = struct { start: usize, end: usize };
 
 /// A session models upstream IQuickInput's visible controller. The owner
 /// retains borrowed item and string storage until hide or replacement.
-pub const Button = struct { handle: i64, tooltip: []const u8 = "", checked: ?bool = null, glyph: u21 = '⋯' };
+/// Port of `IQuickInputButton`. `always_visible` is upstream `alwaysVisible`:
+/// item buttons are otherwise shown only on the hovered/focused row.
+pub const Button = struct {
+    handle: i64,
+    tooltip: []const u8 = "",
+    checked: ?bool = null,
+    glyph: u21 = '⋯',
+    always_visible: bool = false,
+};
 
 pub const SessionOptions = struct {
     items: []const QuickPickItem = &.{},

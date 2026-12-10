@@ -2,14 +2,14 @@
 // `src/vs/platform/quickinput/browser/media/quickInput.css`.
 //
 // The browser list row is 22px high with two text rows; terminal rows are one
-// cell high, so the second row (detail) is laid out after the description on
-// the same row. Pixel metrics become cells and the browser's opacity, border
-// radius and shadows are omitted. Upstream's `text-overflow: ellipsis` on the
-// label/meta runs is kept as the UI text ellipsis, so a clipped row ends in a
-// trailing `…` instead of a hard cut. The flex structure follows upstream:
+// cell high, so the detail follows the description on the same row. The icon
+// label is one inline line (name, description, detail) clipped with upstream's
+// `text-overflow: ellipsis`, so a clipped row ends in a trailing `…` instead
+// of a hard cut. Pixel metrics become cells and the browser's opacity, border
+// radius and shadows are omitted. The flex structure follows upstream:
 //
-//   row > entry(> label > rows > row > icon + label/description/detail)
-//       + separator + action bar
+//   row > entry(> label > rows > row > icon + inline label/description/detail)
+//       + keybinding + separator + action bar
 const ui = @import("ui");
 
 pub const base: u16 = 0x01e0;
@@ -73,25 +73,29 @@ const styles = [_]ui.Style{
         .height = .{ .percent = 100 },
         .overflow = .hidden,
     },
-    // .quick-input-list-icon: fixed icon column with its gap.
+    // .quick-input-list-icon: fixed icon column with its gap. It is an atomic
+    // inline item, so the name/description line starts after it.
     .{
-        .display = .block,
-        .flex_shrink = 0,
+        .display = .inline_block,
         .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
     },
     // .monaco-icon-label: flex 1 inside the quick-input row, so the
-    // keybinding/actions stay at the right edge.
+    // keybinding/actions stay at the right edge. Its content is one inline
+    // line (name, description, detail) that clips with the upstream
+    // `text-overflow: ellipsis`; the trailing parts do not reserve width of
+    // their own, so a long name keeps every cell before the marker.
     .{
-        .display = .flex,
-        .align_items = .center,
+        .display = .block,
         .flex_grow = 1,
         .flex_shrink = 1,
         .min_width = .{ .cells = 0 },
         .height = .{ .percent = 100 },
+        .white_space = .pre,
         .overflow = .hidden,
+        .text_overflow = .ellipsis,
     },
     // .quick-input-list-entry-keybinding: flex 0, separated from the separator.
     .{
@@ -100,15 +104,12 @@ const styles = [_]ui.Style{
         .flex_shrink = 0,
         .padding = .{ .left = 1 },
     },
-    // .quick-input-list-label-meta: clipped detail/description text.
+    // .quick-input-list-label-meta: inline description/detail after the
+    // name, one cell apart (upstream `margin-left: 0.5em`). Being inline, it
+    // is clipped after the name instead of shrinking it.
     .{
-        .display = .block,
-        .flex_shrink = 1,
-        .min_width = .{ .cells = 0 },
-        .height = .{ .cells = 1 },
+        .display = .inline_,
         .white_space = .pre,
-        .overflow = .hidden,
-        .text_overflow = .ellipsis,
         .padding = .{ .left = 1 },
     },
     // .quick-input-list-separator: margin-right 4px, description colour.
@@ -153,16 +154,11 @@ const styles = [_]ui.Style{
         .height = .{ .cells = 1 },
         .overflow = .hidden,
     },
-    // A shrinking label/description/detail run; upstream clips with
-    // `text-overflow: ellipsis`, so the painter keeps the trailing marker.
+    // The label name runs: inline inside the icon label, so the name and the
+    // description share one clipped line like the browser's label container.
     .{
-        .display = .block,
-        .flex_shrink = 1,
-        .min_width = .{ .cells = 0 },
-        .height = .{ .cells = 1 },
+        .display = .inline_,
         .white_space = .pre,
-        .overflow = .hidden,
-        .text_overflow = .ellipsis,
     },
     .{ .position = .absolute, .z_index = 2550, .overflow = .hidden },
 };

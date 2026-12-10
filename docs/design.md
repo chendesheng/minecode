@@ -2264,9 +2264,12 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   Ctrl-Home/Ctrl-End jump to the ends, Enter accepts, Escape or
   an outside click closes, the wheel scrolls the list, and clicking a row
   accepts it. A rounded frame encloses the input and results. File and command
-  groups are labeled on their first row. Overlong labels and descriptions keep
-  their full text in the DOM and end in the UI text ellipsis, matching the
-  browser icon-label `text-overflow`. Selected and hovered files offer
+  groups are labeled on their first row. A row keeps the browser icon-label
+  line: name, description and detail share one clipped line, so a long name
+  keeps the row and the trailing text ends in the UI text ellipsis. The
+  keybinding keeps its fixed column; item buttons and row actions appear on
+  the hovered or focused row (or when a button is always visible). Selected
+  and hovered files offer
   Open to the Side, and recent entries offer Remove from History. Commands
   display their resolved shortcut as keycaps. The gear opens the keyboard
   shortcuts JSON file with Find set to the selected command ID. Go to File uses the Zig directory walker for the upstream
