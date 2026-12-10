@@ -37,8 +37,9 @@ expect-not screen() "EXPLORER"
 # also contains the file names, so a bare screen(:2) can match too early and
 # let the click dismiss the picker instead of selecting the query.
 # Restrict the row-2 matches to the picker's columns: the editor tab strip
-# behind it also contains the file names, outside the centered overlay.
-type Ctrl+P "second.txt"
+# behind it also contains the file names, outside the centered overlay. The
+# picker restores the previous query, so select it before typing the next.
+type Ctrl+P Ctrl+A "second.txt"
 expect screen(.picker) "second.txt"
 expect screen(:2, ltrb=[30,,,]) "second.txt"
 click :2, text="second", ltrb=[30,,,] --count 2
@@ -46,7 +47,7 @@ type "first"
 expect screen(:2, ltrb=[30,,,]) "first.txt"
 type Escape
 expect-not screen(.picker) "first.txt"
-type Ctrl+P "second.txt"
+type Ctrl+P Ctrl+A "second.txt"
 expect screen(.picker) "second.txt"
 expect screen(:2, ltrb=[30,,,]) "second.txt"
 click :2, text="second", ltrb=[30,,,] --count 3
