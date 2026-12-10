@@ -295,3 +295,92 @@ test "inline text: a one-cell line clips the first grapheme" {
     // The shared rule clips rather than replacing the only cell with the marker.
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
 }
+
+test "inline text: a padded inline span at the cut still draws the marker" {
+    var surface = try ui.Window.init(testing.allocator, .{ .cols = 12, .rows = 2 });
+    defer surface.deinit();
+    const root = try rootFrame(&surface, 12);
+
+    const line = try root.document.createElement(.div);
+    try line.setStyle(.{
+        .width = .{ .cells = 9 },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .color = red,
+    });
+    _ = try root.appendChild(line);
+    _ = try run(line, "subject 0", .{ .color = red });
+    _ = try span(line, "Test Author", .{ .color = green, .padding = .{ .left = 1 } });
+
+    try surface.paintFrame();
+    const grid = surface.grid();
+    const row = try grid.rowText(testing.allocator, 0);
+    defer testing.allocator.free(row);
+    try testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
+}
+
+test "inline text: a padded clipping line keeps the marker" {
+    var surface = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 2 });
+    defer surface.deinit();
+    const root = try rootFrame(&surface, 20);
+
+    const line = try root.document.createElement(.div);
+    try line.setStyle(.{
+        .width = .{ .cells = 16 },
+        .padding = .{ .left = 1 },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .color = red,
+    });
+    _ = try root.appendChild(line);
+    _ = try run(line, "subject 0", .{ .color = red });
+    _ = try span(line, "Test Author", .{ .color = green, .padding = .{ .left = 1 } });
+
+    try surface.paintFrame();
+    const grid = surface.grid();
+    const row = try grid.rowText(testing.allocator, 0);
+    defer testing.allocator.free(row);
+    try testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
+}
+
+test "inline text: a flex label with text-overflow keeps the marker" {
+    var surface = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 2 });
+    defer surface.deinit();
+    const root = try rootFrame(&surface, 20);
+
+    const row = try root.document.createElement(.div);
+    try row.setStyle(.{ .display = .flex, .width = .{ .cells = 20 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(row);
+
+    _ = try run(row, "  ◉", .{ .white_space = .pre, .flex_shrink = 0 });
+    const label = try row.document.createElement(.span);
+    try label.setStyle(.{
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .flex_grow = 1,
+        .flex_shrink = 1,
+        .min_width = .{ .cells = 0 },
+        .padding = .{ .left = 1 },
+        .color = red,
+    });
+    _ = try row.appendChild(label);
+    _ = try run(label, "subject 0", .{ .color = red });
+    _ = try span(label, "Test Author", .{ .color = green, .padding = .{ .left = 1 } });
+
+    try surface.paintFrame();
+    const grid = surface.grid();
+    const row_text = try grid.rowText(testing.allocator, 0);
+    defer testing.allocator.free(row_text);
+    // The blockified flex item is one inline formatting context: the label
+    // text, the padded author span and the marker share one line.
+    try testing.expect(std.mem.indexOf(u8, row_text, "subject 0 Test") != null);
+    // Flex item blockification gives the item a block container for its
+    // inline content instead of one block per text child.
+    try testing.expectEqual(ui.Display.block, surface.box_tree.find(label).?.style.display);
+    try testing.expect(std.mem.indexOf(u8, row_text, "\u{2026}") != null);
+}

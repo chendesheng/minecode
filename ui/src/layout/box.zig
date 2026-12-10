@@ -666,14 +666,21 @@ fn elementStyle(
     // establishes a block formatting context for its inline content, so its
     // text children form one inline run instead of one block per text node.
     if (computed.position == .absolute or computed.position == .fixed) {
-        computed.display = switch (computed.display) {
-            .inline_ => .block,
-            .inline_block => .block,
-            .inline_flex => .flex,
-            else => computed.display,
-        };
+        computed.display = blockify(computed.display);
     }
     return computed;
+}
+
+/// CSS Display §2.7 blockification: an inline-level box that becomes a flex or
+/// grid item (and an out-of-flow inline box) is laid out as a block container,
+/// so its text and inline children form one inline formatting context.
+fn blockify(display: style_mod.Display) style_mod.Display {
+    return switch (display) {
+        .inline_ => .block,
+        .inline_block => .block,
+        .inline_flex => .flex,
+        else => display,
+    };
 }
 
 fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
@@ -862,12 +869,16 @@ fn collectChildren(
                     .inline_, .inline_block, .inline_flex => {
                         if (flex or inline_parent) {
                             // Every in-flow element child of a flex container
-                            // is its own flex item; inline children of an
-                            // inline element attach directly without wrapping.
+                            // is its own flex item. Blockify the item so its
+                            // inline children build one inline formatting
+                            // context instead of one block per child; inline
+                            // children of an inline element attach directly.
                             if (flex) try flushRun(tree, parent, run, inherited);
-                            const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
+                            var item_computed = computed;
+                            if (flex) item_computed.display = blockify(computed.display);
+                            const box = try createElementBox(tree, parent, node, element, &item_computed, paint_delta);
                             try parent.children.append(allocator, box);
-                            try populateBox(tree, box, node, element, &computed, paint_delta);
+                            try populateBox(tree, box, node, element, &item_computed, paint_delta);
                         } else {
                             const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
                             try run.append(allocator, box);
