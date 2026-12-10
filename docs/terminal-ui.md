@@ -1767,12 +1767,19 @@ Library constraints:
   themed stylesheet; its lane-aware target is a shared overlay
   widget. The real original and modified editors own independent contributions. Markdown is parsed by the
   pinned `taggon/markdown-zig` CommonMark + GFM package (commit `85bcc67`,
-  MIT) and rendered to styled cells by `hoverMarkdownRenderer.zig`; there is
-  no HTML/CSS engine. Content hover displays only the label for file and
-  HTTP(S) links, with pointer/keyboard activation through the opener;
-  unsupported destinations are plain labels, never activated. Hover images show
-  their alt text, tables render as width-capped box-drawing grids, and raw HTML
-  is ignored. The Markdown *preview* adds local image blocks through the kitty
+  MIT) and rendered to styled cells by `markdownTerminalRenderer.zig`; there is
+  no HTML/CSS engine. Raw HTML is parsed by the renderer's `html.zig` and mapped
+  to the sanitized tag subset instead of being dropped: inline formatting,
+  `<kbd>` keycap backgrounds from `keybindingLabel.*`, span `color`/
+  `background-color`, links, images and `align`; block containers, headings,
+  quotes, preformatted text, lists and tables map onto the same line/span
+  projection as Markdown. Hover keeps `domSanitize`'s span-only style rule;
+  there is no inline padding/border box, CSS engine or `<style>` application.
+  Content hover displays only the label for file and HTTP(S) links, with
+  pointer/keyboard activation through the opener; unsupported destinations are
+  plain labels, never activated. Hover images show their alt text, tables
+  render as width-capped box-drawing grids, and script/style/template content
+  is dropped. The Markdown *preview* adds local image blocks through the kitty
   placeholder path described in §6.9. Nested/task lists, setext/indented code, autolinks and reference
   links are supported; wide table rows are clipped to the hover width. Fenced
   code blocks use the editor's TextMate tokenizer: the fence info string is

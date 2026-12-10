@@ -2594,10 +2594,36 @@ duplicate it.
   destinations do not affect the popup's measured width. Other schemes appear as plain labels; noninteractive consumers outside
   editor hover can retain the readable URL suffix. Hover images
   show their alt text; tables render as box-drawing grids with width-capped
-  columns; raw HTML is dropped (there is no HTML sanitizer or renderer); one
-  blank line separates sibling blocks in place of browser margins; tabs expand
-  to four spaces. MDX, math and frontmatter are disabled; command URI activation
-  requires the upstream trusted Markdown contract and is not enabled here.
+  columns; one blank line separates sibling blocks in place of browser margins;
+  tabs expand to four spaces. MDX, math and frontmatter are disabled; command
+  URI activation requires the upstream trusted Markdown contract and is not
+  enabled here.
+- Raw HTML is rendered from the sanitized tag set instead of dropped. The
+  renderer parses each `.html` fragment with the terminal `html.zig` parser and
+  maps VS Code's `basicMarkupHtmlTags` list (plus checkbox `input`s) onto its
+  line/span projection. Inline tags map to text attributes: `b`/`strong` bold,
+  `i`/`em`/`cite`/`dfn`/`var` italic, `code`/`samp`/`tt` the inline-code color,
+  `kbd` the `keybindingLabel` background/foreground with one cell of padding,
+  `mark` the browser yellow, `del`/`s`/`strike` strikethrough, `ins`/`u`
+  underline, `small` dim, `q` typographic quotes, `a href` the Markdown link
+  style and destination metadata, `img` the image/alt path, `br` a row break,
+  checkbox inputs `[x]`/`[ ]`, and `ruby` its base text. Block tags reuse the
+  existing layout primitives: `p`/`div`/semantic containers as paragraphs,
+  `h1`–`h6` headings with the `id` anchor, `hr`, `blockquote`, `pre`,
+  `ul`/`ol`/`li`, `dl`/`dt`/`dd`, `details`/`summary` (always expanded), and
+  `table` with `thead`/leading-`th` header detection and cell alignment. Unknown
+  tags keep their children; `script`, `style`, `template`, `noscript`, `iframe`,
+  `object`, `embed`, `svg` and `math` are dropped with their content.
+  The hover mirrors `domSanitize.ts`/`markdownRenderer.ts`: a `style` attribute
+  is honored only on `span`, and only for `color`/`background-color` (hex or
+  `var(--vscode-*)`); the theme resolver supplies the variable values. The
+  preview also applies `color`, `background-color`, `font-weight`,
+  `font-style`, `text-decoration`, `text-align`, `display:none` and
+  `white-space: pre` from `style`, plus the `align` and `bgcolor` attributes.
+  There is no CSS engine, no `<style>` application, no inline padding/border
+  boxes (kbd uses spaces and a background cell), no `colspan`/`rowspan`, no
+  baseline shift for `sub`/`sup`, and a container that spans Markdown blocks
+  carries only its alignment, color and row background.
 
 ### Markdown preview
 
@@ -2636,9 +2662,14 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   static preview opens the Markdown custom editor in its group.
   `markdown.preview.openMarkdownLinks` selects preview or source navigation.
   Folder targets use Reveal in Explorer. Web links use the desktop opener.
-- Headings get GitHub-style anchors. Clicking a local `#fragment` scrolls
-  directly to the heading. The rendered block model carries source line ranges
-  for scroll synchronization, including multi-line code blocks.
+- Headings get GitHub-style anchors; raw HTML headings use their explicit
+  `id`. Clicking a local `#fragment` scrolls directly to the heading. The
+  rendered block model carries source line ranges for scroll synchronization,
+  including multi-line code blocks and HTML blocks.
+- Raw HTML blocks keep the preview's contract: their lines carry source line
+  ranges and block ids, `Line.text_align`/`Line.background` reach the row
+  nodes, HTML tables join `Content.tables` and re-lay at the pane width, and
+  HTML images use the same image-block path as Markdown images.
 - Local raster images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
   JPEG/GIF/BMP/TIFF are decoded by the pinned ImageMagick MagickWand static
