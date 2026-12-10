@@ -5036,6 +5036,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tree = point.getTreeView(focus_id.?).?;
             try std.testing.expect(tree.body_visible and tree.tree.count() > 0);
             try wb.commands.execute("workbench.action.tasks.runTask");
+            _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             const picker = wb.quick_access.inputService().pickerRef();
             try picker.setValue("gradle");
             try std.testing.expectEqualStrings("gradle", picker.activeItem().?.id);
@@ -5708,6 +5709,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const listener = try host.services.task_service.on_did_state_change.listen(&result, TaskResult.changed);
             defer host.services.task_service.on_did_state_change.unlisten(listener);
             try wb.commands.execute("workbench.action.tasks.runTask");
+            _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
             picker.accept();
             const task_deadline = time_compat.milliTimestamp(io) + 15_000;
@@ -10192,6 +10194,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer ext.deinit();
 
             try workbench.commands.execute("workbench.action.tasks.runTask");
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
             const picker = workbench.quick_access.inputService().pickerRef();
             try std.testing.expectEqualStrings("fixture", picker.activeItem().?.id);
             picker.accept();
