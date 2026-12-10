@@ -1606,12 +1606,13 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     try std.testing.expect(frame.next.borderSetAt(right, bottom).joints & joint.bottom_right != 0);
 }
 
-test "QuickPickWidget: an overlong label ends in the text ellipsis" {
+test "QuickPickWidget: quick access rows ellipsize label and description" {
     const allocator = std.testing.allocator;
     var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     const label = "a label that is much wider than the picker";
-    try picker.setItems(&.{.{ .item = .{ .id = "a", .label = label } }});
+    const description = "src/vs/workbench/contrib/quickaccess/browser";
+    try picker.setItems(&.{.{ .item = .{ .id = "a", .label = label, .description = description } }});
 
     var window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 6 });
     defer window.deinit();
@@ -1626,14 +1627,15 @@ test "QuickPickWidget: an overlong label ends in the text ellipsis" {
 
     const row = try frame.next.rowText(allocator, layout.content().y + 1);
     defer allocator.free(row);
-    // The row keeps the full label in the DOM and clips it with the UI text
-    // ellipsis, matching the browser's icon-label `text-overflow`.
+    // The row keeps the full label/description in the DOM and clips both with
+    // the UI text ellipsis, matching the browser's icon-label `text-overflow`.
     try std.testing.expect(std.mem.indexOf(u8, row, "a label") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "picker") == null);
-    const label_node = try widget.controller.container.?.textContentAlloc(allocator);
-    defer allocator.free(label_node);
-    try std.testing.expect(std.mem.indexOf(u8, label_node, label) != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "src/vs") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, row, "\u{2026}"));
+    const content = try widget.controller.container.?.textContentAlloc(allocator);
+    defer allocator.free(content);
+    try std.testing.expect(std.mem.indexOf(u8, content, label) != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, description) != null);
 }
 
 test "QuickPickWidget: supplied styles drive background, focus and highlight colors" {
