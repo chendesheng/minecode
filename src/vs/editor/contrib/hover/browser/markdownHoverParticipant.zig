@@ -14,6 +14,9 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const ui = @import("ui");
+const theme_mod = @import("../../../common/editorTheme.zig");
+const theme_service = @import("../../../../platform/theme/common/themeService.zig");
+const Theme = theme_service.IColorTheme;
 
 const Range = @import("../../../common/core/range.zig").Range;
 const ModelDecoration = @import("../../../common/model.zig").ModelDecoration;
@@ -79,6 +82,8 @@ pub const MarkdownHoverParticipant = struct {
     /// Theme-resolved `textCodeBlock.background`. Null leaves fenced code
     /// transparent so the hover widget background shows through.
     code_background: ?ui.Color = null,
+    /// Active color theme for raw HTML `var(--vscode-*)` values and `<kbd>`.
+    theme: ?Theme = null,
 
     /// Payloads of the current computation (parts and copied markdown). Reset
     /// at the start of each async pass, which is the first pass of a cycle.
@@ -107,6 +112,10 @@ pub const MarkdownHoverParticipant = struct {
 
     pub fn setCodeBackground(self: *MarkdownHoverParticipant, background: ?ui.Color) void {
         self.code_background = background;
+    }
+
+    pub fn setTheme(self: *MarkdownHoverParticipant, theme: ?Theme) void {
+        self.theme = theme;
     }
 
     pub fn deinit(self: *MarkdownHoverParticipant) void {
@@ -409,6 +418,7 @@ pub const MarkdownHoverParticipant = struct {
                     .code_fence_fallback_language = self.model.getLanguageId(),
                     .code_background = self.code_background,
                     .hover_link_labels_only = true,
+                    .theme_color = if (self.theme != null) .{ .context = self, .get = resolveHoverColor } else null,
                 }));
             }
             if (contents.items.len == 0) continue;
@@ -654,7 +664,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             links.previous_target = null;
             links.node = null;
             if (line.rule) {
-                const rule_row = try appendRow(doc, parent, row);
+                const rule_row = try appendRow(doc, parent, row, line);
                 try rule_row.setStyleField(.user_select, .none);
                 row += 1;
                 for (line.spans) |span| {
@@ -673,7 +683,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             }
 
             if (line.no_wrap) {
-                const line_row = try appendRow(doc, parent, row);
+                const line_row = try appendRow(doc, parent, row, line);
                 try ui.text_selection.markRow(line_row);
                 row += 1;
                 try appendClippedSpans(doc, line_row, line.spans, width, &links);
@@ -683,7 +693,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             var joins: std.ArrayList(ui.text_selection.Join) = .empty;
             const rows = try markdown.wrapLineWithJoins(allocator, line, width, &joins);
             for (rows, 0..) |wrapped, index| {
-                const line_row = try appendRow(doc, parent, row);
+                const line_row = try appendRow(doc, parent, row, line);
                 row += 1;
                 var prefix_width: usize = 0;
                 if (index > 0) {
@@ -790,7 +800,7 @@ const OpenMarkdownLink = struct {
     }
 };
 
-fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
+fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize, line: markdown.Line) !*ui.Node {
     const node = try doc.createElement(.div);
     try node.setStyle(.{
         .position = .absolute,
@@ -799,9 +809,17 @@ fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
         .width = .{ .percent = 100 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
+        .text_align = line.text_align,
+        .background = line.background,
     });
     _ = try parent.appendChild(node);
     return node;
+}
+
+fn resolveHoverColor(context: *anyopaque, id: []const u8) ?ui.Color {
+    const participant: *MarkdownHoverParticipant = @ptrCast(@alignCast(context));
+    const theme = participant.theme orelse return null;
+    return theme_mod.optionalColor(theme, id);
 }
 
 fn appendClippedSpans(
@@ -863,4 +881,18 @@ fn isEmptyHover(hover: Hover) bool {
         if (!isEmptyMarkdownString(content.value)) return false;
     }
     return true;
+}
+
+test "markdown hover: rows carry HTML alignment and background" {
+    const testing = std.testing;
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 24, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const parent = try doc.createElement(.div);
+    const row = try appendRow(doc, parent, 0, .{
+        .text_align = .center,
+        .background = .{ .r = 1, .g = 2, .b = 3 },
+    });
+    try testing.expectEqual(ui.TextAlign.center, row.style().text_align.?);
+    try testing.expectEqual(ui.Color{ .r = 1, .g = 2, .b = 3 }, row.style().background.?);
 }

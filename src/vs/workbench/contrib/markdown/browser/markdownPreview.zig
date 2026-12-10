@@ -315,6 +315,9 @@ pub const MarkdownPreview = struct {
         self.theme = palette;
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, self.window);
         self.dirty = true;
+        // Raw HTML `var(--vscode-*)` and `<kbd>` colors are resolved while the
+        // lines are parsed, unlike the paint-time row colors.
+        self.force_next_update = true;
     }
 
     fn onEditorDispose(_: void, self: *MarkdownPreview) anyerror!void {
@@ -589,6 +592,10 @@ pub const MarkdownPreview = struct {
             .mermaid = .{ .context = &self.mermaid, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup },
             .math = if (self.options.math_enabled) .{ .context = &self.math, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup } else null,
             .preview_breaks = self.options.preview_breaks,
+            .theme_color = if (self.theme) |palette| .{
+                .context = @constCast(palette),
+                .get = resolveMarkdownColor,
+            } else null,
         });
         errdefer content.deinit();
 
@@ -837,7 +844,7 @@ pub const MarkdownPreview = struct {
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
-                .background = if (is_code) code_background else null,
+                .background = row.background orelse (if (is_code) code_background else null),
                 .color = preview_foreground,
             });
             _ = try root.appendChild(row_node);
@@ -864,6 +871,7 @@ pub const MarkdownPreview = struct {
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
+                .text_align = row.text_align,
             });
             _ = try row_node.appendChild(line_node);
             if (!row.rule) try self.selection.paintProjectedRow(line_node, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
@@ -1197,6 +1205,11 @@ pub fn fromTab(tab: *const Tab) ?*MarkdownPreview {
 
 /// Port of DynamicMarkdownPreview.create in the Markdown extension. A
 /// WebviewInput gives the preview its own tab and normal group lifecycle.
+fn resolveMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
+    const palette: *const theme_colors_mod.ThemeColors = @ptrCast(@alignCast(context));
+    return palette.colorOptional(id);
+}
+
 pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
     const self = try allocator.create(Tab);
     errdefer allocator.destroy(self);

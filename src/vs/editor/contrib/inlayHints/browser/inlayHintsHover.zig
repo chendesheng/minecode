@@ -42,6 +42,9 @@ pub const InlayHintsHover = struct {
     pub fn setCodeBackground(self: *InlayHintsHover, color: ?ui.Color) void {
         self.markdown.setCodeBackground(color);
     }
+    pub fn setTheme(self: *InlayHintsHover, theme: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
+        self.markdown.setTheme(theme);
+    }
     pub fn interface(self: *InlayHintsHover) hover.IEditorHoverParticipant {
         return .{ .context = self, .hover_ordinal = 6, .suggest_hover_anchor = suggestAnchor, .request_async = requestAsync, .render_hover_parts = renderParts, .get_accessible_content = accessibleContent, .handle_hide = hide };
     }

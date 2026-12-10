@@ -24,9 +24,13 @@
 //!    shared text-overflow marker. The hover caps columns because it does not
 //!    know its width; the preview re-lays every table at the pane width from
 //!    the columns' min-content/max-content widths;
-//!  * raw HTML is dropped (there is no sanitizer/HTML renderer), except
-//!    `<img>` tags, whose source and alt text keep the preview picture, and
-//!    an `align="center"` wrapper, which centers image blocks in the preview;
+//!  * raw HTML is parsed by the sibling `html.zig` and mapped onto the same
+//!    line/span projection: inline tags become text attributes, block tags
+//!    reuse the block primitives (headings, quotes, lists, preformatted text,
+//!    tables), `<kbd>` uses the keybinding-label colors, and the hover keeps
+//!    `domSanitize`'s span-only `style` rule. Unknown tags keep their children;
+//!    `script`/`style`/`template` content is dropped. There is no CSS engine,
+//!    inline padding/border box or `<style>` application;
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
 //!  * a tab is expanded to four spaces so cell width and painted width agree;
@@ -44,6 +48,8 @@ const Allocator = std.mem.Allocator;
 
 const ui = @import("ui");
 const markdown = @import("markdown");
+const html = @import("html.zig");
+const base_color = @import("../../../base/common/color.zig");
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
 const IState = @import("../languages.zig").IState;
 const languages = @import("../languages.zig");
@@ -95,6 +101,30 @@ pub const Image = struct {
     url: []const u8,
     alt: []const u8,
     title: ?[]const u8 = null,
+};
+
+/// Resolves a `var(--vscode-*)` reference or a keybinding-label color through
+/// the active theme. The renderer stays independent of the theme service; each
+/// surface supplies the lookup and the renderer falls back to terminal-only
+/// colors when no resolver is present.
+pub const ColorResolver = struct {
+    context: *anyopaque,
+    get: *const fn (context: *anyopaque, id: []const u8) ?ui.Color,
+};
+
+/// Block-container style inherited by the lines a raw HTML block emits.
+const HtmlBlockStyle = struct {
+    text_align: ?ui.TextAlign = null,
+    /// Nearest enclosing `background-color`: terminal rows cannot paint nested
+    /// background rectangles, so the innermost declaration wins.
+    background: ?ui.Color = null,
+    /// Inherited text color from a block container.
+    color: ?ui.Color = null,
+};
+
+const HtmlBlockFrame = struct {
+    name: []const u8,
+    style: HtmlBlockStyle,
 };
 
 pub const Span = struct {
@@ -157,9 +187,13 @@ pub const Line = struct {
     no_wrap: bool = false,
     /// Document-mode source/block metadata. Hover leaves this at the default.
     block: BlockInfo = .{},
-    /// Inside an `<div align="center">` (raw HTML layout is otherwise
-    /// dropped); the preview centers image placements on these lines.
-    center: bool = false,
+    /// Raw HTML `align`/`text-align` for the block that produced this line.
+    /// The preview and hover apply it to their row node; image placements use
+    /// it for horizontal centering.
+    text_align: ui.TextAlign = .left,
+    /// Row background from a raw HTML block container (document mode only;
+    /// the hover sanitizer drops style attributes outside `<span>`).
+    background: ?ui.Color = null,
 
     pub fn width(self: Line) usize {
         var cells: usize = 0;
@@ -197,8 +231,21 @@ const ParseState = struct {
     slugs: slugify.SlugBuilder,
     fence_languages: std.StringHashMapUnmanaged(void) = .empty,
     tables: std.ArrayList(Table) = .empty,
-    /// Nesting depth of raw HTML `<div align="center">` wrappers.
-    html_center: usize = 0,
+    /// Block containers left open by a raw HTML fragment (`<div>`,
+    /// `<blockquote>`, ...) so Markdown blocks that follow in separate
+    /// fragments keep the container's alignment, color and background.
+    html_blocks: std.ArrayList(HtmlBlockFrame) = .empty,
+
+    /// Applies the open raw HTML containers to a block context.
+    fn effectiveHtmlBlock(self: *const ParseState, base: HtmlBlockStyle) HtmlBlockStyle {
+        var result = base;
+        for (self.html_blocks.items) |frame| {
+            if (frame.style.text_align) |value| result.text_align = value;
+            if (frame.style.color) |value| result.color = value;
+            if (frame.style.background) |value| result.background = value;
+        }
+        return result;
+    }
 };
 
 pub const TextRenderer = struct {
@@ -224,6 +271,10 @@ const Context = struct {
     preview_breaks: bool = false,
     block: BlockInfo = .{},
     state: ?*ParseState = null,
+    /// Active theme color lookup for raw HTML `var(--vscode-*)` values and the
+    /// keybinding-label `<kbd>` style.
+    theme_color: ?ColorResolver = null,
+    html_block: HtmlBlockStyle = .{},
 
     fn withoutBlock(self: Context) Context {
         var result = self;
@@ -242,6 +293,17 @@ const Context = struct {
         result.prefix = prefix;
         result.prefix_style = style;
         return result;
+    }
+
+    fn withHtmlBlock(self: Context, style: HtmlBlockStyle) Context {
+        var result = self;
+        result.html_block = style;
+        return result;
+    }
+
+    fn themeColor(self: Context, id: []const u8) ?ui.Color {
+        const resolver = self.theme_color orelse return null;
+        return resolver.get(resolver.context, id);
     }
 };
 
@@ -264,6 +326,8 @@ pub const ParseOptions = struct {
     /// Recolors the renderer's default prose color so callers can inherit a
     /// host theme foreground. Structured colors (code, links, headings) stay.
     text_color: ?ui.Color = null,
+    /// Theme lookup for raw HTML styles (`var(--vscode-*)`) and `<kbd>`.
+    theme_color: ?ColorResolver = null,
 };
 
 pub fn parse(parent: Allocator, io: std.Io, source: []const u8) !Content {
@@ -308,6 +372,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         .hover_link_labels_only = options.hover_link_labels_only,
         .preview_breaks = options.preview_breaks,
         .state = &state,
+        .theme_color = options.theme_color,
     }, true, 0);
     const owned_lines = try lines.toOwnedSlice(allocator);
     if (options.text_color) |color| {
@@ -470,7 +535,8 @@ fn makeLine(
         .rule = rule,
         .no_wrap = no_wrap,
         .block = ctx.block,
-        .center = if (ctx.state) |state| state.html_center > 0 else false,
+        .text_align = ctx.html_block.text_align orelse .left,
+        .background = ctx.html_block.background,
     };
 }
 
@@ -524,11 +590,15 @@ fn renderBlocks(
     var emitted: usize = 0;
     var child = parent.first_child;
     while (child) |node| : (child = node.next) {
+        // Raw HTML containers opened by an earlier sibling (`<div>`, ...) keep
+        // styling the Markdown blocks that follow until their closing tag.
+        var child_ctx = ctx;
+        if (ctx.state) |state| child_ctx.html_block = state.effectiveHtmlBlock(ctx.html_block);
         var block_lines: std.ArrayList(Line) = .empty;
-        try renderBlock(allocator, &block_lines, definitions, node, ctx, depth);
+        try renderBlock(allocator, &block_lines, definitions, node, child_ctx, depth);
         if (block_lines.items.len == 0) continue;
         if (emitted > 0 and separate_blocks) {
-            try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
+            try out.append(allocator, try makeLine(allocator, child_ctx, &.{}, 0, false, false));
         }
         try out.appendSlice(allocator, block_lines.items);
         emitted += 1;
@@ -565,12 +635,7 @@ fn renderBlock(
                 try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), &.{.{ .text = copy, .style = .{ .color = code_color } }}, 0, false, false));
             }
         },
-        .html => |html| {
-            updateHtmlCenter(ctx, html);
-            var builder = InlineBuilder.init(allocator, ctx.withBlock(nextBlock(ctx, node, .paragraph, depth)), out);
-            try builder.appendHtmlImages(html);
-            if (builder.spans.items.len > 0) try builder.finish();
-        },
+        .html => |raw| try renderHtmlBlock(allocator, out, definitions, node, raw, ctx, depth),
         .definition, .yaml, .toml => {},
         .mdx_flow_expression, .mdx_text_expression, .mdx_jsx_flow_element, .mdx_jsx_text_element => {},
         else => {},
@@ -964,8 +1029,14 @@ pub const Table = struct {
     row_blocks: []const BlockInfo,
     table_block: BlockInfo,
     header_block: BlockInfo,
+    /// Leading rows painted with the header style and separated from the body.
+    /// Markdown tables always have exactly one; raw HTML tables derive the
+    /// count from `<thead>` and leading `<th>` rows.
+    header_rows: usize = 1,
     prefix: []const u8 = "",
     prefix_style: ui.Style = .{},
+    /// Row background inherited from a raw HTML block container.
+    background: ?ui.Color = null,
     /// Range in `Content.lines` occupied by the parse-time layout.
     start_line: usize = 0,
     line_count: usize = 0,
@@ -1018,6 +1089,8 @@ fn renderTable(
             table_block;
     }
     const table = Table{
+        .header_rows = 1,
+        .background = ctx.html_block.background,
         .alignments = alignments,
         .rows = try rows.toOwnedSlice(),
         .row_blocks = row_blocks,
@@ -1043,14 +1116,31 @@ pub fn appendTableLines(
     table: Table,
     widths: []const usize,
 ) RenderError!void {
-    var base = Context{ .io = undefined, .prefix = table.prefix, .prefix_style = table.prefix_style };
+    var base = Context{
+        .io = undefined,
+        .prefix = table.prefix,
+        .prefix_style = table.prefix_style,
+        .html_block = .{ .background = table.background },
+    };
     const table_ctx = base.withBlock(table.table_block);
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
-    try appendPhysicalTableRow(allocator, out, base.withBlock(table.header_block), table.rows[0], widths, table.alignments, true);
-    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
-    for (table.rows[1..], 1..) |row, row_index| {
+    const header_rows = @min(table.header_rows, table.rows.len);
+    var row_index: usize = 0;
+    while (row_index < header_rows) : (row_index += 1) {
+        const block = if (row_index == 0)
+            table.header_block
+        else if (row_index < table.row_blocks.len)
+            table.row_blocks[row_index]
+        else
+            table.table_block;
+        try appendPhysicalTableRow(allocator, out, base.withBlock(block), table.rows[row_index], widths, table.alignments, true);
+    }
+    if (header_rows > 0 and header_rows < table.rows.len) {
+        try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
+    }
+    while (row_index < table.rows.len) : (row_index += 1) {
         const block = if (row_index < table.row_blocks.len) table.row_blocks[row_index] else table.table_block;
-        try appendPhysicalTableRow(allocator, out, base.withBlock(block), row, widths, table.alignments, false);
+        try appendPhysicalTableRow(allocator, out, base.withBlock(block), table.rows[row_index], widths, table.alignments, false);
     }
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
 }
@@ -1062,7 +1152,10 @@ pub fn appendTableLines(
 /// columns toward their min-content width, and a narrower table spreads the
 /// surplus proportionally over the max-content widths so it fills the line.
 pub fn resolveTableWidths(allocator: Allocator, table: Table, available_width: usize) RenderError![]usize {
-    const column_count = if (table.rows.len == 0) 0 else table.rows[0].len;
+    // Raw HTML tables may have ragged rows (`<td>` counts differ); the column
+    // set is the widest row, not the header row.
+    var column_count: usize = 0;
+    for (table.rows) |row| column_count = @max(column_count, row.len);
     if (column_count == 0) return allocator.alloc(usize, 0);
 
     var max_widths = try allocator.alloc(usize, column_count);
@@ -1421,6 +1514,26 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
     return try result.toOwnedSlice(allocator);
 }
 
+const HtmlInlineFrame = struct {
+    tag: html.Tag,
+    name: []const u8,
+    style: ui.Style = .{},
+    previous_link: ?[]const u8 = null,
+    link: ?[]const u8 = null,
+    /// Index into the builder's spans where this element started, used to
+    /// reconstruct the label for the non-hover URL suffix.
+    span_start: usize = 0,
+    /// `<kbd>` adds one cell of padding on each side.
+    pads: bool = false,
+    /// `<q>` renders typographic quotes as separate inline nodes.
+    quote: bool = false,
+    /// `display: none` subtree; text and images are skipped until the closing
+    /// tag arrives in a later inline fragment.
+    hidden: bool = false,
+    /// `white-space: pre`; HTML whitespace runs are not collapsed.
+    pre: bool = false,
+};
+
 const InlineBuilder = struct {
     allocator: Allocator,
     ctx: Context,
@@ -1428,6 +1541,15 @@ const InlineBuilder = struct {
     replace_newline: bool = false,
     link: ?[]const u8 = null,
     spans: std.ArrayList(Span),
+    /// Raw HTML tags are usually separate Markdown nodes (`<b>` then the
+    /// Markdown text then `</b>`), so the inline style frames live on the
+    /// builder and survive across the siblings of one paragraph, heading or
+    /// table cell.
+    html_frames: std.ArrayList(HtmlInlineFrame) = .empty,
+    /// The previous appended HTML content ended in a space: swallow the next
+    /// leading space so whitespace collapsing and `<kbd>` padding never
+    /// produce double cells.
+    suppress_space: bool = false,
 
     fn init(allocator: Allocator, ctx: Context, out: *std.ArrayList(Line)) InlineBuilder {
         return .{
@@ -1452,30 +1574,170 @@ const InlineBuilder = struct {
         }
     }
 
-    fn appendChunk(self: *InlineBuilder, text: []const u8, style: ui.Style) !void {
+    fn appendChunk(self: *InlineBuilder, chunk: []const u8, style: ui.Style) !void {
+        if (self.hiddenDepth() > 0) return;
+        var text = chunk;
+        if (text.len > 0 and text[0] == ' ' and (self.suppress_space or self.spans.items.len == 0)) {
+            text = text[1..];
+        }
+        if (text.len == 0) return;
+        self.suppress_space = false;
         const expanded = try expandTabs(self.allocator, text);
         if (expanded.len == 0) return;
-        try self.spans.append(self.allocator, .{ .text = expanded, .style = style, .link = self.link });
+        try self.spans.append(self.allocator, .{
+            .text = expanded,
+            .style = style.merge(self.htmlStyle()),
+            .link = self.link,
+        });
     }
 
-    /// Raw HTML is not rendered, but an `<img>` tag keeps its image so a
-    /// document preview shows the same picture the browser preview would.
-    fn appendHtmlImages(self: *InlineBuilder, html: []const u8) !void {
-        var cursor: usize = 0;
-        while (findHtmlImg(html, cursor)) |tag| {
-            cursor = tag.end;
-            const src = htmlAttr(tag.tag, "src") orelse continue;
-            const alt = htmlAttr(tag.tag, "alt") orelse "";
-            const title = htmlAttr(tag.tag, "title");
-            if (isDocument(self.ctx)) {
-                try self.appendImage(src, alt, title);
-            } else if (alt.len > 0) {
-                try self.appendText(alt, .{ .dim = true, .color = text_color });
+    fn hiddenDepth(self: *const InlineBuilder) usize {
+        var hidden: usize = 0;
+        for (self.html_frames.items) |frame| {
+            if (frame.hidden) hidden += 1;
+        }
+        return hidden;
+    }
+
+    fn preservesWhitespace(self: *const InlineBuilder) bool {
+        for (self.html_frames.items) |frame| {
+            if (frame.pre) return true;
+        }
+        return false;
+    }
+
+    fn htmlStyle(self: *const InlineBuilder) ui.Style {
+        var style = ui.Style{};
+        for (self.html_frames.items) |frame| style = style.merge(frame.style);
+        return style;
+    }
+
+    /// Appends text that came from a raw HTML fragment: whitespace runs in
+    /// normal flow collapse to one cell, matching the browser's `white-space:
+    /// normal`. `<pre>` content bypasses this and keeps its whitespace.
+    fn appendHtmlText(self: *InlineBuilder, text: []const u8, style: ui.Style) !void {
+        if (self.hiddenDepth() > 0) return;
+        if (self.preservesWhitespace()) {
+            var rows = std.mem.splitScalar(u8, text, '\n');
+            var first = true;
+            while (rows.next()) |row| {
+                if (!first) try self.hardBreak();
+                first = false;
+                const expanded = try expandTabs(self.allocator, row);
+                if (expanded.len == 0) continue;
+                try self.spans.append(self.allocator, .{
+                    .text = expanded,
+                    .style = style.merge(self.htmlStyle()),
+                    .link = self.link,
+                    .is_code = true,
+                });
             }
+            return;
+        }
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        var pending_space = false;
+        for (text) |byte| {
+            if (byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r') {
+                pending_space = true;
+                continue;
+            }
+            if (pending_space) {
+                try out.append(self.allocator, ' ');
+                pending_space = false;
+            }
+            try out.append(self.allocator, byte);
+        }
+        if (pending_space) try out.append(self.allocator, ' ');
+        if (out.items.len == 0) return;
+        try self.appendChunk(out.items, style);
+        if (out.items[out.items.len - 1] == ' ') self.suppress_space = true;
+    }
+
+    /// One cell of padding for `<kbd>`; collapses against adjacent HTML
+    /// whitespace and never starts a line with a lone cell.
+    fn appendPaddingSpace(self: *InlineBuilder, style: ui.Style) !void {
+        if (self.hiddenDepth() > 0) return;
+        if (self.spans.items.len == 0) return;
+        if (self.lastCharIsSpace()) {
+            self.suppress_space = true;
+            return;
+        }
+        try self.spans.append(self.allocator, .{
+            .text = " ",
+            .style = style.merge(self.htmlStyle()),
+            .link = self.link,
+        });
+        self.suppress_space = true;
+    }
+
+    fn lastCharIsSpace(self: *const InlineBuilder) bool {
+        if (self.spans.items.len == 0) return false;
+        const text = self.spans.items[self.spans.items.len - 1].text;
+        return text.len > 0 and text[text.len - 1] == ' ';
+    }
+
+    fn pushHtmlFrame(self: *InlineBuilder, frame: HtmlInlineFrame) !void {
+        var entry = frame;
+        entry.previous_link = self.link;
+        entry.span_start = self.spans.items.len;
+        if (entry.link) |target| {
+            entry.link = target;
+            self.link = target;
+        }
+        if (entry.quote) try self.appendText("\u{201c}", entry.style);
+        try self.html_frames.append(self.allocator, entry);
+        if (entry.pads) try self.appendPaddingSpace(entry.style);
+    }
+
+    fn popHtmlName(self: *InlineBuilder, name: []const u8) !void {
+        var index = self.html_frames.items.len;
+        while (index > 0) {
+            index -= 1;
+            if (!std.mem.eql(u8, self.html_frames.items[index].name, name)) continue;
+            // Close every inner frame first (browsers close implicitly nested
+            // inline elements when an outer closing tag arrives).
+            var inner = self.html_frames.items.len;
+            while (inner > index + 1) {
+                inner -= 1;
+                try self.closeHtmlFrame(self.html_frames.items[inner], false);
+            }
+            try self.closeHtmlFrame(self.html_frames.items[index], true);
+            self.html_frames.shrinkRetainingCapacity(index);
+            return;
         }
     }
 
+    fn closeHtmlFrame(self: *InlineBuilder, frame: HtmlInlineFrame, emit_padding: bool) !void {
+        if (frame.quote) try self.appendText("\u{201d}", frame.style);
+        if (emit_padding and frame.pads) try self.appendPaddingSpace(frame.style);
+        if (frame.link) |target| {
+            self.link = frame.previous_link;
+            try self.appendLinkSuffix(frame.span_start, target);
+        }
+    }
+
+    /// Recreates the plain-text hover fallback that appends a Markdown link's
+    /// destination after its label. The browser shows only the label; outside
+    /// the editor hover and the document preview the renderer keeps the URL
+    /// readable, exactly like Markdown links.
+    fn appendLinkSuffix(self: *InlineBuilder, start: usize, target: []const u8) !void {
+        if (!showLinkUrl(self.ctx)) return;
+        if (start >= self.spans.items.len) return;
+        var label: std.ArrayList(u8) = .empty;
+        defer label.deinit(self.allocator);
+        for (self.spans.items[start..]) |span| try label.appendSlice(self.allocator, span.text);
+        if (std.mem.eql(u8, label.items, target)) return;
+        const suffix = try std.fmt.allocPrint(self.allocator, " ({s})", .{target});
+        try self.spans.append(self.allocator, .{
+            .text = suffix,
+            .style = .{ .dim = true, .color = link_color },
+            .link = self.link,
+        });
+    }
+
     fn appendImage(self: *InlineBuilder, url: []const u8, alt: []const u8, title: ?[]const u8) !void {
+        if (self.hiddenDepth() > 0) return;
         const expanded_alt = try expandTabs(self.allocator, alt);
         try self.spans.append(self.allocator, .{
             .text = expanded_alt,
@@ -1494,6 +1756,7 @@ const InlineBuilder = struct {
     }
 
     fn hardBreak(self: *InlineBuilder) !void {
+        self.suppress_space = false;
         if (self.replace_newline) {
             try self.spans.append(self.allocator, .{ .text = " ", .style = .{ .color = text_color } });
             return;
@@ -1516,91 +1779,1013 @@ const InlineBuilder = struct {
     }
 };
 
-/// Tracks raw HTML centered wrappers. The wrapper itself is not rendered,
-/// but the preview honors its alignment for the image blocks inside it.
-fn updateHtmlCenter(ctx: Context, html: []const u8) void {
-    const state = ctx.state orelse return;
-    var rest = html;
-    while (rest.len > 0) {
-        const lt = std.mem.indexOfScalar(u8, rest, '<') orelse return;
-        rest = rest[lt..];
-        if (std.ascii.startsWithIgnoreCase(rest, "</div")) {
-            if (state.html_center > 0) state.html_center -= 1;
-            rest = rest[5..];
+/// Keycap and browser-default colors used when the theme does not provide the
+/// VS Code rule (or no theme resolver is wired, as in unit tests).
+const kbd_background_fallback = ui.Color{ .r = 60, .g = 60, .b = 60 };
+const kbd_foreground_fallback = ui.Color{ .r = 220, .g = 220, .b = 220 };
+const mark_background = ui.Color{ .r = 255, .g = 255, .b = 0 };
+const mark_foreground = ui.Color{ .r = 0, .g = 0, .b = 0 };
+
+/// The subset of a raw HTML `style` declaration the terminal renderer
+/// understands. Everything else is ignored (there is no CSS parser).
+const ParsedStyle = struct {
+    color: ?ui.Color = null,
+    background: ?ui.Color = null,
+    bold: ?bool = null,
+    italic: ?bool = null,
+    underline: ?bool = null,
+    strikethrough: ?bool = null,
+    text_align: ?ui.TextAlign = null,
+    hidden: bool = false,
+    pre: bool = false,
+};
+
+/// Parses the sanitized `style` subset. The hover mirrors
+/// `allowedMarkdownHtmlAttributes` in `src/vs/base/browser/markdownRenderer.ts`
+/// (only `<span>` and only `color`/`background-color`); the document preview
+/// accepts the small property set the terminal can express.
+fn parseStyleDeclarations(ctx: Context, element: *const html.Element) ParsedStyle {
+    var parsed = ParsedStyle{};
+    const raw = element.attribute("style") orelse return parsed;
+    const hover = ctx.mode == .hover;
+    if (hover and element.tag != .span) return parsed;
+
+    var iterator = std.mem.splitScalar(u8, raw, ';');
+    while (iterator.next()) |declaration| {
+        const colon = std.mem.indexOfScalar(u8, declaration, ':') orelse continue;
+        const name = std.mem.trim(u8, declaration[0..colon], " \t\r\n");
+        const value = std.mem.trim(u8, declaration[colon + 1 ..], " \t\r\n");
+        if (name.len == 0 or value.len == 0) continue;
+
+        if (std.ascii.eqlIgnoreCase(name, "color")) {
+            parsed.color = parseColorValue(ctx, value) orelse parsed.color;
+        } else if (std.ascii.eqlIgnoreCase(name, "background-color")) {
+            parsed.background = parseColorValue(ctx, value) orelse parsed.background;
+        } else if (hover) {
+            // `display:inline-block` and `border-radius` are accepted by the
+            // sanitizer for icon spans; a terminal cell has no equivalent.
             continue;
+        } else if (std.ascii.eqlIgnoreCase(name, "font-weight")) {
+            if (std.ascii.eqlIgnoreCase(value, "bold") or std.ascii.eqlIgnoreCase(value, "bolder")) {
+                parsed.bold = true;
+            } else if (std.ascii.eqlIgnoreCase(value, "normal") or std.ascii.eqlIgnoreCase(value, "lighter")) {
+                parsed.bold = false;
+            }
+        } else if (std.ascii.eqlIgnoreCase(name, "font-style")) {
+            if (std.ascii.eqlIgnoreCase(value, "italic") or std.ascii.eqlIgnoreCase(value, "oblique")) {
+                parsed.italic = true;
+            } else if (std.ascii.eqlIgnoreCase(value, "normal")) {
+                parsed.italic = false;
+            }
+        } else if (std.ascii.eqlIgnoreCase(name, "text-decoration")) {
+            if (containsIgnoreCase(value, "underline")) parsed.underline = true;
+            if (containsIgnoreCase(value, "line-through")) parsed.strikethrough = true;
+            if (std.ascii.eqlIgnoreCase(value, "none")) {
+                parsed.underline = false;
+                parsed.strikethrough = false;
+            }
+        } else if (std.ascii.eqlIgnoreCase(name, "text-align")) {
+            if (std.ascii.eqlIgnoreCase(value, "center")) {
+                parsed.text_align = .center;
+            } else if (std.ascii.eqlIgnoreCase(value, "right")) {
+                parsed.text_align = .right;
+            } else if (std.ascii.eqlIgnoreCase(value, "left")) {
+                parsed.text_align = .left;
+            }
+        } else if (std.ascii.eqlIgnoreCase(name, "display")) {
+            if (std.ascii.eqlIgnoreCase(value, "none")) parsed.hidden = true;
+        } else if (std.ascii.eqlIgnoreCase(name, "white-space")) {
+            if (std.ascii.eqlIgnoreCase(value, "pre") or std.ascii.eqlIgnoreCase(value, "pre-wrap")) parsed.pre = true;
         }
-        if (std.ascii.startsWithIgnoreCase(rest, "<div")) {
-            const close = std.mem.indexOfScalar(u8, rest, '>') orelse return;
-            const tag = rest[0 .. close + 1];
-            if (tagHasCenter(tag)) state.html_center += 1;
-            rest = rest[close + 1 ..];
-            continue;
-        }
-        rest = rest[1..];
     }
+    return parsed;
 }
 
-fn tagHasCenter(tag: []const u8) bool {
-    if (htmlAttr(tag, "align")) |value| {
-        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, value, " \t\r\n"), "center")) return true;
+fn parseColorValue(ctx: Context, raw: []const u8) ?ui.Color {
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return null;
+    if (std.ascii.startsWithIgnoreCase(value, "var(")) {
+        const close = std.mem.lastIndexOfScalar(u8, value, ')') orelse return null;
+        var name = std.mem.trim(u8, value[4..close], " \t\r\n");
+        if (!std.mem.startsWith(u8, name, "--vscode-")) return null;
+        name = name["--vscode-".len..];
+        // VS Code derives the CSS variable name from the color id by replacing
+        // `.` with `-`; reverse the mapping for the common camelCase ids.
+        var buffer: [128]u8 = undefined;
+        if (name.len > buffer.len) return ctx.themeColor(name);
+        for (name, 0..) |byte, index| buffer[index] = if (byte == '-') '.' else byte;
+        if (ctx.themeColor(buffer[0..name.len])) |color| return color;
+        return ctx.themeColor(name);
     }
-    if (htmlAttr(tag, "style")) |style| {
-        var lower: [256]u8 = undefined;
-        const length = @min(style.len, lower.len);
-        for (style[0..length], 0..) |byte, i| lower[i] = std.ascii.toLower(byte);
-        if (std.mem.indexOf(u8, lower[0..length], "text-align:center") != null) return true;
-        if (std.mem.indexOf(u8, lower[0..length], "text-align: center") != null) return true;
+    const parsed = base_color.Color.fromHex(value) catch return null;
+    if (parsed.a >= 0.999) return .{ .r = parsed.r, .g = parsed.g, .b = parsed.b };
+    // Terminal cells have no alpha channel; composite over the theme editor
+    // background when one is available and drop alpha otherwise.
+    if (ctx.themeColor("editor.background")) |background| {
+        return .{
+            .r = @intFromFloat(@as(f32, @floatFromInt(parsed.r)) * parsed.a + @as(f32, @floatFromInt(background.r)) * (1 - parsed.a)),
+            .g = @intFromFloat(@as(f32, @floatFromInt(parsed.g)) * parsed.a + @as(f32, @floatFromInt(background.g)) * (1 - parsed.a)),
+            .b = @intFromFloat(@as(f32, @floatFromInt(parsed.b)) * parsed.a + @as(f32, @floatFromInt(background.b)) * (1 - parsed.a)),
+        };
+    }
+    return .{ .r = parsed.r, .g = parsed.g, .b = parsed.b };
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    var index: usize = 0;
+    while (index + needle.len <= haystack.len) : (index += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[index .. index + needle.len], needle)) return true;
     }
     return false;
 }
 
-const HtmlImgTag = struct { tag: []const u8, end: usize };
+fn toUiStyle(parsed: ParsedStyle) ui.Style {
+    return .{
+        .color = parsed.color,
+        .background = parsed.background,
+        .bold = parsed.bold,
+        .italic = parsed.italic,
+        .underline = parsed.underline,
+        .strikethrough = parsed.strikethrough,
+    };
+}
 
-/// Finds the next `<img ...>` tag at or after `start`, if any. Other raw HTML
-/// stays dropped.
-fn findHtmlImg(html: []const u8, start: usize) ?HtmlImgTag {
-    var i = start;
-    while (i + 4 <= html.len) : (i += 1) {
-        if (!std.ascii.eqlIgnoreCase(html[i .. i + 4], "<img")) continue;
-        const after = i + 4;
-        if (after < html.len and !(html[after] == '>' or html[after] == '/' or std.ascii.isWhitespace(html[after]))) continue;
-        const close = std.mem.indexOfScalarPos(u8, html, after, '>') orelse return null;
-        return .{ .tag = html[i .. close + 1], .end = close + 1 };
+fn isDroppedHtmlTag(tag: html.Tag) bool {
+    return switch (tag) {
+        .script, .style, .template, .noscript, .iframe, .object, .embed, .svg, .math, .title => true,
+        else => false,
+    };
+}
+
+fn htmlTagIsHidden(ctx: Context, element: *const html.Element) bool {
+    if (ctx.mode != .document) return false;
+    return parseStyleDeclarations(ctx, element).hidden;
+}
+
+fn isCheckboxInput(element: *const html.Element) bool {
+    if (element.tag != .input) return false;
+    const kind = element.attribute("type") orelse return false;
+    return std.ascii.eqlIgnoreCase(kind, "checkbox");
+}
+
+fn checkboxText(element: *const html.Element) []const u8 {
+    return if (element.hasAttribute("checked")) "[x] " else "[ ] ";
+}
+
+fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed: ParsedStyle) ui.Style {
+    var style = toUiStyle(parsed);
+    switch (element.tag) {
+        .b, .strong => style.bold = true,
+        .i, .em, .cite, .dfn, .@"var" => style.italic = true,
+        .code, .samp, .tt => style.color = style.color orelse code_color,
+        .kbd => {
+            style.color = style.color orelse ctx.themeColor("keybindingLabel.foreground") orelse kbd_foreground_fallback;
+            style.background = style.background orelse ctx.themeColor("keybindingLabel.background") orelse kbd_background_fallback;
+        },
+        .mark => {
+            style.background = style.background orelse mark_background;
+            style.color = style.color orelse mark_foreground;
+        },
+        .del, .s, .strike => style.strikethrough = true,
+        .ins, .u => style.underline = true,
+        .small => style.dim = true,
+        .a => {
+            const href = element.attribute("href") orelse return style;
+            if (!ctx.hover_link_labels_only or isOpenableHoverLink(href)) {
+                style.color = style.color orelse link_color;
+                style.underline = true;
+            }
+        },
+        else => {},
     }
+    return style;
+}
+
+fn appendHtmlImage(builder: *InlineBuilder, element: *const html.Element) !void {
+    const src = element.attribute("src") orelse return;
+    const alt = element.attribute("alt") orelse "";
+    const title = element.attribute("title");
+    if (isDocument(builder.ctx)) {
+        try builder.appendImage(src, alt, title);
+    } else if (alt.len > 0) {
+        try builder.appendHtmlText(alt, .{ .dim = true, .color = text_color });
+    }
+}
+
+fn renderHtmlInlineFragment(
+    allocator: Allocator,
+    builder: *InlineBuilder,
+    raw: []const u8,
+    style: ui.Style,
+    depth: usize,
+) RenderError!void {
+    if (depth > max_inline_depth) return;
+    const fragment = try html.parse(allocator, raw);
+    for (fragment.roots) |node| try renderHtmlInlineNode(allocator, builder, node, style, depth + 1);
+    for (fragment.stray_end) |name| try builder.popHtmlName(name);
+}
+
+fn renderHtmlInlineNode(
+    allocator: Allocator,
+    builder: *InlineBuilder,
+    node: html.Node,
+    style: ui.Style,
+    depth: usize,
+) RenderError!void {
+    if (depth > max_inline_depth) return;
+    switch (node) {
+        .text => |text| {
+            var base = style;
+            if (builder.ctx.html_block.color) |color| {
+                if (base.color) |current| {
+                    if (std.meta.eql(current, text_color)) base.color = color;
+                } else base.color = color;
+            }
+            try builder.appendHtmlText(text, base);
+        },
+        .element => |element| try renderHtmlInlineElement(allocator, builder, element, style, depth + 1),
+    }
+}
+
+fn renderHtmlInlineElement(
+    allocator: Allocator,
+    builder: *InlineBuilder,
+    element: *const html.Element,
+    style: ui.Style,
+    depth: usize,
+) RenderError!void {
+    if (depth > max_inline_depth) return;
+    if (isDroppedHtmlTag(element.tag)) return;
+    const parsed = parseStyleDeclarations(builder.ctx, element);
+    if (parsed.hidden) {
+        try builder.pushHtmlFrame(.{ .tag = element.tag, .name = element.name, .hidden = true });
+        return;
+    }
+
+    switch (element.tag) {
+        .br => {
+            try builder.hardBreak();
+            return;
+        },
+        .img => {
+            try appendHtmlImage(builder, element);
+            return;
+        },
+        .input => {
+            if (isCheckboxInput(element)) {
+                try builder.appendHtmlText(checkboxText(element), style);
+            }
+            return;
+        },
+        .wbr, .source, .col, .colgroup, .hr, .caption => return,
+        .rt, .rp => return,
+        else => {},
+    }
+
+    if (element.tag == .a) {
+        if (element.attribute("href") == null) {
+            try renderHtmlInlineChildren(allocator, builder, element, style, depth + 1);
+            return;
+        }
+        // HTML closes an open anchor before a nested one.
+        try builder.popHtmlName("a");
+    }
+
+    if (element.tag == .ruby) {
+        for (element.children.items) |child| switch (child) {
+            .text => |text| try builder.appendHtmlText(text, style),
+            .element => |inner| switch (inner.tag) {
+                .rt, .rp => {},
+                else => try renderHtmlInlineNode(allocator, builder, child, style, depth + 1),
+            },
+        };
+        return;
+    }
+    if (element.tag == .q) {
+        if (element.children.items.len == 0) {
+            try builder.pushHtmlFrame(.{ .tag = .q, .name = element.name, .quote = true });
+            return;
+        }
+        try builder.appendText("\u{201c}", style);
+        try renderHtmlInlineChildren(allocator, builder, element, style, depth + 1);
+        try builder.appendText("\u{201d}", style);
+        return;
+    }
+
+    var frame = HtmlInlineFrame{
+        .tag = element.tag,
+        .name = element.name,
+        .style = inlineHtmlStyleFromParsed(builder.ctx, element, parsed),
+        .pads = element.tag == .kbd,
+        .pre = parsed.pre,
+    };
+    if (element.tag == .a) frame.link = element.attribute("href");
+
+    const styled = frame.style.color != null or frame.style.background != null or
+        frame.style.bold != null or frame.style.italic != null or
+        frame.style.underline != null or frame.style.strikethrough != null or
+        frame.style.dim != null or frame.style.reverse != null or frame.pads or frame.pre or frame.link != null;
+    if (!styled) {
+        try renderHtmlInlineChildren(allocator, builder, element, style, depth + 1);
+        return;
+    }
+
+    try builder.pushHtmlFrame(frame);
+    try renderHtmlInlineChildren(allocator, builder, element, style.merge(frame.style), depth + 1);
+    if (element.children.items.len > 0) try builder.popHtmlName(element.name);
+}
+
+fn renderHtmlInlineChildren(
+    allocator: Allocator,
+    builder: *InlineBuilder,
+    element: *const html.Element,
+    style: ui.Style,
+    depth: usize,
+) RenderError!void {
+    for (element.children.items) |child| try renderHtmlInlineNode(allocator, builder, child, style, depth + 1);
+}
+
+fn htmlTextStyle(ctx: Context) ui.Style {
+    return .{ .color = ctx.html_block.color orelse text_color };
+}
+
+fn countNewlines(text: []const u8) usize {
+    var count: usize = 0;
+    for (text) |byte| {
+        if (byte == '\n') count += 1;
+    }
+    return count;
+}
+
+/// Document-mode block metadata for one raw HTML element. The source range is
+/// derived from the Markdown `.html` node position plus the newlines consumed
+/// before the element in the fragment, which keeps the preview's scroll sync
+/// and active-line marker attached to the real source lines.
+fn htmlBlockInfo(
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    element: *const html.Element,
+    kind: BlockKind,
+    anchor: ?[]const u8,
+    depth: usize,
+) BlockInfo {
+    if (ctx.mode != .document) return .{};
+    const state = ctx.state orelse return .{};
+    const id = state.next_block_id;
+    state.next_block_id += 1;
+    const node_start: usize = if (node.position) |position| position.start.line -| 1 else 0;
+    const element_start = @min(element.start, raw.len);
+    const element_end = @min(@max(element.end, element_start), raw.len);
+    const start = node_start + countNewlines(raw[0..element_start]);
+    return .{
+        .id = id,
+        .source_line = start,
+        .source_end_line = start + countNewlines(raw[element_start..element_end]),
+        .kind = kind,
+        .depth = @intCast(@min(depth, std.math.maxInt(u16))),
+        .anchor = anchor,
+    };
+}
+
+fn attributeAlign(element: *const html.Element) ?ui.TextAlign {
+    const raw = element.attribute("align") orelse return null;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(value, "center")) return .center;
+    if (std.ascii.eqlIgnoreCase(value, "right")) return .right;
+    if (std.ascii.eqlIgnoreCase(value, "left")) return .left;
     return null;
 }
 
-fn htmlAttr(tag: []const u8, name: []const u8) ?[]const u8 {
-    var i: usize = 4; // skip `<img`
-    while (i < tag.len) {
-        while (i < tag.len and (std.ascii.isWhitespace(tag[i]) or tag[i] == '/')) i += 1;
-        if (i >= tag.len or tag[i] == '>') return null;
-        const name_start = i;
-        while (i < tag.len and (std.ascii.isAlphanumeric(tag[i]) or tag[i] == '-' or tag[i] == ':' or tag[i] == '_')) i += 1;
-        const attr_name = tag[name_start..i];
-        while (i < tag.len and std.ascii.isWhitespace(tag[i])) i += 1;
-        if (i >= tag.len or tag[i] != '=') {
-            if (std.ascii.eqlIgnoreCase(attr_name, name)) return "";
-            continue;
-        }
-        i += 1;
-        while (i < tag.len and std.ascii.isWhitespace(tag[i])) i += 1;
-        if (i >= tag.len) return null;
-        if (tag[i] == '"' or tag[i] == '\'') {
-            const quote = tag[i];
-            i += 1;
-            const value_start = i;
-            while (i < tag.len and tag[i] != quote) i += 1;
-            const value = tag[value_start..i];
-            if (i < tag.len) i += 1;
-            if (std.ascii.eqlIgnoreCase(attr_name, name)) return value;
-        } else {
-            const value_start = i;
-            while (i < tag.len and !std.ascii.isWhitespace(tag[i]) and tag[i] != '>') i += 1;
-            if (std.ascii.eqlIgnoreCase(attr_name, name)) return tag[value_start..i];
+/// Cascades a block container's alignment, color and background into the
+/// lines it produces. Align and color inherit; the nearest background wins
+/// because a terminal row cannot paint nested background rectangles.
+fn htmlContainerStyle(ctx: Context, element: *const html.Element) HtmlBlockStyle {
+    var style = ctx.html_block;
+    const parsed = parseStyleDeclarations(ctx, element);
+    if (parsed.text_align) |alignment| style.text_align = alignment;
+    if (parsed.color) |color| style.color = color;
+    if (parsed.background) |background| style.background = background;
+    if (ctx.mode == .document) {
+        if (element.attribute("bgcolor")) |value| {
+            if (parseColorValue(ctx, value)) |background| style.background = background;
         }
     }
+    if (attributeAlign(element)) |alignment| style.text_align = alignment;
+    if (element.tag == .center) style.text_align = .center;
+    return style;
+}
+
+fn closeHtmlBlockFrame(state: *ParseState, name: []const u8) void {
+    var index = state.html_blocks.items.len;
+    while (index > 0) {
+        index -= 1;
+        if (std.mem.eql(u8, state.html_blocks.items[index].name, name)) {
+            state.html_blocks.shrinkRetainingCapacity(index);
+            return;
+        }
+    }
+}
+
+fn htmlElementIsBlock(element: *const html.Element) bool {
+    return switch (element.tag) {
+        .a,
+        .abbr,
+        .b,
+        .bdo,
+        .br,
+        .cite,
+        .code,
+        .del,
+        .dfn,
+        .em,
+        .i,
+        .img,
+        .ins,
+        .kbd,
+        .label,
+        .mark,
+        .q,
+        .s,
+        .samp,
+        .small,
+        .span,
+        .strike,
+        .strong,
+        .sub,
+        .sup,
+        .time,
+        .tt,
+        .u,
+        .@"var",
+        .wbr,
+        .input,
+        .source,
+        .rt,
+        .rp,
+        .ruby,
+        => false,
+        else => true,
+    };
+}
+
+/// Renders one raw HTML fragment as block content. In document mode the
+/// fragment also updates the cross-fragment container stack: a `<div>` left
+/// open at the end styles the Markdown blocks that follow until its `</div>`.
+fn renderHtmlBlock(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    definitions: *const std.StringHashMap(Definition),
+    node: *const Node,
+    raw: []const u8,
+    ctx: Context,
+    depth: usize,
+) RenderError!void {
+    _ = definitions;
+    if (depth > max_block_depth) return;
+    const fragment = try html.parse(allocator, raw);
+    var block_ctx = ctx;
+    if (ctx.mode == .document) {
+        if (ctx.state) |state| {
+            for (fragment.stray_end) |name| closeHtmlBlockFrame(state, name);
+            for (fragment.open) |element| {
+                if (isDroppedHtmlTag(element.tag)) continue;
+                const style = htmlContainerStyle(ctx, element);
+                if (std.meta.eql(style, ctx.html_block)) continue;
+                if (state.html_blocks.items.len >= max_block_depth) continue;
+                try state.html_blocks.append(allocator, .{ .name = element.name, .style = style });
+            }
+            block_ctx.html_block = state.effectiveHtmlBlock(ctx.html_block);
+        }
+    }
+    try renderHtmlNodes(allocator, out, fragment.roots, block_ctx, node, raw, depth + 1);
+}
+
+fn renderHtmlNodes(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    nodes: []const html.Node,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    if (depth > max_block_depth) return;
+    var emitted: usize = 0;
+    var paragraph_lines: std.ArrayList(Line) = .empty;
+    var builder = InlineBuilder.init(allocator, ctx, &paragraph_lines);
+
+    for (nodes) |child| switch (child) {
+        .text => |text| try builder.appendHtmlText(text, htmlTextStyle(ctx)),
+        .element => |element| {
+            if (isDroppedHtmlTag(element.tag)) continue;
+            if (htmlTagIsHidden(ctx, element)) continue;
+            if (!htmlElementIsBlock(element)) {
+                try renderHtmlInlineElement(allocator, &builder, element, htmlTextStyle(ctx), depth + 1);
+                continue;
+            }
+            try flushHtmlParagraph(allocator, out, &builder, &paragraph_lines, ctx, &emitted);
+            var element_lines: std.ArrayList(Line) = .empty;
+            try renderHtmlBlockElement(allocator, &element_lines, element, ctx, node, raw, depth + 1);
+            try appendHtmlBlockLines(allocator, out, element_lines.items, ctx, &emitted);
+        },
+    };
+    try flushHtmlParagraph(allocator, out, &builder, &paragraph_lines, ctx, &emitted);
+}
+
+fn flushHtmlParagraph(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    builder: *InlineBuilder,
+    paragraph_lines: *std.ArrayList(Line),
+    ctx: Context,
+    emitted: *usize,
+) RenderError!void {
+    if (builder.spans.items.len > 0) try builder.flush();
+    if (paragraph_lines.items.len == 0) return;
+    try appendHtmlBlockLines(allocator, out, paragraph_lines.items, ctx, emitted);
+    paragraph_lines.clearRetainingCapacity();
+}
+
+fn appendHtmlBlockLines(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    lines: []const Line,
+    ctx: Context,
+    emitted: *usize,
+) RenderError!void {
+    if (lines.len == 0) return;
+    if (emitted.* > 0) try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
+    try out.appendSlice(allocator, lines);
+    emitted.* += 1;
+}
+
+fn renderHtmlBlockElement(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    if (depth > max_block_depth) return;
+    if (isDroppedHtmlTag(element.tag)) return;
+    if (htmlTagIsHidden(ctx, element)) return;
+
+    switch (element.tag) {
+        .h1, .h2, .h3, .h4, .h5, .h6 => try renderHtmlHeading(allocator, out, element, ctx, node, raw, depth),
+        .hr => {
+            const block = htmlBlockInfo(ctx, node, raw, element, .thematic_break, null, depth);
+            try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), &.{}, 0, true, false));
+        },
+        .blockquote => try renderHtmlQuote(allocator, out, element, ctx, node, raw, depth),
+        .pre => try renderHtmlPre(allocator, out, element, ctx, node, raw, depth),
+        .ul => try renderHtmlList(allocator, out, element, false, ctx, node, raw, depth),
+        .ol => try renderHtmlList(allocator, out, element, true, ctx, node, raw, depth),
+        .dl => try renderHtmlDefinitionList(allocator, out, element, ctx, node, raw, depth),
+        .details => try renderHtmlDetails(allocator, out, element, ctx, node, raw, depth),
+        .summary => try renderHtmlSummary(allocator, out, element, ctx, node, raw, depth, false),
+        .table => try renderHtmlTable(allocator, out, element, ctx, node, raw, depth),
+        .img => {
+            const block = htmlBlockInfo(ctx, node, raw, element, .paragraph, null, depth);
+            var lines: std.ArrayList(Line) = .empty;
+            var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
+            try appendHtmlImage(&builder, element);
+            if (builder.spans.items.len > 0) try builder.flush();
+            try out.appendSlice(allocator, lines.items);
+        },
+        .br, .col, .colgroup, .caption, .thead, .tbody, .tfoot, .tr, .td, .th, .source => {},
+        else => try renderHtmlContainer(allocator, out, element, ctx, node, raw, depth),
+    }
+}
+
+fn renderHtmlContainer(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    const block = htmlBlockInfo(ctx, node, raw, element, .paragraph, null, depth);
+    var child_ctx = ctx.withHtmlBlock(htmlContainerStyle(ctx, element));
+    if (block.id != 0) child_ctx.block = block;
+    try renderHtmlNodes(allocator, out, element.children.items, child_ctx, node, raw, depth + 1);
+}
+
+fn htmlHeadingDepth(tag: html.Tag) u8 {
+    return switch (tag) {
+        .h1 => 1,
+        .h2 => 2,
+        .h3 => 3,
+        .h4 => 4,
+        .h5 => 5,
+        else => 6,
+    };
+}
+
+fn renderHtmlHeading(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    const level = htmlHeadingDepth(element.tag);
+    const kind = headingKind(level);
+    const anchor = element.attribute("id");
+    const block = htmlBlockInfo(ctx, node, raw, element, kind, anchor, depth);
+    const heading_ctx = ctx.withBlock(block).withHtmlBlock(htmlContainerStyle(ctx, element));
+    var lines: std.ArrayList(Line) = .empty;
+    var builder = InlineBuilder.init(allocator, heading_ctx, &lines);
+    try renderHtmlInlineChildren(allocator, &builder, element, headingStyle(kind), depth + 1);
+    if (builder.spans.items.len > 0) try builder.flush();
+    try out.appendSlice(allocator, lines.items);
+}
+
+fn renderHtmlQuote(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    const block = htmlBlockInfo(ctx, node, raw, element, .block_quote, null, depth);
+    const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "│ " });
+    const quote_ctx = ctx
+        .withPrefix(prefix, .{ .dim = true, .color = rule_color })
+        .withBlock(block)
+        .withHtmlBlock(htmlContainerStyle(ctx, element));
+    try renderHtmlNodes(allocator, out, element.children.items, quote_ctx, node, raw, depth + 1);
+}
+
+fn collectHtmlText(allocator: Allocator, out: *std.ArrayList(u8), element: *const html.Element) RenderError!void {
+    for (element.children.items) |child| switch (child) {
+        .text => |text| try out.appendSlice(allocator, text),
+        .element => |inner| {
+            if (isDroppedHtmlTag(inner.tag)) continue;
+            try collectHtmlText(allocator, out, inner);
+        },
+    };
+}
+
+fn renderHtmlPre(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    var text: std.ArrayList(u8) = .empty;
+    try collectHtmlText(allocator, &text, element);
+    var value = text.items;
+    if (std.mem.endsWith(u8, value, "\n")) value = value[0 .. value.len - 1];
+    if (value.len == 0) return;
+    const block = htmlBlockInfo(ctx, node, raw, element, .code_block, null, depth);
+    const pre_ctx = ctx.withBlock(block).withHtmlBlock(htmlContainerStyle(ctx, element));
+    var rows = std.mem.splitScalar(u8, value, '\n');
+    while (rows.next()) |row| {
+        const expanded = try expandTabs(allocator, std.mem.trimEnd(u8, row, "\r"));
+        try appendPlainCodeLine(allocator, out, pre_ctx, expanded);
+    }
+}
+
+fn checkboxMarker(element: *const html.Element) ?[]const u8 {
+    for (element.children.items) |child| switch (child) {
+        .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) return null,
+        .element => |inner| return if (isCheckboxInput(inner)) checkboxText(inner) else null,
+    };
     return null;
+}
+
+fn checkboxChildIndex(element: *const html.Element) ?usize {
+    for (element.children.items, 0..) |child, index| switch (child) {
+        .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) return null,
+        .element => |inner| return if (isCheckboxInput(inner)) index else null,
+    };
+    return null;
+}
+
+fn renderHtmlList(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ordered: bool,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    const start_number = if (ordered) parseUsizeAttribute(element, "start") orelse 1 else 0;
+    var item_index: usize = 0;
+    var emitted: usize = 0;
+    for (element.children.items) |child| {
+        const item = switch (child) {
+            .element => |inner| inner,
+            .text => continue,
+        };
+        if (item.tag != .li) {
+            var extra: std.ArrayList(Line) = .empty;
+            try renderHtmlBlockElement(allocator, &extra, item, ctx, node, raw, depth + 1);
+            try appendHtmlBlockLines(allocator, out, extra.items, ctx, &emitted);
+            continue;
+        }
+        item_index += 1;
+        var marker: []const u8 = if (ordered)
+            try std.fmt.allocPrint(allocator, "{d}. ", .{start_number + item_index - 1})
+        else
+            "• ";
+        var nodes = item.children.items;
+        if (checkboxMarker(item)) |checkbox| {
+            marker = checkbox;
+            if (checkboxChildIndex(item)) |index| {
+                const filtered = try allocator.alloc(html.Node, nodes.len - 1);
+                @memcpy(filtered[0..index], nodes[0..index]);
+                @memcpy(filtered[index..], nodes[index + 1 ..]);
+                nodes = filtered;
+            }
+        }
+
+        const item_block = htmlBlockInfo(ctx, node, raw, item, .list_item, null, depth);
+        const item_ctx = ctx.withBlock(item_block).withHtmlBlock(htmlContainerStyle(ctx, item));
+        var item_lines: std.ArrayList(Line) = .empty;
+        try renderHtmlNodes(allocator, &item_lines, nodes, item_ctx, node, raw, depth + 1);
+
+        const marker_width = textWidth(marker);
+        const marker_style = ui.Style{ .color = text_color };
+        if (item_lines.items.len == 0) {
+            const spans = try allocator.alloc(Span, 1);
+            spans[0] = .{ .text = marker, .style = marker_style };
+            try out.append(allocator, try makeLine(allocator, item_ctx, spans, marker_width, false, false));
+            emitted += 1;
+            continue;
+        }
+        const marker_spaces = try spaces(allocator, marker_width);
+        for (item_lines.items, 0..) |*line, line_index| {
+            try prependSpan(allocator, line, if (line_index == 0) marker else marker_spaces, marker_style);
+            try prependContinuation(allocator, line, marker_spaces, .{});
+            line.indent += marker_width;
+        }
+        try out.appendSlice(allocator, item_lines.items);
+        emitted += 1;
+    }
+}
+
+fn parseUsizeAttribute(element: *const html.Element, name: []const u8) ?usize {
+    const raw = element.attribute(name) orelse return null;
+    return std.fmt.parseInt(usize, std.mem.trim(u8, raw, " \t\r\n"), 10) catch null;
+}
+
+fn renderHtmlDefinitionList(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    var emitted: usize = 0;
+    for (element.children.items) |child| {
+        const item = switch (child) {
+            .element => |inner| inner,
+            .text => continue,
+        };
+        switch (item.tag) {
+            .dt => {
+                const block = htmlBlockInfo(ctx, node, raw, item, .paragraph, null, depth);
+                var lines: std.ArrayList(Line) = .empty;
+                var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
+                try renderHtmlInlineChildren(allocator, &builder, item, .{ .bold = true, .color = text_color }, depth + 1);
+                if (builder.spans.items.len > 0) try builder.flush();
+                if (emitted > 0 and lines.items.len > 0) {
+                    try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
+                }
+                try out.appendSlice(allocator, lines.items);
+                emitted += 1;
+            },
+            .dd => {
+                const block = htmlBlockInfo(ctx, node, raw, item, .paragraph, null, depth);
+                const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "  " });
+                const dd_ctx = ctx.withPrefix(prefix, .{}).withBlock(block);
+                var lines: std.ArrayList(Line) = .empty;
+                try renderHtmlNodes(allocator, &lines, item.children.items, dd_ctx, node, raw, depth + 1);
+                try out.appendSlice(allocator, lines.items);
+                emitted += 1;
+            },
+            else => {
+                var lines: std.ArrayList(Line) = .empty;
+                try renderHtmlBlockElement(allocator, &lines, item, ctx, node, raw, depth + 1);
+                try out.appendSlice(allocator, lines.items);
+            },
+        }
+    }
+}
+
+fn renderHtmlSummary(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+    marker: bool,
+) RenderError!void {
+    const block = htmlBlockInfo(ctx, node, raw, element, .paragraph, null, depth);
+    var lines: std.ArrayList(Line) = .empty;
+    var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
+    if (marker) try builder.appendText("▾ ", .{ .bold = true, .color = text_color });
+    try renderHtmlInlineChildren(allocator, &builder, element, .{ .bold = true, .color = text_color }, depth + 1);
+    if (builder.spans.items.len > 0) try builder.flush();
+    try out.appendSlice(allocator, lines.items);
+}
+
+fn renderHtmlDetails(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    var emitted: usize = 0;
+    var body: std.ArrayList(html.Node) = .empty;
+    for (element.children.items) |child| switch (child) {
+        .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) try body.append(allocator, child),
+        .element => |inner| {
+            if (inner.tag == .summary) {
+                var lines: std.ArrayList(Line) = .empty;
+                try renderHtmlSummary(allocator, &lines, inner, ctx, node, raw, depth + 1, true);
+                try appendHtmlBlockLines(allocator, out, lines.items, ctx, &emitted);
+            } else {
+                try body.append(allocator, child);
+            }
+        },
+    };
+    if (body.items.len == 0) return;
+    var body_lines: std.ArrayList(Line) = .empty;
+    try renderHtmlNodes(allocator, &body_lines, body.items, ctx, node, raw, depth + 1);
+    try appendHtmlBlockLines(allocator, out, body_lines.items, ctx, &emitted);
+}
+
+const HtmlTableBuilder = struct {
+    allocator: Allocator,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+    rows: std.array_list.Managed([]const []const Span),
+    row_blocks: std.array_list.Managed(BlockInfo),
+    alignments: std.array_list.Managed(Align),
+    header_rows: usize = 0,
+    body_started: bool = false,
+
+    fn allHeaderCells(row: *const html.Element) bool {
+        var found = false;
+        for (row.children.items) |child| switch (child) {
+            .element => |cell| switch (cell.tag) {
+                .th => found = true,
+                .td => return false,
+                else => {},
+            },
+            .text => {},
+        };
+        return found;
+    }
+
+    fn addRow(self: *HtmlTableBuilder, row: *const html.Element, in_header: bool) !void {
+        var cells = std.array_list.Managed([]const Span).init(self.allocator);
+        var column: usize = 0;
+        for (row.children.items) |child| switch (child) {
+            .element => |cell| switch (cell.tag) {
+                .td, .th => {
+                    const parsed = parseStyleDeclarations(self.ctx, cell);
+                    const alignment = attributeAlign(cell) orelse parsed.text_align orelse .left;
+                    while (self.alignments.items.len <= column) try self.alignments.append(.none);
+                    if (self.alignments.items[column] == .none) {
+                        self.alignments.items[column] = switch (alignment) {
+                            .center => .center,
+                            .right => .right,
+                            else => .none,
+                        };
+                    }
+                    var scratch: std.ArrayList(Line) = .empty;
+                    var builder = InlineBuilder.init(self.allocator, self.ctx, &scratch);
+                    builder.replace_newline = true;
+                    try renderHtmlInlineChildren(self.allocator, &builder, cell, htmlTextStyle(self.ctx), self.depth + 1);
+                    try cells.append(try builder.takeSpans());
+                    column += 1;
+                },
+                else => {},
+            },
+            .text => {},
+        };
+        if (cells.items.len == 0) return;
+        const header = in_header or HtmlTableBuilder.allHeaderCells(row);
+        if (header and !self.body_started) {
+            self.header_rows += 1;
+        } else {
+            self.body_started = true;
+        }
+        try self.rows.append(try cells.toOwnedSlice());
+        try self.row_blocks.append(htmlBlockInfo(self.ctx, self.node, self.raw, row, .table_row, null, self.depth + 1));
+    }
+
+    fn addRows(self: *HtmlTableBuilder, parent: *const html.Element, in_header: bool) !void {
+        for (parent.children.items) |child| switch (child) {
+            .element => |inner| switch (inner.tag) {
+                .tr => try self.addRow(inner, in_header),
+                .thead => try self.addRows(inner, true),
+                .tbody, .tfoot => try self.addRows(inner, in_header),
+                else => {},
+            },
+            .text => {},
+        };
+    }
+};
+
+fn renderHtmlTable(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    element: *const html.Element,
+    ctx: Context,
+    node: *const Node,
+    raw: []const u8,
+    depth: usize,
+) RenderError!void {
+    var caption: ?*html.Element = null;
+    for (element.children.items) |child| switch (child) {
+        .element => |inner| if (inner.tag == .caption) {
+            caption = inner;
+            break;
+        },
+        .text => {},
+    };
+
+    if (caption) |cap| {
+        const block = htmlBlockInfo(ctx, node, raw, cap, .table, null, depth);
+        var lines: std.ArrayList(Line) = .empty;
+        var caption_style = ctx.html_block;
+        caption_style.text_align = .center;
+        var builder = InlineBuilder.init(allocator, ctx.withBlock(block).withHtmlBlock(caption_style), &lines);
+        try renderHtmlInlineChildren(allocator, &builder, cap, .{ .dim = true, .color = text_color }, depth + 1);
+        if (builder.spans.items.len > 0) try builder.flush();
+        try out.appendSlice(allocator, lines.items);
+    }
+
+    var table_builder = HtmlTableBuilder{
+        .allocator = allocator,
+        .ctx = ctx,
+        .node = node,
+        .raw = raw,
+        .depth = depth,
+        .rows = std.array_list.Managed([]const []const Span).init(allocator),
+        .row_blocks = std.array_list.Managed(BlockInfo).init(allocator),
+        .alignments = std.array_list.Managed(Align).init(allocator),
+    };
+    for (element.children.items) |child| switch (child) {
+        .element => |inner| switch (inner.tag) {
+            .thead => try table_builder.addRows(inner, true),
+            .tbody, .tfoot => try table_builder.addRows(inner, false),
+            .tr => try table_builder.addRow(inner, false),
+            .caption, .col, .colgroup => {},
+            else => {},
+        },
+        .text => {},
+    };
+    if (table_builder.rows.items.len == 0) return;
+
+    const table_block = htmlBlockInfo(ctx, node, raw, element, .table, null, depth);
+    const header_block = if (table_builder.header_rows > 0 and table_builder.row_blocks.items.len > 0)
+        table_builder.row_blocks.items[0]
+    else
+        table_block;
+    const table = Table{
+        .header_rows = table_builder.header_rows,
+        .background = ctx.html_block.background,
+        .alignments = try table_builder.alignments.toOwnedSlice(),
+        .rows = try table_builder.rows.toOwnedSlice(),
+        .row_blocks = try table_builder.row_blocks.toOwnedSlice(),
+        .table_block = table_block,
+        .header_block = header_block,
+        .prefix = ctx.prefix,
+        .prefix_style = ctx.prefix_style,
+    };
+    const widths = try resolveTableWidths(allocator, table, 0);
+    try appendTableLines(allocator, out, table, widths);
+    if (ctx.state) |state| try state.tables.append(allocator, table);
 }
 
 fn renderInlineChildren(
@@ -1700,7 +2885,7 @@ fn renderInline(
             const text = if (builder.ctx.math) |renderer| renderer.lookup(renderer.context, math) orelse math else math;
             try builder.appendText(text, withColor(style, code_color));
         },
-        .html => |html| try builder.appendHtmlImages(html),
+        .html => |raw| try renderHtmlInlineFragment(allocator, builder, raw, style, depth + 1),
         .mdx_text_expression, .mdx_jsx_text_element => {},
         else => try renderInlineChildren(allocator, builder, node, style, definitions, depth),
     }
@@ -1918,6 +3103,31 @@ fn findLine(content: *const Content, needle: []const u8) ?Line {
     }
     return null;
 }
+
+fn findSpan(content: *const Content, needle: []const u8) ?Span {
+    for (content.lines) |line| {
+        for (line.spans) |span| {
+            if (std.mem.indexOf(u8, span.text, needle) != null) return span;
+        }
+    }
+    return null;
+}
+
+fn lineText(allocator: Allocator, line: Line) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    for (line.spans) |span| try text.appendSlice(allocator, span.text);
+    return text.toOwnedSlice(allocator);
+}
+
+const TestColorResolver = struct {
+    fn get(context: *anyopaque, id: []const u8) ?ui.Color {
+        _ = context;
+        if (std.mem.eql(u8, id, "keybindingLabel.background")) return .{ .r = 1, .g = 2, .b = 3 };
+        if (std.mem.eql(u8, id, "keybindingLabel.foreground")) return .{ .r = 240, .g = 240, .b = 240 };
+        if (std.mem.eql(u8, id, "editor.foreground")) return .{ .r = 9, .g = 8, .b = 7 };
+        return null;
+    }
+};
 
 fn lineContains(allocator: Allocator, line: Line, needle: []const u8) bool {
     var text: std.ArrayList(u8) = .empty;
@@ -2137,7 +3347,8 @@ test "markdown: images use alt text and raw HTML images render" {
     try testing.expect(findLine(&content, "hidden?") != null);
     // A raw HTML image keeps its alt text in the hover renderer.
     try testing.expect(findLine(&content, "minecode") != null);
-    try testing.expect(findLine(&content, "block html") == null);
+    // Raw block HTML renders its text (previously dropped).
+    try testing.expect(findLine(&content, "block html") != null);
 }
 
 test "markdown: raw HTML images keep their source in document mode" {
@@ -2167,8 +3378,224 @@ test "markdown: an align=center wrapper centers its image lines" {
     , .{});
     defer content.deinit();
 
-    try std.testing.expect(findLine(&content, "logo").?.center);
-    try std.testing.expect(!findLine(&content, "left").?.center);
+    try std.testing.expectEqual(ui.TextAlign.center, findLine(&content, "logo").?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.left, findLine(&content, "left").?.text_align);
+}
+
+test "markdown: inline HTML tags render their text styles" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "plain <b>bold</b> <i>italic</i> <code>code</code> <del>gone</del> <u>under</u> " ++
+        "<mark>marked</mark> <small>small</small> <q>quote</q> <kbd>Ctrl</kbd> end");
+    defer content.deinit();
+
+    try testing.expect(findSpan(&content, "bold").?.style.bold orelse false);
+    try testing.expect(findSpan(&content, "italic").?.style.italic orelse false);
+    try testing.expectEqualStrings("code", findSpan(&content, "code").?.text);
+    try testing.expect(findSpan(&content, "gone").?.style.strikethrough orelse false);
+    try testing.expect(findSpan(&content, "under").?.style.underline orelse false);
+    try testing.expect(findSpan(&content, "marked").?.style.background != null);
+    try testing.expect(findSpan(&content, "small").?.style.dim orelse false);
+
+    const quote_line = try lineText(testing.allocator, findLine(&content, "quote").?);
+    defer testing.allocator.free(quote_line);
+    try testing.expect(std.mem.indexOf(u8, quote_line, "“quote”") != null);
+    try testing.expect(findSpan(&content, "Ctrl").?.style.background != null);
+}
+
+test "markdown: inline HTML links and images" {
+    const testing = std.testing;
+    var hover = try parse(testing.allocator, std.testing.io, "<a href=\"https://example.com/a\">site</a> <img src=\"x.png\" alt=\"pic\">");
+    defer hover.deinit();
+    const link = findSpan(&hover, "site").?;
+    try testing.expectEqualStrings("https://example.com/a", link.link.?);
+    try testing.expect(link.style.underline orelse false);
+    try testing.expect(findSpan(&hover, "pic").?.style.dim orelse false);
+
+    var document = try parseDocument(testing.allocator, std.testing.io, "before <img src=\"images/logo.jpg\" alt=\"logo\"> after", .{});
+    defer document.deinit();
+    const image = findSpan(&document, "logo").?.image orelse return error.MissingImage;
+    try testing.expectEqualStrings("images/logo.jpg", image.url);
+}
+
+test "markdown: span style colors and resolved theme variables" {
+    const testing = std.testing;
+    var marker: u8 = 0;
+    var content = try parseWithOptions(testing.allocator, std.testing.io, "<span style=\"color:#ff0000\">red</span> " ++
+        "<span style=\"background-color:var(--vscode-editor-foreground)\">themed</span>", .{ .theme_color = .{ .context = &marker, .get = TestColorResolver.get } });
+    defer content.deinit();
+
+    try testing.expectEqual(ui.Color{ .r = 255, .g = 0, .b = 0 }, findSpan(&content, "red").?.style.color.?);
+    try testing.expectEqual(ui.Color{ .r = 9, .g = 8, .b = 7 }, findSpan(&content, "themed").?.style.background.?);
+}
+
+test "markdown: hover drops non-span style attributes" {
+    const testing = std.testing;
+    const source = try std.fmt.allocPrint(testing.allocator, "<div style=\"color:#ff0000;background-color:#00ff00\">block</div>", .{});
+    defer testing.allocator.free(source);
+
+    var hover = try parse(testing.allocator, std.testing.io, source);
+    defer hover.deinit();
+    const hover_span = findSpan(&hover, "block").?;
+    try testing.expectEqual(ui.Color{ .r = 204, .g = 204, .b = 204 }, hover_span.style.color.?);
+    try testing.expect(hover_span.style.background == null);
+
+    var document = try parseDocument(testing.allocator, std.testing.io, source, .{});
+    defer document.deinit();
+    try testing.expectEqual(ui.Color{ .r = 255, .g = 0, .b = 0 }, findSpan(&document, "block").?.style.color.?);
+    try testing.expectEqual(ui.Color{ .r = 0, .g = 255, .b = 0 }, findLine(&document, "block").?.background.?);
+}
+
+test "markdown: kbd uses keybinding label theme colors" {
+    const testing = std.testing;
+    var marker: u8 = 0;
+    var content = try parseWithOptions(testing.allocator, std.testing.io, "press <kbd>Ctrl</kbd> now", .{ .theme_color = .{ .context = &marker, .get = TestColorResolver.get } });
+    defer content.deinit();
+    const span = findSpan(&content, "Ctrl").?;
+    try testing.expectEqual(ui.Color{ .r = 1, .g = 2, .b = 3 }, span.style.background.?);
+    try testing.expectEqual(ui.Color{ .r = 240, .g = 240, .b = 240 }, span.style.color.?);
+}
+
+test "markdown: block HTML paragraphs, headings and rules" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, std.testing.io, "<div>\n<p>First paragraph</p>\n<h2 id=\"sec\">Section</h2>\n<hr>\n</div>", .{});
+    defer content.deinit();
+
+    try testing.expect(findLine(&content, "First paragraph") != null);
+    const heading = findLine(&content, "Section").?;
+    try testing.expectEqual(BlockKind.heading2, heading.block.kind);
+    try testing.expectEqualStrings("sec", heading.block.anchor.?);
+    var saw_rule = false;
+    for (content.lines) |line| {
+        if (line.rule) saw_rule = true;
+    }
+    try testing.expect(saw_rule);
+}
+
+test "markdown: block HTML lists and pre preserve layout" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, std.testing.io, "<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul>\n" ++
+        "<ol start=\"3\"><li>three</li></ol>\n" ++
+        "<pre>line 1\n  line 2</pre>", .{});
+    defer content.deinit();
+
+    const one = try lineText(testing.allocator, findLine(&content, "one").?);
+    defer testing.allocator.free(one);
+    try testing.expect(std.mem.indexOf(u8, one, "• one") != null);
+    try testing.expect(findLine(&content, "nested") != null);
+    const three = try lineText(testing.allocator, findLine(&content, "three").?);
+    defer testing.allocator.free(three);
+    try testing.expect(std.mem.indexOf(u8, three, "3. three") != null);
+    const code = try lineText(testing.allocator, findLine(&content, "line 2").?);
+    defer testing.allocator.free(code);
+    try testing.expect(std.mem.indexOf(u8, code, "    line 2") != null);
+}
+
+test "markdown: block HTML alignment and background" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, std.testing.io, "<div align=\"center\"><p>centered</p></div>\n" ++
+        "<div style=\"background-color:#112233\"><p>shaded</p></div>\n" ++
+        "<p align=\"right\">right</p>", .{});
+    defer content.deinit();
+
+    try testing.expectEqual(ui.TextAlign.center, findLine(&content, "centered").?.text_align);
+    try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, findLine(&content, "shaded").?.background.?);
+    try testing.expectEqual(ui.TextAlign.right, findLine(&content, "right").?.text_align);
+
+    var hover = try parse(testing.allocator, std.testing.io, "<div style=\"background-color:#112233\"><p>shaded</p></div>");
+    defer hover.deinit();
+    try testing.expect(findLine(&hover, "shaded").?.background == null);
+
+    var table_content = try parseDocument(testing.allocator, std.testing.io, "<div style=\"background-color:#112233\"><table><tr><td>cell</td></tr></table></div>", .{});
+    defer table_content.deinit();
+    try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, table_content.tables[0].background.?);
+    try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, findLine(&table_content, "cell").?.background.?);
+}
+
+test "markdown: html whitespace collapsing and entities" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<p>hello\n   world &amp; <b>bold</b></p>");
+    defer content.deinit();
+    try testing.expectEqual(@as(usize, 1), content.lines.len);
+    const text = try lineText(testing.allocator, content.lines[0]);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("hello world & bold", text);
+}
+
+test "markdown: raw script and style content is dropped" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<script>alert(1)</script><style>.x{color:red}</style><p>visible</p>");
+    defer content.deinit();
+    try testing.expect(findLine(&content, "alert") == null);
+    try testing.expect(findLine(&content, "color") == null);
+    try testing.expect(findLine(&content, "visible") != null);
+}
+
+test "markdown: hidden inline HTML drops its content" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, testing.io, "<p>before <span style=\"display:none\">secret</span> after</p>", .{});
+    defer content.deinit();
+    try testing.expect(findLine(&content, "secret") == null);
+    try testing.expect(findLine(&content, "before") != null);
+    try testing.expect(findLine(&content, "after") != null);
+}
+
+test "markdown: unknown tags keep their children" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<section><custom-tag>kept</custom-tag></section>");
+    defer content.deinit();
+    try testing.expect(findLine(&content, "kept") != null);
+}
+
+test "markdown: details expands its content" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<details><summary>More</summary><p>hidden text</p></details>");
+    defer content.deinit();
+    try testing.expect(findLine(&content, "More") != null);
+    try testing.expect(findLine(&content, "hidden text") != null);
+}
+
+test "markdown: html checkbox list item" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<ul><li><input type=\"checkbox\" checked> done</li></ul>");
+    defer content.deinit();
+    const line = findLine(&content, "done").?;
+    const text = try lineText(testing.allocator, line);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "[x] done") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "•") == null);
+}
+
+test "markdown: html tables render header and body" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, std.testing.io, "<table><caption>Caption</caption><thead><tr><th>Name</th><th>Value</th></tr></thead>" ++
+        "<tbody><tr><td>a</td><td>1</td></tr></tbody></table>", .{});
+    defer content.deinit();
+
+    try testing.expect(findLine(&content, "Caption") != null);
+    try testing.expect(findLine(&content, "Name") != null);
+    try testing.expect(findLine(&content, "a") != null);
+    try testing.expectEqual(@as(usize, 1), content.tables.len);
+    try testing.expectEqual(@as(usize, 1), content.tables[0].header_rows);
+    try testing.expect(content.lines.len > 3);
+}
+
+test "markdown: html table without a header row" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, std.testing.io, "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>", .{});
+    defer content.deinit();
+    try testing.expectEqual(@as(usize, 1), content.tables.len);
+    try testing.expectEqual(@as(usize, 0), content.tables[0].header_rows);
+    try testing.expect(findLine(&content, "a") != null);
+    try testing.expect(findLine(&content, "d") != null);
+}
+
+test "markdown: malformed html does not drop following blocks" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io, "<div><b>bold <p>after</p>\n\nregular *markdown*");
+    defer content.deinit();
+    try testing.expect(findLine(&content, "bold") != null);
+    try testing.expect(findLine(&content, "after") != null);
+    try testing.expect(findLine(&content, "regular") != null);
 }
 
 test "markdown: soft breaks, tabs, entities and escapes" {

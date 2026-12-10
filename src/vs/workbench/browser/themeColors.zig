@@ -76,6 +76,14 @@ pub const ThemeColors = struct {
         return self.composite(raw);
     }
 
+    /// Resolves `id` when the active theme defines it, compositing alpha over
+    /// the theme background. Returns null for color ids the theme leaves
+    /// unset, for surfaces that own their fallback.
+    pub fn colorOptional(self: ThemeColors, id: []const u8) ?ui.Color {
+        const raw = resolve(self.theme, id) orelse return null;
+        return self.composite(raw);
+    }
+
     /// Resolves `id`, falling back to an already-resolved color.
     pub fn colorOr(self: ThemeColors, id: []const u8, fallback: ui.Color) ui.Color {
         const raw = resolve(self.theme, id) orelse return fallback;

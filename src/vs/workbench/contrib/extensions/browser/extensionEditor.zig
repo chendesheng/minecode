@@ -214,7 +214,7 @@ pub const ExtensionEditor = struct {
         const remote = self.service.galleryInfo(extension.identifier);
         const source = try renderAdditionalDetails(self.allocator, extension, remote, self.manifest, self.service.gallery_url);
         defer self.allocator.free(source);
-        self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, .{});
+        self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         const width = self.additionalWidth();
         if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{});
     }
@@ -311,7 +311,7 @@ pub const ExtensionEditor = struct {
             .extensionPack => try self.dependencyContent("extensionPack"),
         };
         defer self.allocator.free(source);
-        self.content = try markdown.parseDocument(self.allocator, self.io, source, .{});
+        self.content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         if (self.width > 0) self.layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, .{});
         self.clampScroll();
     }
@@ -340,6 +340,13 @@ pub const ExtensionEditor = struct {
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
         self.palette = palette;
         self.selection.feedback = theme.ThemeColors.flashFeedback(palette, self.window);
+    }
+
+    fn markdownOptions(self: *const ExtensionEditor) markdown.ParseOptions {
+        return .{ .theme_color = if (self.palette) |palette| .{
+            .context = @constCast(palette),
+            .get = resolveExtensionMarkdownColor,
+        } else null };
     }
 
     fn cycleTab(self: *ExtensionEditor, reverse: bool) !void {
@@ -834,6 +841,17 @@ const TextStyle = struct {
 /// the DOM counterpart of the previous cell painter: one absolutely positioned
 /// span per markdown span, a repeated `─` span for a rule row, and the same
 /// one-cell indentation, clipping and ellipsis behavior.
+fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
+    const palette: *const theme.ThemeColors = @ptrCast(@alignCast(context));
+    return palette.colorOptional(id);
+}
+
+fn markdownRowWidth(row: document.Row) usize {
+    var cells: usize = 0;
+    for (row.spans) |span| cells += markdown.textWidth(span.text);
+    return cells;
+}
+
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
     return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, &.{}, .{ .r = 38, .g = 79, .b = 120 });
 }
@@ -843,7 +861,18 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
     for (layout.rows[start..end], 0..) |row, index| {
-        var col: usize = 1 + row.indent;
+        const row_start: usize = 1 + row.indent;
+        var col: usize = row_start;
+        if (row.text_align != .left) {
+            const row_width = markdownRowWidth(row);
+            const available = (width -| 1) -| row.indent;
+            col += switch (row.text_align) {
+                .center => (available -| row_width) / 2,
+                .right => available -| row_width,
+                else => 0,
+            };
+        }
+        var logical_col: usize = row_start;
         if (row.rule) {
             if (col >= width -| 1) continue;
             const count = (width -| 1) - col;
@@ -855,12 +884,12 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             _ = try appendTextRun(doc, parent, left + col, top + index, count, rule, TextStyle{ .color = dim });
             continue;
         }
-        const content_x = col;
+        const content_x = row_start;
         for (row.spans) |span| {
             if (col >= width) break;
             var style = TextStyle{ .color = foreground, .user_select = .text };
             if (span.style.color) |color| style.color = color;
-            if (span.style.background) |color| style.background = color;
+            if (span.style.background) |color| style.background = color else if (row.background) |color| style.background = color;
             if (span.style.bold orelse false) style.bold = true;
             if (span.style.italic orelse false) style.italic = true;
             if (span.style.underline orelse false) style.underline = true;
@@ -868,8 +897,9 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             defer clipped.deinit(doc.allocator);
             if (clipped.used == 0) continue;
             const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, clipped.text, style);
-            try selection.paintProjectedRow(node, start + index, col - content_x, clipped.used, selection_color, row.copy_info);
+            try selection.paintProjectedRow(node, start + index, logical_col - content_x, clipped.used, selection_color, row.copy_info);
             col += clipped.used;
+            logical_col += clipped.used;
         }
     }
 }

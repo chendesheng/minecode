@@ -27,8 +27,10 @@ pub const Row = struct {
     no_wrap: bool = false,
     block: BlockInfo = .{},
     copy_info: ui.text_selection.RowInfo = .{},
-    /// Inside a raw HTML `<div align="center">` wrapper.
-    center: bool = false,
+    /// Raw HTML alignment (`align`/`text-align`) for this row.
+    text_align: ui.TextAlign = .left,
+    /// Row background from a raw HTML block container (document mode).
+    background: ?ui.Color = null,
 };
 
 pub const Element = struct {
@@ -279,7 +281,8 @@ fn appendLineRows(
             .indent = line.indent,
             .rule = true,
             .block = line.block,
-            .center = line.center,
+            .text_align = line.text_align,
+            .background = line.background,
         });
         try collectLinks(allocator, links, row_index, line.spans);
         return;
@@ -292,7 +295,8 @@ fn appendLineRows(
             .indent = line.indent,
             .no_wrap = true,
             .block = line.block,
-            .center = line.center,
+            .text_align = line.text_align,
+            .background = line.background,
         });
         try collectLinks(allocator, links, row_index, line.spans);
         return;
@@ -312,6 +316,8 @@ fn appendLineRows(
             .continuation = line.continuation,
             .indent = line.indent,
             .block = line.block,
+            .text_align = line.text_align,
+            .background = line.background,
         });
         try collectLinks(allocator, links, row_index, row_spans);
     }
@@ -394,7 +400,8 @@ fn flushLineSegment(
             .continuation = segment_line.continuation,
             .indent = segment_line.indent,
             .block = segment_line.block,
-            .center = segment_line.center,
+            .text_align = segment_line.text_align,
+            .background = segment_line.background,
         });
         try collectLinks(allocator, links, row_index, row_spans_final);
     }
@@ -411,14 +418,19 @@ fn appendImageBlock(
     options: BuildOptions,
 ) !void {
     const cells = imageCells(spec, width, options);
-    const col = if (line.center and width > cells.cols) (width - cells.cols) / 2 else 0;
+    const col = if (width > cells.cols) switch (line.text_align) {
+        .center => (width - cells.cols) / 2,
+        .right => width - cells.cols,
+        else => 0,
+    } else 0;
     const start_row = rows.items.len;
     var index: usize = 0;
     while (index < cells.rows) : (index += 1) {
         try rows.append(.{
             .spans = &.{},
             .block = line.block,
-            .center = line.center,
+            .text_align = line.text_align,
+            .background = line.background,
         });
     }
     try images.append(.{
@@ -769,4 +781,24 @@ test "markdown selection flashes copied prose across wraps without introducing l
     try projection.paintProjectedRow(row, 1, 0, 10, normal, document.rows[1].copy_info);
     try surface.paintFrame();
     try std.testing.expectEqual(ui.cell.packColor(feedback.colors.background), surface.grid().bg[0]);
+}
+
+test "previewDocument: html alignment and background rows" {
+    const testing = std.testing;
+    var content = try markdown.parseDocument(testing.allocator, testing.io, "<div align=\"center\" style=\"background-color:#112233\">shaded</div>", .{});
+    defer content.deinit();
+    var document = try build(testing.allocator, &content, 30, .{});
+    defer document.deinit();
+
+    var found = false;
+    for (document.rows) |row| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(testing.allocator);
+        for (row.spans) |span| try text.appendSlice(testing.allocator, span.text);
+        if (std.mem.indexOf(u8, text.items, "shaded") == null) continue;
+        found = true;
+        try testing.expectEqual(ui.TextAlign.center, row.text_align);
+        try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, row.background.?);
+    }
+    try testing.expect(found);
 }

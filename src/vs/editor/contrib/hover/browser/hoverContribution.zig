@@ -120,7 +120,9 @@ pub const MountedHover = struct {
         self.hover.setTheme(theme_mod.hoverTheme(theme));
         const bg = if (theme) |colors| theme_mod.optionalColor(colors, "textCodeBlock.background") else null;
         self.hover_participant.setCodeBackground(bg);
+        self.hover_participant.setTheme(theme);
         self.inlay_hover_participant.setCodeBackground(bg);
+        self.inlay_hover_participant.setTheme(theme);
     }
 
     fn onConfigurationChanged(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
