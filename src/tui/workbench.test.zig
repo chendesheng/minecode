@@ -6372,9 +6372,9 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     defer allocator.free(path_b);
     const path_j = try std.fmt.allocPrint(allocator, "{s}/j.ts", .{base});
     defer allocator.free(path_j);
-    const path_dir = try std.fmt.allocPrint(allocator, "{s}/dir", .{base});
+    const path_dir = try std.fs.path.join(allocator, &.{ base, "dir" });
     defer allocator.free(path_dir);
-    const path_inner = try std.fmt.allocPrint(allocator, "{s}/dir/inner.ts", .{base});
+    const path_inner = try std.fs.path.join(allocator, &.{ base, "dir", "inner.ts" });
     defer allocator.free(path_inner);
 
     const window = try TestWindow.init(allocator, io, &.{path_a}, 90, 20);
