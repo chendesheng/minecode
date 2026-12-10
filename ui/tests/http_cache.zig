@@ -349,3 +349,38 @@ test "http cache: HeaderList packing, aliasing, compaction and O(1) LRU order" {
     r2_miss.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 4), fake.calls);
 }
+
+test "http cache: concurrent publishes keep one cache" {
+    const testing = std.testing;
+    var runtime = ui.image.Runtime.init(testing.allocator);
+    defer runtime.deinit();
+
+    const count = 4;
+    var candidates: [count]*ui.http_cache.Cache = undefined;
+    for (&candidates) |*candidate| candidate.* = try ui.http_cache.Cache.init(testing.allocator, 4096, std.testing.io);
+
+    var results: [count]*ui.http_cache.Cache = undefined;
+    var ready = std.atomic.Value(u32).init(0);
+    const Runner = struct {
+        runtime: *ui.image.Runtime,
+        candidate: *ui.http_cache.Cache,
+        result: **ui.http_cache.Cache,
+        ready: *std.atomic.Value(u32),
+        fn run(self: @This()) void {
+            _ = self.ready.fetchAdd(1, .release);
+            while (self.ready.load(.acquire) < count) std.atomic.spinLoopHint();
+            self.result.* = self.runtime.publishHttpCache(self.candidate);
+        }
+    };
+    var threads: [count]std.Thread = undefined;
+    for (0..count) |index| {
+        threads[index] = try std.Thread.spawn(.{}, Runner.run, .{Runner{
+            .runtime = &runtime,
+            .candidate = candidates[index],
+            .result = &results[index],
+            .ready = &ready,
+        }});
+    }
+    for (threads) |thread| thread.join();
+    for (results) |result| try testing.expectEqual(results[0], result);
+}

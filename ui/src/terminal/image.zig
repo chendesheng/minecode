@@ -380,6 +380,25 @@ pub const Runtime = struct {
         self.* = undefined;
     }
 
+    /// Publishes a candidate HTTP cache on this runtime. Remote image loads
+    /// run concurrently and may each create a candidate; exactly one is kept
+    /// and the losers are destroyed here.
+    pub fn publishHttpCache(self: *Runtime, candidate: *http_cache.Cache) *http_cache.Cache {
+        const previous = @cmpxchgStrong(
+            ?*http_cache.Cache,
+            &self.http_cache,
+            @as(?*http_cache.Cache, null),
+            @as(?*http_cache.Cache, candidate),
+            .acq_rel,
+            .acquire,
+        );
+        if (previous) |cache| {
+            candidate.deinit();
+            return cache.?;
+        }
+        return candidate;
+    }
+
     pub fn enabled(self: *const Runtime) bool {
         return self.protocol != .none;
     }

@@ -460,10 +460,14 @@ pub const Store = struct {
     /// shares responses (all Markdown previews in a window, for example).
     fn httpCache(self: *Store, io: Io) ?*http_cache.Cache {
         const runtime = self.runtime orelse return null;
-        if (runtime.http_cache == null) {
-            runtime.http_cache = http_cache.Cache.init(runtime.allocator, http_cache.default_max_bytes, io) catch return null;
-        }
-        return runtime.http_cache;
+        // Remote image loads run concurrently on the worker group. Creating the
+        // shared cache with a plain null check lets two loads allocate a cache
+        // each; the last write wins and the other cache (and its stored
+        // responses) leaks. Publish one candidate atomically and destroy the
+        // losers.
+        if (@atomicLoad(?*http_cache.Cache, &runtime.http_cache, .acquire)) |cache| return cache;
+        const created = http_cache.Cache.init(runtime.allocator, http_cache.default_max_bytes, io) catch return null;
+        return runtime.publishHttpCache(created);
     }
 
     fn callFetch(fetch: Fetch, allocator: Allocator, io: Io, fetch_request: FetchRequest) anyerror!FetchResponse {
