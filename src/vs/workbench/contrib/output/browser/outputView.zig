@@ -2,13 +2,18 @@
 // Retains a single read-only, file-backed model and renders its visible lines
 // as a DOM body. The body surface is the shared `domViewSurface.BodySurface`
 // helper: the channel title row, the output text lines and the no-channel
-// message are absolutely positioned spans over the panel background. Filters,
-// full editor-backed selection/link behavior and the channel dropdown remain
-// portable gaps. Left/right select adjacent channels, vertical keys scroll.
+// message are absolutely positioned spans over the panel background. Text
+// filtering is a terminal adaptation on Ctrl+F (comma-separated include terms,
+// `!` exclusion); the filter widget, editor-backed selection/links and channel
+// dropdown remain portable gaps. Left/right select adjacent channels, vertical
+// keys scroll.
 const std = @import("std");
 const ui = @import("ui");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
+const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
+const QuickItem = @import("../../../../platform/quickinput/common/quickInput.zig").Item;
+const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 const views_mod = @import("../../../services/views/common/viewsService.zig");
 const Layout = @import("../../../services/layout/browser/layoutService.zig");
 const PaneCompositePart = @import("../../../browser/parts/paneCompositePart.zig");
@@ -21,7 +26,15 @@ pub const OutputViewPane = struct {
     views: views_mod.IViewsService,
     pane: *PaneCompositePart.PaneCompositePart,
     layout: Layout.IWorkbenchLayoutService,
-    host: struct { context: *anyopaque, changed: *const fn (*anyopaque) void },
+    host: struct {
+        context: *anyopaque,
+        changed: *const fn (*anyopaque) void,
+        open_path: ?*const fn (*anyopaque, []const u8) void = null,
+    },
+    quick_input: ?*QuickInputService = null,
+    /// When enabled new output keeps the bottom row visible; scrolling up
+    /// turns it off until the view is returned to the bottom.
+    auto_scroll: bool = true,
     scroll: usize = 0,
     page_rows: usize = 1,
     body: ViewBody = .{},
@@ -55,6 +68,7 @@ pub const OutputViewPane = struct {
     }
     fn onActiveChanged(_: void, self: *OutputViewPane) !void {
         self.scroll = 0;
+        self.auto_scroll = true;
         self.host.changed(self.host.context);
     }
     fn onPanelOpened(_: PaneCompositePart.OpenEvent, self: *OutputViewPane) !void {
@@ -71,13 +85,45 @@ pub const OutputViewPane = struct {
     }
 
     pub fn handleKey(self: *OutputViewPane, event: *const ui.KeyEvent) !bool {
+        if (event.key == .enter) {
+            try self.pickChannel();
+            return true;
+        }
+        if (event.key == .char and event.key.char == 'f' and event.mods.ctrl and !event.mods.alt) {
+            try self.startFilter();
+            return true;
+        }
+        if (event.key == .escape and self.service.filterText() != null) {
+            try self.service.setFilterText("");
+            self.scroll = 0;
+            self.host.changed(self.host.context);
+            return true;
+        }
         switch (event.key) {
-            .up => self.scroll +|= 1,
-            .down => self.scroll -|= 1,
-            .page_up => self.scroll +|= self.page_rows,
-            .page_down => self.scroll -|= self.page_rows,
-            .home => self.scroll = std.math.maxInt(usize),
-            .end => self.scroll = 0,
+            .up => {
+                self.scroll +|= 1;
+                self.auto_scroll = false;
+            },
+            .down => {
+                self.scroll -|= 1;
+                if (self.scroll == 0) self.auto_scroll = true;
+            },
+            .page_up => {
+                self.scroll +|= self.page_rows;
+                self.auto_scroll = false;
+            },
+            .page_down => {
+                self.scroll -|= self.page_rows;
+                if (self.scroll == 0) self.auto_scroll = true;
+            },
+            .home => {
+                self.scroll = std.math.maxInt(usize);
+                self.auto_scroll = false;
+            },
+            .end => {
+                self.scroll = 0;
+                self.auto_scroll = true;
+            },
             .left => try self.service.cycleChannels(true),
             .right => try self.service.cycleChannels(false),
             else => return false,
@@ -86,8 +132,117 @@ pub const OutputViewPane = struct {
         return true;
     }
 
+    const ChannelPick = struct {
+        allocator: std.mem.Allocator,
+        arena: std.heap.ArenaAllocator,
+        service: *OutputService,
+        items: []const QuickPickItem,
+
+        fn destroy(self: *ChannelPick) void {
+            self.arena.deinit();
+            self.allocator.destroy(self);
+        }
+
+        fn selected(context: *anyopaque, item: ?*const QuickItem) !void {
+            const self: *ChannelPick = @ptrCast(@alignCast(context));
+            defer self.destroy();
+            const selected_item = item orelse return;
+            _ = try self.service.showChannel(selected_item.id);
+        }
+    };
+
+    fn pickChannel(self: *OutputViewPane) !void {
+        const input = self.quick_input orelse return;
+        if (self.service.channels.items.len == 0) return;
+        const state = try self.service.allocator.create(ChannelPick);
+        state.* = .{
+            .allocator = self.service.allocator,
+            .arena = .init(self.service.allocator),
+            .service = self.service,
+            .items = &.{},
+        };
+        errdefer state.destroy();
+        const a = state.arena.allocator();
+        const items = try a.alloc(QuickPickItem, self.service.channels.items.len);
+        for (self.service.channels.items, items) |channel, *item| item.* = .{ .item = .{
+            .id = try a.dupe(u8, channel.descriptor.id),
+            .label = try a.dupe(u8, channel.descriptor.label),
+        } };
+        state.items = items;
+        const active_id = if (self.service.active) |channel| channel.descriptor.id else null;
+        try input.pick(items, .{ .placeholder = "Select an output channel", .active_id = active_id }, ChannelPick.selected, state);
+    }
+
+    fn startFilter(self: *OutputViewPane) !void {
+        const input = self.quick_input orelse return;
+        const placeholder = self.service.filterText() orelse "";
+        try input.input(placeholder, filterAccepted, self);
+    }
+
+    fn filterAccepted(context: *anyopaque, value: ?[]const u8) !void {
+        const self: *OutputViewPane = @ptrCast(@alignCast(context));
+        try self.service.setFilterText(value orelse "");
+        self.scroll = 0;
+        self.host.changed(self.host.context);
+    }
+
+    pub fn handleMouse(self: *OutputViewPane, event: *const ui.MouseEvent, content: ui.Rect) bool {
+        if (event.kind != .down or event.button != .left) return false;
+        const active = self.service.active orelse return false;
+        const content_y = content.y.snap();
+        if (event.y <= content_y) return false;
+        const line_number = self.visibleLineNumber(active.model.content, event.y - content_y - 1) orelse return false;
+        const target = linkTarget(line_number) orelse return false;
+        if (self.host.open_path) |open| open(self.host.context, target);
+        return true;
+    }
+
+    fn visibleLineNumber(self: *OutputViewPane, text: []const u8, row: usize) ?[]const u8 {
+        const filters: @import("outputServices.zig").OutputFilters = .{
+            .text = self.service.filterText(),
+            .trace = self.service.filter_trace,
+            .debug = self.service.filter_debug,
+            .info = self.service.filter_info,
+            .warning = self.service.filter_warning,
+            .error_level = self.service.filter_error,
+        };
+        var visible_count: usize = 0;
+        var counter = std.mem.splitScalar(u8, text, '\n');
+        while (counter.next()) |line| {
+            if (@import("outputServices.zig").matchesOutputFilters(filters, std.mem.trimEnd(u8, line, "\r"))) visible_count += 1;
+        }
+        const max_scroll = visible_count -| self.page_rows;
+        const scroll = @min(self.scroll, max_scroll);
+        const first = max_scroll - scroll;
+        var visible: usize = 0;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            const trimmed = std.mem.trimEnd(u8, line, "\r");
+            if (!@import("outputServices.zig").matchesOutputFilters(filters, trimmed)) continue;
+            if (visible < first) {
+                visible += 1;
+                continue;
+            }
+            if (visible - first == row) return trimmed;
+            visible += 1;
+        }
+        return null;
+    }
+
     pub fn scrollBy(self: *OutputViewPane, lines: isize) void {
-        if (lines > 0) self.scroll +|= @intCast(lines) else self.scroll -|= @intCast(-lines);
+        if (lines > 0) {
+            self.scroll +|= @intCast(lines);
+            self.auto_scroll = false;
+        } else {
+            self.scroll -|= @intCast(-lines);
+            if (self.scroll == 0) self.auto_scroll = true;
+        }
+        self.host.changed(self.host.context);
+    }
+
+    pub fn toggleAutoScroll(self: *OutputViewPane) void {
+        self.auto_scroll = !self.auto_scroll;
+        if (self.auto_scroll) self.scroll = 0;
         self.host.changed(self.host.context);
     }
 
@@ -117,20 +272,54 @@ pub const OutputViewPane = struct {
         bg: ui.Color,
     ) !void {
         const root = try self.body.update(x, y, width, height, bg);
+        if (self.auto_scroll) self.scroll = 0;
         const active = self.service.active;
+        var title_buffer: [256]u8 = undefined;
+        const title: ?[]const u8 = if (active) |channel| blk: {
+            if (self.service.filterText()) |filter| {
+                break :blk std.fmt.bufPrint(&title_buffer, "{s}  [filter: {s}]", .{ channel.descriptor.label, filter }) catch channel.descriptor.label;
+            }
+            break :blk channel.descriptor.label;
+        } else null;
         try renderBodyDom(
             root,
             ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)),
-            if (active) |channel| channel.descriptor.label else null,
+            title,
             if (active) |channel| channel.model.content else "",
             &self.scroll,
             &self.page_rows,
             focused,
             fg,
+            .{
+                .text = self.service.filterText(),
+                .trace = self.service.filter_trace,
+                .debug = self.service.filter_debug,
+                .info = self.service.filter_info,
+                .warning = self.service.filter_warning,
+                .error_level = self.service.filter_error,
+            },
         );
         try self.body.paint(grid);
     }
 };
+
+/// Extracts the leading `path:line[:col]` or `path(line,col)` target from an
+/// output line. Only path-shaped tokens are returned so ordinary log text
+/// remains non-clickable.
+pub fn linkTarget(line: []const u8) ?[]const u8 {
+    const trimmed = std.mem.trimStart(u8, line, " \t");
+    if (trimmed.len == 0) return null;
+    const colon_start: usize = if (trimmed.len > 2 and std.ascii.isAlphabetic(trimmed[0]) and trimmed[1] == ':') 2 else 0;
+    const colon = std.mem.indexOfScalarPos(u8, trimmed, colon_start, ':');
+    const paren = std.mem.indexOfScalar(u8, trimmed, '(');
+    const split = if (colon) |c| if (paren) |p| @min(c, p) else c else paren orelse return null;
+    var candidate = std.mem.trim(u8, trimmed[0..split], " \t\"'`()[]");
+    if (std.mem.lastIndexOfScalar(u8, candidate, ' ')) |space| candidate = candidate[space + 1 ..];
+    if (candidate.len == 0) return null;
+    if (std.mem.indexOfScalar(u8, candidate, '.') == null and std.mem.indexOfScalar(u8, candidate, '/') == null) return null;
+    if (std.fs.path.isAbsolute(candidate) or std.mem.startsWith(u8, candidate, ".")) return candidate;
+    return candidate;
+}
 
 /// Builds the output body under `doc`'s root: the channel title row (or the
 /// no-channel message), then the visible lines selected by the existing
@@ -145,6 +334,7 @@ fn renderBodyDom(
     page_rows: *usize,
     focused: bool,
     fg: ui.Color,
+    filters: @import("outputServices.zig").OutputFilters,
 ) !void {
     const doc = root.document;
     const left = rect.x.snap();
@@ -159,17 +349,28 @@ fn renderBodyDom(
     try appendTextSpan(doc, root, left, top, width, label, fg, focused);
     if (height <= 1) return;
     page_rows.* = height - 1;
-    const count = std.mem.count(u8, text, "\n") + 1;
-    const max_scroll = count -| page_rows.*;
+    var visible: usize = 0;
+    var counter = std.mem.splitScalar(u8, text, '\n');
+    while (counter.next()) |line| {
+        if (@import("outputServices.zig").matchesOutputFilters(filters, std.mem.trimEnd(u8, line, "\r"))) visible += 1;
+    }
+    const max_scroll = visible -| page_rows.*;
     scroll.* = @min(scroll.*, max_scroll);
     const first = max_scroll - scroll.*;
     var lines = std.mem.splitScalar(u8, text, '\n');
-    var index: usize = 0;
-    while (lines.next()) |line| : (index += 1) {
-        if (index < first) continue;
-        const row = index - first;
-        if (row >= page_rows.*) break;
-        try appendTextSpan(doc, root, left, top + 1 + row, width, std.mem.trimEnd(u8, line, "\r"), fg, false);
+    var visible_index: usize = 0;
+    var rendered: usize = 0;
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trimEnd(u8, line, "\r");
+        if (!@import("outputServices.zig").matchesOutputFilters(filters, trimmed)) continue;
+        if (visible_index < first) {
+            visible_index += 1;
+            continue;
+        }
+        if (rendered >= page_rows.*) break;
+        try appendTextSpan(doc, root, left, top + 1 + rendered, width, trimmed, fg, false);
+        rendered += 1;
+        visible_index += 1;
     }
 }
 
@@ -234,7 +435,7 @@ test "View: output body builds the title, lines and no-channel message" {
 
     var scroll: usize = 0;
     var page_rows: usize = 0;
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg, .{});
     try std.testing.expectEqual(@as(usize, 3), page_rows);
     // Bottom-anchored: scroll 0 shows the tail, so "two", "three" and "four".
     const title = root.firstChild().?;
@@ -260,13 +461,21 @@ test "View: output body builds the title, lines and no-channel message" {
     // Scrolling up keeps the existing offset semantics: one line per unit.
     scroll = 1;
     root.clearChildren();
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{});
     try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
 
     // Without an active channel the body is the no-channel message only.
     root.clearChildren();
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg);
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg, .{});
     try std.testing.expect(root.firstChild() != null);
     try std.testing.expect(root.firstChild().?.nextSibling() == null);
     try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.asText().data);
+
+    // Filtered rendering keeps only matching lines and clamps scrolling to the
+    // filtered count.
+    scroll = 0;
+    root.clearChildren();
+    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{ .text = "two" });
+    try std.testing.expectEqual(@as(usize, 3), page_rows);
+    try std.testing.expectEqualStrings("two", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
 }

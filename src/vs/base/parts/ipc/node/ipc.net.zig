@@ -41,13 +41,21 @@ pub const Server = struct {
     pub fn listen(allocator: Allocator, io: Io, env: std.process.Environ) !Server {
         const path = try createRandomIPCHandle(allocator, io, env);
         errdefer allocator.free(path);
+        return listenAt(allocator, io, path);
+    }
+
+    /// Listens on an owner-chosen endpoint. The pty host receives its socket
+    /// from the starter, matching nodePtyHostStarter's managed IPC handle.
+    pub fn listenAt(allocator: Allocator, io: Io, path: []const u8) !Server {
+        const owned_path = try allocator.dupe(u8, path);
+        errdefer allocator.free(owned_path);
         const listener = if (windows)
-            try win.Listener.listen(path, allocator)
+            try win.Listener.listen(owned_path, allocator)
         else blk: {
-            const address = try Io.net.UnixAddress.init(path);
+            const address = try Io.net.UnixAddress.init(owned_path);
             break :blk try address.listen(io, .{});
         };
-        return .{ .allocator = allocator, .path = path, .listener = listener };
+        return .{ .allocator = allocator, .path = owned_path, .listener = listener };
     }
 
     pub fn accept(self: *Server, io: Io, timeout_ms: u32) !Connection {

@@ -18,7 +18,7 @@ test "ProblemPatternRegistry - msCompile: upstream single-line diagnostics" {
         .{ .line = "  12>c:/workspace/Main.cs(42,7,43,2): subcategory fatal error CS9999: Complex diagnostics", .code = "CS9999", .message = "Complex diagnostics", .severity = Severity.Error },
     };
     for (cases, 0..) |case, index| {
-        const result = (try matcher.match(arena.allocator(), case.line)) orelse return error.MissingMatch;
+        const result = (try matcher.match(arena.allocator(), case.line, "/workspace")) orelse return error.MissingMatch;
         try std.testing.expectEqualStrings(case.message, result.marker.message);
         try std.testing.expectEqual(case.severity, result.marker.severity);
         if (case.code) |code| try std.testing.expectEqualStrings(code, result.marker.code.?) else try std.testing.expectEqual(@as(?[]const u8, null), result.marker.code);
@@ -29,5 +29,5 @@ test "ProblemPatternRegistry - msCompile: upstream single-line diagnostics" {
             try std.testing.expectEqual(@as(u32, 2), result.marker.end_column);
         }
     }
-    try std.testing.expect((try matcher.match(arena.allocator(), "warning: The variable 'x' is declared but never used")) == null);
+    try std.testing.expect((try matcher.match(arena.allocator(), "warning: The variable 'x' is declared but never used", null)) == null);
 }

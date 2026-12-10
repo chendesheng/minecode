@@ -195,7 +195,6 @@ pub const Extensions = struct {
     terminal_completions: ?TerminalSuggestAddon = null,
     secret_state: @import("mainThreadSecretState.zig").SecretState = .{},
     accounts: @import("mainThreadAuthentication.zig").Accounts = undefined,
-    task_service: @import("../../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService = undefined,
     task_actor: @import("mainThreadTask.zig").MainThreadTask = undefined,
     message_service: @import("mainThreadMessageService.zig").MainThreadMessageService = undefined,
     commands_actor: ?MainThreadCommands = null,
@@ -802,18 +801,13 @@ pub const Extensions = struct {
         } };
         try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
-        try self.task_service.init(allocator, services.common.commands, services.common.quick_input, self.descriptions, .{
+        services.task_service.attachExtensionHost(self.descriptions, .{
             .context = self,
-            .window = services.window,
-            .workspace = .{ .context = services.workspace, .io = services.window.io },
-            .marker_service = services.marker_service,
             .activate = activateTaskType,
-            .run_terminal = runTaskInTerminal,
-            .terminate_terminal = terminalDispose,
+            .custom_execution_terminal = runTaskInTerminal,
         });
-        errdefer self.task_service.deinit();
-        try self.task_service.execution_context.bind((try services.context_keys(services.common.context)).interface());
-        self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = self.task_service.interface() };
+        errdefer services.task_service.detachExtensionHost();
+        self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = services.task_service.interface() };
         errdefer self.task_actor.deinit();
         for (self.descriptions) |extension| {
             if (!std.ascii.eqlIgnoreCase(extension.identifier, "vscode.terminal-suggest")) continue;
@@ -909,9 +903,9 @@ pub const Extensions = struct {
         if (self.terminal_completions) |*session| session.deinit();
         self.secret_state.deinit();
         self.accounts.deinit();
-        self.task_service.cancelPending();
         self.task_actor.deinit();
-        self.task_service.deinit();
+        self.services.task_service.cancelPending();
+        self.services.task_service.detachExtensionHost();
         if (self.inline_trigger_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.trigger");
         if (self.inline_hide_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.hide");
         if (self.inline_commit_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.commit");
@@ -1018,7 +1012,11 @@ pub const Extensions = struct {
             if (owner.commands_actor) |*actor| actor.extensions = owner.descriptions;
             owner.accounts.extensions = owner.descriptions;
             owner.accounts.action.extensions = owner.descriptions;
-            owner.task_service.extensions = owner.descriptions;
+            owner.services.task_service.attachExtensionHost(owner.descriptions, .{
+                .context = owner,
+                .activate = activateTaskType,
+                .custom_execution_terminal = runTaskInTerminal,
+            });
             for (self.delta.added) |description| owner.activateAddedExtension(description) catch {};
             self.completion.complete(self.completion.context, true);
             owner.requestRender();
@@ -4859,7 +4857,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 try driveGalleryTerminal(wb);
                 if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
-                    if (host.task_service.active.count() == 0) return;
+                    if (host.services.task_service.active.count() == 0) return;
                 } else |_| {}
                 time_compat.sleepMillis(io, 10);
             }
@@ -5045,11 +5043,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const task_deadline = time_compat.milliTimestamp(io) + 90_000;
             while (time_compat.milliTimestamp(io) < task_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (host.task_service.pending == null and picker.isVisible() and picker.rows.items.len > 0) break;
+                if (host.services.task_service.pending == null and picker.isVisible() and picker.rows.items.len > 0) break;
                 time_compat.sleepMillis(io, 10);
             }
             if (!picker.isVisible() or picker.rows.items.len == 0) {
-                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.isVisible(), host.task_service.providers.count(), host.task_service.tasks.len });
+                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.isVisible(), host.services.task_service.providers.count(), host.services.task_service.tasks.len });
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "gradle") == null) continue;
                     channel.model.update(.Append, null) catch continue;
@@ -5070,7 +5068,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 try driveGalleryTerminal(wb);
                 if (std.Io.Dir.cwd().access(io, output, .{})) |_| {
-                    if (host.task_service.active.count() == 0) break;
+                    if (host.services.task_service.active.count() == 0) break;
                 } else |_| {}
                 time_compat.sleepMillis(io, 10);
             }
@@ -5707,8 +5705,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var result: TaskResult = .{ .workbench = wb };
             defer result.output.deinit(std.testing.allocator);
             defer if (result.output_listener) |listener| listener.dispose();
-            const listener = try host.task_service.on_did_state_change.listen(&result, TaskResult.changed);
-            defer host.task_service.on_did_state_change.unlisten(listener);
+            const listener = try host.services.task_service.on_did_state_change.listen(&result, TaskResult.changed);
+            defer host.services.task_service.on_did_state_change.unlisten(listener);
             try wb.commands.execute("workbench.action.tasks.runTask");
             try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
             picker.accept();
@@ -10197,14 +10195,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const picker = workbench.quick_access.inputService().pickerRef();
             try std.testing.expectEqualStrings("fixture", picker.activeItem().?.id);
             picker.accept();
-            try std.testing.expect(ext.task_service.pending != null);
+            try std.testing.expect(ext.services.task_service.pending != null);
             try std.testing.expect(!workbench.quick_access.isOpen());
             const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (ext.task_service.pending != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+            while (ext.services.task_service.pending != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 1);
             }
-            try std.testing.expect(ext.task_service.pending == null);
+            try std.testing.expect(ext.services.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
         }
@@ -10414,7 +10412,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
-            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            try std.testing.expectEqual(@as(usize, 0), ext.services.task_service.active.count());
             // CustomExecution supplies an actual extension-owned PTY; no
             // native shell or simulated process event is substituted.
             result = .{};
@@ -10426,7 +10424,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
-            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            try std.testing.expectEqual(@as(usize, 0), ext.services.task_service.active.count());
             try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
         }
 

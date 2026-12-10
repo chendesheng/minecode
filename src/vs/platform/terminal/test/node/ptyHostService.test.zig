@@ -1,0 +1,109 @@
+// Port of the host/client boundary exercised by
+// `src/vs/platform/terminal/test/node/ptyHostService.test.ts`.
+const std = @import("std");
+const builtin = @import("builtin");
+const pty_host = @import("../../node/ptyHost.zig");
+const service = @import("../../node/ptyHostService.zig");
+
+test "pty host serves a child process over the IPC boundary" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var random: [8]u8 = undefined;
+    try io.randomSecure(&random);
+    const endpoint = try std.fmt.allocPrint(allocator, "/tmp/minecode-pty-test-{s}.sock", .{&std.fmt.bytesToHex(random, .lower)});
+    defer allocator.free(endpoint);
+    const Thread = struct {
+        fn run(endpoint_path: []const u8) void {
+            _ = pty_host.run(std.heap.page_allocator, std.testing.io, endpoint_path) catch {};
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Thread.run, .{endpoint});
+    defer thread.join();
+    var client: *service.PtyHostService = undefined;
+    var attempts: usize = 0;
+    while (attempts < 200) : (attempts += 1) {
+        client = service.PtyHostService.connect(allocator, io, endpoint) catch {
+            io.sleep(.fromMilliseconds(5), .awake) catch {};
+            continue;
+        };
+        break;
+    } else return error.HostNotReady;
+    defer client.deinit();
+    const child = client.spawn(.{ .shell = "/bin/sh", .args = &.{ "-c", "printf hello; exit 3" } }) catch |err| switch (err) {
+        error.PtyHostSpawnFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    defer child.deinit();
+    var polls: usize = 0;
+    while (child.exit == null and polls < 500) : (polls += 1) {
+        if (client.fd()) |fd| {
+            var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            if ((std.posix.poll(&fds, 100) catch 0) == 0) continue;
+        }
+        if (!(client.poll() catch false)) break;
+    }
+    try std.testing.expectEqualStrings("hello", child.takeData());
+    try std.testing.expectEqual(@as(?i32, 3), child.exit.?.code);
+}
+
+test "pty host client dispatches response, data and exit frames" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
+    const protocol = @import("../../common/ptyHostProtocol.zig");
+    var random: [8]u8 = undefined;
+    try io.randomSecure(&random);
+    const endpoint = try std.fmt.allocPrint(allocator, "/tmp/minecode-pty-mock-{s}.sock", .{&std.fmt.bytesToHex(random, .lower)});
+    defer allocator.free(endpoint);
+    const Server = struct {
+        fn run(path: []const u8) void {
+            const a = std.heap.page_allocator;
+            var server = ipc.Server.listenAt(a, std.testing.io, path) catch return;
+            defer server.deinit(std.testing.io);
+            var connection = server.accept(std.testing.io, 5_000) catch return;
+            defer connection.close(std.testing.io);
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const request = (protocol.readValue(arena.allocator(), std.testing.io, connection) catch return) orelse return;
+            _ = request;
+            var object: std.json.ObjectMap = .empty;
+            object.put(arena.allocator(), "type", .{ .string = "response" }) catch return;
+            object.put(arena.allocator(), "requestId", .{ .integer = 1 }) catch return;
+            object.put(arena.allocator(), "id", .{ .integer = 7 }) catch return;
+            object.put(arena.allocator(), "pid", .{ .integer = 1234 }) catch return;
+            protocol.writeValue(a, std.testing.io, connection, .{ .object = object }) catch return;
+            object = .empty;
+            object.put(arena.allocator(), "type", .{ .string = "data" }) catch return;
+            object.put(arena.allocator(), "id", .{ .integer = 7 }) catch return;
+            const encoded = protocol.encodeBytes(arena.allocator(), "hello") catch return;
+            object.put(arena.allocator(), "data", .{ .string = encoded }) catch return;
+            protocol.writeValue(a, std.testing.io, connection, .{ .object = object }) catch return;
+            object = .empty;
+            object.put(arena.allocator(), "type", .{ .string = "exit" }) catch return;
+            object.put(arena.allocator(), "id", .{ .integer = 7 }) catch return;
+            object.put(arena.allocator(), "code", .{ .integer = 0 }) catch return;
+            protocol.writeValue(a, std.testing.io, connection, .{ .object = object }) catch return;
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Server.run, .{endpoint});
+    defer thread.join();
+    var client: *service.PtyHostService = undefined;
+    var attempts: usize = 0;
+    while (attempts < 200) : (attempts += 1) {
+        client = service.PtyHostService.connect(allocator, io, endpoint) catch {
+            io.sleep(.fromMilliseconds(5), .awake) catch {};
+            continue;
+        };
+        break;
+    } else return error.HostNotReady;
+    defer client.deinit();
+    const process = try client.spawn(.{ .shell = "/bin/sh" });
+    defer process.deinit();
+    try std.testing.expectEqual(@as(?u32, 1234), process.pid);
+    _ = try client.poll();
+    try std.testing.expectEqualStrings("hello", process.takeData());
+    _ = try client.poll();
+    try std.testing.expectEqual(@as(?i32, 0), process.takeExit().?.code);
+}

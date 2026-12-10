@@ -43,6 +43,8 @@ pub const IWorkbenchOptions = struct {
     profile_storage_path: ?[]const u8 = null,
     application_storage_path: ?[]const u8 = null,
     workspace_storage_path: ?[]const u8 = null,
+    /// Run terminal processes through the native out-of-process pty host.
+    pty_host: bool = false,
 };
 
 pub const Workbench = struct {

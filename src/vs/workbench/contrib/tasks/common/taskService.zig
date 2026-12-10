@@ -3,19 +3,42 @@
 const std = @import("std");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
 
 pub const ITaskProvider = struct {
     context: *anyopaque,
     provide_tasks: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror![]const std.json.Value,
+    /// Resolves a configuring task (a tasks.json entry without an execution)
+    /// through the provider that owns its definition. Upstream `resolveTask`.
+    resolve_task: ?*const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror!?std.json.Value = null,
+};
+
+pub const TaskEventKind = enum {
+    custom_accepted,
+    custom_finished,
+    start,
+    active,
+    inactive,
+    process_started,
+    process_ended,
+    terminated,
+    problem_matcher_started,
+    problem_matcher_ended,
+    end,
 };
 
 pub const TaskEvent = struct {
-    kind: enum { custom_accepted, start, process_started, process_ended, end },
+    kind: TaskEventKind,
+    /// Task identity, used for dependency edges and task-scoped lookups.
     id: []const u8,
+    /// Unique execution identity for this instance of the task.
+    execution_id: ?[]const u8 = null,
     task: std.json.Value,
     terminal_id: usize,
     process_id: ?i64 = null,
     exit_code: ?i32 = null,
+    duration_ms: ?u64 = null,
+    has_errors: bool = false,
 };
 
 /// Context keys are updated from the extension host's supported-execution
@@ -61,6 +84,7 @@ pub const ITaskService = struct {
     create_task_id: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror![]const u8,
     register_supported_executions: *const fn (*anyopaque, ?bool, ?bool, ?bool) void,
     register_task_provider: *const fn (*anyopaque, ITaskProvider, []const u8) anyerror!IDisposable,
+    extension_callback_task_complete: ?*const fn (*anyopaque, []const u8, ?i32) anyerror!void = null,
 
     pub fn fetchTasks(self: @This(), arena: std.mem.Allocator, filter: std.json.Value) ![]const std.json.Value {
         return self.fetch_tasks(self.context, arena, filter);
@@ -89,7 +113,14 @@ pub const ITaskService = struct {
     pub fn registerTaskProvider(self: @This(), provider: ITaskProvider, kind: []const u8) !IDisposable {
         return self.register_task_provider(self.context, provider, kind);
     }
+
+    pub fn extensionCallbackTaskComplete(self: @This(), id: []const u8, result: ?i32) !void {
+        const callback = self.extension_callback_task_complete orelse return error.UnsupportedTask;
+        return callback(self.context, id, result);
+    }
 };
+
+pub const task_service_id = instantiation.ServiceIdentifier(ITaskService, "taskService");
 
 test "Task execution registration updates supported contexts and respects virtual workspaces" {
     var keys = contextkey.ContextKeyService.init(std.testing.allocator);

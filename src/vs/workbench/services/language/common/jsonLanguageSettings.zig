@@ -32,6 +32,7 @@ pub fn mapFromConfiguration(
     workspace_folder_uris: []const []const u8,
     workspace_trusted: bool,
     registry: ?*configuration_registry.ConfigurationRegistry,
+    extra_schemas: []const json_language.JsonSchemaSetting,
 ) !MappedSettings {
     const default_folder_uri: ?[]const u8 = if (workspace_folder_uris.len == 1) workspace_folder_uris[0] else null;
 
@@ -73,6 +74,8 @@ pub fn mapFromConfiguration(
             });
         }
     }
+
+    for (extra_schemas) |schema| try schemas.append(arena, schema);
 
     if (config.getValue("json.schemas")) |schemas_val| {
         if (schemas_val.* == .array) {
@@ -433,7 +436,7 @@ test "jsonLanguageSettings: exact setting names, +1 limits, language overrides, 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///workspace/proj"}, false, null);
+    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///workspace/proj"}, false, null, &.{});
 
     try std.testing.expect(!mapped.options.validate_enable);
     try std.testing.expect(!mapped.options.format_enable);
@@ -493,7 +496,7 @@ test "jsonLanguageSettings: json.schemas expansion, relative URL resolution, inl
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///Users/dev/my[proj]"}, true, null);
+    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///Users/dev/my[proj]"}, true, null, &.{});
 
     // Default limits when unset -> 5000 + 1
     try std.testing.expect(mapped.options.validate_enable);
@@ -536,7 +539,7 @@ test "JSON language settings: registry generates the settings schema" {
     };
     try registry.registerConfiguration("editor", &properties);
 
-    const mapped = try mapFromConfiguration(arena.allocator(), config.interface(), &.{}, true, registry);
+    const mapped = try mapFromConfiguration(arena.allocator(), config.interface(), &.{}, true, registry, &.{});
     try std.testing.expectEqual(@as(usize, 1), mapped.schemas.len);
     try std.testing.expect(mapped.schemas[0].url == null);
     try std.testing.expectEqualStrings("**/.minecode/settings.json", mapped.schemas[0].file_match.?[1]);

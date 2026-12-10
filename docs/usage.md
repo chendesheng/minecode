@@ -453,6 +453,12 @@ lists every registered command. All of these can be rebound in
 | Move / copy line | `Alt-Up`/`Alt-Down` / `Shift-Alt-Up`/`Shift-Alt-Down` |
 | Toggle line / block comment | `Ctrl-/` / `Alt-/` |
 
+The integrated terminal runs through the native pty-host process. The
+workbench starts the hidden host child automatically and falls back to the
+in-process backend only for extension-owned PTYs and test seams. The host
+currently stops with its workbench; live-process reconnection across window
+reload is not yet enabled.
+
 The integrated terminal and the modal editors have additional keys; see
 their sections below and [vim.md](vim.md) / [helix.md](helix.md).
 
@@ -614,9 +620,43 @@ The full test fixture (`zig build host -Dgallery-extensions=false`) builds the l
 extensions from the pinned checkout. These provide TypeScript/JavaScript, HTML, CSS/Less/SCSS, Emmet,
 PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict,
 Simple Browser, Terminal Suggest, GitHub and Microsoft authentication, and the
-npm, Grunt, Gulp and Jake task providers. Extension tasks can launch native
-shell/process executions and extension-owned custom pseudoterminals; full
-workspace task configuration, problem matching and dependency graphs remain open. The build installs their bundles, language
+npm, Grunt, Gulp and Jake task providers. Tasks can launch native shell/process
+executions and extension-owned custom pseudoterminals. Workspace
+`.minecode/tasks.json`, the profile `User/tasks.json`, and the tasks section of
+a `.code-workspace` are loaded; version 2.0 process/shell tasks support OS
+overrides, build/test groups (multiple defaults open a picker), dependsOn graphs, presentation options and the
+built-in `$msCompile`/`$tsc`/`$go`/`$gcc` problem matchers plus inline
+single-line matcher objects. Legacy 1.0.0/0.1.0 configurations are converted (including
+`suppressTaskName`/`taskSelector` and global-command default build tasks),
+`${input:promptString}`/`${input:pickString}` prompts are supported
+(pickString honors its `default` selection), and
+`runOptions.runOn: "folderOpen"` tasks run when
+`task.allowAutomaticTasks` is `"on"`. `dependsOn`-only compound tasks complete
+after their dependencies without launching a terminal; `dependsOrder: "parallel"`
+starts all dependencies before waiting, while `"sequence"` waits for each; a
+failing dependency prevents the parent task from starting. Single-line and multi-line matcher objects, background watching
+begin/end patterns, extension-contributed `problemPatterns`/
+`problemMatchers`, `${config:key}` values, and matcher `applyTo`
+open/closed-document filters are resolved too. Every configured matcher gets
+its own collector, so one task can contribute markers from several matchers.
+The workspace and profile task files are associated with a built-in JSON schema
+for validation and completion. Exited task terminals are kept mounted and
+relaunched on rerun unless `presentation.panel` is `"new"` or
+`presentation.close` is true; `"shared"` terminals are reused across tasks in the same
+`presentation.group`, while `"dedicated"` stays per-task; reusable terminals show the upstream reuse
+message unless `presentation.showReuseMessage` is false, `presentation.clear`
+clears the terminal before the next run, and `presentation.echo` writes the
+command line into the terminal. Rerun Last Task reloads a configured task by id unless
+`runOptions.reevaluateOnRerun` is false. Dirty file editors are saved before a task starts unless
+`task.saveBeforeRun` is `"never"` (untitled editors are outside the terminal
+save path); `runOptions.runOn: "folderOpen"` starts a task during workbench startup when
+`task.allowAutomaticTasks` is `"on"` (the default is off). The Allow/Disallow
+Automatic Tasks and Manage Automatic Tasks commands update that setting.
+`runOptions.instanceLimit` permits multiple concurrent instances of the same
+task, and `runOptions.instancePolicy` is honored when the limit is reached
+(`terminateNewest`/`terminateOldest` restart an instance, `silent` ignores the
+rerun, `warn` logs the limit, and `prompt` opens an instance picker). Recently run
+tasks are kept in profile storage and appear as a **Recent tasks** picker entry. The build installs their bundles, language
 servers and TypeScript SDK under `lib/minecode` in the same prefix
 as `zig build` (including `--prefix`). Default local builds and releases omit the four optional
 language-feature packages and shared SDK. The ordinary native build requires
@@ -866,6 +906,26 @@ detected task. Its process starts in the integrated terminal using the working
 directory supplied by the extension. For Grunt, Gulp and Jake, enable the
 corresponding `grunt.autoDetect`, `gulp.autoDetect` or `jake.autoDetect`
 setting with the value `"on"` and install the project’s task runner.
+
+Workspace tasks are read from `.minecode/tasks.json` (not `.vscode/tasks.json`).
+A minimal build task:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "build", "type": "shell", "command": "zig build",
+      "group": { "kind": "build", "isDefault": true } }
+  ]
+}
+```
+
+Also available: **Run Build Task** (`Ctrl+Shift+B`), **Run Test Task**,
+**Rerun Last Task**, **Restart Running Task**, **Terminate Task**, **Show
+Running Tasks**, **Configure Tasks**, **Configure Default Build Task**, **Open
+User/Workspace Tasks** and **Show Task Log**. The task log is the `tasks`
+channel in the Output panel. Shell/process output remains in the integrated
+terminal, as in VS Code.
 
 ## Simple Browser
 

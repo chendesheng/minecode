@@ -24,6 +24,12 @@ pub const OutputService = struct {
     channels: std.ArrayList(*OutputChannel) = .empty,
     active: ?*OutputChannel = null,
     visible: bool = false,
+    filter_text: ?[]u8 = null,
+    filter_trace: bool = true,
+    filter_debug: bool = true,
+    filter_info: bool = true,
+    filter_warning: bool = true,
+    filter_error: bool = true,
     on_did_change: Emitter(void),
     on_active_output_channel: Emitter(void),
     on_visible_channel: Emitter(void),
@@ -47,6 +53,7 @@ pub const OutputService = struct {
         if (self.logger_listener) |id| self.loggers.on_did_change_loggers.unlisten(id);
         for (self.channels.items) |channel| self.destroy(channel);
         self.channels.deinit(self.allocator);
+        if (self.filter_text) |text| self.allocator.free(text);
         self.on_did_change.deinit();
         self.on_active_output_channel.deinit();
         self.on_visible_channel.deinit();
@@ -58,9 +65,92 @@ pub const OutputService = struct {
         self.allocator.destroy(channel);
     }
 
+    pub fn setFilterText(self: *OutputService, text: []const u8) !void {
+        if (self.filter_text) |old| self.allocator.free(old);
+        self.filter_text = if (text.len == 0) null else try self.allocator.dupe(u8, text);
+        try self.on_did_change.fire({});
+    }
+
+    pub fn filterText(self: *const OutputService) ?[]const u8 {
+        return self.filter_text;
+    }
+
+    pub fn setFilterLevel(self: *OutputService, level: OutputLogLevel, enabled: bool) void {
+        switch (level) {
+            .trace => {
+                self.filter_trace = enabled;
+            },
+            .debug => {
+                self.filter_debug = enabled;
+            },
+            .info => {
+                self.filter_info = enabled;
+            },
+            .warning => {
+                self.filter_warning = enabled;
+            },
+            .error_level => {
+                self.filter_error = enabled;
+            },
+        }
+        self.on_did_change.fire({}) catch {};
+    }
+
+    pub fn filterLevelEnabled(self: *const OutputService, level: OutputLogLevel) bool {
+        return switch (level) {
+            .trace => self.filter_trace,
+            .debug => self.filter_debug,
+            .info => self.filter_info,
+            .warning => self.filter_warning,
+            .error_level => self.filter_error,
+        };
+    }
+
+    pub fn matchesLine(self: *const OutputService, line: []const u8) bool {
+        return matchesOutputFilters(.{
+            .text = self.filter_text,
+            .trace = self.filter_trace,
+            .debug = self.filter_debug,
+            .info = self.filter_info,
+            .warning = self.filter_warning,
+            .error_level = self.filter_error,
+        }, line);
+    }
+
     pub fn getChannel(self: *OutputService, id: []const u8) ?*OutputChannel {
         for (self.channels.items) |channel| if (std.mem.eql(u8, channel.descriptor.id, id)) return channel;
         return null;
+    }
+
+    pub fn getChannelDescriptors(self: *const OutputService, allocator: Allocator) ![]output.IOutputChannelDescriptor {
+        const descriptors = try allocator.alloc(output.IOutputChannelDescriptor, self.channels.items.len);
+        for (self.channels.items, descriptors) |channel, *descriptor| descriptor.* = channel.descriptor;
+        return descriptors;
+    }
+
+    /// Appends to a source-less channel. File-backed channels receive their
+    /// content through `update(.Append)`, matching upstream's delegated model.
+    pub fn append(self: *OutputService, id: []const u8, bytes: []const u8) !void {
+        const channel = self.getChannel(id) orelse return;
+        try channel.model.append(bytes);
+        if (channel == self.active) try self.on_did_change.fire({});
+    }
+
+    pub fn clearChannel(self: *OutputService, id: []const u8) !void {
+        const channel = self.getChannel(id) orelse return;
+        try channel.model.update(.Clear, null);
+        if (channel == self.active) try self.on_did_change.fire({});
+    }
+
+    pub fn clearActive(self: *OutputService) !void {
+        const channel = self.active orelse return;
+        try self.clearChannel(channel.descriptor.id);
+    }
+
+    pub fn replace(self: *OutputService, id: []const u8, bytes: []const u8) !void {
+        const channel = self.getChannel(id) orelse return;
+        try channel.model.replace(bytes);
+        if (channel == self.active) try self.on_did_change.fire({});
     }
 
     pub fn registerChannel(self: *OutputService, descriptor: output.IOutputChannelDescriptor) !*OutputChannel {
@@ -73,12 +163,16 @@ pub const OutputService = struct {
         channel.descriptor = .{
             .id = try a.dupe(u8, descriptor.id),
             .label = try a.dupe(u8, descriptor.label),
-            .source = try std_uri.clone(a, descriptor.source),
+            .source = if (descriptor.source) |source| try std_uri.clone(a, source) else null,
             .log = descriptor.log,
             .language_id = if (descriptor.language_id) |id| try a.dupe(u8, id) else null,
             .extension_id = if (descriptor.extension_id) |id| try a.dupe(u8, id) else null,
+            .user = descriptor.user,
         };
-        channel.model = .init(self.allocator, self.files_service, channel.descriptor.source);
+        channel.model = if (channel.descriptor.source) |source|
+            .init(self.allocator, self.files_service, source)
+        else
+            .initBuffer(self.allocator);
         try self.channels.append(self.allocator, channel);
         if (self.active == null) {
             self.active = channel;
@@ -144,12 +238,13 @@ pub const OutputService = struct {
     fn onFilesChanged(event: files.FileChangesEvent, self: *OutputService) !void {
         if (!self.visible) return;
         const active = self.active orelse return;
+        const source = active.descriptor.source orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const path = try std_uri.fsPath(active.descriptor.source, a);
-        const legacy_key = try std.fmt.allocPrint(a, "{s}:{s}", .{ active.descriptor.source.scheme, path });
-        if (!event.contains(legacy_key, &.{}) and !event.contains(try std_uri.encodedResource(a, active.descriptor.source), &.{})) return;
+        const path = try std_uri.fsPath(source, a);
+        const legacy_key = try std.fmt.allocPrint(a, "{s}:{s}", .{ source.scheme, path });
+        if (!event.contains(legacy_key, &.{}) and !event.contains(try std_uri.encodedResource(a, source), &.{})) return;
         try self.update(active.descriptor.id, .Append, null);
     }
 
@@ -162,7 +257,7 @@ pub const OutputService = struct {
         while (index < self.channels.items.len) {
             const channel = self.channels.items[index];
             if (channel.descriptor.log) {
-                const logger = try self.loggers.getLogger(channel.descriptor.source);
+                const logger = if (channel.descriptor.source) |source| try self.loggers.getLogger(source) else null;
                 if (logger == null or logger.?.options.hidden) {
                     self.removeChannel(channel.descriptor.id);
                     continue;
@@ -179,3 +274,68 @@ pub const OutputService = struct {
         }
     }
 };
+
+pub const OutputLogLevel = enum { trace, debug, info, warning, error_level };
+
+pub const OutputFilters = struct {
+    text: ?[]const u8 = null,
+    trace: bool = true,
+    debug: bool = true,
+    info: bool = true,
+    warning: bool = true,
+    error_level: bool = true,
+};
+
+/// Output filter text grammar: comma-separated terms; a term starting with
+/// `!` excludes lines containing the rest. Matching is ASCII case-insensitive.
+/// Log lines carrying `[trace]`/`[debug]`/`[info]`/`[warning]`/`[error]` are
+/// also filtered by their level toggles; untagged task output remains visible.
+pub fn matchesOutputFilters(filters: OutputFilters, line: []const u8) bool {
+    if (lineLogLevel(line)) |level| {
+        const enabled = switch (level) {
+            .trace => filters.trace,
+            .debug => filters.debug,
+            .info => filters.info,
+            .warning => filters.warning,
+            .error_level => filters.error_level,
+        };
+        if (!enabled) return false;
+    }
+    const text = filters.text orelse return true;
+    if (text.len == 0) return true;
+    var terms = std.mem.splitScalar(u8, text, ',');
+    while (terms.next()) |raw| {
+        const term = std.mem.trim(u8, raw, " \t");
+        if (term.len == 0) continue;
+        if (term[0] == '!') {
+            if (containsIgnoreCase(line, std.mem.trim(u8, term[1..], " \t"))) return false;
+        } else if (!containsIgnoreCase(line, term)) return false;
+    }
+    return true;
+}
+
+pub fn lineLogLevel(line: []const u8) ?OutputLogLevel {
+    const tags = [_]struct { tag: []const u8, level: OutputLogLevel }{
+        .{ .tag = "[trace]", .level = .trace },
+        .{ .tag = "[debug]", .level = .debug },
+        .{ .tag = "[info]", .level = .info },
+        .{ .tag = "[warning]", .level = .warning },
+        .{ .tag = "[error]", .level = .error_level },
+    };
+    for (tags) |entry| if (std.mem.indexOf(u8, line, entry.tag) != null) return entry.level;
+    return null;
+}
+
+pub fn matchesOutputFilter(filter: ?[]const u8, line: []const u8) bool {
+    return matchesOutputFilters(.{ .text = filter }, line);
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (needle.len > haystack.len) return false;
+    var index: usize = 0;
+    while (index + needle.len <= haystack.len) : (index += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[index .. index + needle.len], needle)) return true;
+    }
+    return false;
+}

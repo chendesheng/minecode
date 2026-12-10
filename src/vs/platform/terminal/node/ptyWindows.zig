@@ -10,6 +10,7 @@ const WideEnv = extern struct { key: [*:0]const u16, value: ?[*:0]const u16 };
 const Ready = *const fn (*anyopaque) callconv(.c) void;
 extern fn minecode_conpty_spawn([*:0]const u16, [*:0]u16, ?[*:0]const u16, [*]const WideEnv, usize, windows.BOOL, u16, u16, *u32) ?*anyopaque;
 extern fn minecode_conpty_destroy(*anyopaque) void;
+extern fn minecode_conpty_terminate(*anyopaque) void;
 extern fn minecode_conpty_ready(*anyopaque, ?Ready, ?*anyopaque) void;
 extern fn minecode_conpty_read(*anyopaque, [*]u8, usize) usize;
 extern fn minecode_conpty_write(*anyopaque, [*]const u8, usize) windows.BOOL;
@@ -59,6 +60,12 @@ pub const WindowsPtyProcess = struct {
     pub fn deinit(self: *WindowsPtyProcess) void {
         minecode_conpty_destroy(self.state);
         self.* = undefined;
+    }
+
+    /// Wakes the ConPTY worker and terminates the child without freeing the
+    /// context, so the host can join its reader thread before `deinit`.
+    pub fn terminate(self: *WindowsPtyProcess) void {
+        minecode_conpty_terminate(self.state);
     }
 
     pub fn isRunning(self: *const WindowsPtyProcess) bool {

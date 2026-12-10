@@ -299,6 +299,21 @@ failure:
     return NULL;
 }
 
+void minecode_conpty_terminate(void *context) {
+    Pty *pty = context;
+    if (!pty) return;
+    EnterCriticalSection(&pty->lock);
+    pty->closing = TRUE;
+    pty->ready = NULL;
+    WakeAllConditionVariable(&pty->changed);
+    LeaveCriticalSection(&pty->lock);
+    if (pty->job) {
+        minecode_terminate_job(pty->job);
+    } else if (pty->process) {
+        TerminateProcess(pty->process, 1);
+    }
+}
+
 void minecode_conpty_destroy(void *context) { destroy(context); }
 
 void minecode_conpty_ready(void *context, ReadyCallback ready, void *callback_context) {

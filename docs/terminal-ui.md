@@ -2294,12 +2294,20 @@ The integrated terminal uses libghostty-vt.
   `ghostty_vt_shim` archive owns Ghostty’s `Terminal`, persistent stream and
   render state. The stream delivers parser effects synchronously to the instance
   through the private interface in `terminalVtAbi.zig`.
-- `src/vs/platform/terminal/node/pty.zig` is the POSIX host: `forkpty`,
-  non-blocking master fd, queued writes, resize ioctl and process-group
-  signalling. Darwin uses a kqueue process-exit event and Linux uses a pidfd.
-  POSIX hosts without a native descriptor use a blocking waitid and a pipe. The host reaps the child, drains its output and dispatches
-  TerminalInstance.onExit before disposing the tab. Pending input resumes on
-  writable master descriptors. The child only performs async-signal-safe calls after fork.
+- The workbench starts the hidden `--minecode-pty-host` process, matching
+  VS Code's pty-host boundary. `ptyHostService.zig` owns the host child and
+  exposes host-backed `Process` handles to `TerminalInstance`; `ptyHost.zig`
+  serves create/write/resize/kill/dispose plus data/exit frames over the
+  private IPC endpoint. `src/vs/platform/terminal/node/pty.zig` is the native
+  backend inside the host: `forkpty`, non-blocking master fd, queued writes,
+  resize ioctl and process-group signalling. Darwin uses a kqueue process-exit
+  event and Linux uses a pidfd. POSIX hosts without a native descriptor use a
+  blocking waitid and a pipe. The host reaps the child, drains its output and
+  dispatches TerminalInstance.onExit before disposing the tab. Pending input
+  resumes on writable master descriptors. The child only performs
+  async-signal-safe calls after fork. The host currently has the lifetime of
+  its workbench; reconnecting a live host across window reload is the next
+  milestone.
 - `terminalRenderer.zig` reads bounded spans of cells with resolved colors,
   widths and SGR attributes. It paints directly into the shared frame grid.
   The archive encodes multi-scalar graphemes into caller-supplied UTF-8 storage.
@@ -3017,11 +3025,15 @@ interactive tooltip links/commands remain portable work, not terminal limits.
 ### Extension Output channels
 
 The Output panel selects a file-backed channel and follows channel visibility and
-model-change events. Up/down and Page Up/Down scroll, Home/End jump, and left/right
-cycle channels when the panel has focus. The channel title and visible output
-lines are a DOM body surface; the terminal currently renders a read-only file
-slice instead of mounting an editor. Editor-backed selection, links, filtering
-and the channel dropdown remain portable work.
+model-change events. Source-less channels (the task log) keep the same
+append/replace/clear contract in an owned buffer instead of a delegated log file
+plus editor model. Up/down and Page Up/Down scroll, Home/End jump, and left/right
+cycle channels when the panel has focus; `Show Output Channels...` opens a
+quick pick, and `Tasks: Show Task Log` selects and reveals the tasks channel.
+The channel title and visible output lines are a DOM body surface; the terminal
+renders a read-only text slice instead of mounting an editor. Editor-backed
+selection and links, file save/import/export, compound logs, log-level controls
+and the inline filter widget remain portable output-panel work.
 
 ### Extension progress
 
@@ -3126,3 +3138,6 @@ project logical rows, and editor views supply model ranges. The owning view
 repaints on start and expiry, including while the terminal is idle.
 A reflow or document replacement clears row-coordinate ranges. Rich HTML
 clipboard and arbitrary browser inline-layout ranges are not implemented.
+
+
+Output panel: Ctrl+F opens a text filter for the active channel; comma-separated terms are includes and `!term` excludes. Escape clears an active filter before returning focus to the editor, Enter opens the channel picker, the channel title shows the active filter, and clicking a `file:line`/`file(line,col)` path in an output line opens it. Task configuration changes clear the Tasks channel, matching the upstream log reset. Output channels also expose Clear Output and Show Trace/Debug/Info/Warning/Error Output commands that filter tagged log lines, Clear Output Filter resets the text filter, and Open Active Log Output File opens a file-backed channel through the workbench opener, Save Active Output As writes the active channel through a path prompt, and Toggle Output Auto Scroll keeps the view pinned to new output or holds the scrolled position.

@@ -3,8 +3,10 @@
 //
 // The browser instance is dominated by xterm.js/DOM wiring. This slice keeps
 // the lifecycle, title/sequence/cwd state, renderer hand-off and exit state.
-// The xterm.js replacement is `terminalEmulator.zig`, and the pty host is
-// `src/vs/platform/terminal/node/pty.zig`.
+// The xterm.js replacement is `terminalEmulator.zig`. Terminal processes come
+// from `ptyHostService.zig` (the ported pty-host boundary), while
+// `src/vs/platform/terminal/node/pty.zig` is the native backend inside the
+// host. The in-process backend remains for extension-owned PTYs and tests.
 //
 // `TerminalLabelComputer` below is a close port of the upstream class; the
 // templating tests are ported in `test/browser/terminalInstance.test.zig`.
@@ -16,6 +18,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const terminal = @import("../../../../platform/terminal/common/terminal.zig");
 const pty = @import("../../../../platform/terminal/node/pty.zig");
+const pty_host = @import("../../../../platform/terminal/node/ptyHostService.zig");
 const emulator_mod = @import("./terminalEmulator.zig");
 
 pub const TerminalEmulator = emulator_mod.TerminalEmulator;
@@ -35,6 +38,7 @@ pub const Options = struct {
     raw_args: ?[]const u8 = null,
     window: ?*dispatch.Queue = null,
     extension_pty: ?extension_proxy_mod.Host = null,
+    pty_host: ?*pty_host.PtyHostService = null,
     exit_handler: ?ExitHandler = null,
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
@@ -74,6 +78,7 @@ pub const TerminalInstance = struct {
     tab_selected: bool = false,
     view_focused: bool = false,
     process: ?pty.PtyProcess = null,
+    host_process: ?*pty_host.Process = null,
     extension_process: ?ExtensionProcess = null,
     emulator: TerminalEmulator,
     process_state: ProcessState = .running,
@@ -97,6 +102,11 @@ pub const TerminalInstance = struct {
     exit_handler: ?ExitHandler = null,
     creation_env: []const pty.EnvVar = &.{},
     hidden_from_user: bool = false,
+    /// Task terminals stay mounted after exit so the next run can reuse them.
+    reuse_on_exit: bool = false,
+    reuse_message_shown: bool = false,
+    show_reuse_message: bool = true,
+    task_group: ?[]u8 = null,
     cols: u16,
     rows: u16,
     /// Title sequence reported through OSC 0/2, if any.
@@ -117,22 +127,43 @@ pub const TerminalInstance = struct {
         const self = try allocator.create(TerminalInstance);
         errdefer allocator.destroy(self);
 
-        var process: ?pty.PtyProcess = if (options.extension_pty == null) try pty.PtyProcess.spawn(allocator, .{
-            .executable = options.shell,
-            .args = options.args,
-            .raw_args = options.raw_args,
-            .cwd = options.cwd,
-            .env = options.env,
-            .inherit_env = options.inherit_env,
-            .cols = options.cols,
-            .rows = options.rows,
-        }) else null;
-        errdefer if (process) |*native| native.deinit();
+        var process: ?pty.PtyProcess = null;
+        var host_process: ?*pty_host.Process = null;
+        if (options.extension_pty == null) {
+            if (options.pty_host) |host| {
+                host_process = try host.spawn(.{
+                    .shell = options.shell,
+                    .args = options.args,
+                    .raw_args = options.raw_args,
+                    .cwd = options.cwd,
+                    .env = options.env,
+                    .inherit_env = options.inherit_env,
+                    .cols = options.cols,
+                    .rows = options.rows,
+                });
+            } else {
+                process = try pty.PtyProcess.spawn(allocator, .{
+                    .executable = options.shell,
+                    .args = options.args,
+                    .raw_args = options.raw_args,
+                    .cwd = options.cwd,
+                    .env = options.env,
+                    .inherit_env = options.inherit_env,
+                    .cols = options.cols,
+                    .rows = options.rows,
+                });
+            }
+        }
+        errdefer {
+            if (host_process) |host| host.deinit();
+            if (process) |*native| native.deinit();
+        }
 
         self.* = .{
             .allocator = allocator,
             .id = id,
             .process = process,
+            .host_process = host_process,
             .extension_process = if (options.extension_pty) |host| .{ .id = id, .host = host } else null,
             .onExit = .init(allocator),
             .onDidDispose = .init(allocator),
@@ -210,6 +241,103 @@ pub const TerminalInstance = struct {
         return self;
     }
 
+    pub const ReuseOptions = struct {
+        shell: []const u8,
+        args: []const []const u8 = &.{},
+        raw_args: ?[]const u8 = null,
+        cwd: ?[]const u8 = null,
+        env: []const pty.EnvVar = &.{},
+        inherit_env: bool = true,
+        name: ?[]const u8 = null,
+        initial_text: ?[]const u8 = null,
+    };
+
+    pub fn setTaskGroup(self: *TerminalInstance, group: ?[]const u8) void {
+        if (self.task_group) |value| self.allocator.free(value);
+        self.task_group = if (group) |value| self.allocator.dupe(u8, value) catch null else null;
+    }
+
+    pub fn canReuseProcess(self: *const TerminalInstance) bool {
+        return (self.process != null or self.host_process != null) and self.exit != null and self.extension_process == null;
+    }
+
+    /// Port of `TerminalInstance.reuseTerminal`'s process-relaunch subset.
+    /// Existing output and emulator state are retained; only the exited native
+    /// process is replaced with a new launch configuration.
+    pub fn reuseProcess(self: *TerminalInstance, options: ReuseOptions) !void {
+        if (!self.canReuseProcess()) return error.TerminalNotExited;
+        const storage = &(self.launch_storage orelse return error.TerminalNotInitialized);
+        _ = storage.reset(.retain_capacity);
+        const scratch = storage.allocator();
+        const shell = try scratch.dupe(u8, options.shell);
+        const args = try scratch.alloc([]const u8, options.args.len);
+        for (options.args, args) |arg, *target| target.* = try scratch.dupe(u8, arg);
+        const raw = if (options.raw_args) |value| try scratch.dupe(u8, value) else null;
+        const cwd = if (options.cwd) |value| try scratch.dupe(u8, value) else null;
+        const env = try scratch.alloc(pty.EnvVar, options.env.len);
+        for (options.env, env) |entry, *target| target.* = .{
+            .key = try scratch.dupe(u8, entry.key),
+            .value = if (entry.value) |value| try scratch.dupe(u8, value) else null,
+        };
+        const initial_cwd = if (options.cwd) |value| try self.allocator.dupe(u8, value) else null;
+        errdefer if (initial_cwd) |value| self.allocator.free(value);
+        const static_title = if (options.name) |value| try self.allocator.dupe(u8, value) else null;
+        errdefer if (static_title) |value| self.allocator.free(value);
+        var new_process: ?pty.PtyProcess = null;
+        var new_host_process: ?*pty_host.Process = null;
+        if (self.host_process) |old_host| {
+            new_host_process = try old_host.host.spawn(.{
+                .shell = shell,
+                .args = args,
+                .raw_args = raw,
+                .cwd = cwd,
+                .env = env,
+                .inherit_env = options.inherit_env,
+                .cols = self.cols,
+                .rows = self.rows,
+            });
+        } else {
+            new_process = try pty.PtyProcess.spawn(self.allocator, .{
+                .executable = shell,
+                .args = args,
+                .raw_args = raw,
+                .cwd = cwd,
+                .env = env,
+                .inherit_env = options.inherit_env,
+                .cols = self.cols,
+                .rows = self.rows,
+            });
+        }
+        errdefer {
+            if (new_host_process) |host| host.deinit();
+            if (new_process) |*failed| failed.deinit();
+        }
+        if (comptime builtin.os.tag == .windows) if (self.process) |*old| old.detachReady();
+        if (self.process) |*old| old.deinit();
+        if (self.host_process) |old_host| old_host.deinit();
+        self.process = new_process;
+        self.host_process = new_host_process;
+        if (new_process) |*native| if (comptime builtin.os.tag == .windows) native.attachReady(self, nativeReady);
+        self.shell_path = shell;
+        self.shell_args = args;
+        self.raw_shell_args = raw;
+        self.creation_env = env;
+        self.ext_host_id = null;
+        self.exit = null;
+        self.process_state = .running;
+        self.exit_reason = .unknown;
+        self.reuse_message_shown = false;
+        if (self.initial_cwd) |value| self.allocator.free(value);
+        self.initial_cwd = initial_cwd;
+        if (self.static_title) |value| self.allocator.free(value);
+        self.static_title = static_title;
+        const shell_name = std.fs.path.stem(options.shell);
+        self.shell_type = if (std.ascii.eqlIgnoreCase(shell_name, "powershell")) .pwsh else std.meta.stringToEnum(CompletionShell, shell_name);
+        self.emulator.feed("\n");
+        if (options.initial_text) |initial| self.emulator.feed(initial);
+        self.refreshLabel();
+    }
+
     pub fn deinit(self: *TerminalInstance) void {
         if (comptime builtin.os.tag == .windows) {
             if (self.process) |*native| native.detachReady();
@@ -232,6 +360,7 @@ pub const TerminalInstance = struct {
         self.onExit.deinit();
         self.emulator.deinit();
         if (self.process) |*native| native.deinit();
+        if (self.host_process) |host| host.deinit();
         self.labels.deinit(self.allocator);
         self.freeStrings();
         self.allocator.destroy(self);
@@ -261,6 +390,7 @@ pub const TerminalInstance = struct {
         if (self.initial_cwd) |value| self.allocator.free(value);
         if (self.workspace_folder) |value| self.allocator.free(value);
         if (self.static_title) |value| self.allocator.free(value);
+        if (self.task_group) |value| self.allocator.free(value);
         self.allocator.free(self.process_name);
         self.allocator.free(self.profile_name);
     }
@@ -269,16 +399,27 @@ pub const TerminalInstance = struct {
         return if (self.process) |*native| native.fd() else null;
     }
 
+    pub fn isHostProcess(self: *const TerminalInstance) bool {
+        return self.host_process != null;
+    }
+
+    pub fn hostExitReady(self: *const TerminalInstance) bool {
+        const host = self.host_process orelse return false;
+        return host.exit != null;
+    }
+
     pub fn nativeExitFd(self: *const TerminalInstance) ?std.posix.fd_t {
         if (comptime builtin.os.tag == .windows) return null;
         return if (self.process) |native| native.exit_fd else null;
     }
 
     pub fn waitForExit(self: *const TerminalInstance, timeout_ms: i32) bool {
+        if (self.host_process) |host| return host.exit != null;
         return if (self.process) |*native| native.waitForExit(timeout_ms) else false;
     }
 
     pub fn processId(self: *const TerminalInstance) ?u32 {
+        if (self.host_process) |host| return host.pid;
         if (self.process) |native| return @intCast(native.pid);
         if (self.extension_process) |proxy| {
             if (proxy.pid) |pid| return std.math.cast(u32, pid);
@@ -289,6 +430,7 @@ pub const TerminalInstance = struct {
     // Task process-ready events use the upstream extension PTY sentinel -1
     // even though Terminal.processId exposes no native OS process for it.
     pub fn taskProcessId(self: *const TerminalInstance) ?i64 {
+        if (self.host_process) |host| return if (host.pid) |pid| @intCast(pid) else null;
         if (self.process) |native| return @intCast(native.pid);
         if (self.extension_process) |proxy| return proxy.pid;
         return null;
@@ -333,6 +475,14 @@ pub const TerminalInstance = struct {
     }
 
     pub fn feedOutput(self: *TerminalInstance) !bool {
+        if (self.host_process) |host| {
+            const bytes = host.takeData();
+            if (bytes.len == 0) return false;
+            self.emulator.feed(bytes);
+            if (self.onData) |*event| event.fire(bytes) catch {};
+            host.clearData();
+            return true;
+        }
         const native = if (self.process) |*value| value else return false;
         var buffer: [65536]u8 = undefined;
         var got = false;
@@ -350,6 +500,12 @@ pub const TerminalInstance = struct {
     /// onExit while the instance and its emulator are still accessible.
     pub fn onProcessExit(self: *TerminalInstance) void {
         if (self.exit != null) return;
+        if (self.host_process) |host| {
+            const result = host.takeExit() orelse return;
+            _ = self.feedOutput() catch false;
+            self.finishExit(result);
+            return;
+        }
         const native = if (self.process) |*value| value else return;
         const result = native.reap();
         _ = self.feedOutput() catch false;
@@ -389,6 +545,7 @@ pub const TerminalInstance = struct {
     /// TerminalInstance.sendText: translate LF/CRLF into terminal Enter
     /// bytes and append Enter only if requested and not already present.
     fn writeProcess(self: *TerminalInstance, bytes: []const u8) !void {
+        if (self.host_process) |host| return host.write(bytes);
         if (self.process) |*native| return native.write(bytes);
         if (self.extension_process) |*proxy| return proxy.input(bytes);
     }
@@ -419,6 +576,7 @@ pub const TerminalInstance = struct {
         self.cols = @max(cols, 1);
         self.rows = @max(rows, 1);
         try self.emulator.resize(self.cols, self.rows);
+        if (self.host_process) |host| try host.resize(self.cols, self.rows);
         if (self.process) |*native| try native.resize(self.cols, self.rows);
         if (self.onDidChangeDimensions) |*event| event.fire({}) catch {};
     }
@@ -472,6 +630,7 @@ pub const TerminalInstance = struct {
     }
 
     pub fn isRunning(self: *const TerminalInstance) bool {
+        if (self.host_process) |host| return host.isRunning();
         return self.exit == null and (if (self.process) |*native| native.isRunning() else if (self.extension_process) |proxy| !proxy.closed else false);
     }
 

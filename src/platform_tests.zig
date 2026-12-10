@@ -13,8 +13,11 @@ comptime {
     _ = @import("./vs/platform/terminal/node/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/pty.zig");
     _ = @import("./vs/platform/terminal/node/ptyWindows.zig");
+    _ = @import("./vs/platform/terminal/node/ptyHost.zig");
+    _ = @import("./vs/platform/terminal/node/ptyHostService.zig");
     _ = @import("./vs/platform/terminal/test/common/terminalEnvironment.test.zig");
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
+    _ = @import("./vs/platform/terminal/test/node/ptyHostService.test.zig");
     _ = @import("./vs/platform/observable/common/platformObservableUtils.zig");
     _ = @import("./vs/platform/observable/test/common/platformObservableUtils.test.zig");
     _ = @import("./watcher_tests.zig");

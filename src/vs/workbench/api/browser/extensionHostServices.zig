@@ -23,6 +23,7 @@ pub const Services = struct {
     common: common.Services,
     window: *WindowQueue,
     output_service: *@import("../../contrib/output/browser/outputServices.zig").OutputService,
+    task_service: *@import("../../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
     debug_service: *@import("../../contrib/debug/browser/debugService.zig").DebugService,
     testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
     scm_service: @import("../../contrib/scm/common/scm.zig").ISCMService,

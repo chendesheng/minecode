@@ -357,6 +357,12 @@ pub fn main(init: std.process.Init) !u8 {
     defer raw_args.deinit(allocator);
     while (argument_iterator.next()) |arg| try raw_args.append(allocator, arg);
 
+    // The terminal host is a detached child of the workbench process. It is
+    // launched with a private IPC endpoint and never touches the TUI.
+    if (raw_args.items.len >= 2 and std.mem.eql(u8, raw_args.items[0], "--minecode-pty-host")) {
+        return @import("../vs/platform/terminal/node/ptyHost.zig").run(allocator, io, raw_args.items[1]);
+    }
+
     // Standard streams remain available until the TUI takes over the
     // alternate screen. `--help`, `--version` and headless extension commands
     // write here; the interactive launch does not use these writers.
@@ -796,6 +802,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
         .workspace_storage_path = workspace_storage_path,
+        .pty_host = true,
     };
 
     var surface: ui.Window = undefined;

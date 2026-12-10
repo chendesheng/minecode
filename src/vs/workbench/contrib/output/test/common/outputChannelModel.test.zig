@@ -48,3 +48,33 @@ test "Output: file-backed channel append, clear, replace and selected-channel li
     output.removeChannel("first");
     try std.testing.expect(output.active == null);
 }
+
+test "Output: source-less channels keep append/replace/clear content in memory" {
+    const a = std.testing.allocator;
+    var provider = disk.DiskFileSystemProvider.init(a, std.testing.io);
+    defer provider.deinit();
+    var files = file_service.ProviderFileService.init(a);
+    defer files.deinit();
+    const registration = try files.registerProvider("file", provider.interface());
+    defer registration.dispose();
+    var loggers = FileLoggerService.init(a, std.testing.io, files.interface());
+    defer loggers.deinit();
+    var output = OutputService.init(a, files.interface(), &loggers);
+    defer output.deinit();
+    try output.attach();
+
+    const tasks = try output.registerChannel(.{ .id = "tasks", .label = "Tasks" });
+    try std.testing.expect(tasks.descriptor.source == null);
+    try std.testing.expect(try output.showChannel("tasks"));
+    try output.append("tasks", "build started\n");
+    try std.testing.expectEqualStrings("build started\n", tasks.model.content);
+    try output.append("tasks", "build failed\n");
+    try std.testing.expectEqualStrings("build started\nbuild failed\n", tasks.model.content);
+    try output.replace("tasks", "replacement");
+    try std.testing.expectEqualStrings("replacement", tasks.model.content);
+    try output.update("tasks", .Clear, null);
+    try std.testing.expectEqualStrings("", tasks.model.content);
+    const descriptors = try output.getChannelDescriptors(a);
+    defer a.free(descriptors);
+    try std.testing.expectEqualStrings("Tasks", descriptors[0].label);
+}

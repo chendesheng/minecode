@@ -24,6 +24,7 @@ comptime {
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./tui/extensionHostRuntime.test.zig");
     _ = @import("./tui/pasteDropHost.test.zig");
+    _ = @import("./tui/tasks.test.zig");
     _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/clipboardService.zig");
     _ = @import("./tui/app.zig");

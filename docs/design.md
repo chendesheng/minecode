@@ -494,8 +494,9 @@ The local transport follows VS Code's IPC endpoint contract: Unix domain sockets
 on macOS/Linux and native named pipes on Windows. The Node launcher and WorkerIo
 RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
 extension activation/RPC interop test. The integrated terminal's Windows
-ConPTY backend delivers readiness and exit through the window dispatcher;
-its native runtime tests still require Windows verification. The local
+ConPTY worker runs inside the pty host process; readiness and exit cross the
+host IPC endpoint and are consumed by the terminal loop. Its native runtime
+tests still require Windows verification. The local
 extension-description delta dispatches affected points through the registered
 ExtensionsRegistry handlers shared by startup and live changes. Configuration
 defaults and schemas are registered/deregistered by extension identity before
@@ -513,18 +514,58 @@ MainThreadTerminalService owns extension terminal API subscriptions to shared
 TerminalService and TerminalInstance events. Extension-owned pseudoterminals
 use TerminalProcessExtHostProxy rather than a native process; contributed
 panel profiles activate their provider and launch through TerminalService.
-The task service owns provider fetching, task identity, execution and lifecycle
-subscriptions, including the process-ready sentinel and exit-code events for
-CustomExecution. Version 2.0 workspace task configuration now loads process
-and shell tasks (including OS overrides and workspace-folder variables) into
-that same selection, execution and event flow. The actual C# extension's
-generated build task runs this way. The terminal's parsed VT actions deliver
-logical lines (including wrapped rows) to the StartStopProblemCollector, which
-uses the upstream `$msCompile` pattern and shared MarkerService. A failing
-C# build publishes compiler diagnostics and the next successful build clears
-them without touching Roslyn's markers. Other variable resolvers, dependency
-graphs, additional/custom/background problem matchers, task reuse,
-shell-execution API events and editor-area profile placement remain unported.
+The task service is workbench-owned and starts without a Node host, so
+configured `.minecode/tasks.json` tasks are selectable and executable in the
+normal workbench. It owns provider fetching and resolution, task identity,
+selection, lifecycle subscriptions, process-ready/exit events for
+CustomExecution, terminate/restart/rerun commands, running-task context and the
+status-bar item. Version 2.0 process/shell tasks load with OS overrides,
+workspace/user variables, dependsOn sequence/parallel graphs and build/test
+groups; the profile's `User/tasks.json` and the tasks section of a
+`.code-workspace` are also read. Commands include Run Task, Build/Test Task,
+Rerun Last, Restart/Terminate, Show Running Tasks, Configure Tasks, Open
+Workspace/User Tasks and Show Task Log. The tasks output channel is registered
+before the service and can be selected from the Output panel.
+
+Terminal logical lines (including wrapped rows) feed the StartStop collector;
+the built-in matcher registry covers `$msCompile`, `$tsc`, `$tsc-watch`, `$go`,
+`$gcc`, `$jshint` and `$lessc` with the shared MarkerService, so a failing C#
+build publishes diagnostics and the next successful build clears them without
+touching Roslyn's markers. `dependsOn`-only compound tasks are represented without an execution and
+complete through lifecycle events after their dependencies; parallel dependency
+graphs start all dependencies before waiting. The service also
+converts legacy 1.0.0/0.1.0 command tasks, resolves
+interactive `${input:promptString}`/`${input:pickString}` values, and runs
+`runOptions.runOn: folderOpen` tasks when `task.allowAutomaticTasks` is `on`.
+Single-line and multi-line extension-contributed
+`problemPatterns`/`problemMatchers` are resolved from the host descriptions;
+background `beginsPattern`/`endsPattern` sequences toggle the task's
+active/inactive lifecycle, and `${input:}`/`${config:}` values are resolved by
+the task service. Recently run tasks are persisted in profile storage and
+offered from the picker, and `applyTo` filters consult open editors. The
+workspace/profile task files are associated with a built-in JSON schema for
+validation and completion. Native task terminals are kept mounted after exit and relaunched with
+`reuseProcess` on the next run (subject to `presentation`; shared panels reuse
+across tasks), preserving output,
+showing the reuse message, honoring `presentation.clear` and echoing the
+command line for `presentation.echo`.
+A typed `Task` model now parses execution, source, group, presentation and run
+options and is consumed by lifecycle/dependency checks, selection/recent
+pickers, task identity, matcher/collector selection and
+`TerminalTaskSystem.launchConfig`; the JSON DTO remains the extension-host
+event/configuration exchange shape. Rerun Last Task re-resolves configured tasks by id when
+`runOptions.reevaluateOnRerun` is set (the default), `instanceLimit` permits
+multiple concurrent instances, and `runOptions.instancePolicy` is applied when
+the limit is reached, including the prompt instance picker. The extension event bridge now uses the typed model for
+custom-execution and definition metadata while retaining JSON for the wire
+payload. The task model, configuration conversion, problem matchers and
+collectors, task service and terminal lifecycle, commands/quick pick/status,
+Tasks output channel and extension bridges are ported with tests. Remaining
+platform prerequisites outside the task layer are pty-host process reconnection
+across window reloads and the browser editor-backed output filter widget and
+category list. The terminal output view instead exposes a text filter with
+Ctrl+F (Escape clears it), per-level log filters, clickable file links, clear,
+open active log file, save active output and auto-scroll commands.
 
 MainThreadTesting connects extension controllers to the window's shared test
 collection, profile service and result service. The Testing contribution
@@ -1050,6 +1091,15 @@ Regular face is downloaded/cached in CI rather than checked in.
 
 ## Terminal host and window I/O
 
+- Native terminal processes now cross the ported pty-host boundary. The
+  workbench starts the hidden `--minecode-pty-host <endpoint>` child, which
+  owns forkpty/ConPTY children and serves create/write/resize/kill/dispose and
+  data/exit events over a length-prefixed JSON IPC endpoint. The browser-side
+  `ptyHostService.zig` owns the host process and `TerminalInstance` consumes a
+  host `Process`; the in-process `pty.zig` backend remains only for
+  extension-owned PTYs and test seams. Window-reload reconnection of a live
+  host is the next milestone; the host currently has the lifetime of its
+  workbench.
 - `ui.WorkerIo` is the thread-affine implementation of Zig 0.17's
   `std.Io` for owner-thread async tasks (both the window thread and dedicated
   worker threads via `ui.WorkerIo.Thread`). Its fibers yield on waits and resume

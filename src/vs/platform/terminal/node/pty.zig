@@ -1,10 +1,11 @@
-// Native PTY host, with POSIX forkpty and a Windows ConPTY backend.
+// Native pty backend, with POSIX forkpty and a Windows ConPTY backend.
 //
-// This replaces the node-pty / pty-host boundary of VS Code's terminal
-// (`src/vs/platform/terminal/node/ptyService.ts` and `terminalProcess.ts`).
-// It is deliberately small: one forkpty child per terminal, a non-blocking
-// master fd, a bounded input/output queue, resize ioctls and process reaping.
-// Windows delegates to ptyWindows.zig and its event-driven ConPTY workers.
+// This is the process implementation used *inside* the ported pty host
+// (`ptyHost.zig`/`ptyHostService.zig`), corresponding to node-pty inside
+// VS Code's pty host. It is deliberately small: one forkpty child per
+// terminal, a non-blocking master fd, a bounded input/output queue, resize
+// ioctls and process reaping. Windows delegates to ptyWindows.zig and its
+// event-driven ConPTY workers.
 //
 // The child executes only async-signal-safe operations after fork (chdir,
 // execve, _exit); argv/envp and their strings are fully built before fork.

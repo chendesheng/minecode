@@ -171,7 +171,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 ### Tasks, Terminal & Window (`contrib/tasks/`, `contrib/terminal/`, `browser/actions/windowActions.ts`, `developerActions.ts`)
 
-- **Tasks**: `workbench.action.tasks.build`, `test`, `reRunTask`, `restartTask`, `terminate`, `showTasks`, `configureTaskRunner`, `configureDefaultBuildTask`, `openUserTasks` *(only `workbench.action.tasks.runTask` is registered dynamically when tasks exist)*
+- **Tasks**: the task command set (Run/Build/Test Task, Rerun Last, Restart/Terminate, Show Running Tasks, Configure Tasks, Configure Default Build Task, Open Workspace/User Tasks, Show Task Log) is implemented in `contrib/tasks/browser/task.contribution.zig` and `abstractTaskService.zig`.
 - **Terminal**: `workbench.action.terminal.clear`, `selectAll`, `killAll`, `focusFind`, `findNext`, `findPrevious`
 - **Window / Developer / Help**:
   - `workbench.action.reloadWindow` (*Developer: Reload Window*)

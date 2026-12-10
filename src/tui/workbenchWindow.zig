@@ -347,6 +347,10 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../vs/workbench/services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../vs/platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../vs/workbench/contrib/output/browser/outputServices.zig").OutputService,
+    task_service: ?*@import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService = null,
+    task_user_tasks_path: ?[]u8 = null,
+    /// Task id -> panel terminal id for reuse across reruns.
+    task_terminal_ids: std.StringHashMapUnmanaged(usize) = .empty,
     testing_contribution: *@import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution,
     debug_service: @import("../vs/workbench/contrib/debug/browser/debugService.zig").DebugService,
     testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
@@ -437,6 +441,7 @@ pub const TerminalWorkbench = struct {
     status_hint_buf: [256]u8 = undefined,
     /// Branch-aware placeholder for the Source Control commit input.
     markers_status: ?*MarkersStatusBar = null,
+    task_status: ?*@import("../vs/workbench/contrib/tasks/browser/task.contribution.zig").TaskStatusBar = null,
     problems_view: ?MarkersView = null,
     bulk_edit_preview: ?BulkEditPane = null,
     bulk_edit_preview_contribution: ?BulkEditPreviewContribution = null,
@@ -605,6 +610,8 @@ pub const TerminalWorkbench = struct {
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
     terminal_service: ?*TerminalService = null,
+    pty_host: ?*@import("../vs/platform/terminal/node/ptyHostService.zig").PtyHostService = null,
+    pty_host_enabled: bool = false,
     terminal_input: terminal_input_mod.Encoder = .{},
     terminal_tabbed_view: terminal_panel.TerminalTabbedView = .{},
     suppress_global_command: bool = false,
@@ -715,6 +722,8 @@ pub const TerminalWorkbench = struct {
         self.rows = surface.document().rows;
         self.is_pasting = false;
         self.terminal_service = null;
+        self.pty_host = null;
+        self.pty_host_enabled = options.pty_host;
         self.terminal_input = .{};
         self.terminal_tabbed_view = .{ .on_list_focus = .{ .context = self, .changed = onTerminalListFocus } };
         self.terminal_focus_subscription = null;
@@ -755,8 +764,18 @@ pub const TerminalWorkbench = struct {
         self.output_service = .init(allocator, self.file_service_api, &self.extension_logger_service);
         errdefer self.output_service.deinit();
         try self.output_service.attach();
+        // The tasks log channel is registered before the task service starts,
+        // matching the task contribution registering its output channel.
+        _ = try self.output_service.registerChannel(.{
+            .id = @import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID,
+            .label = @import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_LABEL,
+        });
         self.output_view = null;
         self.repl_view = null;
+        self.task_service = null;
+        self.task_user_tasks_path = null;
+        self.task_terminal_ids = .empty;
+        self.task_status = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
         self.working_copy_file_api = self.working_copy_file_service.interface();
@@ -891,6 +910,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
         try self.contributions.register(.after_restored, self, initAfterRestoredWorkspaceWatcher);
+        try self.contributions.register(.after_restored, self, runAutomaticTaskGroup);
         try self.contributions.register(.after_restored, self, initAfterRestoredWordWrapContextTracker);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
@@ -1128,6 +1148,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         try self.initQuickAccess();
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
+        try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
         self.git_commands = .{
             .allocator = allocator,
@@ -1588,6 +1609,12 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerNativeListeners(self: *TerminalWorkbench) !void {
+        if (self.task_service) |service| {
+            if (self.context_keys) |keys| {
+                service.execution_context.bind(keys.interface()) catch {};
+                service.bindContextKeys(keys.interface()) catch {};
+            }
+        }
         _ = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
         _ = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
         _ = try self.part.on_did_focus.listen(self, onEditorPartFocus);
@@ -1697,7 +1724,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_list, .{ .container = extensions_views.ExtensionsListView.ID }),
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
-        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = outputViewChanged } };
+        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = outputViewChanged, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
         errdefer {
             self.output_view.?.deinit();
             self.output_view = null;
@@ -1785,6 +1812,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../vs/workbench/services/history/browser/historyService.zig").history_service_id, &self.history);
         self.storage_api = self.notification_storage.interface();
+        if (self.task_service) |service| service.loadRecentTasks();
         self.panel_part.attachWindow(&self.window_events);
         self.panel_part.attachStorage(self.storage_api);
         try self.panel_part.restoreCompositeBarOrder();
@@ -2091,6 +2119,7 @@ pub const TerminalWorkbench = struct {
             .text = "",
         }, "workbench.hint", .right, .{ .number = 0 });
         self.markers_status = try MarkersStatusBar.init(self.allocator, &self.statusbar);
+        if (self.task_service) |service| self.task_status = try @import("../vs/workbench/contrib/tasks/browser/task.contribution.zig").TaskStatusBar.init(self.allocator, &self.statusbar, service);
     }
 
     fn deinitBulkEditPreview(self: *TerminalWorkbench) void {
@@ -2126,6 +2155,10 @@ pub const TerminalWorkbench = struct {
             status.deinit();
             self.markers_status = null;
         }
+        if (self.task_status) |status| {
+            status.deinit();
+            self.task_status = null;
+        }
         if (self.explorer_container) |container| {
             self.sidebar_part.disposeViewPaneContainer(&self.view_descriptor_service, container);
             self.explorer_container = null;
@@ -2145,6 +2178,18 @@ pub const TerminalWorkbench = struct {
         self.activity_service.deinit();
         self.core.disposeNotifications();
         self.host_service.deinit();
+        if (self.task_service) |service| {
+            service.deinit();
+            self.allocator.destroy(service);
+            self.task_service = null;
+        }
+        if (self.task_user_tasks_path) |path| {
+            self.allocator.free(path);
+            self.task_user_tasks_path = null;
+        }
+        var terminal_keys = self.task_terminal_ids.keyIterator();
+        while (terminal_keys.next()) |key| self.allocator.free(key.*);
+        self.task_terminal_ids.deinit(self.allocator);
         if (self.output_view) |*view| view.deinit();
         self.output_view = null;
         if (self.repl_view) |*view| view.deinit();
@@ -2648,6 +2693,10 @@ pub const TerminalWorkbench = struct {
             service.deinit();
             self.terminal_service = null;
         }
+        if (self.pty_host) |host| {
+            host.deinit();
+            self.pty_host = null;
+        }
         if (self.textmate_background) |factory| {
             factory.deinit();
             self.textmate_background = null;
@@ -3005,6 +3054,9 @@ pub const TerminalWorkbench = struct {
         {
             try self.layout.centerMainEditorLayout(self.layout.isMainEditorCentered(), false);
         }
+        if (config.affectsConfiguration(change, "tasks")) {
+            self.output_service.clearChannel(@import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID) catch {};
+        }
         if (config.affectsConfiguration(change, "files.exclude") or
             config.affectsConfiguration(change, "search.exclude"))
         {
@@ -3095,6 +3147,28 @@ pub const TerminalWorkbench = struct {
         for (0..tab.workingCopyCount()) |index| {
             const document = tab.workingCopyAt(index) orelse continue;
             self.releaseWorkingDocument(document);
+        }
+    }
+
+    /// Runs workspace tasks whose `runOptions.runOn` is `folderOpen` when the
+    /// user enabled `task.allowAutomaticTasks`. Upstream's trust/prompt flow is
+    /// replaced by the explicit setting; the workspace is always trusted here.
+    fn runAutomaticTaskGroup(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const service = self.task_service orelse return;
+        const configured = self.configuration_api.getValue("task.allowAutomaticTasks") orelse return;
+        if (configured.* != .string or !std.mem.eql(u8, configured.string, "on")) return;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const tasks = @import("../vs/workbench/contrib/tasks/common/taskConfiguration.zig").load(a, self.io, self.workspace) catch return;
+        for (tasks) |task| {
+            const run_options = @import("../vs/workbench/contrib/tasks/common/tasks.zig").field(task, "runOptions");
+            const run_on = @import("../vs/workbench/contrib/tasks/common/tasks.zig").field(run_options, "runOn");
+            const folder_open = (run_on == .string and std.mem.eql(u8, run_on.string, "folderOpen")) or (run_on == .integer and run_on.integer == 2);
+            if (!folder_open) continue;
+            service.interface().runTask(task) catch |err|
+                service.logOutput(if (std.mem.eql(u8, @errorName(err), "TaskAlreadyRunning")) "Task system: automatic task is already running\n" else "Task system: automatic task could not be started\n");
         }
     }
 
@@ -3406,6 +3480,18 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
+    /// Selects an output channel and reveals the Output view, matching
+    /// `IOutputService.showChannel` plus the view reveal used by task logging.
+    pub fn showOutputChannel(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
+        if (!try self.output_service.showChannel(id)) return;
+        _ = try self.views_api.openView(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane, focus);
+    }
+
+    /// Appends task-system diagnostics to the `tasks` output channel.
+    pub fn appendTaskOutput(self: *TerminalWorkbench, bytes: []const u8) void {
+        self.output_service.append(@import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, bytes) catch {};
+    }
+
     fn syncPanelContainerVisibility(self: *TerminalWorkbench) !void {
         // Built-in panel views have no `when`: upstream `hideIfEmpty` keeps
         // their containers active no matter whether the view body is empty.
@@ -3437,15 +3523,303 @@ pub const TerminalWorkbench = struct {
 
     pub fn ensureTerminalService(self: *TerminalWorkbench) !*TerminalService {
         if (self.terminal_service) |service| return service;
+        if (self.pty_host == null and self.pty_host_enabled) {
+            self.pty_host = @import("../vs/platform/terminal/node/ptyHostService.zig").PtyHostService.start(self.allocator, self.io) catch |err| blk: {
+                std.log.warn("pty host unavailable, using in-process terminal: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        }
         const service = try TerminalService.init(self.allocator, self.io, .{
             .workspace_root = self.workspaceFolderPath(),
             .window = &self.window_events,
             .exit_handler = .{ .context = self, .callback = onNativeTerminalExit },
             .configuration = self.configuration,
             .multi_root = self.workspace.getWorkspace().folders.items.len > 1,
+            .pty_host = self.pty_host,
         });
         try self.attachTerminalService(service);
         return service;
+    }
+
+    fn userTasksPath(self: *TerminalWorkbench, allocator: std.mem.Allocator) !?[]u8 {
+        for (self.user_settings_paths) |path| {
+            if (!std.mem.endsWith(u8, path, "settings.json")) continue;
+            return try std.fs.path.join(allocator, &.{ std.fs.path.dirname(path) orelse path, "tasks.json" });
+        }
+        return null;
+    }
+
+    fn initTaskService(self: *TerminalWorkbench) !void {
+        const TaskService = @import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService;
+        self.task_user_tasks_path = self.userTasksPath(self.allocator) catch null;
+        const service = try self.allocator.create(TaskService);
+        errdefer self.allocator.destroy(service);
+        try service.init(self.allocator, &self.commands, self.quick_access.inputService(), &.{}, .{
+            .context = self,
+            .window = &self.window_events,
+            .workspace = .{ .context = self.workspace, .io = self.io },
+            .marker_service = self.marker_service,
+            .user_tasks_path = self.task_user_tasks_path,
+            .output = &self.output_service,
+            .run_terminal = runTaskInTerminalHost,
+            .reuse_terminal = reuseTaskTerminalHost,
+            .terminate_terminal = terminateTaskTerminalHost,
+            .show_terminal = showTaskTerminalHost,
+            .show_output = showTaskOutputHost,
+            .open_tasks_config = openTasksConfigHost,
+            .resolve_config = resolveTaskConfigVariable,
+            .recent_tasks_get = loadRecentTasksHost,
+            .recent_tasks_store = storeRecentTasksHost,
+            .is_resource_open = isTaskResourceOpen,
+            .save_all = saveEditorsBeforeTaskHost,
+            .set_configuration = setTaskConfigurationHost,
+        });
+        errdefer service.deinit();
+        self.task_service = service;
+        service.runAutomaticTasks() catch {};
+        _ = self.commands.bindings.registerKeybindingRule(.{
+            .id = "workbench.action.tasks.build",
+            .weight = @backingInt(@import("../vs/platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight.WorkbenchContrib),
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB) },
+        }) catch {};
+    }
+
+    /// Called after the extension host has published its task descriptions.
+    pub fn attachTaskExtensionHost(self: *TerminalWorkbench, descriptions: []const @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription, hooks: @import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").ExtensionHooks) void {
+        if (self.task_service) |service| service.attachExtensionHost(descriptions, hooks);
+    }
+
+    pub fn detachTaskExtensionHost(self: *TerminalWorkbench) void {
+        if (self.task_service) |service| {
+            service.cancelPending();
+            service.detachExtensionHost();
+        }
+    }
+
+    const task_recent_storage_key = "workbench.tasks.recent";
+
+    fn loadRecentTasksHost(context: *anyopaque, a: std.mem.Allocator) anyerror!?[]const std.json.Value {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const text = self.storage_api.get(task_recent_storage_key, .profile, null) orelse return null;
+        const value = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch return null;
+        return if (value == .array) value.array.items else null;
+    }
+
+    fn storeRecentTasksHost(context: *anyopaque, tasks: []const std.json.Value) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var array = std.json.Array.init(a);
+        try array.appendSlice(tasks);
+        const text = try std.json.Stringify.valueAlloc(a, std.json.Value{ .array = array }, .{});
+        try self.storage_api.store(task_recent_storage_key, .{ .string = text }, .profile, .user);
+    }
+
+    fn setTaskConfigurationHost(context: *anyopaque, key: []const u8, value: []const u8) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        try self.configuration_api.updateValue(key, .{ .string = value }, .USER);
+    }
+
+    fn saveEditorsBeforeTaskHost(context: *anyopaque) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (!try self.editors.saveAll(&self.window_events, false)) return error.SaveFailed;
+    }
+
+    fn openOutputPathHost(context: *anyopaque, path: []const u8) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (std.fs.path.isAbsolute(path)) {
+            self.openPathWithOptions(path, .{ .force_text = true }) catch {};
+            return;
+        }
+        const root = self.workspaceFolderPath() orelse return;
+        const full = std.fs.path.join(self.allocator, &.{ root, path }) catch return;
+        defer self.allocator.free(full);
+        self.openPathWithOptions(full, .{ .force_text = true }) catch {};
+    }
+
+    fn isTaskResourceOpen(context: ?*anyopaque, path: []const u8) bool {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return false));
+        return (editor_service_mod.EditorService{ .part = self.part }).findOpenFileTab(self.io, path) != null;
+    }
+
+    fn resolveTaskConfigVariable(context: *anyopaque, a: std.mem.Allocator, key: []const u8) anyerror!?[]const u8 {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const value = self.configuration_api.getValue(key) orelse return null;
+        return switch (value.*) {
+            .string => |text| try a.dupe(u8, text),
+            .integer => |number| try std.fmt.allocPrint(a, "{d}", .{number}),
+            .float => |number| try std.fmt.allocPrint(a, "{d}", .{number}),
+            .bool => |flag| if (flag) "true" else "false",
+            else => null,
+        };
+    }
+
+    fn shouldReuseTaskTerminal(task: std.json.Value) bool {
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        if (task_types.field(task, "isBackground") == .bool and task_types.field(task, "isBackground").bool) return false;
+        const presentation = task_types.field(task, "presentationOptions");
+        if (task_types.string(presentation, "panel")) |panel| if (std.mem.eql(u8, panel, "new")) return false;
+        if (task_types.field(presentation, "close") == .bool and task_types.field(presentation, "close").bool) return false;
+        return true;
+    }
+
+    fn displayId(task: std.json.Value) []const u8 {
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        return task_types.string(task, "_id") orelse "";
+    }
+
+    fn allowsSharedTaskTerminal(_: *TerminalWorkbench, task: std.json.Value) bool {
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        const presentation = task_types.field(task, "presentationOptions");
+        const panel = task_types.string(presentation, "panel") orelse return true;
+        return std.mem.eql(u8, panel, "shared");
+    }
+
+    fn rememberTaskTerminal(self: *TerminalWorkbench, task: std.json.Value, terminal_id: usize) void {
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        const id = task_types.string(task, "_id") orelse return;
+        if (self.task_terminal_ids.fetchRemove(id)) |removed| self.allocator.free(removed.key);
+        const key = self.allocator.dupe(u8, id) catch return;
+        self.task_terminal_ids.put(self.allocator, key, terminal_id) catch self.allocator.free(key);
+    }
+
+    fn forgetTaskTerminal(self: *TerminalWorkbench, id: []const u8) void {
+        if (self.task_terminal_ids.fetchRemove(id)) |removed| self.allocator.free(removed.key);
+    }
+
+    fn reuseTaskTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: std.json.Value) anyerror!?*terminal_service_mod.TerminalInstance {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        const id = task_types.string(task, "_id") orelse return null;
+        const service = try self.ensureTerminalService();
+        var terminal_id: ?usize = self.task_terminal_ids.get(id);
+        var instance: ?*terminal_service_mod.TerminalInstance = if (terminal_id) |candidate| service.getInstanceFromId(candidate) else null;
+        if (instance == null or !instance.?.canReuseProcess()) {
+            if (!self.allowsSharedTaskTerminal(task)) return null;
+            const presentation = task_types.field(task, "presentationOptions");
+            const desired_group = task_types.string(presentation, "group") orelse displayId(task);
+            var candidates = self.task_terminal_ids.valueIterator();
+            while (candidates.next()) |candidate_id| {
+                const candidate = service.getInstanceFromId(candidate_id.*) orelse continue;
+                if (!candidate.canReuseProcess()) continue;
+                if (candidate.task_group) |group| if (!std.mem.eql(u8, group, desired_group)) continue;
+                terminal_id = candidate.id;
+                instance = candidate;
+                break;
+            }
+        }
+        const reusable = instance orelse return null;
+        if (!reusable.canReuseProcess()) return null;
+        const terminal_id_value = terminal_id orelse return null;
+        const system = @import("../vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
+        const shell = if (service.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
+        const launch = try system.launchConfig(arena, task, shell);
+        const reused = try service.reuseTaskTerminal(terminal_id_value, launch) orelse {
+            self.forgetTaskTerminal(id);
+            return null;
+        };
+        self.rememberTaskTerminal(task, reused.id);
+        const presentation_options = task_types.field(task, "presentationOptions");
+        if (task_types.field(presentation_options, "clear") == .bool and task_types.field(presentation_options, "clear").bool) {
+            reused.emulator.feed("\x1b[2J\x1b[3J\x1b[H");
+        }
+        const show_reuse = task_types.field(presentation_options, "showReuseMessage");
+        reused.show_reuse_message = show_reuse != .bool or show_reuse.bool;
+        reused.setTaskGroup(task_types.string(presentation_options, "group") orelse displayId(task));
+        if (task_types.field(presentation_options, "echo") != .bool or task_types.field(presentation_options, "echo").bool) {
+            if (try system.commandDisplay(arena, task)) |command_line| {
+                reused.emulator.feed(try std.fmt.allocPrint(arena, "\r\n> {s}\r\n", .{command_line}));
+            }
+        }
+        const presentation = task_types.field(task, "presentationOptions");
+        const reveal = task_types.field(presentation, "reveal");
+        const focus = task_types.field(presentation, "focus");
+        if (reveal != .integer or reveal.integer == 1) try self.showExtensionTerminal(reused.id, !(focus == .bool and focus.bool));
+        self.requestFrame();
+        return reused;
+    }
+
+    fn runTaskInTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: std.json.Value) anyerror!?*terminal_service_mod.TerminalInstance {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const system = @import("../vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
+        const task_types = @import("../vs/workbench/contrib/tasks/common/tasks.zig");
+        const service = try self.ensureTerminalService();
+        const shell = if (service.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
+        const launch = try system.launchConfig(arena, task, shell);
+        const instance = try service.createExtensionTerminal(launch);
+        instance.reuse_on_exit = shouldReuseTaskTerminal(task);
+        const presentation = task_types.field(task, "presentationOptions");
+        const show_reuse = task_types.field(presentation, "showReuseMessage");
+        instance.show_reuse_message = show_reuse != .bool or show_reuse.bool;
+        instance.setTaskGroup(task_types.string(presentation, "group") orelse displayId(task));
+        if (task_types.field(presentation, "echo") != .bool or task_types.field(presentation, "echo").bool) {
+            if (try system.commandDisplay(arena, task)) |command_line| {
+                instance.emulator.feed(try std.fmt.allocPrint(arena, "\r\n> {s}\r\n", .{command_line}));
+            }
+        }
+        self.rememberTaskTerminal(task, instance.id);
+        const reveal = task_types.field(presentation, "reveal");
+        const focus = task_types.field(presentation, "focus");
+        const show = reveal != .integer or reveal.integer == 1;
+        if (show) try self.showExtensionTerminal(instance.id, !(focus == .bool and focus.bool));
+        self.requestFrame();
+        return instance;
+    }
+
+    fn terminateTaskTerminalHost(context: *anyopaque, id: usize) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const service = try self.ensureTerminalService();
+        if (service.disposePanelInstance(id, .user)) {
+            _ = try self.onPanelTerminalsRemoved(service);
+            return;
+        }
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
+                if (instance.id != id) continue;
+                instance.exit_reason = .user;
+                return self.performCloseTab(pane, tab);
+            }
+        }
+    }
+
+    fn showTaskTerminalHost(context: *anyopaque, id: usize, focus: bool) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        try self.showExtensionTerminal(id, !focus);
+    }
+
+    fn showTaskOutputHost(context: *anyopaque) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        self.showOutputChannel(@import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, true) catch {};
+        self.requestFrame();
+    }
+
+    fn tasksConfigPath(self: *TerminalWorkbench, allocator: std.mem.Allocator, file: @import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").TaskConfigFile) !?[]u8 {
+        switch (file) {
+            .workspace => {
+                const folder = self.workspaceFolderPath() orelse return null;
+                return try @import("../vs/workbench/services/configuration/common/configuration.zig").folderConfigPath(allocator, folder, "tasks.json");
+            },
+            .user => {
+                if (self.user_settings_paths.len == 0) return null;
+                for (self.user_settings_paths) |path| {
+                    if (!std.mem.endsWith(u8, path, "settings.json")) continue;
+                    return try std.fs.path.join(allocator, &.{ std.fs.path.dirname(path) orelse path, "tasks.json" });
+                }
+                return null;
+            },
+        }
+    }
+
+    fn openTasksConfigHost(context: *anyopaque, file: @import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").TaskConfigFile) anyerror!void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const path = (try self.tasksConfigPath(self.allocator, file)) orelse return error.TaskConfigUnavailable;
+        defer self.allocator.free(path);
+        if (!self.text_file_service.exists(path)) {
+            self.text_file_service.write(path, "{\n\t\"version\": \"2.0.0\",\n\t\"tasks\": []\n}\n") catch {};
+        }
+        try self.openPathWithOptions(path, .{});
     }
 
     fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
@@ -3667,6 +4041,13 @@ pub const TerminalWorkbench = struct {
         const service = self.terminal_service orelse return;
         const exit = instance.exit orelse return;
         reportTerminalExit(exit);
+        if (instance.reuse_on_exit and instance.exit_reason == .process) {
+            if (instance.show_reuse_message and !instance.reuse_message_shown) {
+                instance.emulator.feed("\r\nTerminal will be reused by tasks, press any key to close it.\r\n");
+                instance.reuse_message_shown = true;
+            }
+            return;
+        }
         if (service.disposeBackgroundInstance(instance.id, .process)) return;
         for (service.group.instances.items, 0..) |candidate, index| {
             if (candidate == instance) return self.killPanelTerminal(index);
@@ -3905,6 +4286,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
         self.language_features = features;
         self.marker_service = marker_service;
+        if (self.task_service) |service| service.host.marker_service = marker_service;
         self.files_configuration.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
         self.json_features = json_features;
@@ -4541,7 +4923,9 @@ pub const TerminalWorkbench = struct {
             folder_uris.append(alloc, uri) catch continue;
         }
         const trusted = (WorkspaceTrust{ .io = self.io, .workspace = self.workspace }).isWorkspaceTrusted();
-        const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted, if (self.configuration) |service| service.registry else null) catch return;
+        const task_schema = @import("../vs/workbench/contrib/tasks/common/taskSchema.zig").setting(alloc) catch null;
+        const extra_schemas = if (task_schema) |schema| &[_]json_language.JsonSchemaSetting{schema} else &[_]json_language.JsonSchemaSetting{};
+        const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted, if (self.configuration) |service| service.registry else null, extra_schemas) catch return;
         client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
         if (self.json_features) |features| features.refreshDiagnostics();
     }

@@ -40,6 +40,8 @@ pub const Options = struct {
     multi_root: bool = false,
     /// Test seam: replaces the process/env/cwd resolution.
     launch: ?*const fn (*TerminalService, Allocator) anyerror!*TerminalInstance = null,
+    /// Out-of-process native pty host. Null keeps the in-process test seam.
+    pty_host: ?*@import("../../../../platform/terminal/node/ptyHostService.zig").PtyHostService = null,
 };
 
 /// Extension-owned shell launch config. Process/environment resolution stays
@@ -275,6 +277,24 @@ pub const TerminalService = struct {
         return instance;
     }
 
+    /// Relaunches an exited native terminal for task reuse. Returns null when
+    /// the instance is gone, still running, or extension-owned.
+    pub fn reuseTaskTerminal(self: *TerminalService, id: usize, config: LaunchConfig) !?*TerminalInstance {
+        const instance = self.getInstanceFromId(id) orelse return null;
+        if (config.extension_pty != null or !instance.canReuseProcess()) return null;
+        const shell = config.shell orelse if (self.profiles.defaultProfile()) |profile| profile.path else if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
+        try instance.reuseProcess(.{
+            .shell = shell,
+            .args = config.args orelse &.{},
+            .raw_args = config.raw_args,
+            .cwd = config.cwd,
+            .env = config.env,
+            .name = config.name,
+            .initial_text = config.initial_text,
+        });
+        return instance;
+    }
+
     pub fn showInstance(self: *TerminalService, id: usize) !bool {
         for (self.group.instances.items, 0..) |instance, index| {
             if (instance.id == id) {
@@ -349,6 +369,7 @@ pub const TerminalService = struct {
             .raw_args = if (extension) |config| config.raw_args else null,
             .window = self.options.window,
             .extension_pty = custom_pty,
+            .pty_host = self.options.pty_host,
             .exit_handler = self.options.exit_handler,
             .cwd = cwd,
             .env = env.items,

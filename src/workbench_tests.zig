@@ -21,6 +21,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalTabbedView.zig");
     _ = @import("./vs/workbench/contrib/terminal/test/browser/terminalTabsList.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/test/browser/terminalEditorInput.test.zig");
+    _ = @import("./vs/workbench/contrib/terminal/test/browser/terminalInstance.test.zig");
     _ = @import("./vs/workbench/browser/parts/editor/editorDropTarget.zig");
     _ = @import("./vs/workbench/browser/parts/editor/editorPanes.zig");
     _ = @import("./vs/workbench/browser/parts/editor/editorGroupView.zig");
@@ -276,6 +277,7 @@ comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadLogService.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocuments.test.zig");
     _ = @import("./vs/workbench/contrib/output/test/common/outputChannelModel.test.zig");
+    _ = @import("./vs/workbench/contrib/output/test/browser/outputServices.test.zig");
 }
 comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadWorkspace.test.zig");
@@ -354,6 +356,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/common/taskConfiguration.test.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/common/problemMatcher.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/taskSchema.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/tasks.test.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/common/problemCollectors.test.zig");
     _ = @import("./json_tests.zig");
     _ = @import("./markdown_language_tests.zig");

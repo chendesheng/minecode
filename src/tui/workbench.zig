@@ -54,7 +54,7 @@ pub const TerminalHostLoop = struct {
 
     const Watch = struct {
         descriptor: if (builtin.os.tag == .windows) void else std.posix.pollfd,
-        source: union(enum) { input, worker_completion, terminal_output: usize, terminal_exit: usize },
+        source: union(enum) { input, worker_completion, terminal_output: usize, terminal_exit: usize, pty_host },
     };
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
@@ -101,8 +101,10 @@ pub const TerminalHostLoop = struct {
         const workbench = self.workbench;
         var result = Readiness{};
         if (builtin.os.tag == .windows) {
-            const polled = try tui.pollInputWithHandles(null, self.worker_wake.handles, timeout);
+            const host_handle = if (workbench.terminal_service) |service| if (service.options.pty_host) |host| host.handle() else null else null;
+            const polled = try tui.pollInputWithHandles(host_handle, self.worker_wake.handles, timeout);
             result.input = polled.input;
+            if (polled.extra) self.pumpPtyHost();
             if (polled.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
         } else {
             try self.waitPosix(timeout, &result);
@@ -117,6 +119,7 @@ pub const TerminalHostLoop = struct {
         try self.watch(posix.STDIN_FILENO, posix.POLL.IN, .input);
         try self.watch(self.worker_wake.handles[0], posix.POLL.IN, .worker_completion);
         if (workbench.terminal_service) |service| {
+            if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watch(host_fd, posix.POLL.IN, .pty_host);
             for (0..service.instanceCount()) |index| {
                 const instance = service.instanceAt(index).?;
                 if (instance.fd()) |fd| {
@@ -138,8 +141,37 @@ pub const TerminalHostLoop = struct {
                 },
                 .terminal_output => |id| try workbench.window_events.dispatchEvent(terminalOutput, .{ self, id, descriptor.revents }),
                 .terminal_exit => |id| try workbench.window_events.dispatchEvent(terminalExit, .{ self, id }),
+                .pty_host => self.pumpPtyHost(),
             }
         }
+    }
+
+    fn pumpPtyHost(self: *TerminalHostLoop) void {
+        const service = self.workbench.terminal_service orelse return;
+        const host = service.options.pty_host orelse return;
+        const polled = host.poll() catch |err| {
+            self.failure = err;
+            return;
+        };
+        if (!polled) {
+            self.failure = error.PtyHostClosed;
+            return;
+        }
+        var changed = false;
+        var index: usize = 0;
+        while (index < service.instanceCount()) {
+            const instance = service.instanceAt(index).?;
+            changed = (instance.feedOutput() catch false) or changed;
+            if (instance.hostExitReady()) {
+                instance.onProcessExit();
+                self.workbench.disposeExitedTerminal(instance) catch |err| {
+                    self.failure = err;
+                };
+                continue;
+            }
+            index += 1;
+        }
+        if (changed) self.workbench.requestFrame();
     }
 
     fn terminalOutput(self: *TerminalHostLoop, id: usize, events: i16) void {
@@ -2417,6 +2449,7 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (event.kind == .down) self.setFocus(.output);
         if (self.output_view) |*view| {
             if (event.kind == .wheel) view.scrollBy(-@as(isize, event.delta_y));
+            if (view.handleMouse(event, panel_part_mod.contentRect(rect))) return true;
         }
         return true;
     }
@@ -2460,6 +2493,7 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     }
     if (self.focus == .output and std.mem.eql(u8, self.geometry().activePanelId(), @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (event.key == .escape) {
+            if (self.output_view) |*view| if (view.service.filterText() != null) return view.handleKey(event);
             if (self.layout.isZenModeActive()) return false;
             self.focusEditor();
             return true;
