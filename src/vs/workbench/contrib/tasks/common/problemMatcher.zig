@@ -626,7 +626,7 @@ test "ProblemMatcher: inline single-line pattern maps captures and prefix" {
     try std.testing.expectEqual(@as(u32, 4), result.marker.start_line_number);
     try std.testing.expectEqual(@as(u32, 9), result.marker.start_column);
     try std.testing.expectEqual(markers.MarkerSeverity.Warning, result.marker.severity);
-    try std.testing.expectEqualStrings("/workspace/src/app.zig", result.resource.path);
+    try std.testing.expectEqualStrings(try std.fs.path.resolve(a, &.{ "/workspace", "src/app.zig" }), result.resource.path);
 }
 
 test "ProblemMatcher: extension-contributed matcher resolves a named pattern" {
@@ -673,5 +673,5 @@ test "ProblemMatcher: multi-line patterns merge file and location lines" {
     try std.testing.expectEqual(@as(u32, 5), result.marker.start_line_number);
     try std.testing.expectEqual(@as(u32, 2), result.marker.start_column);
     try std.testing.expectEqual(markers.MarkerSeverity.Warning, result.marker.severity);
-    try std.testing.expectEqualStrings("/workspace/src/app.zig", result.resource.path);
+    try std.testing.expectEqualStrings(try std.fs.path.resolve(a, &.{ "/workspace", "src/app.zig" }), result.resource.path);
 }

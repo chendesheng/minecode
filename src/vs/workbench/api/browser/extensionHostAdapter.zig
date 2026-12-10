@@ -10403,19 +10403,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const service = wb.terminal_service.?;
             while ((!result.done or ext.services.task_service.active.count() > 0 or service.instanceCount() > 0) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (comptime @import("builtin").os.tag != .windows) {
-                    var index: usize = 0;
-                    while (index < service.instanceCount()) {
-                        const instance = service.instanceAt(index) orelse break;
-                        _ = try instance.feedOutput();
-                        instance.flushInput();
-                        if (instance.waitForExit(0)) {
-                            instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
-                            continue;
-                        }
-                        index += 1;
+                var index: usize = 0;
+                while (index < service.instanceCount()) {
+                    const instance = service.instanceAt(index) orelse break;
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                        continue;
                     }
+                    index += 1;
                 }
                 time_compat.sleepMillis(io, 5);
             }
@@ -10475,19 +10473,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (wb.terminalPanelActive()) saw_panel = true;
                 // The application's descriptor-ready loop drives these same
                 // TerminalInstance events; no synthetic process or output.
-                if (comptime @import("builtin").os.tag != .windows) {
-                    var index: usize = 0;
-                    while (index < service.instanceCount()) {
-                        const instance = service.instanceAt(index) orelse break;
-                        _ = try instance.feedOutput();
-                        instance.flushInput();
-                        if (instance.waitForExit(0)) {
-                            instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
-                            continue;
-                        }
-                        index += 1;
+                var index: usize = 0;
+                while (index < service.instanceCount()) {
+                    const instance = service.instanceAt(index) orelse break;
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                        continue;
                     }
+                    index += 1;
                 }
                 time_compat.sleepMillis(io, 5);
             }
