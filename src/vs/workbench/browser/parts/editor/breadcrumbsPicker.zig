@@ -12,9 +12,10 @@
 // iteration with synchronous children; the browser context view is replaced by
 // an anchored `ui` DOM overlay (a rounded cell-border frame when the terminal
 // supports it, glyph corners otherwise) because the terminal has no CSS context
-// view or CSS pointer. Rows are one-cell text spans; the tree still owns
-// scrolling, selection, expansion and input. The tree behavior and data flow
-// stay upstream-shaped.
+// view or CSS pointer. Rows are one-cell text spans; labels keep their full
+// text in the DOM and use the UI text ellipsis, like the browser icon labels.
+// The tree still owns scrolling, selection, expansion and input. The tree
+// behavior and data flow stay upstream-shaped.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -560,10 +561,7 @@ pub const FilePicker = struct {
         }
         const label_width = inner_width -| col;
         if (label_width > 0 and item.name.len > 0) {
-            const allocator = doc.allocator;
-            const visible = try clippedText(allocator, item.name, label_width);
-            defer allocator.free(visible);
-            _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+            _ = try ellipsisTextSpan(doc, row, col, label_width, item.name, .{ .color = colors.fg });
         }
     }
 
@@ -862,10 +860,7 @@ pub const OutlinePicker = struct {
         }
         const label_width = inner_width -| col;
         if (label_width > 0 and item.label.len > 0) {
-            const allocator = doc.allocator;
-            const visible = try clippedText(allocator, item.label, label_width);
-            defer allocator.free(visible);
-            _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+            _ = try ellipsisTextSpan(doc, row, col, label_width, item.label, .{ .color = colors.fg });
         }
         if (item.marker_severity) |severity| {
             var buffer: [8]u8 = undefined;
@@ -1202,6 +1197,26 @@ fn textSpan(
     try text.setStyle(.{ .color = paint.color, .dim = paint.dim });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
+    return span;
+}
+
+/// A row label fitted into `max_width` cells. The label keeps its full text;
+/// the UI text pipeline draws the grapheme-aware trailing ellipsis, like the
+/// browser's icon-label `text-overflow: ellipsis`.
+fn ellipsisTextSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    max_width: usize,
+    value: []const u8,
+    paint: TextPaint,
+) !*ui.Node {
+    const span = try textSpan(doc, parent, left, 0, value, paint);
+    var label_style = span.style().*;
+    label_style.width = .{ .cells = @floatFromInt(max_width) };
+    label_style.text_overflow = .ellipsis;
+    label_style.white_space = .pre;
+    try span.setStyle(label_style);
     return span;
 }
 

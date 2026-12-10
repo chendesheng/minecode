@@ -1209,8 +1209,10 @@ in [terminal-ui.md](terminal-ui.md).
   with a box-drawing frame. Overflow follows upstream’s horizontal scroll/reveal
   behavior using ScrollView; the single-cell row omits the visual scrollbar
   but supports wheel and keyboard scrolling. Items use the upstream 80%
-  viewport width limit, with UI text ellipsis for overlong labels. The
-  right-aligned editor-type dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
+  viewport width limit, with UI text ellipsis for overlong labels. The picker
+  rows use the same text ellipsis, so a file or symbol name that cannot fit
+  ends in a trailing `…` instead of a hard cut. The right-aligned editor-type
+  dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
   `EditorResolverService`) is ported for switching between Text Editor and
   Markdown Preview (and configuring `workbench.editorAssociations`). Breadcrumb
   drag-and-drop, tab context menus/actions toolbar and the symbol-kind filters

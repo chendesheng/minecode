@@ -180,6 +180,68 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expect(!file_picker.isVisible());
 }
 
+test "breadcrumbsPicker: outline rows keep a trailing ellipsis" {
+    const allocator = std.testing.allocator;
+    const outline_mod = @import("../../../../services/outline/browser/outline.zig");
+    const long_label = "setBoolean replaces and appends without wrapping the picker row";
+
+    const Fixture = struct {
+        var anchor: u8 = 0;
+        var elements: [1]outline_mod.TreeElement = undefined;
+
+        fn roots(_: *anyopaque) []const outline_mod.TreeElement {
+            elements[0] = .{ .element = @ptrCast(&anchor), .label = long_label, .symbol_kind = 11 };
+            return &elements;
+        }
+        fn reveal(_: *anyopaque, _: *outline_mod.IOutline, _: *anyopaque) anyerror!void {}
+        fn revealElement(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) anyerror!void {}
+        fn requestRender(_: *anyopaque) void {}
+        fn breadcrumbElements(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
+            return &.{};
+        }
+    };
+
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer surface.deinit();
+    surface.document().setRoot(try surface.document().createElement(.div));
+
+    var context: u8 = 0;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const outline_picker = try picker.OutlinePicker.init(allocator, .{
+        .context = @ptrCast(&context),
+        .arena = arena.allocator(),
+        .reveal = Fixture.reveal,
+        .request_render = Fixture.requestRender,
+    });
+    defer outline_picker.deinit();
+    var outline = outline_mod.IOutline{
+        .context = @ptrCast(&context),
+        .uri = null,
+        .outline_kind = "test",
+        .config = .{
+            .breadcrumbs_data_source = .{ .context = @ptrCast(&context), .get_breadcrumb_elements = Fixture.breadcrumbElements },
+            .tree_data_source = .{ .context = @ptrCast(&context), .get_roots = Fixture.roots },
+        },
+        .revealFn = Fixture.revealElement,
+        .disposeFn = struct {
+            fn dispose(_: *anyopaque) void {}
+        }.dispose,
+    };
+    try outline_picker.show(&outline, null);
+    try outline_picker.renderDom(surface.document().root.?, false);
+    try surface.paintFrame();
+
+    const grid = surface.grid();
+    const frame_y = ui.cell.snap(outline_picker.rect.y);
+    const row = try grid.rowText(allocator, frame_y + 1);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "setBoolean replaces") != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, long_label) == null);
+    try std.testing.expect(findText(outline_picker.rootNode().?, long_label) != null);
+}
+
 test "breadcrumbsPicker: cell borders round the DOM frame" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
