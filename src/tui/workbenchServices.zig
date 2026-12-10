@@ -13,6 +13,31 @@ const ConfigurationService = @import("../vs/workbench/services/configuration/bro
 const ContextKeyService = @import("../vs/platform/contextkey/common/contextkey.zig").ContextKeyService;
 const EditorGroups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
 const ExtensionServices = @import("../vs/workbench/api/browser/extensionHostServices.zig").Services;
+const themes_contribution = @import("../vs/workbench/contrib/themes/browser/themes.contribution.zig");
+const ThemeService = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig").ThemeService;
+
+/// Binds the installed-theme pickers to the native window: the theme service is
+/// created lazily after configuration startup, and "Install Additional ..."
+/// entries open the Extensions view search.
+pub fn themesContributionHost(host: *TerminalWorkbench) themes_contribution.Host {
+    const Adapter = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn ensureThemeService(context: *anyopaque) anyerror!*ThemeService {
+            return get(context).ensureThemesForPicker();
+        }
+        fn openExtensionSearch(context: *anyopaque, query: []const u8) anyerror!void {
+            const service = get(context).extensions_service orelse return;
+            try service.openSearch(query);
+        }
+    };
+    return .{
+        .context = host,
+        .ensure_theme_service = Adapter.ensureThemeService,
+        .open_extension_search = Adapter.openExtensionSearch,
+    };
+}
 
 pub fn terminalActionServices(host: *TerminalWorkbench) terminal_actions.TerminalActionServices {
     const Host = TerminalWorkbench;

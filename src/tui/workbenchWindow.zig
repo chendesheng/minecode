@@ -121,6 +121,7 @@ const context_key_mod = @import("../vs/platform/contextkey/common/contextkey.zig
 const user_keybindings_mod = @import("../vs/workbench/services/keybinding/browser/userKeybindings.zig");
 const theme_service_mod = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig");
 const theme_configuration_mod = @import("../vs/workbench/services/themes/common/themeConfiguration.zig");
+const themes_contribution = @import("../vs/workbench/contrib/themes/browser/themes.contribution.zig");
 const host_color_scheme_mod = @import("../vs/workbench/services/themes/common/hostColorSchemeService.zig");
 const syntax_theme_mod = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig");
 const textmate_background_mod = @import("../vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
@@ -509,6 +510,10 @@ pub const TerminalWorkbench = struct {
     terminal_action_services: terminal_actions.TerminalActionServices,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
     theme_service: ?*theme_service_mod.ThemeService,
+    /// Installed-theme pickers and the theme commands. Initialized to an empty
+    /// state so teardown after a failed startup is safe; `registerActions`
+    /// installs the host and descriptors.
+    themes_actions: themes_contribution.ThemesActions,
     /// Codicon catalog and the terminal presentation built over it. The
     /// registry is owned here so contributions can register feature icons;
     /// the presentation is pointed at the active product icon theme and mode.
@@ -643,6 +648,7 @@ pub const TerminalWorkbench = struct {
         errdefer allocator.destroy(self);
 
         self.* = undefined;
+        self.themes_actions = .{};
         self.environment_api = .{ .cwd = try @import("../vs/workbench/services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
         errdefer allocator.free(self.environment_api.cwd);
         self.editor_panes = editor_pane_registry.Registry.init(allocator);
@@ -2335,6 +2341,13 @@ pub const TerminalWorkbench = struct {
 
     fn registerActions(self: *TerminalWorkbench) !void {
         const main = @import("../vs/workbench/workbench.common.main.zig");
+        self.themes_actions.setup(
+            self.allocator,
+            self.io,
+            @import("workbenchServices.zig").themesContributionHost(self),
+            &self.window_events,
+        );
+        const theme_actions = self.themes_actions.descriptors();
         try main.registerActions(&self.commands, self.instantiation, .{
             .editor_status = self.editor_status.?,
             .groups = &self.group_actions,
@@ -2350,6 +2363,7 @@ pub const TerminalWorkbench = struct {
             .git_open = &self.git_commands.openActions(),
             .git_diff = &(self.git_commands.diffActions() ++ self.git_commands.multiDiffActions()),
             .markdown = &self.markdown_previews.actionDescriptors(),
+            .themes = &theme_actions,
         });
         try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_action);
         self.tunnel_view = .{
@@ -2506,6 +2520,7 @@ pub const TerminalWorkbench = struct {
         // Hide open pickers while their providers and focus targets are still alive.
         self.quick_access.input.hide();
         self.quick_access.controller.hide();
+        self.themes_actions.deinit();
         self.detachSelectionDocument();
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
@@ -6401,6 +6416,13 @@ pub const TerminalWorkbench = struct {
         self.ensureConfiguration() catch {};
         const service = self.ensureThemeService() catch return;
         service.restoreColorTheme();
+    }
+
+    /// Ensures the configuration service (and its attached theme service)
+    /// exists before a theme picker reads or writes theme settings.
+    pub fn ensureThemesForPicker(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
+        try self.ensureConfiguration();
+        return self.ensureThemeService();
     }
 
     fn onFileIconThemeChanged(self: *TerminalWorkbench) !void {

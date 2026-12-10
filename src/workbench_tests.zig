@@ -172,6 +172,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsEditor2.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsEditorSettingIndicators.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/preferences.contribution.zig");
+    _ = @import("./vs/workbench/contrib/themes/browser/themes.contribution.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsWidgets.zig");
     _ = @import("./vs/workbench/contrib/preferences/common/smartSnippetInserter.zig");

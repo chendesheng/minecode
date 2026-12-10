@@ -152,6 +152,7 @@ pub const ActionContributions = struct {
     git_open: []const Action2,
     git_diff: []const Action2,
     markdown: []const Action2,
+    themes: []const Action2,
 };
 
 pub fn registerActions(commands: *CommandRegistry, instantiation: *InstantiationService, contributions: ActionContributions) !void {
@@ -174,6 +175,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, contributions.github_publish);
     for (contributions.simple_browser) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/preferences/browser/preferences.contribution.zig").preferences_actions) |action| try commands.registerAction(instantiation, action);
+    for (contributions.themes) |action| try commands.registerAction(instantiation, action);
     try @import("browser/parts/editor/editorTabsControl.zig").registerEditorTitleContext(&commands.menus);
     try @import("contrib/terminal/browser/terminalActions.zig").registerEditorTitleContext(&commands.menus);
     for (contributions.groups.closeAndReopenActions()) |action| try commands.registerAction(instantiation, action);
