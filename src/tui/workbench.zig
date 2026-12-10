@@ -1556,14 +1556,9 @@ pub fn setCellPixelSize(self: *Workbench, width_px: usize, height_px: usize) voi
 fn invalidateImageParts(self: *Workbench) void {
     for (self.part.group_views.items) |pane| {
         for (pane.tabs.items) |tab| {
-            if (tab.isImage()) {
-                tab.invalidateImages();
-                continue;
-            }
-            if (terminal_markdown_preview.fromTab(tab)) |preview| {
-                preview.invalidateImages();
-                preview.forceRefresh() catch {};
-            }
+            tab.invalidateImages();
+            if (tab.isImage()) continue;
+            if (terminal_markdown_preview.fromTab(tab)) |preview| preview.forceRefresh() catch {};
         }
     }
 }

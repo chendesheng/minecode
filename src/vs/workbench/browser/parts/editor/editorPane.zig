@@ -200,6 +200,9 @@ pub const RegisteredPane = struct {
     mouse: *const fn (*anyopaque, *const ui.MouseEvent) anyerror!bool,
 
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
+    /// Drops terminal image data after a protocol or cell-size change. Only
+    /// panes that publish images opt in.
+    invalidate_images: ?*const fn (*anyopaque) void = null,
 
     pub fn init(pane: anytype) RegisteredPane {
         const T = @TypeOf(pane);
@@ -228,8 +231,11 @@ pub const RegisteredPane = struct {
             fn mouse(context: *anyopaque, event: *const ui.MouseEvent) !bool {
                 return get(context).handleMouse(event);
             }
+            fn invalidateImages(context: *anyopaque) void {
+                get(context).invalidateImages();
+            }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
     }
 };
 
@@ -952,6 +958,7 @@ pub const Tab = struct {
     pub fn invalidateImages(self: *Tab) void {
         if (self.image_preview) |pane| pane.invalidate(pane.context);
         if (self.markdown_preview) |preview| preview.invalidate_images(preview.context);
+        if (self.registered_pane) |pane| if (pane.invalidate_images) |invalidate| invalidate(pane.context);
     }
 
     pub fn imagePath(self: *const Tab) ?[]const u8 {
