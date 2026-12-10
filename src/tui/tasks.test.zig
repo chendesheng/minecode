@@ -435,6 +435,7 @@ test "Tasks: Run Task from the command palette leaves the task picker visible" {
     try wb.quick_access.showCommandPicker();
     const commands = wb.quick_access.controller.pickerRef();
     try commands.setValue(">Tasks: Run Task");
+    try std.testing.expectEqualStrings("Tasks: Run Task", commands.activeItem().?.label);
     for (commands.items.items, 0..) |item, index| {
         if (item != .item or !std.mem.eql(u8, item.item.label, "Tasks: Run Task")) continue;
         commands.setActiveIndex(index);

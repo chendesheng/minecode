@@ -167,6 +167,17 @@ pub const CommandsQuickAccessProvider = struct {
         };
     }
 
+    /// Entry-point score for the command list. Upstream ranks by MRU and then
+    /// TF-IDF; the terminal port keeps the observable preference for an exact
+    /// label over an alphabetically earlier prefix collision.
+    fn matchScore(filter: []const u8, label: []const u8) u32 {
+        if (filter.len == 0) return 0;
+        if (std.ascii.eqlIgnoreCase(filter, label)) return 10_000;
+        if (std.ascii.startsWithIgnoreCase(label, filter)) return 8_000 + @as(u32, @intCast(@min(filter.len, 1000)));
+        if (std.ascii.findIgnoreCase(label, filter)) |index| return 5_000 + @as(u32, @intCast(1000 -| index));
+        return 1_000;
+    }
+
     fn impl(self: *CommandsQuickAccessProvider) picker.PickerImpl {
         return .{ .context = self, .get_picks = getPicks };
     }
@@ -220,14 +231,18 @@ pub const CommandsQuickAccessProvider = struct {
 
         const SortContext = struct {
             history: *const CommandsHistory,
+            filter: []const u8,
         };
-        std.mem.sort(CommandPick, filtered.items, SortContext{ .history = &self.history }, struct {
+        std.mem.sort(CommandPick, filtered.items, SortContext{ .history = &self.history, .filter = filter }, struct {
             fn lessThan(ctx: SortContext, a: CommandPick, b: CommandPick) bool {
                 const rank_a = ctx.history.rank(a.command_id);
                 const rank_b = ctx.history.rank(b.command_id);
                 if (rank_a != null and rank_b != null) return rank_a.? < rank_b.?;
                 if (rank_a != null) return true;
                 if (rank_b != null) return false;
+                const score_a = matchScore(ctx.filter, a.label);
+                const score_b = matchScore(ctx.filter, b.label);
+                if (score_a != score_b) return score_a > score_b;
                 return std.mem.lessThan(u8, a.label, b.label);
             }
         }.lessThan);
