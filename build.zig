@@ -215,7 +215,9 @@ pub fn build(b: *std.Build) void {
         addPackageSteps(b, "ui", ui_dep);
         addPackageSteps(b, "textmate", vscode_textmate_dep);
         addPackageSteps(b, "minimist", minimist_dep);
-        const markdown = markdownModule(b, target, optimize);
+        const markdown_deps = markdownModules(b, target, optimize);
+        const markdown = markdown_deps.parser;
+        const markdown_entities = markdown_deps.entities;
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const terminal_vt = terminalVtModule(b, target, optimize, codegen);
         const sqlite = sqliteModule(b, target, optimize, codegen);
@@ -248,6 +250,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("ui", ui);
         exe.root_module.addImport("minimist", minimist);
         exe.root_module.addImport("markdown", markdown);
+        exe.root_module.addImport("markdown_entities", markdown_entities);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("terminal-vt", terminal_vt);
         exe.root_module.addImport("sqlite", sqlite);
@@ -298,7 +301,7 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
@@ -568,12 +571,21 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     return abi;
 }
 
-/// Builds the markdown module from the pinned CommonMark + GFM package.
+/// The pinned CommonMark + GFM package, split into the parser and the HTML5
+/// character-reference table the Markdown HTML renderer also needs.
+const MarkdownModules = struct {
+    parser: *std.Build.Module,
+    entities: *std.Build.Module,
+};
+
+/// Builds the markdown modules from the pinned CommonMark + GFM package.
 ///
 /// The upstream package exposes no Zig module and its own build script also
 /// builds its CLI and test executables. Only the parser and its `entities`
-/// module are needed here, so the module is wired from the package sources.
-fn markdownModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
+/// module are needed here, so the modules are wired from the package sources.
+/// `entities` is not re-exported by the package root, but raw HTML fragments
+/// need the same HTML5 table for text and attribute values.
+fn markdownModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) MarkdownModules {
     const dep = b.dependency("markdown_zig", .{ .target = target, .optimize = optimize });
     const entities = b.createModule(.{
         .root_source_file = dep.path("src/entities.zig"),
@@ -586,7 +598,7 @@ fn markdownModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         .optimize = optimize,
     });
     module.addImport("entities", entities);
-    return module;
+    return .{ .parser = module, .entities = entities };
 }
 
 const VscodeGrammar = struct {
@@ -1144,6 +1156,7 @@ fn createTestRootModule(
     ui: *std.Build.Module,
     minimist: *std.Build.Module,
     markdown: *std.Build.Module,
+    markdown_entities: *std.Build.Module,
     vscode_syntax: *std.Build.Module,
     terminal_vt: *std.Build.Module,
     sqlite: *std.Build.Module,
@@ -1165,6 +1178,7 @@ fn createTestRootModule(
     module.addImport("ui", ui);
     module.addImport("minimist", minimist);
     module.addImport("markdown", markdown);
+    module.addImport("markdown_entities", markdown_entities);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("terminal-vt", terminal_vt);
     module.addImport("sqlite", sqlite);
@@ -1237,7 +1251,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1311,6 +1325,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             ui,
             minimist,
             markdown,
+            markdown_entities,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1456,6 +1471,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         ui,
         minimist,
         markdown,
+        markdown_entities,
         vscode_syntax,
         terminal_vt,
         sqlite,
@@ -1557,6 +1573,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             ui,
             minimist,
             markdown,
+            markdown_entities,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1619,6 +1636,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             ui,
             minimist,
             markdown,
+            markdown_entities,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1697,6 +1715,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         ui,
         minimist,
         markdown,
+        markdown_entities,
         vscode_syntax,
         terminal_vt,
         sqlite,
@@ -1735,6 +1754,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             ui,
             minimist,
             markdown,
+            markdown_entities,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1765,6 +1785,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             ui,
             minimist,
             markdown,
+            markdown_entities,
             vscode_syntax,
             terminal_vt,
             sqlite,

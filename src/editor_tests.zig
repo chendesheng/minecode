@@ -211,6 +211,7 @@ comptime {
     _ = @import("./vs/editor/contrib/hover/browser/hoverOperation.zig");
     _ = @import("./vs/editor/contrib/hover/browser/contentHoverTypes.zig");
     _ = @import("./vs/editor/contrib/hover/browser/contentHoverComputer.zig");
+    _ = @import("./vs/editor/common/markdown/html.zig");
     _ = @import("./vs/editor/common/markdown/markdownTerminalRenderer.zig");
     _ = @import("./vs/editor/common/markdown/slugify.zig");
     _ = @import("./vs/editor/contrib/hover/browser/markdownHoverParticipant.zig");
