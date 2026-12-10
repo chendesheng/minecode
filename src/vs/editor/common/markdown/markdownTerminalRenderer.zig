@@ -1688,7 +1688,7 @@ test "markdown: an unbreakable table cell clips with the marker" {
     var content = try parse(testing.allocator, std.testing.io,
         \\| abcdefghijklmnopqrstuvwxyz0123456789 | value |
         \\|:-----|------:|
-        \\| short | 1 |
+        \\| short | abcdefghijklmnopqrstuvwxyz0123456789 |
     );
     defer content.deinit();
 
@@ -1705,8 +1705,18 @@ test "markdown: an unbreakable table cell clips with the marker" {
     try testing.expect(marker_span.style.dim != true);
     try testing.expect(marker_span.link == null);
 
-    // The short body row still renders normally.
-    try testing.expect(findLine(&content, "short") != null);
+    // A body word with no opportunity clips the same way, with the body
+    // paint (plain, not the header's bold).
+    const body = findLine(&content, "short").?;
+    var body_marker: ?Span = null;
+    for (body.spans) |span| {
+        if (std.mem.eql(u8, span.text, "…")) body_marker = span;
+    }
+    const body_marker_span = body_marker orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(?ui.Color, text_color), body_marker_span.style.color);
+    try testing.expect(body_marker_span.style.bold != true);
+    try testing.expect(body_marker_span.style.dim != true);
+    try testing.expect(body_marker_span.link == null);
 }
 
 test "markdown: thematic breaks keep their block prefix" {
