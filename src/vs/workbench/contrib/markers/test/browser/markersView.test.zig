@@ -160,6 +160,20 @@ test "problemsView: empty state and list rendering" {
     defer allocator.free(marker_row);
     try testing.expect(std.mem.indexOf(u8, marker_row, "3:1") != null);
     try testing.expect(std.mem.indexOf(u8, marker_row, "broken") != null);
+
+    // A long message keeps its full text in the DOM and clips with the shared
+    // text ellipsis at the row edge.
+    try service.changeOne("owner", resource, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "a message that is longer than the narrow row", .start_line_number = 3, .start_column = 1 },
+    }, null);
+    var narrow = try ui.CellGrid.init(allocator, 16, 10);
+    defer narrow.deinit();
+    try view.render(&narrow, ui.Rect.fromFloats(0, 0, 16, 10), true, .{});
+    const clipped_row = try narrow.rowText(allocator, 3);
+    defer allocator.free(clipped_row);
+    try testing.expect(std.mem.indexOf(u8, clipped_row, "a mess") != null);
+    try testing.expect(std.mem.indexOf(u8, clipped_row, "narrow") == null);
+    try testing.expect(std.mem.indexOf(u8, clipped_row, "\u{2026}") != null);
 }
 
 test "problemsView: selection previews, enter opens and escape focuses editor" {

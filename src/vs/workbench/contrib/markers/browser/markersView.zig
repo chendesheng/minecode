@@ -492,9 +492,7 @@ pub const MarkersView = struct {
         const header_rows = options.headerRows();
 
         if (options.show_header) {
-            const header = try fitText(self.allocator, "PROBLEMS", width -| 2, false);
-            defer self.allocator.free(header);
-            try appendCellText(doc, root, 1, 0, width -| 2, header, .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
+            try appendCellText(doc, root, 1, 0, width -| 2, "PROBLEMS", .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
 
             var count_buf: [64]u8 = undefined;
             var count_len: usize = 0;
@@ -509,9 +507,7 @@ pub const MarkersView = struct {
             }
             const counts = count_buf[0..count_len];
             if (counts.len > 0 and width > counts.len + 1) {
-                const fitted = try fitText(self.allocator, counts, counts.len, false);
-                defer self.allocator.free(fitted);
-                try appendCellText(doc, root, width -| counts.len -| 1, 0, counts.len, fitted, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
+                try appendCellText(doc, root, width -| counts.len -| 1, 0, counts.len, counts, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
             }
 
             if (height > 1) {
@@ -523,9 +519,7 @@ pub const MarkersView = struct {
 
         const list_height = height -| header_rows;
         if (self.markerCount() == 0) {
-            const message = try fitText(self.allocator, "No problems detected", width -| 2, false);
-            defer self.allocator.free(message);
-            try appendCellText(doc, root, 1, header_rows, width -| 2, message, .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
+            try appendCellText(doc, root, 1, header_rows, width -| 2, "No problems detected", .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
             try self.body.paint(grid);
             return;
         }
@@ -576,9 +570,7 @@ pub const MarkersView = struct {
                             relativeLabel(entry.resource.path, workspace_root),
                             entry.resource.total(),
                         }) catch entry.resource.path;
-                        const fitted = try fitText(self.allocator, label, content_width -| 2, false);
-                        defer self.allocator.free(fitted);
-                        try appendCellText(doc, row, 1, 0, content_width -| 2, fitted, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
+                        try appendCellText(doc, row, 1, 0, content_width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
                     },
                     .marker => {
                         const marker = entry.marker.?;
@@ -595,9 +587,7 @@ pub const MarkersView = struct {
                             std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
                         else
                             std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
-                        const fitted = try fitText(self.allocator, message, content_width -| indent -| 1, false);
-                        defer self.allocator.free(fitted);
-                        try appendCellText(doc, row, indent + 1, 0, content_width -| indent -| 1, fitted, row_fg, false, false, row_bg);
+                        try appendCellText(doc, row, indent + 1, 0, content_width -| indent -| 1, message, row_fg, false, false, row_bg);
                     },
                 }
             }
@@ -670,32 +660,12 @@ fn appendCellText(
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
+        .text_overflow = .ellipsis,
     });
     const text_node = try doc.createText(text);
     try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
     _ = try span.appendChild(text_node);
     _ = try parent.appendChild(span);
-}
-
-/// Port of the old `drawText` clipping: emit clusters until the next one would
-/// cross `max_width`. The Problems rows never append an ellipsis.
-fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
-    if (max_width == 0) return allocator.dupe(u8, "");
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len and width < max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width + cell_width > max_width) break;
-        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
-        width += cell_width;
-        offset += decoded.len;
-    }
-    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice(allocator, "\u{2026}");
-    return out.toOwnedSlice(allocator);
 }
 
 fn repeatChar(allocator: Allocator, codepoint: u21, count: usize) ![]u8 {
