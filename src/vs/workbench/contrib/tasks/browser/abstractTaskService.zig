@@ -1653,15 +1653,8 @@ pub const AbstractTaskService = struct {
 
     fn chooseType(context: *anyopaque) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
-        // A command palette accept still owns its picker. Opening the task
-        // picker from inside that callback is then hidden by the palette's own
-        // session cleanup, so defer every interactive invocation to the next
-        // window turn. Service-only tests have no window and stay synchronous.
-        if (self.host.window != null) {
-            self.choose_pending = true;
-            self.choose_task.post();
-            return;
-        }
+        // Quick access keeps the new picker visible when an accepted command
+        // opens it from inside the command palette's accept callback.
         try self.openTypePicker();
     }
 
