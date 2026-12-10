@@ -52,7 +52,11 @@ test "Tasks: a workspace shell task runs, reports its lifecycle and exits cleanl
     defer service.on_did_state_change.unlisten(listener);
 
     try wb.commands.execute("workbench.action.tasks.runTask");
-    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+    for (0..20) |_| {
+        time_compat.sleepMillis(io, 5);
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (wb.quick_access.inputService().isVisible()) break;
+    }
     const picker = wb.quick_access.inputService().pickerRef();
     try std.testing.expect(picker.isVisible());
     try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);

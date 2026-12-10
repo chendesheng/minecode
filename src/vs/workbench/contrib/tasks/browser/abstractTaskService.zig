@@ -105,6 +105,9 @@ pub const Host = struct {
     save_all: ?*const fn (*anyopaque) anyerror!void = null,
     /// Writes a task setting to the user configuration.
     set_configuration: ?*const fn (*anyopaque, []const u8, []const u8) anyerror!void = null,
+    /// True while the command palette or another quick-access picker owns the
+    /// overlay.
+    is_quick_input_visible: ?*const fn (*anyopaque) bool = null,
 };
 
 pub const ExtensionHooks = struct {
@@ -1665,6 +1668,12 @@ pub const AbstractTaskService = struct {
     fn runDeferredChooseType(context: *anyopaque, _: i64, _: bool) bool {
         const self: *AbstractTaskService = @ptrCast(@alignCast(context));
         if (!self.choose_pending) return false;
+        if (self.host.is_quick_input_visible) |is_visible| {
+            if (is_visible(self.host.context)) {
+                self.choose_task.post();
+                return true;
+            }
+        }
         self.choose_pending = false;
         self.openTypePicker() catch {
             self.logOutput("Task system: could not open the task picker\n");

@@ -75,7 +75,10 @@ test "Run Task activates its type, requests contributed tasks and runs the selec
             const registration = try service.interface().registerTaskProvider(.{ .context = &host, .provide_tasks = Host.provide }, "build");
             defer registration.dispose();
             try commands.execute("workbench.action.tasks.runTask");
-            if (deferred) _ = window.dispatch(@import("../../../../../base/common/timeCompat.zig").milliTimestamp(std.testing.io));
+            if (deferred) {
+                @import("../../../../../base/common/timeCompat.zig").sleepMillis(std.testing.io, 20);
+                _ = window.dispatch(@import("../../../../../base/common/timeCompat.zig").milliTimestamp(std.testing.io));
+            }
             const picker = input.pickerRef();
             try std.testing.expectEqualStrings("build", picker.items.items[0].item.id);
             picker.accept();
