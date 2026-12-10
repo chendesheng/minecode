@@ -6707,18 +6707,16 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     inner.close(io);
     const path_a = try seedFile(allocator, io, &tmp, "src/a.ts", "a");
     defer allocator.free(path_a);
-    const path_a_expected = try nativeTestPath(allocator, path_a);
-    defer allocator.free(path_a_expected);
     for ([_][]const u8{ "b", "c", "d", "e", "f", "g", "h", "i", "j" }) |name| {
         const relative = try std.fmt.allocPrint(allocator, "src/{s}.ts", .{name});
         defer allocator.free(relative);
         var file = try tmp.dir.createFile(io, relative, .{});
         file.close(io);
     }
-    const raw_base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/src", .{tmp.sub_path});
-    defer allocator.free(raw_base);
-    const base = try nativeTestPath(allocator, raw_base);
+    const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/src", .{tmp.sub_path});
     defer allocator.free(base);
+    const path_a_expected = try std.fs.path.join(allocator, &.{ base, "a.ts" });
+    defer allocator.free(path_a_expected);
     const path_b = try std.fs.path.join(allocator, &.{ base, "b.ts" });
     defer allocator.free(path_b);
     const path_j = try std.fs.path.join(allocator, &.{ base, "j.ts" });
@@ -12089,14 +12087,6 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
     try pumpHistoryForTests(workbench);
     try std.testing.expectEqual(@as(usize, 4), view.rows.items.len);
-}
-
-fn nativeTestPath(allocator: Allocator, path: []const u8) ![]u8 {
-    const result = try allocator.dupe(u8, path);
-    for (result) |*byte| {
-        if (byte.* == '/' or byte.* == '\\') byte.* = std.fs.path.sep;
-    }
-    return result;
 }
 
 fn seedFile(allocator: Allocator, io: Io, tmp: *std.testing.TmpDir, name: []const u8, contents: []const u8) ![]u8 {
