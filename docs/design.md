@@ -1493,7 +1493,29 @@ in [terminal-ui.md](terminal-ui.md).
   terminal panel, quick picker, markdown preview) still uses the original
   terminal palette and is the remaining full-UI theming work; the side bar
   title/header/footer rows now resolve `sideBarTitle.*` and
-  `activityBarTop.*`. Icon themes and the Color Theme picker are not ported.
+  `activityBarTop.*`. `workbench.iconTheme` selects a contributed file icon
+  theme; `FileIconThemeData` maps the theme's glyph names to Nerd Font cells.
+  The Color Theme, File Icon Theme and Product Icon Theme pickers are ported
+  from `contrib/themes/browser/themes.contribution.zig`: they list installed
+  themes grouped like upstream (light/dark/high-contrast groups, pinned default
+  themes first, `None`/`Default` entries), preview the highlighted theme after
+  the upstream 200 ms debounce, restore the previous theme on cancel and write
+  the selection with the upstream target rules (`auto` resolves the existing
+  workspace/user setting). Theme loads for preview/selection are synchronous on
+  the TUI thread. The `Preferences: Color Theme` command keeps the
+  `Ctrl+K Ctrl+T` chord; `selectIconTheme`, `selectProductIconTheme`,
+  `toggleLightDarkThemes`, `tryNewDefaultThemes` and the marketplace-browse
+  fallback (opens the Extensions view search) are registered beside it.
+  Selecting file-icon "None" persists an explicit JSON `null` through the
+  theme settings writer, because this port's JSONC editor otherwise treats a
+  null value as removing the property. Contributed product icon themes are not
+  loaded (the terminal cannot load custom icon fonts), so that picker offers the
+  Default theme only. The marketplace picker preview
+  (`MarketplaceThemesPicker`/`getMarketplace*Themes`),
+  `workbench.action.previewColorTheme` (gallery-webview glue command) and
+  `workbench.action.generateColorTheme` (needs an untitled editor with generated
+  contents) are not ported; the "Install Additional ..." entries open the
+  Extensions view instead.
   The terminal host reports a dark scheme for
   `window.autoDetectColorScheme` (no portable OS color-scheme API). Without the
   `vscode/` submodule the built-in theme files are unavailable; the workbench

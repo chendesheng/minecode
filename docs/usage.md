@@ -585,6 +585,21 @@ workbench. Workbench controls use the ported Codicon catalog and Nerd Font
 glyphs by default; set `workbench.iconMode` to `plain` to render each
 control's fallback text when your terminal font lacks the glyphs.
 
+**Preferences: Color Theme** (`Ctrl+K Ctrl+T`), **Preferences: File Icon
+Theme** and **Preferences: Product Icon Theme** open pickers for the installed
+themes. Highlighting an entry previews it, Escape restores the previous theme,
+and Enter writes the selection to the settings target that already carries the
+setting (user or workspace). The color picker groups light/dark/high-contrast
+themes and keeps `Dark 2026`/`Light 2026` first; its gear button opens the
+system-color-mode setting. The file icon picker offers **None**, which stores
+`"workbench.iconTheme": null`. **Preferences: Toggle between Light/Dark
+Themes** switches to the opposite preferred theme (it explains instead when
+`window.autoDetectColorScheme` is enabled), and **Preferences: Try New Default
+Themes** switches between `Dark 2026` and `Light 2026` and resets the preferred
+settings. "Install Additional ..." entries open the Extensions view search;
+marketplace theme previews and `Developer: Generate Color Theme From Current
+Settings` are not ported.
+
 User keybindings are read from the VS Code profile `keybindings.json` and then
 `<user-data-dir>/User/keybindings.json` (later entries win). The upstream
 JSONC array format is supported: platform `key` variants, chords, `when`,

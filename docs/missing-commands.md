@@ -42,6 +42,11 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
   focused views, terminal scroll to top/bottom and select a native default profile.
 - Open Definition to the Side, Peek Definition/Declaration/Type Definition/Implementations,
   and the peek close/open-reference commands.
+- Installed-theme pickers and theme commands from `contrib/themes/`: Color Theme
+  (`Ctrl+K Ctrl+T`), File Icon Theme, Product Icon Theme, Toggle Light/Dark
+  Themes, Try New Default Themes, and the marketplace-browse fallback that opens
+  the Extensions view search. Highlighted themes preview after the upstream
+  200 ms debounce; accepting writes the setting with the upstream auto target.
 
 Clipboard commands use the window clipboard service, including local linewise
 and multi-cursor metadata. Native clipboard reads from other applications
@@ -159,10 +164,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 ### Preferences, Themes & Snippets (`contrib/preferences/`, `contrib/themes/`, `contrib/snippets/`)
 
-- `workbench.action.selectTheme` (*Preferences: Color Theme*)
-- `workbench.action.selectIconTheme` (*Preferences: File Icon Theme*)
-- `workbench.action.selectProductIconTheme` (*Preferences: Product Icon Theme*)
-- `workbench.action.toggleLightDarkThemes` (*Preferences: Toggle between Light/Dark Themes*)
 - `workbench.action.openGlobalKeybindings` (*Preferences: Open Keyboard Shortcuts* UI; JSON file command is ported)
 - `workbench.action.openRawDefaultSettings` (*Preferences: Open Default Settings (JSON)*)
 - `workbench.action.configureLanguageBasedSettings` (*Preferences: Configure Language Specific Settings...*)

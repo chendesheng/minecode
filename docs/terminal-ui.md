@@ -2253,7 +2253,15 @@ Library constraints:
   terminal panel, quick picker, Markdown preview and the editor
   background/highlights/guides. Terminal ANSI output,
   overview-ruler marker accents and a few legacy badge literals keep their
-  fallback colors. The Color Theme picker and icon themes are not ported.
+  fallback colors. The Color Theme, File Icon Theme and Product Icon Theme
+  pickers select installed themes from the quick-input overlay: items are
+  grouped like upstream, the highlighted theme previews after the upstream
+  200 ms debounce, Escape restores the previous theme and Enter writes the
+  setting. File-icon "None" persists an explicit JSON `null`. Contributed
+  product icon themes are not listed because the terminal cannot load custom
+  icon fonts; that picker offers Default only. Marketplace theme previews and
+  "generate color theme" are not ported; the install entries open the
+  Extensions view search.
 
 Explorer and Source Control share the ViewPane section header and vertical
 split layout. Shift+Tab from the body focuses its heading. Up and Down move
