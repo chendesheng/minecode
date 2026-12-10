@@ -717,6 +717,36 @@ pub const ConfigurationService = struct {
         try self.writeSettings(self.user_settings_paths[self.user_settings_paths.len - 1], false, key, value, null);
     }
 
+    /// Writes a setting while preserving an explicit JSON `null`.
+    ///
+    /// Upstream `IConfigurationService.updateValue(key, null)` writes JSON
+    /// `null` for nullable schemas (for example `workbench.iconTheme: null`
+    /// meaning "no file icons"), while an absent/`undefined` value removes the
+    /// key. This port's optional value conflates the two and the regular write
+    /// path treats `null` as removal, which is what the settings editor's reset
+    /// path expects. Theme selection uses this entry point so a chosen `null`
+    /// survives the settings reload.
+    pub fn updateValuePreservingNull(self: *ConfigurationService, key: []const u8, value: ?Value, target: configuration.ConfigurationTarget) !void {
+        switch (target) {
+            .USER, .USER_LOCAL => {
+                if (self.user_settings_paths.len == 0) return error.NoWritableUserSettings;
+                try self.writeSettingsPreservingNull(self.user_settings_paths[self.user_settings_paths.len - 1], false, key, value, null);
+            },
+            .WORKSPACE => {
+                if (self.workspace.getWorkspace().configuration) |path| {
+                    try self.writeSettingsPreservingNull(path, true, key, value, null);
+                } else {
+                    const folders = self.workspace.getWorkspace().folders.items;
+                    if (folders.len != 1) return error.NoWorkspaceFolder;
+                    const path = try workspace_config.folderSettingsPath(self.allocator, folders[0].resource);
+                    defer self.allocator.free(path);
+                    try self.writeSettingsPreservingNull(path, false, key, value, null);
+                }
+            },
+            else => return error.UnsupportedConfigurationTarget,
+        }
+    }
+
     fn hasLanguageValue(model: *const ConfigurationModel, key: []const u8, language: ?[]const u8) bool {
         const identifier = language orelse return false;
         for (model.overrides) |entry| {
@@ -770,18 +800,26 @@ pub const ConfigurationService = struct {
     }
 
     fn writeSettings(self: *ConfigurationService, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8) !void {
+        return self.writeSettingsInternal(path, is_workspace_file, key, value, language, false);
+    }
+
+    fn writeSettingsPreservingNull(self: *ConfigurationService, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8) !void {
+        return self.writeSettingsInternal(path, is_workspace_file, key, value, language, true);
+    }
+
+    fn writeSettingsInternal(self: *ConfigurationService, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8, null_is_value: bool) !void {
         if (self.window) |window| if (@import("ui").WorkerIo.inFiber(window.io)) {
-            try dispatch.workerCall(window.io, writeSettingsFile, .{ self.allocator, self.io, path, is_workspace_file, key, value, language });
+            try dispatch.workerCall(window.io, writeSettingsFileInternal, .{ self.allocator, self.io, path, is_workspace_file, key, value, language, null_is_value });
             var sources = try dispatch.workerCall(window.io, readSources, .{ self, self.allocator, self.io });
             defer sources.deinit();
             try self.applySources(&sources);
             return;
         };
-        try writeSettingsFile(self.allocator, self.io, path, is_workspace_file, key, value, language);
+        try writeSettingsFileInternal(self.allocator, self.io, path, is_workspace_file, key, value, language, null_is_value);
         try self.reload();
     }
 
-    fn writeSettingsFile(allocator: Allocator, io: Io, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8) !void {
+    fn writeSettingsFileInternal(allocator: Allocator, io: Io, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8, null_is_value: bool) !void {
         const current = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_settings_file_size)) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
@@ -805,7 +843,7 @@ pub const ConfigurationService = struct {
         segments[count] = key;
         count += 1;
 
-        const updated = try jsonEditing.writeText(allocator, text, segments[0..count], value);
+        const updated = try jsonEditing.writeTextWithOptions(allocator, text, segments[0..count], value, .{ .null_is_value = null_is_value });
         defer allocator.free(updated);
         if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = updated });

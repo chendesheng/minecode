@@ -16,6 +16,14 @@ pub const Value = std.json.Value;
 
 pub const EditError = error{InvalidConfiguration} || jsonc.EditError || Allocator.Error;
 
+/// Terminal adaptation for nullable settings. In the browser editor a `null`
+/// value is written as JSON `null` and `undefined` removes the property; this
+/// port's optional value conflates the two. `null_is_value` keeps the literal
+/// null (used by `workbench.iconTheme: null`), the default removes it.
+pub const WriteOptions = struct {
+    null_is_value: bool = false,
+};
+
 /// Returns the text with `path` set to `value`, or with the property removed
 /// when `value` is null. The caller owns the returned slice.
 ///
@@ -28,6 +36,16 @@ pub fn writeText(
     text: []const u8,
     path: []const []const u8,
     value: ?Value,
+) EditError![]u8 {
+    return writeTextWithOptions(allocator, text, path, value, .{});
+}
+
+pub fn writeTextWithOptions(
+    allocator: Allocator,
+    text: []const u8,
+    path: []const []const u8,
+    value: ?Value,
+    write_options: WriteOptions,
 ) EditError![]u8 {
     var errors: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
     defer errors.deinit(allocator);
@@ -45,7 +63,7 @@ pub fn writeText(
     for (path, segments) |key, *segment| segment.* = .{ .property = key };
     const options = jsonc.ModificationOptions{ .formatting_options = detectFormatting(text) };
 
-    if (value == null or value.? == .null) {
+    if (value == null or (value.? == .null and !write_options.null_is_value)) {
         const edits = try jsonc.edit.removeProperty(allocator, text, segments, options);
         defer jsonc.freeEdits(allocator, edits);
         if (edits.len == 0) return allocator.dupe(u8, text);
@@ -194,6 +212,31 @@ test "jsonEditing: a null value removes the property and keeps comments" {
     try std.testing.expect(std.mem.indexOf(u8, updated, "// before") != null);
     try std.testing.expect(std.mem.indexOf(u8, updated, "editor.fontSize") == null);
     try std.testing.expect(std.mem.indexOf(u8, updated, "\"editor.tabSize\": 4") != null);
+}
+
+test "jsonEditing: null_is_value writes an explicit JSON null" {
+    const allocator = std.testing.allocator;
+    const text =
+        \\{
+        \\  "workbench.colorTheme": "Dark 2026"
+        \\}
+        \\
+    ;
+    const updated = try writeTextWithOptions(allocator, text, &.{"workbench.iconTheme"}, .null, .{ .null_is_value = true });
+    defer allocator.free(updated);
+    try std.testing.expect(std.mem.indexOf(u8, updated, "\"workbench.iconTheme\": null") != null);
+    try std.testing.expect(std.mem.indexOf(u8, updated, "\"workbench.colorTheme\": \"Dark 2026\"") != null);
+
+    // The same write through the default path removes an existing property.
+    const with_null =
+        \\{
+        \\  "workbench.iconTheme": null
+        \\}
+        \\
+    ;
+    const removed = try writeTextWithOptions(allocator, with_null, &.{"workbench.iconTheme"}, .null, .{});
+    defer allocator.free(removed);
+    try std.testing.expect(std.mem.indexOf(u8, removed, "workbench.iconTheme") == null);
 }
 
 test "jsonEditing: language block and workspace settings paths" {
