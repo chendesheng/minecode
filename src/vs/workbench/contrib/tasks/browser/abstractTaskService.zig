@@ -105,9 +105,6 @@ pub const Host = struct {
     save_all: ?*const fn (*anyopaque) anyerror!void = null,
     /// Writes a task setting to the user configuration.
     set_configuration: ?*const fn (*anyopaque, []const u8, []const u8) anyerror!void = null,
-    /// True while the command palette or another quick-access picker owns the
-    /// overlay. Task pickers must wait for its accept callback to finish.
-    is_quick_input_visible: ?*const fn (*anyopaque) bool = null,
 };
 
 pub const ExtensionHooks = struct {
@@ -1657,7 +1654,7 @@ pub const AbstractTaskService = struct {
         // picker from inside that callback is then hidden by the palette's own
         // session cleanup, so defer every interactive invocation to the next
         // window turn. Service-only tests have no window and stay synchronous.
-        if (self.host.window != null and if (self.host.is_quick_input_visible) |is_visible| is_visible(self.host.context) else false) {
+        if (self.host.window != null) {
             self.choose_pending = true;
             self.choose_task.post();
             return;
