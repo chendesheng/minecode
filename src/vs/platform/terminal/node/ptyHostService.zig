@@ -3,6 +3,12 @@
 // `nodePtyHostStarter.ts`: the service starts the host process, owns the IPC
 // endpoint, creates/attaches child processes and forwards data/lifecycle
 // events. The workbench terminal instance no longer owns a native pty.
+//
+// Windows adaptation: a connected named-pipe handle is not a readable
+// `WaitForMultipleObjects` target (the client handle is reported signaled even
+// with no frame queued). The window loop therefore drives `poll` from its read
+// deadline and `poll` peeks with `PeekNamedPipe` before reading; see
+// `TerminalHostLoop.wait`.
 const std = @import("std");
 const builtin = @import("builtin");
 const pty = @import("pty.zig");
@@ -97,9 +103,19 @@ pub const PtyHostService = struct {
     }
 
     /// Reads and dispatches one host frame. The terminal read loop calls this
-    /// only when the host endpoint is readable.
+    /// from its deadline and after worker wakeups; on Windows it first peeks so
+    /// an idle host never blocks the window thread in `readValue`.
     pub fn poll(self: *PtyHostService) !bool {
         if (self.closed) return false;
+        if (comptime builtin.os.tag == .windows) {
+            // A closed peer fails the peek immediately, which keeps the
+            // previous "host died, stop the window" behavior.
+            const pending = self.connection.pendingBytes() catch {
+                self.closed = true;
+                return false;
+            };
+            if (pending == 0) return true;
+        }
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const message = (try protocol.readValue(arena.allocator(), self.io, self.connection)) orelse {
@@ -108,6 +124,12 @@ pub const PtyHostService = struct {
         };
         self.dispatch(message);
         return true;
+    }
+
+    /// Live child processes owned by the host. The window loop keeps a short
+    /// polling deadline while this is nonzero so terminal output stays timely.
+    pub fn processCount(self: *const PtyHostService) usize {
+        return self.processes.count();
     }
 
     pub fn request(self: *PtyHostService, kind: []const u8, id: u32) void {
@@ -208,11 +230,6 @@ pub const PtyHostService = struct {
     pub fn fd(self: *const PtyHostService) ?i32 {
         if (comptime builtin.os.tag == .windows) return null;
         return @intCast(self.connection.stream.socket.handle);
-    }
-
-    pub fn handle(self: *const PtyHostService) if (builtin.os.tag == .windows) ?std.os.windows.HANDLE else ?*anyopaque {
-        if (comptime builtin.os.tag == .windows) return self.connection.stream.handle;
-        return null;
     }
 
     pub const SpawnOptions = struct {

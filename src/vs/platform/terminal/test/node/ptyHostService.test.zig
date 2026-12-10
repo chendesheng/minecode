@@ -4,6 +4,74 @@ const std = @import("std");
 const builtin = @import("builtin");
 const pty_host = @import("../../node/ptyHost.zig");
 const service = @import("../../node/ptyHostService.zig");
+const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
+
+test "pty host poll does not block while the host is idle" {
+    // A connected named-pipe handle is reported signaled by
+    // WaitForMultipleObjects even without a frame. Polling such a handle used
+    // to enter a blocking frame read and freeze the window thread; poll must
+    // peek first and return when the host is idle.
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var random: [8]u8 = undefined;
+    try io.randomSecure(&random);
+    const endpoint = try std.fmt.allocPrint(allocator, "\\\\.\\pipe\\minecode-pty-idle-{s}", .{&std.fmt.bytesToHex(random, .lower)});
+    defer allocator.free(endpoint);
+    const MockHost = struct {
+        fn run(path: []const u8) void {
+            const a = std.heap.page_allocator;
+            var server = ipc.Server.listenAt(a, std.testing.io, path) catch return;
+            defer server.deinit(std.testing.io);
+            var connection = server.accept(std.testing.io, 5_000) catch return;
+            defer connection.close(std.testing.io);
+            // Hold the connection open longer than the assertion below so a
+            // failing peek cannot make poll return by reaching EOF first.
+            std.testing.io.sleep(.fromMilliseconds(2_000), .awake) catch {};
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, MockHost.run, .{endpoint});
+    defer thread.join();
+    var client: *service.PtyHostService = undefined;
+    var attempts: usize = 0;
+    while (attempts < 200) : (attempts += 1) {
+        client = service.PtyHostService.connect(allocator, io, endpoint) catch {
+            io.sleep(.fromMilliseconds(5), .awake) catch {};
+            continue;
+        };
+        break;
+    } else return error.HostNotReady;
+    defer client.deinit();
+    var finished = std.atomic.Value(bool).init(false);
+    var poll_result: anyerror!bool = error.NotRun;
+    const Poller = struct {
+        client: *service.PtyHostService,
+        finished: *std.atomic.Value(bool),
+        result: *anyerror!bool,
+        fn run(self: @This()) void {
+            self.result.* = self.client.poll();
+            self.finished.store(true, .release);
+        }
+    };
+    const poll_thread = try std.Thread.spawn(.{}, Poller.run, .{Poller{
+        .client = client,
+        .finished = &finished,
+        .result = &poll_result,
+    }});
+    var waited: usize = 0;
+    while (waited < 100 and !finished.load(.acquire)) : (waited += 1) {
+        io.sleep(.fromMilliseconds(10), .awake) catch {};
+    }
+    if (!finished.load(.acquire)) {
+        // Release a read that regressed to blocking before joining, so the
+        // test reports the regression instead of hanging the runner.
+        client.connection.shutdown(io);
+        poll_thread.join();
+        return error.PollBlocked;
+    }
+    poll_thread.join();
+    try std.testing.expect((try poll_result) == true);
+}
 
 test "pty host serves a child process over the IPC boundary" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
@@ -51,7 +119,6 @@ test "pty host client dispatches response, data and exit frames" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
     const protocol = @import("../../common/ptyHostProtocol.zig");
     var random: [8]u8 = undefined;
     try io.randomSecure(&random);

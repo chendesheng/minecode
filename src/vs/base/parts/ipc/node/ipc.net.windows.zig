@@ -35,6 +35,7 @@ extern "kernel32" fn ReadFile(HANDLE, [*]u8, DWORD, ?*DWORD, *Overlapped) callco
 extern "kernel32" fn WriteFile(HANDLE, [*]const u8, DWORD, ?*DWORD, *Overlapped) callconv(.winapi) BOOL;
 extern "kernel32" fn GetOverlappedResult(HANDLE, *Overlapped, *DWORD, BOOL) callconv(.winapi) BOOL;
 extern "kernel32" fn CancelIoEx(HANDLE, ?*Overlapped) callconv(.winapi) BOOL;
+extern "kernel32" fn PeekNamedPipe(HANDLE, ?[*]u8, DWORD, ?*DWORD, *DWORD, ?*DWORD) callconv(.winapi) BOOL;
 
 fn event() !HANDLE {
     return CreateEventW(null, .TRUE, .FALSE, null) orelse error.EventCreationFailed;
@@ -140,6 +141,17 @@ pub const Pipe = struct {
 
     pub fn read(self: Pipe, buffer: []u8) !usize {
         return self.transfer(buffer, false);
+    }
+
+    /// Bytes available without blocking. A connected named-pipe handle is not
+    /// a reliable `WaitForMultipleObjects` target for data readiness: the
+    /// client handle in particular is reported signaled even when no frame is
+    /// queued. Callers that wake on external events peek with this before
+    /// issuing a blocking `read`. A closed peer fails the peek.
+    pub fn pendingBytes(self: Pipe) !usize {
+        var available: DWORD = 0;
+        if (PeekNamedPipe(self.handle, null, 0, null, &available, null) == .FALSE) return error.PipeIoFailed;
+        return @intCast(available);
     }
 
     pub fn writeAll(self: Pipe, bytes: []const u8) !void {

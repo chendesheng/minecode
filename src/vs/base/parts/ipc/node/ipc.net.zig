@@ -109,6 +109,14 @@ pub const Connection = struct {
         return (try self.stream.readWithControl(io, &iovec, &control)).data_len;
     }
 
+    /// Bytes available without blocking. Only the Windows named-pipe transport
+    /// needs this: those handles are not readable wait objects, so owners peek
+    /// before reading. Other transports drive reads from poll readiness.
+    pub fn pendingBytes(self: Connection) !usize {
+        if (comptime windows) return self.stream.pendingBytes();
+        return 0;
+    }
+
     pub fn writeAll(self: Connection, io: Io, bytes: []const u8) !void {
         if (windows) return self.stream.writeAll(bytes);
         var buffer: [4096]u8 = undefined;

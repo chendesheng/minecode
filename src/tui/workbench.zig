@@ -97,19 +97,37 @@ pub const TerminalHostLoop = struct {
 
     const Readiness = struct { input: bool = false, redraw: bool = false };
 
+    /// While a terminal or pty host process is live, poll the host at this
+    /// cadence for output. Windows named-pipe handles are not readable wait
+    /// objects, so the loop peeks at the pipe instead of waiting on it.
+    const pty_host_poll_timeout_ms: i32 = 16;
+
     pub fn wait(self: *TerminalHostLoop, timeout: i32) !Readiness {
         const workbench = self.workbench;
         var result = Readiness{};
         if (builtin.os.tag == .windows) {
-            const host_handle = if (workbench.terminal_service) |service| if (service.options.pty_host) |host| host.handle() else null else null;
-            const polled = try tui.pollInputWithHandles(host_handle, self.worker_wake.handles, timeout);
+            // `WaitForMultipleObjects` reports a connected named-pipe client
+            // handle as signaled even when the host has not queued a frame.
+            // Including it made every turn call `poll` and block in
+            // `readValue` waiting for a frame, freezing the window as soon as
+            // the pty host started. Peek in `pumpPtyHost` instead, and keep a
+            // short deadline while terminal work is outstanding so that
+            // output is still picked up promptly.
+            const effective = if (self.hostPollingRequired()) @min(timeout, pty_host_poll_timeout_ms) else timeout;
+            const polled = try tui.pollInputWithHandles(null, self.worker_wake.handles, effective);
             result.input = polled.input;
-            if (polled.extra) self.pumpPtyHost();
             if (polled.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
+            self.pumpPtyHost();
         } else {
             try self.waitPosix(timeout, &result);
         }
         return result;
+    }
+
+    fn hostPollingRequired(self: *TerminalHostLoop) bool {
+        const service = self.workbench.terminal_service orelse return false;
+        const host = service.options.pty_host orelse return false;
+        return host.processCount() > 0 or service.instanceCount() > 0;
     }
 
     fn waitPosix(self: *TerminalHostLoop, timeout: i32, result: *Readiness) !void {

@@ -1104,6 +1104,16 @@ Regular face is downloaded/cached in CI rather than checked in.
   extension-owned PTYs and test seams. Window-reload reconnection of a live
   host is the next milestone; the host currently has the lifetime of its
   workbench.
+- Windows named-pipe handles are not readable `WaitForMultipleObjects`
+  targets: a connected client handle is reported signaled even when no frame
+  is queued, and waiting on it made the window loop enter a blocking frame
+  read and freeze as soon as the pty host started. The window loop therefore
+  keeps the host pipe out of the wait and drives `ptyHostService.poll` from
+  its read deadline. `poll` peeks with `PeekNamedPipe` (transport
+  `Connection.pendingBytes`) and returns without reading while the host is
+  idle; a closed peer fails the peek and still stops the window. The deadline
+  shortens to 16 ms while a host process or terminal instance exists so
+  terminal output stays timely.
 - `ui.WorkerIo` is the thread-affine implementation of Zig 0.17's
   `std.Io` for owner-thread async tasks (both the window thread and dedicated
   worker threads via `ui.WorkerIo.Thread`). Its fibers yield on waits and resume
