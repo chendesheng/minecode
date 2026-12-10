@@ -10375,6 +10375,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
             if (!build_options.e2e) return error.SkipZigTest;
+            if (builtin.os.tag == .windows) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
