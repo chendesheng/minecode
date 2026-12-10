@@ -21,6 +21,7 @@ comptime {
     _ = @import("icon.zig");
     _ = @import("input.zig");
     _ = @import("inputbox.zig");
+    _ = @import("inline_text.zig");
     _ = @import("layout.zig");
     _ = @import("layout_unit.zig");
     _ = @import("message_channel.zig");
