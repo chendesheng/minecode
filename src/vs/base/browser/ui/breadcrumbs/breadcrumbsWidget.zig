@@ -432,19 +432,6 @@ pub fn itemWidth(item: Item) usize {
     return width + @as(usize, if (width > 0) 1 else 0) + textWidth(item.label);
 }
 
-pub fn truncateText(text: []const u8, max_cells: usize) []const u8 {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const next = width + ui.dom.defaultMeasureWidth(decoded.cp);
-        if (next > max_cells) break;
-        width = next;
-        offset += decoded.len;
-    }
-    return text[0..offset];
-}
-
 test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     const allocator = std.testing.allocator;
     var widget = BreadcrumbsWidget.init(allocator);

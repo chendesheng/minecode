@@ -430,31 +430,13 @@ pub const BreadcrumbsControl = struct {
             const overhead: usize = 3 + chevron_w; // " " + label + " " + chevron + " "
             const max_button_w = @min(width, @max(@as(usize, 4), (width * 40) / 100));
             if (max_button_w > overhead) {
-                const max_label_w = max_button_w - overhead;
                 const full_w = widget_mod.textWidth(label);
-                var display_label: []const u8 = label;
-                var truncated = false;
-                if (full_w > max_label_w) {
-                    if (max_label_w >= 1) {
-                        display_label = widget_mod.truncateText(label, max_label_w - 1);
-                        truncated = true;
-                    } else {
-                        display_label = "";
-                    }
-                }
-                const display_w = widget_mod.textWidth(display_label) + @as(usize, @intFromBool(truncated));
-                const button_w = overhead + display_w;
+                const button_w = @min(max_button_w, overhead + full_w);
                 const breadcrumbs_w = width -| button_w;
                 try self.widget.drawDom(doc, row, x, breadcrumbs_w, style, self.focused);
                 self.editor_type_hit = .{ .start = x + breadcrumbs_w, .end = x + breadcrumbs_w + button_w };
 
-                const button_text = try std.fmt.allocPrint(self.allocator, " {s}{s} {s} ", .{
-                    display_label,
-                    if (truncated) "…" else "",
-                    chevron,
-                });
-                defer self.allocator.free(button_text);
-
+                const btn_color = if (self.editor_type_hovered and active_group) focused_style.fg else base.fg;
                 const btn = try doc.createElement(.div);
                 try btn.setStyle(.{
                     .position = .absolute,
@@ -462,15 +444,37 @@ pub const BreadcrumbsControl = struct {
                     .top = .{ .cells = 0 },
                     .width = .{ .cells = @floatFromInt(button_w) },
                     .height = .{ .cells = 1 },
-                    .white_space = .nowrap,
+                    .display = .flex,
+                    .align_items = .center,
+                    .white_space = .pre,
                     .overflow = .hidden,
                     .background = ui.cell.unpackColor(base.bg),
                     .pointer = .pointer,
                 });
-                const btn_color = if (self.editor_type_hovered and active_group) focused_style.fg else base.fg;
-                const text_node = try doc.createText(button_text);
-                try text_node.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
-                _ = try btn.appendChild(text_node);
+                // " " + label + " " + chevron + ": only the label clips; the
+                // chevron stays visible at the right edge.
+                const lead = try doc.createText(" ");
+                try lead.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                _ = try btn.appendChild(lead);
+                const label_w = button_w - overhead;
+                if (label_w > 0) {
+                    const label_line = try doc.createElement(.span);
+                    try label_line.setStyle(.{
+                        .width = .{ .cells = @floatFromInt(label_w) },
+                        .height = .{ .cells = 1 },
+                        .white_space = .pre,
+                        .overflow = .hidden,
+                        .text_overflow = .ellipsis,
+                        .color = ui.cell.unpackColor(btn_color),
+                    });
+                    _ = try label_line.appendChild(try doc.createText(label));
+                    _ = try btn.appendChild(label_line);
+                }
+                const suffix = try std.fmt.allocPrint(self.allocator, " {s} ", .{chevron});
+                defer self.allocator.free(suffix);
+                const tail = try doc.createText(suffix);
+                try tail.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                _ = try btn.appendChild(tail);
                 _ = try row.appendChild(btn);
                 return;
             }

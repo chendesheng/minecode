@@ -269,6 +269,14 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     try std.testing.expect(try control.clickEditorType(hit.start, true));
     try std.testing.expectEqual(@as(?usize, hit.start), state.opened_anchor_x);
 
+    // A narrow header clips only the editor-type label; the chevron stays.
+    try control.drawDom(doc, root, 0, 0, 24, true);
+    try surface.paintFrame();
+    const narrow_row = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(narrow_row);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, narrow_row, "⌄") != null);
+
     // Hiding via setting removes the dropdown.
     var hidden_settings = control.settings;
     hidden_settings.show_editor_type = false;
