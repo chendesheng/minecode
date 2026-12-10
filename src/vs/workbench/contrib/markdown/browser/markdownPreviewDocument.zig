@@ -174,8 +174,28 @@ pub fn build(
     var rows = std.array_list.Managed(Row).init(allocator);
     var links = std.array_list.Managed(LinkHit).init(allocator);
     var images = std.array_list.Managed(ImagePlacement).init(allocator);
-    for (content.lines) |line| {
-        try appendLineRows(allocator, &rows, &links, &images, line, @max(width, 1), options);
+    const layout_width = @max(width, 1);
+    var line_index: usize = 0;
+    var table_index: usize = 0;
+    while (line_index < content.lines.len) {
+        while (table_index < content.tables.len and content.tables[table_index].start_line < line_index) : (table_index += 1) {}
+        if (table_index < content.tables.len and content.tables[table_index].start_line == line_index) {
+            // Re-lay the table at the preview width: the parsed rows know
+            // their min-content and max-content widths, so a table narrower
+            // than the preview can fill it and a wider one wraps its cells.
+            const table = content.tables[table_index];
+            const widths = try markdown.resolveTableWidths(allocator, table, layout_width);
+            var table_lines: std.ArrayList(Line) = .empty;
+            try markdown.appendTableLines(allocator, &table_lines, table, widths);
+            for (table_lines.items) |table_line| {
+                try appendLineRows(allocator, &rows, &links, &images, table_line, layout_width, options);
+            }
+            line_index += table.line_count;
+            table_index += 1;
+            continue;
+        }
+        try appendLineRows(allocator, &rows, &links, &images, content.lines[line_index], layout_width, options);
+        line_index += 1;
     }
 
     var elements = std.array_list.Managed(Element).init(allocator);
@@ -476,6 +496,60 @@ test "previewDocument: blocks map to rows and source lines" {
     const heading = document.elements[1];
     try std.testing.expectEqual(@as(f64, 0), heading.line);
     try std.testing.expectEqualStrings("title", heading.anchor.?);
+}
+
+test "previewDocument: tables fill the preview width" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\| Editor | Notes |
+        \\|---|---|
+        \\| TextMate highlighting and VS Code themes, soft wrap, folding and a long tail | short |
+    , .{});
+    defer content.deinit();
+    try std.testing.expectEqual(@as(usize, 1), content.tables.len);
+
+    const widths = [_]usize{ 60, 120, 34 };
+    for (widths) |width| {
+        var document = try build(std.testing.allocator, &content, width, .{});
+        defer document.deinit();
+
+        var saw_top = false;
+        var saw_marker = false;
+        for (0..document.rows.len) |row_index| {
+            const text = try document.rowText(std.testing.allocator, row_index);
+            defer std.testing.allocator.free(text);
+            try std.testing.expect(std.mem.indexOf(u8, text, "…") == null or saw_marker);
+            if (std.mem.indexOf(u8, text, "…") != null) saw_marker = true;
+            if (std.mem.indexOf(u8, text, "┌") == null) continue;
+            saw_top = true;
+            // The box grid fills the preview's content width exactly.
+            try std.testing.expectEqual(width, ui.text.width(text));
+        }
+        try std.testing.expect(saw_top);
+    }
+}
+
+test "previewDocument: a quoted table re-lays inside its prefix" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\> | Name | Notes |
+        \\> |---|---|
+        \\> | alpha | a long note that has to wrap inside the quoted table column |
+    , .{});
+    defer content.deinit();
+    try std.testing.expectEqual(@as(usize, 1), content.tables.len);
+    try std.testing.expect(content.tables[0].line_count > 0);
+
+    var document = try build(std.testing.allocator, &content, 48, .{});
+    defer document.deinit();
+    var saw_top = false;
+    for (0..document.rows.len) |row_index| {
+        const text = try document.rowText(std.testing.allocator, row_index);
+        defer std.testing.allocator.free(text);
+        if (std.mem.indexOf(u8, text, "┌") == null) continue;
+        saw_top = true;
+        // The two-cell quote prefix plus the box grid fill the width.
+        try std.testing.expectEqual(@as(usize, 48), ui.text.width(text));
+    }
+    try std.testing.expect(saw_top);
 }
 
 test "previewDocument: links survive wrapping and heading anchors are indexed" {

@@ -2385,13 +2385,17 @@ disposing a view body.
   before deriving its boxes, so a flex label's text run and inline spans form
   one inline formatting context; previously the block layout treated each text
   child as its own line, which hid the author line and skipped the marker.
-- Markdown tables remain a cell-grid layout with the 24-cell column cap and
-  96-cell total cap. Each cell wraps at its column width using the UAX #14
-  opportunities a browser table cell uses (words stay whole, hyphens permit a
-  break); a word with no break opportunity overflows and is clipped by the
-  shared marker. Every wrapped line carries the logical row's block metadata,
-  alignment and header paint, so preview scroll sync and hover geometry are
-  unchanged.
+- Markdown tables remain a cell-grid layout. The parse-time (hover) layout
+  keeps the 24-cell column cap and 96-cell total cap because the hover does not
+  know its width; the participant clips a table still wider than the box. The
+  preview re-lays every parsed table at its content width: each column starts
+  at its max-content, shrinks toward its min-content when the table is too
+  wide, and receives a proportional share of the surplus so the table fills the
+  pane. Each cell wraps at its column width using the UAX #14 opportunities a
+  browser table cell uses (words stay whole, hyphens permit a break); a word
+  with no break opportunity overflows and is clipped by the shared marker.
+  Every wrapped line carries the logical row's block metadata, alignment and
+  header paint, so preview scroll sync and hover geometry are unchanged.
 
 
 ## Tokenizer

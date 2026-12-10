@@ -19,9 +19,11 @@
 //!    suffix when they cannot activate the destination;
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as `img` elements;
-//!  * tables render as box-drawing grids with width-capped columns; a cell
-//!    wraps within its column at browser break opportunities, and a word that
-//!    cannot fit ends in the shared text-overflow marker;
+//!  * tables render as box-drawing grids; a cell wraps within its column at
+//!    browser break opportunities, and a word that cannot fit ends in the
+//!    shared text-overflow marker. The hover caps columns because it does not
+//!    know its width; the preview re-lays every table at the pane width from
+//!    the columns' min-content/max-content widths;
 //!  * raw HTML is dropped (there is no sanitizer/HTML renderer);
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
@@ -71,12 +73,15 @@ const rule_color = ui.Color{ .r = 90, .g = 90, .b = 90 };
 const max_block_depth: usize = 64;
 const max_inline_depth: usize = 64;
 
-/// Tables are laid out without knowing the hover width. Columns are capped so
-/// a single long cell cannot make the natural width unbounded; a cell wraps
-/// within its column with the UAX #14 break opportunities a browser table cell
-/// uses, and only a word with no break opportunity overflows the cell, where
-/// it ends in the same `…` marker the shared text overflow uses. The
-/// participant clips a table that is still wider than the hover box.
+/// The hover lays tables out without knowing its width. Columns are capped so
+/// a single long cell cannot make the natural width unbounded; the participant
+/// clips a table that is still wider than the hover box. The preview knows its
+/// content width: `resolveTableWidths` starts from every column's max-content,
+/// shrinks toward min-content when the table is too wide, and spreads the
+/// surplus so the table fills the pane. A cell wraps within its column with the
+/// UAX #14 break opportunities a browser table cell uses, and only a word with
+/// no break opportunity overflows, where it ends in the same `…` marker the
+/// shared text overflow uses.
 const max_table_column_width: usize = 24;
 const max_table_width: usize = 96;
 
@@ -162,6 +167,9 @@ pub const Content = struct {
     arena: std.heap.ArenaAllocator,
     lines: []Line,
     fence_languages: std.StringHashMapUnmanaged(void) = .empty,
+    /// Parsed tables in document order. `start_line`/`line_count` name the
+    /// parse-time layout in `lines`, which the preview re-lays at its width.
+    tables: []Table = &.{},
 
     pub fn deinit(self: *Content) void {
         self.arena.deinit();
@@ -183,6 +191,7 @@ const ParseState = struct {
     next_block_id: u32 = 1,
     slugs: slugify.SlugBuilder,
     fence_languages: std.StringHashMapUnmanaged(void) = .empty,
+    tables: std.ArrayList(Table) = .empty,
 };
 
 pub const TextRenderer = struct {
@@ -300,7 +309,45 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
             recolorDefaultText(line.continuation, color);
         }
     }
-    return .{ .arena = arena, .lines = owned_lines, .fence_languages = state.fence_languages };
+    const tables = try state.tables.toOwnedSlice(allocator);
+    // Tables nested in blockquotes/lists were rendered into a local line list,
+    // so the index captured during rendering is relative to that list. Locate
+    // each table in the final line array by its unique table block id.
+    for (tables) |*table| {
+        table.start_line = findTableStart(owned_lines, table) orelse 0;
+        table.line_count = tableLineCount(owned_lines, table.start_line, table);
+    }
+    return .{
+        .arena = arena,
+        .lines = owned_lines,
+        .fence_languages = state.fence_languages,
+        .tables = tables,
+    };
+}
+
+fn findTableStart(lines: []const Line, table: *const Table) ?usize {
+    for (lines, 0..) |line, index| {
+        if (line.block.id == table.table_block.id) return index;
+    }
+    return null;
+}
+
+fn tableLineCount(lines: []const Line, start: usize, table: *const Table) usize {
+    var count: usize = 0;
+    for (lines[start..]) |line| {
+        var belongs = line.block.id == table.table_block.id;
+        if (!belongs) {
+            for (table.row_blocks) |block| {
+                if (line.block.id == block.id) {
+                    belongs = true;
+                    break;
+                }
+            }
+        }
+        if (!belongs) break;
+        count += 1;
+    }
+    return count;
 }
 
 fn recolorDefaultText(spans: []Span, color: ui.Color) void {
@@ -892,9 +939,22 @@ fn renderFootnoteDefinition(
     }
 }
 
-const Cell = struct {
-    spans: []const Span,
-    width: usize,
+/// One parsed table: the logical rows with their inline spans, the block
+/// metadata of every row, and the source prefix. The parse-time layout in
+/// `Content.lines` uses the hover width policy; the preview re-runs
+/// `resolveTableWidths` with its content width and rebuilds the lines.
+pub const Table = struct {
+    alignments: []const Align,
+    /// `rows[row][column]` holds the cell's inline spans.
+    rows: []const []const []const Span,
+    row_blocks: []const BlockInfo,
+    table_block: BlockInfo,
+    header_block: BlockInfo,
+    prefix: []const u8 = "",
+    prefix_style: ui.Style = .{},
+    /// Range in `Content.lines` occupied by the parse-time layout.
+    start_line: usize = 0,
+    line_count: usize = 0,
 };
 
 fn renderTable(
@@ -907,13 +967,13 @@ fn renderTable(
 ) RenderError!void {
     const alignments = node.data.table.align_;
 
-    var rows = std.array_list.Managed([]Cell).init(allocator);
+    var rows = std.array_list.Managed([]const []const Span).init(allocator);
     var row_nodes = std.array_list.Managed(*const Node).init(allocator);
     var row_node = node.first_child;
     while (row_node) |row| : (row_node = row.next) {
         if (row.data != .table_row) continue;
         try row_nodes.append(row);
-        var cells = std.array_list.Managed(Cell).init(allocator);
+        var cells = std.array_list.Managed([]const Span).init(allocator);
         var cell_node = row.first_child;
         while (cell_node) |cell| : (cell_node = cell.next) {
             if (cell.data != .table_cell) continue;
@@ -921,40 +981,186 @@ fn renderTable(
             var builder = InlineBuilder.init(allocator, ctx, &scratch);
             builder.replace_newline = true;
             try renderInlineChildren(allocator, &builder, cell, .{ .color = text_color }, definitions, depth);
-            const spans = try builder.takeSpans();
-            try cells.append(.{ .spans = spans, .width = spansWidth(spans) });
+            try cells.append(try builder.takeSpans());
         }
         try rows.append(try cells.toOwnedSlice());
     }
 
     if (rows.items.len == 0) return;
-    const column_count = rows.items[0].len;
-    if (column_count == 0) return;
-
-    var widths = try allocator.alloc(usize, column_count);
-    @memset(widths, 1);
-    for (rows.items) |row| {
-        for (row, 0..) |cell, column| {
-            if (column >= column_count) break;
-            widths[column] = @max(widths[column], @min(cell.width, max_table_column_width));
-        }
-    }
-    shrinkTable(widths);
+    if (rows.items[0].len == 0) return;
 
     const table_block = nextBlock(ctx, node, .table, depth);
-    const table_ctx = ctx.withBlock(table_block);
     const header_block = nextBlock(ctx, row_nodes.items[0], .table_row, depth + 1);
-    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
-    try appendPhysicalTableRow(allocator, out, ctx.withBlock(header_block), rows.items[0], widths, alignments, true);
-    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
-    for (rows.items[1..], 1..) |row, row_index| {
-        const block = if (row_index < row_nodes.items.len)
+    const row_blocks = try allocator.alloc(BlockInfo, rows.items.len);
+    for (row_blocks, 0..) |*block, row_index| {
+        block.* = if (row_index < row_nodes.items.len)
             nextBlock(ctx, row_nodes.items[row_index], .table_row, depth + 1)
         else
             table_block;
-        try appendPhysicalTableRow(allocator, out, ctx.withBlock(block), row, widths, alignments, false);
+    }
+    const table = Table{
+        .alignments = alignments,
+        .rows = try rows.toOwnedSlice(),
+        .row_blocks = row_blocks,
+        .table_block = table_block,
+        .header_block = header_block,
+        .prefix = ctx.prefix,
+        .prefix_style = ctx.prefix_style,
+    };
+
+    // Parse-time layout keeps the hover policy: the hover does not know its
+    // width, so columns are capped and a still-wider table is clipped by the
+    // participant. The preview rebuilds these lines at its content width.
+    const widths = try resolveTableWidths(allocator, table, 0);
+    try appendTableLines(allocator, out, table, widths);
+    if (ctx.state) |state| try state.tables.append(allocator, table);
+}
+
+/// Renders a table's border, header and body lines. Shared by the parse-time
+/// layout and the preview's width-aware rebuild.
+pub fn appendTableLines(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    table: Table,
+    widths: []const usize,
+) RenderError!void {
+    var base = Context{ .io = undefined, .prefix = table.prefix, .prefix_style = table.prefix_style };
+    const table_ctx = base.withBlock(table.table_block);
+    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
+    try appendPhysicalTableRow(allocator, out, base.withBlock(table.header_block), table.rows[0], widths, table.alignments, true);
+    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
+    for (table.rows[1..], 1..) |row, row_index| {
+        const block = if (row_index < table.row_blocks.len) table.row_blocks[row_index] else table.table_block;
+        try appendPhysicalTableRow(allocator, out, base.withBlock(block), row, widths, table.alignments, false);
     }
     try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
+}
+
+/// Column widths for the available line width. A zero width selects the
+/// hover policy (24-cell columns, 96-cell table cap) because the hover does
+/// not know the participant's width. Otherwise each column starts at its
+/// max-content width; a table wider than the target shrinks its widest
+/// columns toward their min-content width, and a narrower table spreads the
+/// surplus proportionally over the max-content widths so it fills the line.
+pub fn resolveTableWidths(allocator: Allocator, table: Table, available_width: usize) RenderError![]usize {
+    const column_count = if (table.rows.len == 0) 0 else table.rows[0].len;
+    if (column_count == 0) return allocator.alloc(usize, 0);
+
+    var max_widths = try allocator.alloc(usize, column_count);
+    var min_widths = try allocator.alloc(usize, column_count);
+    @memset(max_widths, 1);
+    @memset(min_widths, 1);
+    for (table.rows) |row| {
+        for (0..column_count) |column| {
+            const spans: []const Span = if (column < row.len) row[column] else &.{};
+            max_widths[column] = @max(max_widths[column], spansWidth(spans));
+            min_widths[column] = @max(min_widths[column], try minContentWidth(allocator, spans));
+        }
+    }
+    for (min_widths, 0..) |*minimum, column| minimum.* = @min(@max(minimum.*, 1), max_widths[column]);
+
+    const widths = try allocator.alloc(usize, column_count);
+    if (available_width == 0) {
+        for (widths, 0..) |*width, column| width.* = @min(max_widths[column], max_table_column_width);
+        shrinkTable(widths);
+        return widths;
+    }
+
+    const overhead = 3 * column_count + 1;
+    const target_total = available_width -| textWidth(table.prefix);
+    const target_content = target_total -| overhead;
+    if (target_content == 0) {
+        @memcpy(widths, min_widths);
+        return widths;
+    }
+
+    @memcpy(widths, max_widths);
+    var total: usize = 0;
+    for (widths) |width| total += width;
+
+    if (total > target_content) {
+        // Shrink the widest column first, but never below its min-content.
+        var excess = total - target_content;
+        while (excess > 0) {
+            var pick: ?usize = null;
+            var widest: usize = 0;
+            for (widths, 0..) |width, column| {
+                if (width > min_widths[column] and width > widest) {
+                    widest = width;
+                    pick = column;
+                }
+            }
+            const column = pick orelse break;
+            widths[column] -= 1;
+            excess -= 1;
+        }
+        return widths;
+    }
+
+    const extra = target_content - total;
+    if (extra == 0) return widths;
+    var sum_max: usize = 0;
+    for (max_widths) |width| sum_max += width;
+    if (sum_max == 0) sum_max = 1;
+
+    // Integer proportional shares; one more cell to the columns with the
+    // largest fractional remainder so the table fills the target exactly.
+    var assigned: usize = 0;
+    for (widths, 0..) |*width, column| {
+        const share = extra * max_widths[column] / sum_max;
+        width.* += share;
+        assigned += share;
+    }
+    var remaining = extra - assigned;
+    var awarded = try allocator.alloc(bool, column_count);
+    @memset(awarded, false);
+    while (remaining > 0) {
+        var pick: ?usize = null;
+        var best_remainder: usize = 0;
+        var best_max: usize = 0;
+        for (0..column_count) |column| {
+            if (awarded[column]) continue;
+            const remainder = (extra * max_widths[column]) % sum_max;
+            if (pick == null or remainder > best_remainder or
+                (remainder == best_remainder and max_widths[column] > best_max))
+            {
+                pick = column;
+                best_remainder = remainder;
+                best_max = max_widths[column];
+            }
+        }
+        const column = pick orelse break;
+        widths[column] += 1;
+        awarded[column] = true;
+        remaining -= 1;
+    }
+    return widths;
+}
+
+/// Widest unbreakable segment of a cell: the UAX #14 breaks that apply inside
+/// it. Spaces hang, so a segment's trailing spaces are not part of its width.
+fn minContentWidth(allocator: Allocator, spans: []const Span) RenderError!usize {
+    var joined: std.ArrayList(u8) = .empty;
+    defer joined.deinit(allocator);
+    for (spans) |span| try joined.appendSlice(allocator, span.text);
+    if (joined.items.len == 0) return 1;
+
+    const tables = ui.linebreak.LineBreakTables.value();
+    var breaks: std.ArrayList(ui.linebreak.Break) = .empty;
+    defer breaks.deinit(allocator);
+    try ui.linebreak.collect(allocator, &tables, joined.items, &breaks);
+
+    var widest: usize = 1;
+    var start: usize = 0;
+    for (breaks.items) |item| {
+        if (item.position <= start) continue;
+        widest = @max(widest, textWidth(trimTrailingSpaces(joined.items[start..item.position])));
+        start = item.position;
+    }
+    if (start < joined.items.len) {
+        widest = @max(widest, textWidth(trimTrailingSpaces(joined.items[start..])));
+    }
+    return widest;
 }
 
 /// A browser table cell wraps at its column width; a word that cannot fit
@@ -965,7 +1171,7 @@ fn appendPhysicalTableRow(
     allocator: Allocator,
     out: *std.ArrayList(Line),
     ctx: Context,
-    row: []const Cell,
+    row: []const []const Span,
     widths: []const usize,
     alignments: []const Align,
     header: bool,
@@ -973,15 +1179,14 @@ fn appendPhysicalTableRow(
     var wrapped = try allocator.alloc([]const []const Span, widths.len);
     var max_lines: usize = 1;
     for (widths, 0..) |width, column| {
-        const cell = if (column < row.len) row[column] else Cell{ .spans = &.{}, .width = 0 };
-        wrapped[column] = try wrapCell(allocator, cell.spans, width);
+        const spans: []const Span = if (column < row.len) row[column] else &.{};
+        wrapped[column] = try wrapCell(allocator, spans, width);
         max_lines = @max(max_lines, wrapped[column].len);
     }
-    const line_cells = try allocator.alloc(Cell, widths.len);
+    const line_cells = try allocator.alloc([]const Span, widths.len);
     for (0..max_lines) |line_index| {
         for (wrapped, 0..) |cell_lines, column| {
-            const spans: []const Span = if (line_index < cell_lines.len) cell_lines[line_index] else &.{};
-            line_cells[column] = .{ .spans = spans, .width = spansWidth(spans) };
+            line_cells[column] = if (line_index < cell_lines.len) cell_lines[line_index] else &.{};
         }
         try out.append(allocator, try makeLine(allocator, ctx, try rowSpans(allocator, line_cells, widths, alignments, header), 0, false, true));
     }
@@ -1125,7 +1330,7 @@ fn borderSpans(
 
 fn rowSpans(
     allocator: Allocator,
-    cells: []const Cell,
+    cells: []const []const Span,
     widths: []const usize,
     alignments: []const Align,
     header: bool,
@@ -1135,13 +1340,13 @@ fn rowSpans(
     try spans.append(allocator, .{ .text = "│", .style = border_style });
 
     for (widths, 0..) |width, column| {
-        const cell = if (column < cells.len) cells[column] else Cell{ .spans = &.{}, .width = 0 };
+        const cell_spans: []const Span = if (column < cells.len) cells[column] else &.{};
         // Like the shared text ellipsis: an overlong cell drops its last
         // content cell for the marker, and the marker takes the cell's paint
         // (header bold, no dim or link), not the truncated span's.
-        const truncated = cell.width > width;
+        const truncated = spansWidth(cell_spans) > width;
         const content_width = if (truncated) width -| 1 else width;
-        const clipped = try truncateSpans(allocator, cell.spans, content_width);
+        const clipped = try truncateSpans(allocator, cell_spans, content_width);
         const clipped_width = spansWidth(clipped) + @intFromBool(truncated);
         const padding = width -| clipped_width;
         const alignment: Align = if (column < alignments.len) alignments[column] else .none;
