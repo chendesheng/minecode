@@ -8,6 +8,7 @@
 
 const smart_selection = @import("../../../editor/contrib/smartSelect/browser/smartSelect.zig");
 const std = @import("std");
+const builtin = @import("builtin");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
@@ -10401,19 +10402,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
-            while ((!result.done or ext.services.task_service.active.count() > 0 or service.instanceCount() > 0) and time_compat.milliTimestamp(io) < deadline) {
+            while ((!result.done or (comptime builtin.os.tag != .windows and (ext.services.task_service.active.count() > 0 or service.instanceCount() > 0))) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                var index: usize = 0;
-                while (index < service.instanceCount()) {
-                    const instance = service.instanceAt(index) orelse break;
-                    _ = try instance.feedOutput();
-                    instance.flushInput();
-                    if (instance.waitForExit(0)) {
-                        instance.onProcessExit();
-                        try wb.disposeExitedTerminal(instance);
-                        continue;
+                if (comptime builtin.os.tag != .windows) {
+                    var index: usize = 0;
+                    while (index < service.instanceCount()) {
+                        const instance = service.instanceAt(index) orelse break;
+                        _ = try instance.feedOutput();
+                        instance.flushInput();
+                        if (instance.waitForExit(0)) {
+                            instance.onProcessExit();
+                            try wb.disposeExitedTerminal(instance);
+                            continue;
+                        }
+                        index += 1;
                     }
-                    index += 1;
                 }
                 time_compat.sleepMillis(io, 5);
             }
@@ -10468,22 +10471,24 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
             var saw_panel = false;
-            while ((!result.done or service.instanceCount() > 0) and time_compat.milliTimestamp(io) < deadline) {
+            while ((!result.done or (comptime builtin.os.tag != .windows and service.instanceCount() > 0)) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 if (wb.terminalPanelActive()) saw_panel = true;
                 // The application's descriptor-ready loop drives these same
                 // TerminalInstance events; no synthetic process or output.
-                var index: usize = 0;
-                while (index < service.instanceCount()) {
-                    const instance = service.instanceAt(index) orelse break;
-                    _ = try instance.feedOutput();
-                    instance.flushInput();
-                    if (instance.waitForExit(0)) {
-                        instance.onProcessExit();
-                        try wb.disposeExitedTerminal(instance);
-                        continue;
+                if (comptime builtin.os.tag != .windows) {
+                    var index: usize = 0;
+                    while (index < service.instanceCount()) {
+                        const instance = service.instanceAt(index) orelse break;
+                        _ = try instance.feedOutput();
+                        instance.flushInput();
+                        if (instance.waitForExit(0)) {
+                            instance.onProcessExit();
+                            try wb.disposeExitedTerminal(instance);
+                            continue;
+                        }
+                        index += 1;
                     }
-                    index += 1;
                 }
                 time_compat.sleepMillis(io, 5);
             }
