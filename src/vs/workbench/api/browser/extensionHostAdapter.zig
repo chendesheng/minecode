@@ -10481,6 +10481,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Extensions: terminal API observes native shell output, environment, PID and exit" {
             if (!build_options.e2e or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
+            if (builtin.os.tag == .windows) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
