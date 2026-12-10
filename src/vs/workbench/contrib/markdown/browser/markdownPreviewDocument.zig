@@ -27,6 +27,8 @@ pub const Row = struct {
     no_wrap: bool = false,
     block: BlockInfo = .{},
     copy_info: ui.text_selection.RowInfo = .{},
+    /// Inside a raw HTML `<div align="center">` wrapper.
+    center: bool = false,
 };
 
 pub const Element = struct {
@@ -277,6 +279,7 @@ fn appendLineRows(
             .indent = line.indent,
             .rule = true,
             .block = line.block,
+            .center = line.center,
         });
         try collectLinks(allocator, links, row_index, line.spans);
         return;
@@ -289,6 +292,7 @@ fn appendLineRows(
             .indent = line.indent,
             .no_wrap = true,
             .block = line.block,
+            .center = line.center,
         });
         try collectLinks(allocator, links, row_index, line.spans);
         return;
@@ -390,6 +394,7 @@ fn flushLineSegment(
             .continuation = segment_line.continuation,
             .indent = segment_line.indent,
             .block = segment_line.block,
+            .center = segment_line.center,
         });
         try collectLinks(allocator, links, row_index, row_spans_final);
     }
@@ -406,17 +411,19 @@ fn appendImageBlock(
     options: BuildOptions,
 ) !void {
     const cells = imageCells(spec, width, options);
+    const col = if (line.center and width > cells.cols) (width - cells.cols) / 2 else 0;
     const start_row = rows.items.len;
     var index: usize = 0;
     while (index < cells.rows) : (index += 1) {
         try rows.append(.{
             .spans = &.{},
             .block = line.block,
+            .center = line.center,
         });
     }
     try images.append(.{
         .row = start_row,
-        .col = 0,
+        .col = col,
         .cols = cells.cols,
         .rows = cells.rows,
         .url = image.url,
@@ -496,6 +503,41 @@ test "previewDocument: blocks map to rows and source lines" {
     const heading = document.elements[1];
     try std.testing.expectEqual(@as(f64, 0), heading.line);
     try std.testing.expectEqualStrings("title", heading.anchor.?);
+}
+
+test "previewDocument: an align=center wrapper centers its images" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\<div align="center">
+        \\
+        \\<img src="images/logo.jpg" alt="logo" width="300">
+        \\
+        \\</div>
+        \\
+        \\![left](images/other.png)
+    , .{});
+    defer content.deinit();
+
+    const specs = [_]ImageSpec{
+        .{ .url = "images/logo.jpg", .width = 80, .height = 40 },
+        .{ .url = "images/other.png", .width = 80, .height = 40 },
+    };
+    var document = try build(std.testing.allocator, &content, 40, .{
+        .images = &specs,
+        .cell = .{ .width_px = 8, .height_px = 16 },
+    });
+    defer document.deinit();
+
+    try std.testing.expectEqual(@as(usize, 2), document.images.len);
+    for (document.images) |placement| {
+        if (std.mem.eql(u8, placement.url, "images/logo.jpg")) {
+            try std.testing.expectEqual(@as(usize, 10), placement.cols);
+            try std.testing.expectEqual(@as(usize, 15), placement.col);
+        } else if (std.mem.eql(u8, placement.url, "images/other.png")) {
+            try std.testing.expectEqual(@as(usize, 0), placement.col);
+        } else {
+            return error.UnexpectedImage;
+        }
+    }
 }
 
 test "previewDocument: a table is laid out once" {

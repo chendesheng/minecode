@@ -25,7 +25,8 @@
 //!    know its width; the preview re-lays every table at the pane width from
 //!    the columns' min-content/max-content widths;
 //!  * raw HTML is dropped (there is no sanitizer/HTML renderer), except
-//!    `<img>` tags, whose source and alt text keep the preview picture;
+//!    `<img>` tags, whose source and alt text keep the preview picture, and
+//!    an `align="center"` wrapper, which centers image blocks in the preview;
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
 //!  * a tab is expanded to four spaces so cell width and painted width agree;
@@ -156,6 +157,9 @@ pub const Line = struct {
     no_wrap: bool = false,
     /// Document-mode source/block metadata. Hover leaves this at the default.
     block: BlockInfo = .{},
+    /// Inside an `<div align="center">` (raw HTML layout is otherwise
+    /// dropped); the preview centers image placements on these lines.
+    center: bool = false,
 
     pub fn width(self: Line) usize {
         var cells: usize = 0;
@@ -193,6 +197,8 @@ const ParseState = struct {
     slugs: slugify.SlugBuilder,
     fence_languages: std.StringHashMapUnmanaged(void) = .empty,
     tables: std.ArrayList(Table) = .empty,
+    /// Nesting depth of raw HTML `<div align="center">` wrappers.
+    html_center: usize = 0,
 };
 
 pub const TextRenderer = struct {
@@ -464,6 +470,7 @@ fn makeLine(
         .rule = rule,
         .no_wrap = no_wrap,
         .block = ctx.block,
+        .center = if (ctx.state) |state| state.html_center > 0 else false,
     };
 }
 
@@ -559,6 +566,7 @@ fn renderBlock(
             }
         },
         .html => |html| {
+            updateHtmlCenter(ctx, html);
             var builder = InlineBuilder.init(allocator, ctx.withBlock(nextBlock(ctx, node, .paragraph, depth)), out);
             try builder.appendHtmlImages(html);
             if (builder.spans.items.len > 0) try builder.finish();
@@ -1508,6 +1516,44 @@ const InlineBuilder = struct {
     }
 };
 
+/// Tracks raw HTML centered wrappers. The wrapper itself is not rendered,
+/// but the preview honors its alignment for the image blocks inside it.
+fn updateHtmlCenter(ctx: Context, html: []const u8) void {
+    const state = ctx.state orelse return;
+    var rest = html;
+    while (rest.len > 0) {
+        const lt = std.mem.indexOfScalar(u8, rest, '<') orelse return;
+        rest = rest[lt..];
+        if (std.ascii.startsWithIgnoreCase(rest, "</div")) {
+            if (state.html_center > 0) state.html_center -= 1;
+            rest = rest[5..];
+            continue;
+        }
+        if (std.ascii.startsWithIgnoreCase(rest, "<div")) {
+            const close = std.mem.indexOfScalar(u8, rest, '>') orelse return;
+            const tag = rest[0 .. close + 1];
+            if (tagHasCenter(tag)) state.html_center += 1;
+            rest = rest[close + 1 ..];
+            continue;
+        }
+        rest = rest[1..];
+    }
+}
+
+fn tagHasCenter(tag: []const u8) bool {
+    if (htmlAttr(tag, "align")) |value| {
+        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, value, " \t\r\n"), "center")) return true;
+    }
+    if (htmlAttr(tag, "style")) |style| {
+        var lower: [256]u8 = undefined;
+        const length = @min(style.len, lower.len);
+        for (style[0..length], 0..) |byte, i| lower[i] = std.ascii.toLower(byte);
+        if (std.mem.indexOf(u8, lower[0..length], "text-align:center") != null) return true;
+        if (std.mem.indexOf(u8, lower[0..length], "text-align: center") != null) return true;
+    }
+    return false;
+}
+
 const HtmlImgTag = struct { tag: []const u8, end: usize };
 
 /// Finds the next `<img ...>` tag at or after `start`, if any. Other raw HTML
@@ -2107,6 +2153,22 @@ test "markdown: raw HTML images keep their source in document mode" {
         if (std.mem.eql(u8, image.url, "images/logo.jpg") and std.mem.eql(u8, image.alt, "logo")) found = true;
     }
     try std.testing.expect(found);
+}
+
+test "markdown: an align=center wrapper centers its image lines" {
+    var content = try parseDocument(std.testing.allocator, std.testing.io,
+        \\<div align="center">
+        \\
+        \\<img src="images/logo.jpg" alt="logo" width="300">
+        \\
+        \\</div>
+        \\
+        \\![left](images/other.png)
+    , .{});
+    defer content.deinit();
+
+    try std.testing.expect(findLine(&content, "logo").?.center);
+    try std.testing.expect(!findLine(&content, "left").?.center);
 }
 
 test "markdown: soft breaks, tabs, entities and escapes" {
