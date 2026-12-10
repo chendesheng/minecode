@@ -205,13 +205,13 @@ pub const PtyHostService = struct {
         }
     }
 
-    pub fn fd(self: *const PtyHostService) ?std.posix.fd_t {
+    pub fn fd(self: *const PtyHostService) ?i32 {
         if (comptime builtin.os.tag == .windows) return null;
-        return self.connection.stream.socket.handle;
+        return @intCast(self.connection.stream.socket.handle);
     }
 
     pub fn handle(self: *const PtyHostService) if (builtin.os.tag == .windows) ?std.os.windows.HANDLE else ?*anyopaque {
-        if (comptime builtin.os.tag == .windows) return self.connection.stream.socket.handle;
+        if (comptime builtin.os.tag == .windows) return self.connection.stream.handle;
         return null;
     }
 
