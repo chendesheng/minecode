@@ -2806,6 +2806,17 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   content left edge and the ui `img` element is positioned over that grid;
   text before and after continues on the surrounding rows. Completed loads
   rebuild the row projection so the reserved grid follows the decoded size.
+- Mermaid fences are rendered by the external `merman-cli`, a direct native
+  process with no browser or Node host. The renderer tries PNG
+  (`--theme dark|default`, transparent background) when the terminal supports
+  image placeholders, then Unicode and ASCII when it does not. The PNG becomes
+  a `data:image/png` source on a document-mode span, so it uses the same
+  image-block path and alt-text fallback as Markdown images. Results are cached
+  by fence source; a document version, image-mode, or theme change invalidates
+  them. `MINECODE_MERMAN_CLI`, the app sibling (`lib/minecode/merman-cli`), and
+  PATH are probed in that order. A missing renderer or unparseable diagram
+  keeps the source fence. The design deliberately does not use the upstream
+  Mermaid preview script or a webview: the terminal has no SVG rasterizer.
 - Terminal substitutions: the preview is a fixed 50/50 side pane rather than a
   webview; there is no HTML/CSS/script execution, external link opening,
   security selector, preview lock, in-place preview (`markdown.showPreview`),
@@ -3296,6 +3307,11 @@ a palette item.
   rows and are published as ui `img` elements through a pane-owned
   `ui.ImageStore`; the host fetch uses the ported request service with the
   same 30 s deadline, so README screenshots on CDNs render as terminal images.
+  Mermaid fences in README and Changelog use the shared `merman-cli` renderer
+  and re-parse the body when a diagram completes. This is a product extension
+  beyond upstream: the upstream Mermaid extension contributes
+  `markdown.previewScripts` to preview webviews, not to the extension detail
+  webview.
   Relative or local sources keep their alt text, a failed or
   undecodable source keeps its alt text, and a terminal protocol or cell-size
   change drops the uploads and rebuilds the rows.

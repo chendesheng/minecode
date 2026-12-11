@@ -885,11 +885,19 @@ opens in your browser. To open linked Markdown files as source, set
 Markdown preview uses KaTeX from the optional host to render Greek symbols,
 roots, fractions and scripts in inline, display and fenced math. Unsupported
 expressions keep their TeX source. Set `markdown.math.enabled` to `false` to
-turn off equation rendering.
+turn off equation rendering. Math still uses the optional Node host; the Mermaid
+renderer does not.
 
-Markdown preview uses the optional host’s Mermaid renderer for supported
-fenced diagrams. It lays them out in the background and keeps the original
-fence visible if parsing fails. [Terminal Mermaid renderer](https://github.com/lukilabs/beautiful-mermaid)
+Mermaid fences render through the external
+[`merman-cli`](https://github.com/Latias94/merman) renderer, with no Node.js or
+browser involved. In kitty and Ghostty the diagram is drawn as a PNG image;
+other terminals show Merman's Unicode diagram. If an image cannot be produced,
+Merman's ASCII form is used, and a diagram it cannot parse keeps the original
+fence. Install the renderer with `brew install merman-cli`,
+`cargo install merman-cli --version 0.12.3 --locked`, or a prebuilt release and
+put it on `PATH`. `MINECODE_MERMAN_CLI=/path/to/merman-cli` selects another
+binary. Extension Details and Changelog tabs use the same renderer. Linux musl
+and other platforms without a Merman build keep the code fence.
 
 With shell integration enabled, **Ctrl+Space** opens completion suggestions for
 the current command in Bash, Zsh, fish or PowerShell. Select a suggestion to

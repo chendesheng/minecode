@@ -18,6 +18,8 @@ const features = @import("extensionFeaturesTab.zig");
 const list = @import("extensionsList.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../../markdown/browser/markdownPreviewDocument.zig");
+const mermaid_renderer = @import("../../markdown/browser/mermaidRenderer.zig");
+const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
 const grapheme = @import("../../../../base/common/graphemeBreak.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -99,6 +101,8 @@ pub const ExtensionEditor = struct {
     window: ?*dispatch.Queue = null,
     body: ?*ui.Node = null,
     asset_job: ?*AssetJob = null,
+    mermaid: mermaid_renderer.Renderer,
+    mermaid_completion: dispatch.Task = .{},
     remote_assets: ?RemoteAssets = null,
     /// The README/changelog webview's `img-src https: data:` policy. Sources
     /// outside it keep their alt text, exactly as the browser webview does.
@@ -122,6 +126,7 @@ pub const ExtensionEditor = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .window = window,
             .feature_tab = features.ExtensionFeaturesTab.init(allocator, &service.feature_registry),
+            .mermaid = .{ .allocator = allocator },
             .images = undefined,
             .image_specs = std.array_list.Managed(document.ImageSpec).init(allocator),
         };
@@ -135,6 +140,9 @@ pub const ExtensionEditor = struct {
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
         if (window) |queue| {
             self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
+            self.mermaid_completion = .{ .queue = queue, .context = self, .run = onMermaidCompletion, .progress = true };
+            self.mermaid.io = queue.io;
+            self.mermaid.delivery = &self.mermaid_completion;
             self.request_service = RequestService.init(allocator, dispatch.backingIo(io));
             self.images.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
         }
@@ -150,6 +158,8 @@ pub const ExtensionEditor = struct {
         if (self.listener) |listener| listener.dispose();
         self.cancelRemote();
         self.image_completion.detach();
+        self.mermaid_completion.detach();
+        self.mermaid.deinit();
         // The store joins in-flight loads; their host fetch borrows the
         // request service, so the store goes first.
         self.images.deinit();
@@ -266,6 +276,18 @@ pub const ExtensionEditor = struct {
         if (!self.image_changed) return false;
         self.image_changed = false;
         self.rebuildImageBlocks();
+        return true;
+    }
+
+    fn onMermaidCompletion(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        if (!self.mermaid.poll()) return false;
+        // The renderer result changes the parsed content (code fence to image
+        // or terminal diagram), unlike an image source that only changes the
+        // row projection. Re-parse with the cached result.
+        self.refreshContent() catch {
+            self.status = "Unable to render Mermaid diagram.";
+        };
         return true;
     }
 
@@ -411,6 +433,7 @@ pub const ExtensionEditor = struct {
     }
 
     fn update(self: *ExtensionEditor) !void {
+        self.mermaid.invalidate();
         self.clearContent();
         self.clearAdditionalDetails();
         self.arena.deinit();
@@ -514,13 +537,33 @@ pub const ExtensionEditor = struct {
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
         self.palette = palette;
         self.selection.feedback = theme.ThemeColors.flashFeedback(palette, self.window);
+        // Merman derives its Mermaid palette from dark/light; drop cached
+        // diagrams and the resolved README colors when the theme changes.
+        const changed = self.mermaid.setOptions(self.mermaidOptions());
+        if (changed and self.content != null and self.window != null) {
+            self.refreshContent() catch {
+                self.status = "Unable to refresh extension details.";
+            };
+        }
+    }
+
+    fn mermaidOptions(self: *const ExtensionEditor) mermaid_renderer.Options {
+        const images = if (self.image_runtime) |runtime| runtime.enabled() else false;
+        var diagram_theme: mermaid_renderer.Theme = .dark;
+        if (self.palette) |palette| {
+            if (!app_theme.isDark(palette.theme.theme_type)) diagram_theme = .default;
+        }
+        return .{ .images = images, .theme = diagram_theme };
     }
 
     fn markdownOptions(self: *const ExtensionEditor) markdown.ParseOptions {
-        return .{ .theme_color = if (self.palette) |palette| .{
-            .context = @constCast(palette),
-            .get = resolveExtensionMarkdownColor,
-        } else null };
+        return .{
+            .theme_color = if (self.palette) |palette| .{
+                .context = @constCast(palette),
+                .get = resolveExtensionMarkdownColor,
+            } else null,
+            .mermaid = .{ .context = @constCast(&self.mermaid), .lookup = mermaid_renderer.Renderer.lookup },
+        };
     }
 
     fn cycleTab(self: *ExtensionEditor, reverse: bool) !void {
@@ -1356,4 +1399,18 @@ fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchS
     control.editor_control = pane;
     control.release_input = releaseInput;
     return pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.resource, true, control);
+}
+
+test "ExtensionEditor: Markdown options include the Mermaid renderer" {
+    var editor: ExtensionEditor = undefined;
+    editor.palette = null;
+    editor.image_runtime = null;
+    editor.mermaid = .{ .allocator = std.testing.allocator };
+    defer editor.mermaid.deinit();
+
+    const options = editor.markdownOptions();
+    try std.testing.expect(options.mermaid != null);
+    const diagrams = editor.mermaidOptions();
+    try std.testing.expect(!diagrams.images);
+    try std.testing.expectEqual(mermaid_renderer.Theme.dark, diagrams.theme);
 }

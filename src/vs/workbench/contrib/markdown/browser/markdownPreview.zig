@@ -65,6 +65,8 @@ const ModelContentChanged = @import("../../../../editor/common/textModelEvents.z
 const viewEvents = @import("../../../../editor/common/viewEvents.zig");
 const ViewEventHandler = @import("../../../../editor/common/viewEventHandler.zig").ViewEventHandler;
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+const mermaid_renderer = @import("mermaidRenderer.zig");
+const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const preview_doc = @import("markdownPreviewDocument.zig");
 const scroll_sync = @import("scrollSync.zig");
 const topmost = @import("topmostLineMonitor.zig");
@@ -88,7 +90,7 @@ pub const Click = union(enum) { show_source: usize, open_link: []const u8 };
 
 pub const MarkdownPreview = struct {
     pending_link: ?@import("../../../../base/common/lifecycle.zig").IDisposable = null,
-    mermaid: @import("markdownRenderWorker.zig").Renderer,
+    mermaid: mermaid_renderer.Renderer,
     math: @import("markdownRenderWorker.zig").Renderer,
     allocator: Allocator,
     editor: ?*Editor,
@@ -160,7 +162,7 @@ pub const MarkdownPreview = struct {
             .tokenization_listener = undefined,
             .image_specs = std.array_list.Managed(preview_doc.ImageSpec).init(allocator),
             .window = window,
-            .mermaid = .{ .allocator = allocator, .script_name = "render-mermaid.mjs" },
+            .mermaid = .{ .allocator = allocator },
             .math = .{ .allocator = allocator, .script_name = "render-math.mjs" },
         };
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(null, window);
@@ -237,10 +239,23 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn setImageRuntime(self: *MarkdownPreview, runtime: ?*ui.image.Runtime) void {
-        if (self.runtime == runtime) return;
+        const changed = self.runtime != runtime;
         self.runtime = runtime;
-        self.images.setRuntime(runtime);
+        if (changed) self.images.setRuntime(runtime);
         self.dirty = true;
+        // A different runtime may change whether Mermaid can publish images,
+        // and even the same runtime may just have changed its protocol.
+        self.force_next_update = true;
+        if (self.content != null) self.refresh(false);
+    }
+
+    fn mermaidOptions(self: *const MarkdownPreview) mermaid_renderer.Options {
+        const images = if (self.runtime) |runtime| runtime.enabled() else false;
+        var theme: mermaid_renderer.Theme = .dark;
+        if (self.theme) |palette| {
+            if (!app_theme.isDark(palette.theme.theme_type)) theme = .default;
+        }
+        return .{ .images = images, .theme = theme };
     }
 
     /// The window-owned Io (`ui.WorkerIo`). Image sources load as fibers on the
@@ -315,9 +330,11 @@ pub const MarkdownPreview = struct {
         self.theme = palette;
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, self.window);
         self.dirty = true;
-        // Raw HTML `var(--vscode-*)` and `<kbd>` colors are resolved while the
-        // lines are parsed, unlike the paint-time row colors.
+        // Raw HTML `var(--vscode-*)`, `<kbd>` colors and the Mermaid image
+        // theme are resolved while the lines are parsed, unlike paint-time row
+        // colors.
         self.force_next_update = true;
+        if (self.content != null) self.refresh(false);
     }
 
     fn onEditorDispose(_: void, self: *MarkdownPreview) anyerror!void {
@@ -585,11 +602,12 @@ pub const MarkdownPreview = struct {
         var value = try self.source_document.model.getValue(.TextDefined, false);
         defer value.deinit();
 
+        _ = self.mermaid.setOptions(self.mermaidOptions());
         self.mermaid.reset(self.source_document.model.getVersionId());
         self.math.reset(self.source_document.model.getVersionId());
         var content = try markdown.parseDocument(self.allocator, self.clockIo(), value.items, .{
             .request_tokenizer = text_mate.requestTokenizer,
-            .mermaid = .{ .context = &self.mermaid, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup },
+            .mermaid = .{ .context = &self.mermaid, .lookup = mermaid_renderer.Renderer.lookup },
             .math = if (self.options.math_enabled) .{ .context = &self.math, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup } else null,
             .preview_breaks = self.options.preview_breaks,
             .theme_color = if (self.theme) |palette| .{
@@ -1136,6 +1154,77 @@ test "markdownPreview: image sources load through the surface store" {
     try std.testing.expect(store.hasKey(image_path));
     // A changed file invalidates the cached source so the rows re-read it.
     try std.testing.expect(preview.usesImagePath(image_path));
+}
+
+test "markdownPreview: Mermaid fence renders an image with merman" {
+    if (std.c.getenv("MINECODE_MERMAN_TEST") == null) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    try std.testing.expect(mermanAvailableForTest());
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPath(io, &path_buffer);
+    const markdown_path = try std.fs.path.resolve(allocator, &.{ path_buffer[0..length], "readme.md" });
+    defer allocator.free(markdown_path);
+
+    var io_state = try ui.WorkerIo.init(allocator, io, .{});
+    defer io_state.deinit();
+    var window = dispatch.Queue.initWithWorkerIo(&io_state);
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+    runtime.setCellSize(8, 16);
+
+    const editor = try Editor.createFromText(allocator, io, "```mermaid\nflowchart LR\n A-->B\n```", markdown_path, 80, 20);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, &window);
+    defer preview.deinit();
+    preview.setImageRuntime(&runtime);
+    preview.setAsyncIo(window.io);
+    try preview.resize(80, 20);
+    try preview.open(null);
+
+    var image_url: ?[]const u8 = null;
+    var waits: usize = 0;
+    while (image_url == null and waits < 10000) : (waits += 1) {
+        _ = window.dispatch(time_compat.milliTimestamp(io));
+        if (preview.content) |content| {
+            for (content.lines) |line| {
+                for (line.spans) |span| {
+                    if (span.image) |image| {
+                        if (std.mem.startsWith(u8, image.url, "data:image/png;base64,")) image_url = image.url;
+                    }
+                }
+            }
+        }
+        if (image_url == null) io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    const url = try allocator.dupe(u8, image_url orelse return error.MermaidImageMissing);
+    defer allocator.free(url);
+    try std.testing.expect(std.mem.startsWith(u8, url, "data:image/png;base64,"));
+    waits = 0;
+    while (preview.images.statusForSrc(url) != .ready and waits < 4000) : (waits += 1) {
+        _ = window.dispatch(time_compat.milliTimestamp(io));
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expectEqual(ui.ImageStatus.ready, preview.images.statusForSrc(url));
+}
+
+fn mermanAvailableForTest() bool {
+    var child = std.process.spawn(std.testing.io, .{
+        .argv = &.{ "merman-cli", "--version" },
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch return false;
+    const term = child.wait(std.testing.io) catch return false;
+    return term == .exited and term.exited == 0;
 }
 
 test "markdownPreview: links request the pointer shape" {

@@ -253,10 +253,25 @@ pub const TextRenderer = struct {
     lookup: *const fn (*anyopaque, []const u8) ?[]const u8,
 };
 
+/// A rendered Mermaid fence. Text keeps the terminal diagram rendering; image
+/// is a displayable source (the preview uses a `data:` URL) that takes the same
+/// image-block path as a Markdown image.
+pub const Rendered = union(enum) {
+    text: []const u8,
+    image: []const u8,
+};
+
+/// Host renderer for Mermaid fences. Kept separate from `TextRenderer` so the
+/// image result does not change the math renderer contract.
+pub const MermaidRenderer = struct {
+    context: *anyopaque,
+    lookup: *const fn (*anyopaque, []const u8) ?Rendered,
+};
+
 const Context = struct {
     io: std.Io,
     request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
-    mermaid: ?TextRenderer = null,
+    mermaid: ?MermaidRenderer = null,
     math: ?TextRenderer = null,
     prefix: []const u8 = "",
     prefix_style: ui.Style = .{},
@@ -310,7 +325,7 @@ const Context = struct {
 pub const ParseOptions = struct {
     /// Request the host grammar on first use of each fenced language.
     request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
-    mermaid: ?TextRenderer = null,
+    mermaid: ?MermaidRenderer = null,
     math: ?TextRenderer = null,
     /// Upstream falls back to the editor's language when a fence has no info
     /// string. The participant supplies the model language here.
@@ -700,13 +715,27 @@ fn renderCode(
 
     const language = resolveCodeFenceLanguage(code.lang, ctx.code_fence_fallback_language);
     const fence = code.lang orelse "";
-    const specialized = if (std.ascii.eqlIgnoreCase(fence, "mermaid")) ctx.mermaid else if (std.ascii.eqlIgnoreCase(fence, "math")) ctx.math else null;
     if (ctx.mode == .document) {
-        if (specialized) |renderer| {
-            if (renderer.lookup(renderer.context, value)) |diagram| {
-                var rows = std.mem.splitScalar(u8, std.mem.trimEnd(u8, diagram, "\r\n"), '\n');
-                while (rows.next()) |row| try appendPlainCodeLine(allocator, out, block_ctx, row);
-                return;
+        if (std.ascii.eqlIgnoreCase(fence, "mermaid")) {
+            if (ctx.mermaid) |renderer| {
+                if (renderer.lookup(renderer.context, value)) |rendered| {
+                    switch (rendered) {
+                        .text => |diagram| {
+                            var rows = std.mem.splitScalar(u8, std.mem.trimEnd(u8, diagram, "\r\n"), '\n');
+                            while (rows.next()) |row| try appendPlainCodeLine(allocator, out, block_ctx, row);
+                        },
+                        .image => |url| try appendMermaidImage(allocator, out, block_ctx, url),
+                    }
+                    return;
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(fence, "math")) {
+            if (ctx.math) |renderer| {
+                if (renderer.lookup(renderer.context, value)) |diagram| {
+                    var rows = std.mem.splitScalar(u8, std.mem.trimEnd(u8, diagram, "\r\n"), '\n');
+                    while (rows.next()) |row| try appendPlainCodeLine(allocator, out, block_ctx, row);
+                    return;
+                }
             }
         }
     }
@@ -757,6 +786,26 @@ fn appendPlainCodeLine(
     const text = try std.mem.concat(allocator, u8, &.{ "  ", expanded });
     const spans = try allocator.alloc(Span, 1);
     spans[0] = .{ .text = text, .style = codeBlockStyle(ctx), .is_code = true };
+    try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
+}
+
+/// A Mermaid renderer can produce a displayable image. The span keeps the alt
+/// text for copy/fallback and lets the preview document reserve image rows,
+/// the same path a Markdown image takes. The URL is copied into the content
+/// arena because the renderer cache may be invalidated later.
+fn appendMermaidImage(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    ctx: Context,
+    url: []const u8,
+) !void {
+    const alt = "Mermaid diagram";
+    const copy = try allocator.dupe(u8, url);
+    const spans = try allocator.alloc(Span, 1);
+    spans[0] = .{
+        .text = alt,
+        .image = .{ .url = copy, .alt = alt },
+    };
     try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
 }
 
@@ -3803,8 +3852,8 @@ test "markdown: document mode keeps image URLs for the preview layout" {
 
 test "document preview replaces only Mermaid fences and retains their source block" {
     const renderer = struct {
-        fn lookup(_: *anyopaque, text: []const u8) ?[]const u8 {
-            return if (std.mem.eql(u8, text, "A --> B")) "A → B" else null;
+        fn lookup(_: *anyopaque, text: []const u8) ?Rendered {
+            return if (std.mem.eql(u8, text, "A --> B")) .{ .text = "A → B" } else null;
         }
     };
     var document = try parseDocument(std.testing.allocator, std.testing.io, "```mermaid\nA --> B\n```\n\n```text\nA --> B\n```", .{
@@ -3812,6 +3861,33 @@ test "document preview replaces only Mermaid fences and retains their source blo
     });
     defer document.deinit();
     try std.testing.expect(findTextLine(std.testing.allocator, &document, "A → B") != null);
+    try std.testing.expect(findTextLine(std.testing.allocator, &document, "A --> B") != null);
+}
+
+test "document preview replaces a Mermaid fence with an image span" {
+    const url = "data:image/png;base64,iVBORw0KGgo=";
+    const renderer = struct {
+        fn lookup(_: *anyopaque, text: []const u8) ?Rendered {
+            return if (std.mem.eql(u8, text, "A --> B")) .{ .image = "data:image/png;base64,iVBORw0KGgo=" } else null;
+        }
+    };
+    var document = try parseDocument(std.testing.allocator, std.testing.io, "```mermaid\nA --> B\n```\n\n```text\nA --> B\n```", .{
+        .mermaid = .{ .context = undefined, .lookup = renderer.lookup },
+    });
+    defer document.deinit();
+
+    var image_line: ?Line = null;
+    for (document.lines) |line| {
+        if (line.spans.len == 1 and line.spans[0].image != null) {
+            image_line = line;
+            break;
+        }
+    }
+    const line = image_line orelse return error.TestExpectedImage;
+    try std.testing.expectEqualStrings(url, line.spans[0].image.?.url);
+    try std.testing.expectEqualStrings("Mermaid diagram", line.spans[0].text);
+    try std.testing.expectEqual(BlockKind.code_block, line.block.kind);
+    try std.testing.expectEqual(@as(?usize, 0), line.block.source_end_line);
     try std.testing.expect(findTextLine(std.testing.allocator, &document, "A --> B") != null);
 }
 
