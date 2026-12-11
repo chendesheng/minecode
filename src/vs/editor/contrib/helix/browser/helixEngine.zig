@@ -1405,8 +1405,9 @@ pub const HelixEngine = struct {
             '^' => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
             '$' => try self.gotoLineBoundary(.end, self.extendMode()),
             'G' => {
-                const line = if (self.count_active) self.takeCount() else self.editor.model.getLineCount();
-                try self.gotoPosition(Position.init(@min(line, self.editor.model.getLineCount()), 1), self.extendMode());
+                // Helix `goto_line`: a counted jump only. Bare `G` is a
+                // no-op; the last line is `ge` (`goto_last_line`).
+                if (self.count_active) try self.gotoLine(self.takeCount(), false);
             },
             'g' => {
                 self.minor_select = self.extendMode();
@@ -1726,6 +1727,29 @@ pub const HelixEngine = struct {
         } else {
             try self.setSelections(&[_]Selection{Selection.init(clamped.lineNumber, clamped.column, clamped.lineNumber, clamped.column)});
         }
+    }
+
+    // Helix commands.rs: goto_line_impl and goto_line_without_jumplist. `G`
+    // and a counted `gg` (`goto_file_start_impl`) share this jump. A trailing
+    // line break makes the final line empty; `goto_line` never jumps there, so
+    // the count is clamped to the last line that has content.
+    fn gotoLine(self: *HelixEngine, count: usize, extend: bool) !void {
+        self.recordJump();
+        const line_count = self.editor.model.getLineCount();
+        const max_line = if (self.editor.model.getLineMaxColumn(line_count) == 1)
+            @max(line_count -| 1, 1)
+        else
+            line_count;
+        const line = std.math.clamp(count, 1, max_line);
+        const target = self.lineStartOffset(line);
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        for (selections) |*selection| {
+            selection.* = self.selectionFromRange(try helixSelection.readerPutCursor(&text, self.selectionRange(selection.*), target, extend));
+        }
+        try self.setMovedSelections(&text, selections);
     }
 
     const LineBoundary = enum { start, end, first_nonwhitespace };
@@ -3537,8 +3561,10 @@ pub const HelixEngine = struct {
         switch (char) {
             'g' => {
                 if (self.count_active) {
-                    const line = @min(self.takeCount(), self.editor.model.getLineCount());
-                    try self.gotoPosition(Position.init(line, 1), extend);
+                    // Helix `goto_file_start_impl` delegates a counted `gg`
+                    // to `goto_line_impl`; in select mode `extend_to_file_start`
+                    // passes the extend movement through.
+                    try self.gotoLine(self.takeCount(), extend);
                 } else {
                     self.recordJump();
                     try self.gotoPosition(Position.init(1, 1), extend);

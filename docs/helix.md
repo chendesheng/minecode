@@ -123,6 +123,10 @@ Motions (normal mode replaces the selection; select mode extends it):
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
 - `Home`/`End`, `Ctrl-o`/`Ctrl-i` (editor navigation history), `Ctrl-s` (save
   the current selection to the history jumplist).
+- `<n>G` jumps to line n (for example `2G`); the count is clamped to the last
+  line that has content, so a trailing line break is never the target. A bare
+  `G` is a no-op: Helix has no Vim-style goto-last-line; `ge` is the last-line
+  motion.
 - `]d`/`[d` move to the next/previous diagnostic in the current document through
   the editor's marker navigation commands.
 
@@ -176,7 +180,7 @@ service, the registers fall back to the internal unnamed/named storage.
 
 ### Minor modes
 
-- `g` goto mode: `gg` first line, `<n>gg`/`<n>G` line n, `ge` last line, `gh`
+- `g` goto mode: `gg` first line, `<n>gg` line n, `ge` last line, `gh`
   line start, `gl` last grapheme before the line break, `gs` first non-blank, `gt`/`gc`/`gb` viewport
   top/center/bottom, `gj`/`gk` textual line down/up, `gd` definition, `gD`
   declaration, `gy` type definition, `gi` implementation, `gr` references,

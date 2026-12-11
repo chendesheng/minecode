@@ -579,6 +579,70 @@ test "Helix: macro registers and absolute/relative line motions" {
     try std.testing.expectEqual(@as(usize, 1), h.cursor().column);
 }
 
+test "Helix: counted G jumps to the line and bare G does nothing" {
+    const counted = try Harness.init(std.testing.allocator, "one\ntwo\nthree\nfour");
+    defer counted.deinit();
+    try counted.editor.setCursorPosition(Position.init(4, 2));
+    try counted.sendChar('2');
+    try counted.sendChar('G');
+    // Helix `goto_line` transforms every range to the start of the line, so
+    // the block cursor lands on its first grapheme.
+    try std.testing.expectEqual(Position.init(2, 1), counted.cursor());
+    const counted_selection = try counted.firstSelection();
+    try std.testing.expectEqual(@as(usize, 2), counted_selection.startLineNumber);
+    try std.testing.expectEqual(@as(usize, 1), counted_selection.startColumn);
+    try std.testing.expectEqual(@as(usize, 2), counted_selection.endColumn);
+    try std.testing.expectEqual(@as(usize, 1), counted.history.records);
+
+    // Bare `G` is `goto_line` with no count: Helix has no Vim-style
+    // goto-last-line; that motion is `ge`.
+    const bare = try Harness.init(std.testing.allocator, "one\ntwo\nthree");
+    defer bare.deinit();
+    try bare.editor.setCursorPosition(Position.init(2, 2));
+    try bare.sendChar('G');
+    try std.testing.expectEqual(Position.init(2, 2), bare.cursor());
+    try std.testing.expectEqual(@as(usize, 0), bare.history.records);
+}
+
+test "Helix: counted G clamps to the last non-empty line" {
+    // A trailing line break creates an empty final line that Helix's
+    // `goto_line_without_jumplist` skips.
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\n");
+    defer h.deinit();
+    try h.sendChar('9');
+    try h.sendChar('G');
+    try std.testing.expectEqual(Position.init(3, 1), h.cursor());
+    const clamped_selection = try h.firstSelection();
+    try std.testing.expectEqual(@as(usize, 3), clamped_selection.startLineNumber);
+    try std.testing.expectEqual(@as(usize, 1), clamped_selection.startColumn);
+    try std.testing.expectEqual(@as(usize, 2), clamped_selection.endColumn);
+
+    // A counted `gg` shares the same clamping through `goto_line_impl`.
+    try h.sendChar('g');
+    try h.sendChar('g');
+    try std.testing.expectEqual(Position.init(1, 1), h.cursor());
+    try h.sendChar('9');
+    try h.sendChar('g');
+    try h.sendChar('g');
+    try std.testing.expectEqual(Position.init(3, 1), h.cursor());
+}
+
+test "Helix: counted G collapses a select-mode selection" {
+    // Helix binds `G` to `goto_line` with `Movement::Move` in both modes; the
+    // select-mode keymap only overrides `gg` with `extend_to_file_start`.
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\nfour");
+    defer h.deinit();
+    try h.editor.setCursorPosition(Position.init(3, 3));
+    try h.sendChar('v');
+    try h.sendChar('2');
+    try h.sendChar('G');
+    try std.testing.expectEqual(Mode.select, h.mode());
+    const selection = try h.firstSelection();
+    try std.testing.expectEqual(@as(usize, 2), selection.startLineNumber);
+    try std.testing.expectEqual(@as(usize, 1), selection.startColumn);
+    try std.testing.expectEqual(@as(usize, 2), selection.endColumn);
+}
+
 test "Helix: insert variants a, I, A, o and O" {
     const a = try Harness.init(std.testing.allocator, "abc");
     defer a.deinit();

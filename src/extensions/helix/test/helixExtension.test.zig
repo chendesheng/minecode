@@ -145,6 +145,40 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("hello\n", undone.items);
         }
 
+        test "Helix extension: counted G jumps to the line and bare G does nothing" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "goto.txt", .data = "one\ntwo\nthree\nfour\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "goto.txt", &path_buffer);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            const editor = workbench.activeTab().?.editor;
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '3' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'G' } }));
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+
+            // Helix `goto_line` without a count is a no-op, not Vim's
+            // goto-last-line.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'G' } }));
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+
+            // The count stops at the last line with content; the trailing
+            // line break is an empty line five.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '9' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'G' } }));
+            try std.testing.expectEqual(@as(usize, 4), editor.modelCursorPosition().lineNumber);
+        }
+
         test "Helix extension: +y writes the workbench clipboard" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
