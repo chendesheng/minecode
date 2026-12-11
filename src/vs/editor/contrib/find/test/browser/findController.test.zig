@@ -202,10 +202,18 @@ pub fn Tests(comptime ViewType: type) type {
 
             const grid = view.surface.grid();
             const gutter = editor.gutterWidth();
-            // The current match is the first word on line 1.
+            // The current match is the first word on line 1, and find moves the
+            // selection onto it. The fallback current-match color is opaque, so
+            // the selection keeps the cell instead of the highlight covering it
+            // (see `applyFlagPaint`).
             const index = grid.index(gutter, 0);
             try std.testing.expect(grid.bg[index] != 0);
-            try std.testing.expectEqual(ui.cell.packColor(.{ .r = 200, .g = 120, .b = 0 }), grid.bg[index]);
+            try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x26, .g = 0x4f, .b = 0x78 }), grid.bg[index]);
+
+            // The second match is unselected, so it paints the non-current
+            // find-match color.
+            const other_index = grid.index(gutter + 5, 1);
+            try std.testing.expectEqual(ui.cell.packColor(.{ .r = 80, .g = 70, .b = 20 }), grid.bg[other_index]);
 
             var escape_event = ui.KeyEvent{ .key = .escape };
             _ = view.dispatchKey(&escape_event);
@@ -213,6 +221,7 @@ pub fn Tests(comptime ViewType: type) type {
             try view.renderAnsi(&out.writer);
             const cleared = view.surface.grid();
             try std.testing.expect(cleared.bg[cleared.index(gutter, 0)] != ui.cell.packColor(.{ .r = 200, .g = 120, .b = 0 }));
+            try std.testing.expect(cleared.bg[cleared.index(gutter + 5, 1)] != ui.cell.packColor(.{ .r = 80, .g = 70, .b = 20 }));
         }
 
         test "FindController: Alt-L limits the search to the selection" {
