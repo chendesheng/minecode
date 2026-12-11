@@ -1,0 +1,78 @@
+{
+  "case": "tutor_copy_selection_C_l",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "C",
+    "l"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "a\nb\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 2,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                2
+              ],
+              "head": [
+                2,
+                1
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                2
+              ],
+              "head": [
+                3,
+                1
+              ]
+            }
+          ],
+          "text": "a\nb\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

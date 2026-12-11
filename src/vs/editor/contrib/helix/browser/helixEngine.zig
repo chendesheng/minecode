@@ -816,6 +816,7 @@ pub const HelixEngine = struct {
     }
 
     fn normalizeInPlace(self: *HelixEngine, text: *TextReader, selections: []Selection) ![]Selection {
+        if (selections.len == 0) return selections[0..0];
         const NormalizedSelection = struct {
             selection: Selection,
             range: helixSelection.Range,
@@ -831,6 +832,11 @@ pub const HelixEngine = struct {
                 .range = ensured,
             };
         }
+        // The engine stores Helix's primary selection first, so its range is
+        // tracked across the sort/merge and moved back to index 0 below.
+        // `Selection::normalize` keeps `primary_index` pointing at the same
+        // range for the same reason.
+        var primary_range = entries[0].range;
 
         const Context = struct {
             fn lessThan(_: void, a: NormalizedSelection, b: NormalizedSelection) bool {
@@ -846,7 +852,11 @@ pub const HelixEngine = struct {
             if (len > 0) {
                 const previous = &entries[len - 1];
                 if (helixSelection.overlaps(previous.range, entry.range)) {
-                    previous.range = helixSelection.merge(previous.range, entry.range);
+                    const merged = helixSelection.merge(previous.range, entry.range);
+                    if (rangeEquals(previous.range, primary_range) or rangeEquals(entry.range, primary_range)) {
+                        primary_range = merged;
+                    }
+                    previous.range = merged;
                     previous.selection = self.selectionFromRange(previous.range);
                     continue;
                 }
@@ -854,8 +864,21 @@ pub const HelixEngine = struct {
             entries[len] = entry;
             len += 1;
         }
+        for (entries[0..len], 0..) |entry, index| {
+            if (!rangeEquals(entry.range, primary_range)) continue;
+            if (index != 0) {
+                const primary = entry;
+                std.mem.copyBackwards(NormalizedSelection, entries[1 .. index + 1], entries[0..index]);
+                entries[0] = primary;
+            }
+            break;
+        }
         for (entries[0..len], 0..) |entry, index| selections[index] = entry.selection;
         return selections[0..len];
+    }
+
+    fn rangeEquals(a: helixSelection.Range, b: helixSelection.Range) bool {
+        return a.anchor == b.anchor and a.head == b.head;
     }
 
     fn setNormalizedSelections(self: *HelixEngine, selections: []const Selection) !void {
@@ -4384,32 +4407,16 @@ pub const HelixEngine = struct {
         const count = @max(self.takeCount(), 1);
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
-        // `getSelections` keeps Helix's primary first. Normalization sorts the
-        // range list and can merge ranges, so remember the primary's start to
-        // find its normalized counterpart below; otherwise the smallest range
-        // would be treated as primary and repeated `C` would keep copying the
-        // first line.
-        const primary_start = if (selections.len > 0) selections[0].getSelectionStart() else null;
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
-        var primary_source_index: usize = 0;
-        if (primary_start) |start| {
-            for (normalized, 0..) |candidate, index| {
-                const candidate_start = candidate.getSelectionStart();
-                if (candidate_start.lineNumber == start.lineNumber and candidate_start.column == start.column) {
-                    primary_source_index = index;
-                    break;
-                }
-            }
-        }
+        // `getSelections` and normalization keep Helix's primary at index 0.
 
         var result: std.ArrayList(Selection) = .empty;
         defer result.deinit(self.allocator);
         try result.ensureTotalCapacity(self.allocator, normalized.len * (count + 1));
         try result.appendSlice(self.allocator, normalized);
-        var primary_index: usize = 0;
-        var primary_selection: Selection = if (normalized.len > 0) normalized[primary_source_index] else Selection.init(1, 1, 1, 1);
+        var primary_selection: Selection = if (normalized.len > 0) normalized[0] else Selection.init(1, 1, 1, 1);
         for (normalized, 0..) |selection, selection_index| {
             const range = self.selectionRange(selection);
             // Helix treats the range head as exclusive for this command.
@@ -4425,7 +4432,6 @@ pub const HelixEngine = struct {
             const anchor_position = self.editor.model.getPositionAt(anchor);
             const height = @max(head_position.lineNumber, anchor_position.lineNumber) -
                 @min(head_position.lineNumber, anchor_position.lineNumber) + 1;
-            if (selection_index == primary_source_index) primary_index = result.items.len;
             try result.append(self.allocator, selection);
 
             var copies: usize = 0;
@@ -4451,8 +4457,7 @@ pub const HelixEngine = struct {
                 const anchor_offset = self.editor.model.getOffsetAt(Position.init(anchor_line, anchor_position.column));
                 const head_offset = self.editor.model.getOffsetAt(Position.init(head_line, head_position.column));
                 const copied = helixSelection.putCursor(text, helixSelection.Range.point(anchor_offset), head_offset, true);
-                if (selection_index == primary_source_index) {
-                    primary_index = result.items.len;
+                if (selection_index == 0) {
                     primary_selection = self.selectionFromRange(helixSelection.ensureInvariants(text, copied));
                 }
                 try result.append(self.allocator, self.selectionFromRange(helixSelection.ensureInvariants(text, copied)));

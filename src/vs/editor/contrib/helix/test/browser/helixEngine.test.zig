@@ -862,6 +862,18 @@ test "Helix: C copies a line down" {
     try std.testing.expectEqual(@as(usize, 2), lines[1]);
 }
 
+test "Helix: C keeps the copied selection primary across the next motion" {
+    const h = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer h.deinit();
+    try h.sendChar('C');
+    // Helix `copy_selection_on_next_line` makes the copy primary.
+    try std.testing.expectEqual(Position.init(2, 1), h.cursor());
+    try h.sendChar('l');
+    // `move_char_right` transforms every range and keeps the primary range
+    // primary, so the block cursor must stay on the copied line.
+    try std.testing.expectEqual(Position.init(2, 2), h.cursor());
+}
+
 test "Helix: rotation, merge and trim selections" {
     const rotate = try Harness.init(std.testing.allocator, "foo bar foo");
     defer rotate.deinit();

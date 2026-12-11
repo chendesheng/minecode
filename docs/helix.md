@@ -64,6 +64,10 @@ projection belong to the editor:
   pre-insert ranges stay in the engine until Escape projects the final
   selection. The reference-cassette replay asserts the rendered caret and the
   projected selection alongside the raw ranges and cursor set.
+- The primary selection is stored first. Normalization sorts and merges ranges
+  like Helix's `Selection::normalize`, tracks the primary range across that
+  sort/merge, and moves it back to index 0; this keeps `C` then `l` on the
+  copied line, matching the reference's `primary_index`.
 - `j`/`k` move by visual line: model lines when the document does not wrap and
   the editor's wrapped-line movement when it does. `gj`/`gk` move by logical
   line. The engine remembers the desired column across repeated vertical moves,
@@ -327,7 +331,9 @@ one:
 
 The corpus covers the reference's bracket/quote/word text objects, surround
 add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
-`Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals).
+`Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals). The
+`tutor_copy_selection_C_l` case pins the primary cursor after `C` then `l`: the
+motion must keep the copied selection on the second line primary.
 
 Fifteen `helix_lsp_*` cases cover the LSP action key sequences: goto
 definition/declaration/type definition/references/implementation, hover, code

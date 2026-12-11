@@ -235,6 +235,7 @@ pub const files = [_]struct { name: []const u8, data: []const u8 }{
     .{ .name = "toggle_case_selection.json", .data = @embedFile("../data/oracle/toggle_case_selection.json") },
     .{ .name = "tutor_collapse_selection.json", .data = @embedFile("../data/oracle/tutor_collapse_selection.json") },
     .{ .name = "tutor_copy_selection_upper_c.json", .data = @embedFile("../data/oracle/tutor_copy_selection_upper_c.json") },
+    .{ .name = "tutor_copy_selection_upper_c_l.json", .data = @embedFile("../data/oracle/tutor_copy_selection_upper_c_l.json") },
     .{ .name = "tutor_dot_repeat.json", .data = @embedFile("../data/oracle/tutor_dot_repeat.json") },
     .{ .name = "tutor_extend_line.json", .data = @embedFile("../data/oracle/tutor_extend_line.json") },
     .{ .name = "tutor_hjkl.json", .data = @embedFile("../data/oracle/tutor_hjkl.json") },
