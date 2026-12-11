@@ -74,6 +74,14 @@ pub const Frame = struct {
         return if (self.have_prev) &self.prev else &self.next;
     }
 
+    /// Drops the previous frame so the next present writes every cell. A host
+    /// calls this when the terminal no longer holds the diffed content, for
+    /// example after re-entering the alternate screen when a suspended
+    /// process resumes.
+    pub fn invalidate(self: *Frame) void {
+        self.have_prev = false;
+    }
+
     pub fn swap(self: *Frame) void {
         std.mem.swap(CellGrid, &self.prev, &self.next);
         self.next.clear();

@@ -83,6 +83,40 @@ test "Surface: text, diff and resize-free redraw" {
     try std.testing.expectEqual(@as(usize, 0), second.written().len);
 }
 
+test "Surface: invalidate repaints a frame the terminal lost" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 8, .rows = 2 });
+    defer surface.deinit();
+
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("hello"));
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{ .synchronized = false });
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "hello") != null);
+
+    // A steady frame writes nothing because it diffs against the previous
+    // grid, which is the state a terminal suspend/resume loses.
+    out.clearRetainingCapacity();
+    try surface.render(&out.writer, .{ .synchronized = false });
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+
+    // The host cleared the screen while the process was stopped, so the next
+    // frame must encode every cell instead of diffing.
+    surface.frame().invalidate();
+    out.clearRetainingCapacity();
+    try surface.render(&out.writer, .{ .synchronized = false });
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "hello") != null);
+}
+
 test "Surface: host overlay paints into the frame and clears on the next render" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 8, .rows = 2 });

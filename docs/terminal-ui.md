@@ -652,6 +652,10 @@ are untouched.
 4. Encode the diff as ANSI; swap `next`/`prev`.
 5. `spare` is cleared and reused, so steady-state frames allocate no grids.
 
+A host that knows the terminal no longer holds `prev` (for example a suspended
+process that re-entered the alternate screen) calls `Frame.invalidate()`; the
+next present then encodes every row as if it were the first frame.
+
 The POC paints every row each frame; the diff still sends only changed cells.
 A later optimization lets the view report damaged rows and copy the rest of
 `prev` into `next`.
