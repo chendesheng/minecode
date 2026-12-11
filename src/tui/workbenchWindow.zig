@@ -672,6 +672,7 @@ pub const TerminalWorkbench = struct {
         self.sticky_definition_position = null;
         self.sticky_definition_version = std.math.maxInt(u64);
         self.sticky_definition_present = false;
+        self.focus_hints = null;
         self.definitions_peek = null;
         self.definitions_peek_owner = null;
         self.definitions_peek_dispose_listener = null;

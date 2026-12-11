@@ -20951,6 +20951,21 @@ test "Workbench: quick pick input is painted with the side bar hidden" {
     try std.testing.expect(std.mem.indexOf(u8, input_row, "second.txt") != null);
 }
 
+test "Workbench: hint overlay starts closed" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "hints-idle.txt", "hello world");
+    defer allocator.free(path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer workbench_window.deinit();
+    // Construction stores `undefined` before initializing fields. A missing
+    // null initialization leaves allocator poison here on x86_64, and deinit
+    // would then tear down an overlay that was never started.
+    try std.testing.expect(workbench_window.workbench.focus_hints == null);
+}
+
 test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
