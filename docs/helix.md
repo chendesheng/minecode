@@ -88,6 +88,22 @@ set; the editor stores only its rendered projection, and the engine reconciles
 the two when an external action (pointer, undo, editor command) changes the
 editor cursor. The engine stores the last selection set only for `gv`.
 
+### Grapheme boundaries
+
+Helix ranges are grapheme-aligned. The engine's boundary queries
+(`prevGraphemeBoundary`/`nextGraphemeBoundary`/`isGraphemeBoundary`) walk only
+the cluster around the requested UTF-8 byte offset, matching helix-core's
+rope-based `GraphemeCursor` and VS Code's offset-started `GraphemeIterator`
+(`src/vs/base/common/strings.ts`). They never restart at the start of the line
+or document, so a long minified line costs O(cluster) and typical ASCII O(1).
+VS Code stores UTF-16 code units; this port uses UTF-8 byte offsets and columns,
+so the low-surrogate adjustment maps to a continuation-byte adjustment in
+`strings.nextCharLength`/`prevCharLength`/`getCharContainingOffset`. Cursor
+left/right movement uses those helpers, so it skips whole grapheme clusters,
+including combining marks, ZWJ emoji and regional-indicator flags. The engine
+uses native model offsets throughout: non-LF `TextReader` snapshots keep their
+real line endings, and the boundary helpers treat CRLF as one grapheme cluster.
+
 ## Supported surface
 
 The implementation follows Helix's published keymap

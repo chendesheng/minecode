@@ -4,6 +4,7 @@ const fmt = std.fmt;
 const Allocator = std.mem.Allocator;
 const Utf8Iterator = std.unicode.Utf8Iterator;
 const re = @import("../../../support/regexp.zig");
+const grapheme = @import("graphemeBreak.zig");
 const RegExp = re.RegExp;
 const RegExpOptions = re.Options;
 const escapeRegExp = re.escapeRegExp;
@@ -997,6 +998,41 @@ pub fn Utf8StreamIterator(comptime bufSize: usize) type {
     };
 }
 
+/// Port of `strings.ts` `nextCharLength`. Deliberate UTF-8 adaptation: the
+/// offset and returned length are bytes (VS Code uses UTF-16 code units). The
+/// boundary query starts at `offset`, so only the containing cluster is read.
+pub fn nextCharLength(str: []const u8, offset: usize) usize {
+    const bound = @min(offset, str.len);
+    return grapheme.nextBoundary(str, bound) - bound;
+}
+
+/// Port of `strings.ts` `prevCharLength`. Returns the byte distance from
+/// `offset` back to the previous grapheme boundary (the previous cluster length
+/// when `offset` is a boundary). Offsets inside a multi-byte code point are the
+/// UTF-8 analogue of VS Code's low-surrogate positions and are handled by the
+/// shared boundary query.
+pub fn prevCharLength(str: []const u8, offset: usize) usize {
+    const bound = @min(offset, str.len);
+    return bound - grapheme.prevBoundary(str, bound);
+}
+
+/// Port of `strings.ts` `getCharContainingOffset`: the grapheme cluster
+/// containing `offset`, as `[start, end]` UTF-8 byte offsets. The upstream
+/// low-surrogate adjustment is subsumed by the byte-offset char lengths above.
+pub fn getCharContainingOffset(str: []const u8, offset: usize) [2]usize {
+    const bound = @min(offset, str.len);
+    const end = bound + nextCharLength(str, bound);
+    return .{ end - prevCharLength(str, end), end };
+}
+
+/// Port of `strings.ts` `charCount`: number of extended grapheme clusters.
+pub fn charCount(str: []const u8) usize {
+    var count: usize = 0;
+    var offset: usize = 0;
+    while (offset < str.len) : (count += 1) offset = grapheme.nextBoundary(str, offset);
+    return count;
+}
+
 test "empty" {
     try std.testing.expectEqualStrings("", safeUtf8Prefix("", 1));
 }
@@ -1056,4 +1092,56 @@ test "Utf8StreamIterator" {
             try std.testing.expect(false);
         }
     }
+}
+
+test "grapheme char lengths use UTF-8 byte offsets" {
+    try std.testing.expectEqual(@as(usize, 0), nextCharLength("", 0));
+    try std.testing.expectEqual(@as(usize, 0), prevCharLength("", 0));
+    try std.testing.expectEqual(@as(usize, 1), nextCharLength("abc", 0));
+    try std.testing.expectEqual(@as(usize, 1), prevCharLength("abc", 1));
+    try std.testing.expectEqual(@as(usize, 0), nextCharLength("abc", 3));
+
+    // "e" + U+0301 is one 3-byte cluster.
+    const combining = "e\u{0301}x";
+    try std.testing.expectEqual(@as(usize, 3), nextCharLength(combining, 0));
+    try std.testing.expectEqual(@as(usize, 1), nextCharLength(combining, 3));
+    try std.testing.expectEqual(@as(usize, 3), prevCharLength(combining, 3));
+    try std.testing.expectEqual(@as(usize, 2), prevCharLength(combining, 2));
+    try std.testing.expectEqual(@as(usize, 1), prevCharLength(combining, 1));
+
+    // Two regional indicators form one 8-byte cluster.
+    const flag = "\u{1F1EF}\u{1F1F5}";
+    try std.testing.expectEqual(@as(usize, 8), nextCharLength(flag, 0));
+    try std.testing.expectEqual(@as(usize, 8), prevCharLength(flag, 8));
+
+    // The ZWJ family is one 18-byte cluster.
+    const family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    try std.testing.expectEqual(@as(usize, 18), nextCharLength(family, 0));
+    try std.testing.expectEqual(@as(usize, 18), prevCharLength(family, 18));
+}
+
+test "getCharContainingOffset returns the containing grapheme" {
+    try std.testing.expectEqual([_]usize{ 0, 0 }, getCharContainingOffset("", 0));
+
+    const combining = "e\u{0301}x";
+    try std.testing.expectEqual([_]usize{ 0, 3 }, getCharContainingOffset(combining, 0));
+    try std.testing.expectEqual([_]usize{ 0, 3 }, getCharContainingOffset(combining, 1));
+    try std.testing.expectEqual([_]usize{ 0, 3 }, getCharContainingOffset(combining, 2));
+    try std.testing.expectEqual([_]usize{ 3, 4 }, getCharContainingOffset(combining, 3));
+    try std.testing.expectEqual([_]usize{ 3, 4 }, getCharContainingOffset(combining, 4));
+
+    const flag = "\u{1F1EF}\u{1F1F5}";
+    try std.testing.expectEqual([_]usize{ 0, 8 }, getCharContainingOffset(flag, 4));
+    try std.testing.expectEqual([_]usize{ 0, 8 }, getCharContainingOffset(flag, 8));
+
+    const family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    try std.testing.expectEqual([_]usize{ 0, 18 }, getCharContainingOffset(family, 1));
+}
+
+test "charCount counts grapheme clusters" {
+    try std.testing.expectEqual(@as(usize, 0), charCount(""));
+    try std.testing.expectEqual(@as(usize, 3), charCount("abc"));
+    try std.testing.expectEqual(@as(usize, 2), charCount("e\u{0301}x"));
+    try std.testing.expectEqual(@as(usize, 1), charCount("\u{1F1EF}\u{1F1F5}"));
+    try std.testing.expectEqual(@as(usize, 1), charCount("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"));
 }

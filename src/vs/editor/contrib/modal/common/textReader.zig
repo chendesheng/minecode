@@ -9,8 +9,10 @@ const Position = @import("../../../common/core/position.zig").Position;
 pub const TextReader = struct {
     model: *TextModel,
     len: usize,
-    // Preserve the engines' historical LF snapshot semantics for CRLF models.
-    // Their offset conversions are in native model coordinates.
+    // Non-LF models are materialized once as native text (real CRLF line
+    // endings), so the reader's offsets match the model offsets the Helix
+    // engine uses. The cluster-local grapheme helpers treat CRLF as one
+    // grapheme cluster. This fallback is command-local and not retained.
     flat: ?String = null,
     line_storage: String = String.Empty,
     line: ?Line = null,
@@ -22,10 +24,10 @@ pub const TextReader = struct {
 
     pub fn init(model: *TextModel) !TextReader {
         if (model.getEOL() != .LF) {
-            const value = try model.getValue(.LF, false);
+            const value = try model.getValue(null, false);
             return .{ .model = model, .len = value.items.len, .flat = value };
         }
-        return .{ .model = model, .len = model.getValueLength(.LF, false) };
+        return .{ .model = model, .len = model.getValueLength(null, false) };
     }
 
     pub fn deinit(self: *TextReader) void {

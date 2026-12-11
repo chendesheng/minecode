@@ -38,12 +38,26 @@ Timings are diagnostic, not a CI gate.
   and full-selection snapshots allocate directly in the caller's allocator
   instead of allocating in the editor and copying at the extension boundary.
 
-CRLF models retain the existing normalized LF snapshot path: the engines
-currently use native model offsets with LF-normalized document text. Removing
-that fallback requires a separately validated EOL-coordinate conversion.
+CRLF models use the same native offset basis as LF models: `TextReader`
+materializes the native document text (real CRLF line endings) for non-LF
+models, matching `TextModel.getOffsetAt`/`getPositionAt` and Helix's rope
+offsets. The cluster-local boundary queries treat CRLF as one grapheme cluster,
+and CRLF multi-cursor tests cover `C`, select-regex, Alt+s and edits.
 Other commands that genuinely need whole-document text (including some search
 and text-object operations), edit batches, and downstream cursor/view-model
-allocation costs are outside this first motion-focused pass.
+allocation costs are outside this motion-focused pass.
+
+## Grapheme boundary queries (2026-12-11)
+
+Helix selection normalization and `C` were dominated by `prev/next_grapheme_boundary`
+queries that restarted a grapheme iterator at byte 0. The boundary functions now
+walk only the cluster around the requested UTF-8 byte offset (ASCII O(1)),
+matching VS Code's offset-started `GraphemeIterator` and helix-core's rope
+cursor, and `normalizeInPlace` sorts cached range keys instead of converting
+through the model per comparison. `C` with 200 presses on a 700-line file drops
+from 13.06 s to 0.837 s in the Debug build; the full profile, microbenchmarks,
+and the now-native CRLF offsets are in
+[perf/2026-12-11/README.md](perf/2026-12-11/README.md).
 
 ## Matched results
 

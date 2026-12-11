@@ -617,9 +617,12 @@ pub const HelixEngine = struct {
         try self.last_selections.appendSlice(self.allocator, selections);
     }
 
-    /// Byte length of the model text used by the Helix offset helpers.
+    /// Native byte length of the model text used by the Helix offset helpers.
+    /// Ranges/offsets come from `TextModel.getOffsetAt`/`getPositionAt`, so the
+    /// text must keep its real line endings (CRLF is two bytes). The snapshot
+    /// is only read by offset-based commands; it is not retained.
     fn modelLength(self: *HelixEngine) usize {
-        return self.editor.model.getValueLength(.LF, false);
+        return self.editor.model.getValueLength(null, false);
     }
 
     fn selectionRange(self: *HelixEngine, selection: Selection) helixSelection.Range {
@@ -813,36 +816,45 @@ pub const HelixEngine = struct {
     }
 
     fn normalizeInPlace(self: *HelixEngine, text: *TextReader, selections: []Selection) ![]Selection {
-        for (selections) |*selection| {
-            selection.* = self.selectionFromRange(try helixSelection.ensureReaderInvariants(text, self.selectionRange(selection.*)));
+        const NormalizedSelection = struct {
+            selection: Selection,
+            range: helixSelection.Range,
+        };
+        const entries = try self.allocator.alloc(NormalizedSelection, selections.len);
+        defer self.allocator.free(entries);
+        for (selections, 0..) |selection, index| {
+            const ensured = try helixSelection.ensureReaderInvariants(text, self.selectionRange(selection));
+            entries[index] = .{
+                .selection = self.selectionFromRange(ensured),
+                // Helix sorts raw char offsets (`sort_unstable_by_key(Range::from)`)
+                // instead of converting each comparison through the editor model.
+                .range = ensured,
+            };
         }
 
         const Context = struct {
-            engine: *HelixEngine,
-            fn lessThan(context: @This(), a: Selection, b: Selection) bool {
-                const a_range = context.engine.selectionRange(a);
-                const b_range = context.engine.selectionRange(b);
-                if (a_range.from() != b_range.from()) return a_range.from() < b_range.from();
-                if (a_range.upper() != b_range.upper()) return a_range.upper() < b_range.upper();
-                return a_range.anchor < b_range.anchor;
+            fn lessThan(_: void, a: NormalizedSelection, b: NormalizedSelection) bool {
+                if (a.range.from() != b.range.from()) return a.range.from() < b.range.from();
+                if (a.range.upper() != b.range.upper()) return a.range.upper() < b.range.upper();
+                return a.range.anchor < b.range.anchor;
             }
         };
-        std.mem.sort(Selection, selections, Context{ .engine = self }, Context.lessThan);
+        std.mem.sort(NormalizedSelection, entries, {}, Context.lessThan);
 
         var len: usize = 0;
-        for (selections) |selection| {
+        for (entries) |entry| {
             if (len > 0) {
-                const previous = &selections[len - 1];
-                const previous_range = self.selectionRange(previous.*);
-                const range = self.selectionRange(selection);
-                if (helixSelection.overlaps(previous_range, range)) {
-                    previous.* = self.selectionFromRange(helixSelection.merge(previous_range, range));
+                const previous = &entries[len - 1];
+                if (helixSelection.overlaps(previous.range, entry.range)) {
+                    previous.range = helixSelection.merge(previous.range, entry.range);
+                    previous.selection = self.selectionFromRange(previous.range);
                     continue;
                 }
             }
-            selections[len] = selection;
+            entries[len] = entry;
             len += 1;
         }
+        for (entries[0..len], 0..) |entry, index| selections[index] = entry.selection;
         return selections[0..len];
     }
 
@@ -868,7 +880,9 @@ pub const HelixEngine = struct {
     }
 
     fn modelValue(self: *HelixEngine) !String {
-        return self.editor.model.getValue(.LF, false);
+        // Keep the model's native line endings: Helix ranges are offsets into
+        // the real document text, and CRLF is one grapheme cluster.
+        return self.editor.model.getValue(null, false);
     }
 
     // ------------------------------------------------------------------
@@ -4344,16 +4358,32 @@ pub const HelixEngine = struct {
         const count = @max(self.takeCount(), 1);
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
+        // `getSelections` keeps Helix's primary first. Normalization sorts the
+        // range list and can merge ranges, so remember the primary's start to
+        // find its normalized counterpart below; otherwise the smallest range
+        // would be treated as primary and repeated `C` would keep copying the
+        // first line.
+        const primary_start = if (selections.len > 0) selections[0].getSelectionStart() else null;
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
+        var primary_source_index: usize = 0;
+        if (primary_start) |start| {
+            for (normalized, 0..) |candidate, index| {
+                const candidate_start = candidate.getSelectionStart();
+                if (candidate_start.lineNumber == start.lineNumber and candidate_start.column == start.column) {
+                    primary_source_index = index;
+                    break;
+                }
+            }
+        }
 
         var result: std.ArrayList(Selection) = .empty;
         defer result.deinit(self.allocator);
         try result.ensureTotalCapacity(self.allocator, normalized.len * (count + 1));
         try result.appendSlice(self.allocator, normalized);
         var primary_index: usize = 0;
-        var primary_selection: Selection = if (normalized.len > 0) normalized[0] else Selection.init(1, 1, 1, 1);
+        var primary_selection: Selection = if (normalized.len > 0) normalized[primary_source_index] else Selection.init(1, 1, 1, 1);
         for (normalized, 0..) |selection, selection_index| {
             const range = self.selectionRange(selection);
             // Helix treats the range head as exclusive for this command.
@@ -4369,7 +4399,7 @@ pub const HelixEngine = struct {
             const anchor_position = self.editor.model.getPositionAt(anchor);
             const height = @max(head_position.lineNumber, anchor_position.lineNumber) -
                 @min(head_position.lineNumber, anchor_position.lineNumber) + 1;
-            if (selection_index == 0) primary_index = result.items.len;
+            if (selection_index == primary_source_index) primary_index = result.items.len;
             try result.append(self.allocator, selection);
 
             var copies: usize = 0;
@@ -4395,7 +4425,7 @@ pub const HelixEngine = struct {
                 const anchor_offset = self.editor.model.getOffsetAt(Position.init(anchor_line, anchor_position.column));
                 const head_offset = self.editor.model.getOffsetAt(Position.init(head_line, head_position.column));
                 const copied = helixSelection.putCursor(text, helixSelection.Range.point(anchor_offset), head_offset, true);
-                if (selection_index == 0) {
+                if (selection_index == primary_source_index) {
                     primary_index = result.items.len;
                     primary_selection = self.selectionFromRange(helixSelection.ensureInvariants(text, copied));
                 }
@@ -4449,7 +4479,11 @@ pub const HelixEngine = struct {
             while (start < sel_end) {
                 const newline = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse break;
                 if (newline >= sel_end) break;
-                try result.append(self.allocator, self.selectionFromRange(.{ .anchor = start, .head = newline }));
+                // Helix `split_on_newline` excludes the line ending from each
+                // piece. Native text keeps CRLF as two bytes, so drop the CR
+                // when it belongs to this piece.
+                const content_end = if (newline > start and text[newline - 1] == '\r') newline - 1 else newline;
+                try result.append(self.allocator, self.selectionFromRange(.{ .anchor = start, .head = content_end }));
                 start = newline + 1;
             }
             if (start < sel_end) {

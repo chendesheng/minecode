@@ -110,7 +110,8 @@ pub const Harness = struct {
     }
 
     pub fn value(self: *Harness) ![]u8 {
-        var text = try self.editor.model.getValue(.LF, false);
+        // Native line endings: the engine's ranges are native model offsets.
+        var text = try self.editor.model.getValue(null, false);
         defer text.deinit();
         return self.allocator.dupe(u8, text.items);
     }

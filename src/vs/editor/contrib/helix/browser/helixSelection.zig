@@ -62,47 +62,23 @@ pub const Change = struct {
 };
 
 /// Helix `prev_grapheme_boundary`.
+///
+/// The UTF-8 cluster walk starts at `offset` and reads only the containing
+/// cluster, matching the offset-started `GraphemeIterator` used by VS Code's
+/// cursor movement/rendering. It never scans from byte 0, so a long minified
+/// line costs O(cluster) and typical ASCII O(1).
 pub fn prevGraphemeBoundary(text: []const u8, offset: usize) usize {
-    if (offset == 0) return 0;
-    const bound = @min(offset, text.len);
-    var iterator = grapheme.GraphemeIterator.init(text);
-    var position: usize = 0;
-    var previous: usize = 0;
-    while (!iterator.eol()) {
-        const next = position + iterator.nextGraphemeLength();
-        if (next >= bound) break;
-        previous = next;
-        position = next;
-    }
-    return previous;
+    return grapheme.prevBoundary(text, offset);
 }
 
 /// Helix `next_grapheme_boundary`.
 pub fn nextGraphemeBoundary(text: []const u8, offset: usize) usize {
-    if (offset >= text.len) return text.len;
-    var iterator = grapheme.GraphemeIterator.init(text);
-    var position: usize = 0;
-    while (!iterator.eol()) {
-        const next = position + iterator.nextGraphemeLength();
-        if (position == offset) return next;
-        if (next > offset) return next;
-        position = next;
-    }
-    return text.len;
+    return grapheme.nextBoundary(text, offset);
 }
 
-/// Whether `offset` falls on a grapheme boundary.
+/// Whether `offset` is a grapheme boundary.
 pub fn isGraphemeBoundary(text: []const u8, offset: usize) bool {
-    if (offset == 0 or offset >= text.len) return true;
-    var iterator = grapheme.GraphemeIterator.init(text);
-    var position: usize = 0;
-    while (!iterator.eol()) {
-        const next = position + iterator.nextGraphemeLength();
-        if (next == offset) return true;
-        if (next > offset) return false;
-        position = next;
-    }
-    return true;
+    return grapheme.isBoundary(text, offset);
 }
 
 /// Helix `ensure_grapheme_boundary_next`: keep a boundary, otherwise move to

@@ -311,6 +311,8 @@ keeps its immutable text while edits invalidate the tree’s reference.
 - The native Helix/Vim [modal engine allocation profile](modal-engine-performance.md)
   measures command handling through the editor interface. The command-local
   borrowed text reader avoids whole-document snapshots in common LF motions.
+  Helix multi-cursor grapheme-boundary scans and their 2026-12-11 before/after
+  measurements are in [perf/2026-12-11/README.md](perf/2026-12-11/README.md).
 
 ## Upstream pins and checkout
 

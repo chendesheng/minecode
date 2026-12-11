@@ -3,6 +3,7 @@ const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
 const PositionAffinity = @import("../model.zig").PositionAffinity;
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
+const strings = @import("../../../base/common/strings.zig");
 const AtomicTabMoveOperations = @import("./cursorAtomicMoveOperations.zig").AtomicTabMoveOperations;
 const Direction = @import("./cursorAtomicMoveOperations.zig").Direction;
 const cursorCommon = @import("../cursorCommon.zig");
@@ -23,7 +24,7 @@ pub const MoveOperations = struct {
     pub fn leftPosition(model: ICursorSimpleModel, position: Position) Position {
         if (position.column > model.getLineMinColumn(model.context, position.lineNumber)) {
             const line = model.getLineContent(model.context, position.lineNumber);
-            return Position.init(position.lineNumber, position.column - prevCharLength(line, position.column - 1));
+            return Position.init(position.lineNumber, position.column - strings.prevCharLength(line, position.column - 1));
         } else if (position.lineNumber > 1) {
             const newLineNumber = position.lineNumber - 1;
             return Position.init(newLineNumber, model.getLineMaxColumn(model.context, newLineNumber));
@@ -93,7 +94,7 @@ pub const MoveOperations = struct {
         var newColumn = column;
         if (newColumn < model.getLineMaxColumn(model.context, newLineNumber)) {
             const line = model.getLineContent(model.context, newLineNumber);
-            newColumn += nextCharLength(line, newColumn - 1);
+            newColumn += strings.nextCharLength(line, newColumn - 1);
         } else if (newLineNumber < model.getLineCount(model.context)) {
             newLineNumber += 1;
             newColumn = model.getLineMinColumn(model.context, newLineNumber);
@@ -313,19 +314,6 @@ pub const MoveOperations = struct {
     }
 };
 
-fn prevCharLength(text: []const u8, index: usize) usize {
-    if (index == 0) return 1;
-    var start = index - 1;
-    while (start > 0 and (text[start] & 0xC0) == 0x80) start -= 1;
-    return index - start;
-}
-
-fn nextCharLength(text: []const u8, index: usize) usize {
-    if (index >= text.len) return 1;
-    const len = std.unicode.utf8ByteSequenceLength(text[index]) catch return 1;
-    return if (index + len <= text.len) len else 1;
-}
-
 const MoveTestModel = struct {
     lines: []const []const u8,
 
@@ -403,6 +391,27 @@ test "cursor move: left and right positions" {
 
     const right = MoveOperations.rightPosition(model, 2, 1);
     try std.testing.expectEqual(@as(usize, 2), right.column);
+}
+
+test "cursor move: horizontal movement skips whole grapheme clusters" {
+    // Port columns are UTF-8 byte columns (VS Code uses UTF-16 code units).
+    // "e" + U+0301 is one 3-byte cluster, then "x".
+    const lines = [_][]const u8{ "e\u{0301}x", "\u{1F1EF}\u{1F1F5}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}" };
+    var test_model = MoveTestModel{ .lines = &lines };
+    const model = test_model.interface();
+
+    try std.testing.expectEqual(@as(usize, 4), MoveOperations.rightPosition(model, 1, 1).column);
+    try std.testing.expectEqual(@as(usize, 5), MoveOperations.rightPosition(model, 1, 4).column);
+    try std.testing.expectEqual(@as(usize, 1), MoveOperations.leftPosition(model, Position.init(1, 4)).column);
+    try std.testing.expectEqual(@as(usize, 4), MoveOperations.leftPosition(model, Position.init(1, 5)).column);
+
+    // Two regional indicators form one 8-byte flag cluster.
+    try std.testing.expectEqual(@as(usize, 9), MoveOperations.rightPosition(model, 2, 1).column);
+    try std.testing.expectEqual(@as(usize, 1), MoveOperations.leftPosition(model, Position.init(2, 9)).column);
+
+    // The ZWJ family is one 18-byte cluster.
+    try std.testing.expectEqual(@as(usize, 19), MoveOperations.rightPosition(model, 3, 1).column);
+    try std.testing.expectEqual(@as(usize, 1), MoveOperations.leftPosition(model, Position.init(3, 19)).column);
 }
 
 test "cursor move: moveLeft, moveRight, vertical, and line boundaries" {

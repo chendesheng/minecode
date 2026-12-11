@@ -1112,6 +1112,87 @@ fn benchmarkModalEngine(comptime Harness: type, comptime name: []const u8) !void
     try std.testing.expectEqual(@as(usize, 0), counter.snapshot().live);
 }
 
+test "benchmark: helix multi-cursor" {
+    if (!enabled()) return error.SkipZigTest;
+    const helix = @import("../vs/editor/contrib/helix/test/browser/helixTestHarness.zig");
+    const grapheme = @import("../vs/base/common/graphemeBreak.zig");
+    const io = std.testing.io;
+
+    var backing: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }) = .{};
+    defer _ = backing.deinit();
+    const a = backing.allocator();
+    const line = "line 0000 alpha beta gamma delta epsilon zeta eta theta\n";
+    const line_count = 300;
+
+    const fill = struct {
+        fn lines(allocator: Allocator, pattern: []const u8, count: usize) ![]u8 {
+            const text = try allocator.alloc(u8, pattern.len * count);
+            for (0..count) |index| @memcpy(text[index * pattern.len ..][0..pattern.len], pattern);
+            return text;
+        }
+    }.lines;
+
+    // C presses.
+    {
+        const text = try fill(a, line, line_count);
+        defer a.free(text);
+        const h = try helix.Harness.init(a, text);
+        defer h.deinit();
+        const start = nowUs(io);
+        for (0..256) |_| try h.sendChar('C');
+        std.debug.print("[modal] helix C presses=256 selections={d} total={d}us\n", .{ try h.selectionCount(), nowUs(io) - start });
+    }
+
+    // Select-regex: one selection per match, LF and CRLF.
+    for ([_][]const u8{ line, "line 0000 alpha beta gamma delta epsilon zeta eta theta\r\n" }) |pattern| {
+        const text = try fill(a, pattern, line_count);
+        defer a.free(text);
+        const h = try helix.Harness.init(a, text);
+        defer h.deinit();
+        const start = nowUs(io);
+        try h.sendChar('%');
+        try h.sendChar('s');
+        try h.sendText("line");
+        try h.send(.enter);
+        const selections = try h.selectionCount();
+        try std.testing.expectEqual(line_count, selections);
+        std.debug.print("[modal] helix select-regex eol={s} lines={d} selections={d} total={d}us\n", .{
+            if (pattern[pattern.len - 2] == '\r') "crlf" else "lf",
+            line_count,
+            selections,
+            nowUs(io) - start,
+        });
+    }
+
+    // Alt+s splits the whole buffer per line.
+    {
+        const text = try fill(a, line, line_count);
+        defer a.free(text);
+        const h = try helix.Harness.init(a, text);
+        defer h.deinit();
+        const start = nowUs(io);
+        try h.sendChar('%');
+        try h.sendAlt('s');
+        std.debug.print("[modal] helix Alt+s lines={d} selections={d} total={d}us\n", .{ line_count, try h.selectionCount(), nowUs(io) - start });
+    }
+
+    // Boundary queries on a 1 MB single-line ASCII minified-like file: must
+    // stay local rather than scanning the line or document.
+    {
+        const length = 1024 * 1024;
+        const text = try a.alloc(u8, length);
+        defer a.free(text);
+        for (text) |*byte| byte.* = 'a';
+        var sink: usize = 0;
+        const start = nowUs(io);
+        for (0..1000) |_| {
+            sink +%= grapheme.prevBoundary(text, length - 1);
+            sink +%= grapheme.nextBoundary(text, 0);
+        }
+        std.debug.print("[modal] helix grapheme boundary 1MB-line queries=2000 total={d}us sink={d}\n", .{ nowUs(io) - start, sink });
+    }
+}
+
 test "benchmark: startup" {
     if (!enabled()) return error.SkipZigTest;
     const io = std.testing.io;

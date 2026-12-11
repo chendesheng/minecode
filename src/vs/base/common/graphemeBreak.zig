@@ -3,6 +3,14 @@
 // `getGraphemeBreakRawData()` payload; the tree lookup and break rules match
 // upstream. The iterator works on UTF-8 byte offsets because editor text is
 // UTF-8 in this port.
+//
+// Deliberate UTF-8 adaptation: VS Code's `CodePointIterator`/`GraphemeIterator`
+// take UTF-16 code-unit offsets and `nextCharLength`/`prevCharLength` return
+// code-unit lengths. Here every offset and length is a UTF-8 byte offset/length,
+// and the surrogate-pair adjustment becomes a continuation-byte adjustment.
+// The boundary queries below mirror the upstream offset-started iterator: they
+// walk only the cluster around the requested offset, never from the start of
+// the string, so a long minified line costs O(cluster) and typical ASCII O(1).
 const std = @import("std");
 
 pub const GraphemeBreakType = enum(u4) {
@@ -543,6 +551,8 @@ pub fn breakBetweenGraphemeBreakType(a: GraphemeBreakType, b: GraphemeBreakType)
 const Decoded = struct { code_point: u21, len: usize };
 
 fn decodeAt(text: []const u8, offset: usize) Decoded {
+    // Most editor text is ASCII; avoid the UTF-8 length/decode calls for it.
+    if (text[offset] < 0x80) return .{ .code_point = text[offset], .len = 1 };
     const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch return .{ .code_point = text[offset], .len = 1 };
     if (offset + len > text.len) return .{ .code_point = text[offset], .len = 1 };
     const code_point = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .code_point = text[offset], .len = 1 };
@@ -551,6 +561,7 @@ fn decodeAt(text: []const u8, offset: usize) Decoded {
 
 fn prevCodePoint(text: []const u8, offset: usize) Decoded {
     if (offset == 0) return .{ .code_point = 0, .len = 0 };
+    if (text[offset - 1] < 0x80) return .{ .code_point = text[offset - 1], .len = 1 };
     var start = offset - 1;
     var back: usize = 0;
     while (start > 0 and back < 3 and (text[start] & 0xC0) == 0x80) : (back += 1) {
@@ -569,6 +580,12 @@ pub const GraphemeIterator = struct {
 
     pub fn init(text: []const u8) GraphemeIterator {
         return .{ .text = text };
+    }
+
+    /// UTF-8 adaptation of the upstream `GraphemeIterator(str, offset)`
+    /// constructor (VS Code takes a UTF-16 code-unit offset).
+    pub fn initAt(text: []const u8, offset: usize) GraphemeIterator {
+        return .{ .text = text, .offset = @min(offset, text.len) };
     }
 
     pub fn eol(self: *const GraphemeIterator) bool {
@@ -616,6 +633,97 @@ pub const GraphemeIterator = struct {
     }
 };
 
+/// Start of the code point containing `offset` (walk off continuation bytes).
+/// The offset itself is returned when it is already a code point boundary.
+fn codePointStartAtOrBefore(text: []const u8, offset: usize) usize {
+    var pos = @min(offset, text.len);
+    while (pos > 0 and pos < text.len and (text[pos] & 0xC0) == 0x80) pos -= 1;
+    return pos;
+}
+
+fn isCodePointBoundary(text: []const u8, offset: usize) bool {
+    return offset == 0 or offset >= text.len or (text[offset] & 0xC0) != 0x80;
+}
+
+/// Whether the code point starting at `start` begins a new cluster, i.e. there
+/// is a grapheme break before it.
+fn breakBefore(text: []const u8, start: usize) bool {
+    if (start == 0) return true;
+    const current = decodeAt(text, start);
+    const previous = prevCodePoint(text, start);
+    return breakBetweenGraphemeBreakType(
+        getGraphemeBreakType(previous.code_point),
+        getGraphemeBreakType(current.code_point),
+    );
+}
+
+/// Nearest boundary `< pos` walking backwards from a code point boundary
+/// `pos`. Only the cluster ending at/containing `pos` is read.
+fn walkBackToClusterStart(text: []const u8, pos: usize) usize {
+    var end = @min(pos, text.len);
+    while (end > 0) {
+        const current = prevCodePoint(text, end);
+        const start = end - current.len;
+        if (start == 0) return 0;
+        const previous = prevCodePoint(text, start);
+        if (breakBetweenGraphemeBreakType(
+            getGraphemeBreakType(previous.code_point),
+            getGraphemeBreakType(current.code_point),
+        )) {
+            return start;
+        }
+        end = start;
+    }
+    return 0;
+}
+
+/// Largest grapheme boundary strictly before `offset` (Helix
+/// `prev_grapheme_boundary`). Offsets inside a code point are supported; the
+/// query reads only the containing cluster, not the string start.
+pub fn prevBoundary(text: []const u8, offset: usize) usize {
+    if (offset == 0) return 0;
+    const bound = @min(offset, text.len);
+    if (bound == 0) return 0;
+    if (isCodePointBoundary(text, bound)) return walkBackToClusterStart(text, bound);
+    const start = codePointStartAtOrBefore(text, bound);
+    if (start == 0) return 0;
+    if (breakBefore(text, start)) return start;
+    return walkBackToClusterStart(text, start);
+}
+
+/// Smallest grapheme boundary strictly after `offset` (Helix
+/// `next_grapheme_boundary`). Offsets inside a code point are supported.
+pub fn nextBoundary(text: []const u8, offset: usize) usize {
+    if (offset >= text.len) return text.len;
+    var pos = codePointStartAtOrBefore(text, offset);
+    while (pos < text.len) {
+        const current = decodeAt(text, pos);
+        const end = pos + current.len;
+        if (end >= text.len) return text.len;
+        const next = decodeAt(text, end);
+        if (breakBetweenGraphemeBreakType(
+            getGraphemeBreakType(current.code_point),
+            getGraphemeBreakType(next.code_point),
+        )) {
+            if (end > offset) return end;
+        }
+        pos = end;
+    }
+    return text.len;
+}
+
+/// Whether `offset` is exactly a grapheme boundary.
+pub fn isBoundary(text: []const u8, offset: usize) bool {
+    if (offset == 0 or offset >= text.len) return true;
+    if (!isCodePointBoundary(text, offset)) return false;
+    const current = decodeAt(text, offset);
+    const previous = prevCodePoint(text, offset);
+    return breakBetweenGraphemeBreakType(
+        getGraphemeBreakType(previous.code_point),
+        getGraphemeBreakType(current.code_point),
+    );
+}
+
 pub fn nextCodePoint(text: []const u8, offset: usize) Decoded {
     return decodeAt(text, offset);
 }
@@ -635,4 +743,104 @@ test "grapheme: CRLF is one cluster" {
     var it = GraphemeIterator.init("\r\na");
     try std.testing.expectEqual(@as(usize, 2), it.nextGraphemeLength());
     try std.testing.expectEqual(@as(usize, 1), it.nextGraphemeLength());
+}
+
+test "grapheme: iterator starts at the requested byte offset" {
+    var it = GraphemeIterator.initAt("abc", 1);
+    try std.testing.expectEqual(@as(usize, 1), it.nextGraphemeLength());
+    try std.testing.expectEqual(@as(usize, 1), it.nextGraphemeLength());
+    try std.testing.expect(it.eol());
+}
+
+// Reference implementation: the original forward scan from byte 0. The
+// boundary functions below are required to match it at every byte offset.
+fn referencePrev(text: []const u8, offset: usize) usize {
+    if (offset == 0) return 0;
+    const bound = @min(offset, text.len);
+    var iterator = GraphemeIterator.init(text);
+    var position: usize = 0;
+    var previous: usize = 0;
+    while (!iterator.eol()) {
+        const next = position + iterator.nextGraphemeLength();
+        if (next >= bound) break;
+        previous = next;
+        position = next;
+    }
+    return previous;
+}
+
+fn referenceNext(text: []const u8, offset: usize) usize {
+    if (offset >= text.len) return text.len;
+    var iterator = GraphemeIterator.init(text);
+    var position: usize = 0;
+    while (!iterator.eol()) {
+        const next = position + iterator.nextGraphemeLength();
+        if (position == offset) return next;
+        if (next > offset) return next;
+        position = next;
+    }
+    return text.len;
+}
+
+fn referenceIsBoundary(text: []const u8, offset: usize) bool {
+    if (offset == 0 or offset >= text.len) return true;
+    var iterator = GraphemeIterator.init(text);
+    var position: usize = 0;
+    while (!iterator.eol()) {
+        const next = position + iterator.nextGraphemeLength();
+        if (next == offset) return true;
+        if (next > offset) return false;
+        position = next;
+    }
+    return true;
+}
+
+test "grapheme: cluster-local boundaries match the forward scan at every byte" {
+    const fixtures = [_][]const u8{
+        "",
+        "a",
+        "abc",
+        "abc\n",
+        "abc\ndef",
+        "abc\n\ndef\n",
+        "a\u{0301}\u{03B2}\n\n\u{1F469}\u{200D}\u{1F4BB} z\n",
+        "line 0001 alpha beta\nline 0002 gamma\n\nline 0004\n",
+        "\u{1F1EF}\u{1F1F5}\u{1F1FA}\u{1F1F8}\n\u{0915}\u{093F}\u{0924}\u{093E}\n",
+        "a\r\nb\r\n",
+        "\u{1100}\u{1161}\u{11A8}x",
+        "\u{0915}\u{094D}\u{0937}\u{093F}",
+        "\u{0301}a",
+        "\u{0600}a",
+        "e\u{0301}\u{0301}x",
+    };
+    for (fixtures) |text| {
+        // Include offsets past the end: the boundary queries clamp like the
+        // forward reference used to.
+        for (0..text.len + 3) |offset| {
+            try std.testing.expectEqual(referencePrev(text, offset), prevBoundary(text, offset));
+            try std.testing.expectEqual(referenceNext(text, offset), nextBoundary(text, offset));
+            try std.testing.expectEqual(referenceIsBoundary(text, offset), isBoundary(text, offset));
+        }
+    }
+}
+
+test "grapheme: boundaries are O(cluster) on a long ASCII line" {
+    const allocator = std.testing.allocator;
+    const length = 1024 * 1024;
+    const text = try allocator.alloc(u8, length);
+    defer allocator.free(text);
+    for (text, 0..) |*byte, index| byte.* = 'a' + @as(u8, @intCast(index % 26));
+
+    try std.testing.expectEqual(@as(usize, 0), prevBoundary(text, 0));
+    try std.testing.expectEqual(@as(usize, 0), prevBoundary(text, 1));
+    try std.testing.expectEqual(@as(usize, 12344), prevBoundary(text, 12345));
+    try std.testing.expectEqual(@as(usize, length - 1), prevBoundary(text, length));
+    try std.testing.expectEqual(@as(usize, 1), nextBoundary(text, 0));
+    try std.testing.expectEqual(@as(usize, 12346), nextBoundary(text, 12345));
+    try std.testing.expectEqual(@as(usize, length), nextBoundary(text, length - 1));
+    try std.testing.expectEqual(@as(usize, length), nextBoundary(text, length));
+    try std.testing.expect(isBoundary(text, 0));
+    try std.testing.expect(isBoundary(text, 1));
+    try std.testing.expect(isBoundary(text, 12345));
+    try std.testing.expect(isBoundary(text, length));
 }

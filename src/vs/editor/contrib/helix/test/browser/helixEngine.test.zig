@@ -1464,7 +1464,7 @@ test "Helix: j collapses the selection before moving" {
     try std.testing.expectEqual(Position.init(2, 4), h.cursor());
 }
 
-test "Helix: modal regression: borrowed grapheme and word text agrees with flat text across lines and pieces" {
+test "Helix: modal regression: borrowed grapheme and word text agrees with native text across lines and pieces" {
     const SelectionOps = @import("../../browser/helixSelection.zig");
     const TextReader = @import("../../../modal/common/textReader.zig").TextReader;
     for ([_][]const u8{ "a\u{0301}β\n\n👩\u{200d}💻 z\n", "a\u{0301}β\r\n\r\n👩\u{200d}💻 z\r\n", "" }) |fixture| {
@@ -1474,22 +1474,22 @@ test "Helix: modal regression: borrowed grapheme and word text agrees with flat 
         try h.sendChar('i');
         try h.sendText("é");
         try h.send(.escape);
-        var flat = try h.editor.model.getValue(.LF, false);
-        defer flat.deinit();
+        var native = try h.editor.model.getValue(null, false);
+        defer native.deinit();
         var reader = try TextReader.init(h.editor.model);
         defer reader.deinit();
-        try std.testing.expectEqual(flat.items.len, reader.len);
-        for (flat.items, 0..) |byte, offset| {
+        try std.testing.expectEqual(native.items.len, reader.len);
+        for (native.items, 0..) |byte, offset| {
             try std.testing.expectEqual(byte, try reader.byteAt(offset));
         }
-        for (0..flat.items.len + 1) |offset| {
-            try std.testing.expectEqual(SelectionOps.prevGraphemeBoundary(flat.items, offset), try SelectionOps.readerPrevBoundary(&reader, offset));
-            try std.testing.expectEqual(SelectionOps.nextGraphemeBoundary(flat.items, offset), try SelectionOps.readerNextBoundary(&reader, offset));
-            for (0..flat.items.len + 1) |head| {
+        for (0..native.items.len + 1) |offset| {
+            try std.testing.expectEqual(SelectionOps.prevGraphemeBoundary(native.items, offset), try SelectionOps.readerPrevBoundary(&reader, offset));
+            try std.testing.expectEqual(SelectionOps.nextGraphemeBoundary(native.items, offset), try SelectionOps.readerNextBoundary(&reader, offset));
+            for (0..native.items.len + 1) |head| {
                 const range = SelectionOps.Range{ .anchor = offset, .head = head };
-                try std.testing.expectEqual(SelectionOps.ensureInvariants(flat.items, range), try SelectionOps.ensureReaderInvariants(&reader, range));
-                try std.testing.expectEqual(range.cursor(flat.items), try SelectionOps.readerCursor(&reader, range));
-                try std.testing.expectEqual(SelectionOps.putCursor(flat.items, range, offset, true), try SelectionOps.readerPutCursor(&reader, range, offset, true));
+                try std.testing.expectEqual(SelectionOps.ensureInvariants(native.items, range), try SelectionOps.ensureReaderInvariants(&reader, range));
+                try std.testing.expectEqual(range.cursor(native.items), try SelectionOps.readerCursor(&reader, range));
+                try std.testing.expectEqual(SelectionOps.putCursor(native.items, range, offset, true), try SelectionOps.readerPutCursor(&reader, range, offset, true));
             }
         }
     }
@@ -1594,4 +1594,100 @@ test "Helix: yank flashes the effective ranges of every cursor" {
     try h.sendChar('l');
     try std.testing.expect(h.editor.range_flash.active());
     try std.testing.expectEqual(@as(usize, 2), h.editor.flash_ranges.items.len);
+}
+
+fn fillLines(allocator: std.mem.Allocator, line: []const u8, count: usize) ![]u8 {
+    const text = try allocator.alloc(u8, line.len * count);
+    for (0..count) |index| @memcpy(text[index * line.len ..][0..line.len], line);
+    return text;
+}
+
+test "Helix: C keeps hundreds of selections correct" {
+    const allocator = std.testing.allocator;
+    const presses = 256;
+    const line_count = 300;
+    for ([_][]const u8{
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\n",
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\r\n",
+    }) |line| {
+        const text = try fillLines(allocator, line, line_count);
+        defer allocator.free(text);
+
+        const h = try Harness.init(allocator, text);
+        defer h.deinit();
+
+        for (0..presses) |_| try h.sendChar('C');
+
+        try std.testing.expectEqual(presses + 1, try h.selectionCount());
+        try h.expectValue(text);
+        // Helix keeps the copy of the primary range primary, so each press
+        // moves the block cursor one line down.
+        try std.testing.expectEqual(Position.init(presses + 1, 1), h.cursor());
+    }
+}
+
+test "Helix: select regex adds one selection per match" {
+    const allocator = std.testing.allocator;
+    const line_count = 300;
+    for ([_][]const u8{
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\n",
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\r\n",
+    }) |line| {
+        const text = try fillLines(allocator, line, line_count);
+        defer allocator.free(text);
+
+        const h = try Harness.init(allocator, text);
+        defer h.deinit();
+
+        try h.sendChar('%');
+        try h.sendChar('s');
+        try h.sendText("line");
+        try h.send(.enter);
+
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+        try h.expectValue(text);
+    }
+}
+
+test "Helix: Alt+s splits a whole-buffer selection per line" {
+    const allocator = std.testing.allocator;
+    const line_count = 300;
+    for ([_][]const u8{
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\n",
+        "line 0000 alpha beta gamma delta epsilon zeta eta theta\r\n",
+    }) |line| {
+        const text = try fillLines(allocator, line, line_count);
+        defer allocator.free(text);
+
+        const h = try Harness.init(allocator, text);
+        defer h.deinit();
+
+        try h.sendChar('%');
+        try h.sendAlt('s');
+
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+        try h.expectValue(text);
+    }
+}
+
+test "Helix: CRLF edits keep native line endings" {
+    const allocator = std.testing.allocator;
+
+    const delete_harness = try Harness.init(allocator, "one\r\ntwo\r\n");
+    defer delete_harness.deinit();
+    try delete_harness.sendChar('x');
+    try delete_harness.sendChar('d');
+    try delete_harness.expectValue("two\r\n");
+
+    const insert_harness = try Harness.init(allocator, "one\r\ntwo\r\n");
+    defer insert_harness.deinit();
+    try insert_harness.sendChar('i');
+    try insert_harness.sendText("X");
+    try insert_harness.send(.escape);
+    try insert_harness.expectValue("Xone\r\ntwo\r\n");
+
+    const join_harness = try Harness.init(allocator, "one\r\ntwo\r\n");
+    defer join_harness.deinit();
+    try join_harness.sendChar('J');
+    try join_harness.expectValue("one two\r\n");
 }
