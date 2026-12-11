@@ -365,6 +365,14 @@ test "Helix: command line save and switch buffer" {
     try std.testing.expectEqual(@as(isize, 1), h.window.tab_delta);
 }
 
+test "Helix: ctrl+z runs the suspend command" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+
+    try h.sendCtrl('z');
+    try std.testing.expectEqualStrings("workbench.action.suspend", h.commands.last.?);
+}
+
 test "Helix: x y p yanks and pastes a line" {
     const h = try Harness.init(std.testing.allocator, "one\ntwo");
     defer h.deinit();
@@ -2659,7 +2667,7 @@ test "Helix: unsupported history, shell, window and space keys report status" {
     try history.sendChar('$');
     try std.testing.expectEqualStrings("Helix: shell commands unavailable", history.window.message.?);
     try history.sendCtrl('z');
-    try std.testing.expectEqualStrings("Helix: suspend unavailable", history.window.message.?);
+    try std.testing.expectEqualStrings("workbench.action.suspend", history.commands.last.?);
 
     const window = try Harness.init(std.testing.allocator, "abc");
     defer window.deinit();

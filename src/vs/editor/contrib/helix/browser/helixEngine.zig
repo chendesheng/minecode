@@ -1598,6 +1598,11 @@ pub const HelixEngine = struct {
                 self.minor_select = self.extendMode();
                 self.mode = .window_mode;
             },
+            'z' => {
+                // Upstream Helix binds C-z to `suspend`. The TUI-only workbench
+                // action routes the stop to the native window.
+                _ = try self.commands.execute("workbench.action.suspend");
+            },
             's' => self.recordJump(),
             'c' => try self.toggleComments(),
             'r' => try self.editor.redo(),
@@ -1615,7 +1620,6 @@ pub const HelixEngine = struct {
             'x' => try self.incrementNumbers(-1, self.takeCount()),
             'd' => try self.halfPage(true, self.extendMode()),
             'u' => try self.halfPage(false, self.extendMode()),
-            'z' => self.window.setMessage("Helix: suspend unavailable"),
             'f' => try self.page(true, self.extendMode()),
             'b' => try self.page(false, self.extendMode()),
             else => {},
