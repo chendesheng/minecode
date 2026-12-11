@@ -209,7 +209,14 @@ fn overviewRulerLaneFromModel(lane: OverviewRulerLane) decorationsOverviewRuler.
     };
 }
 const current_line_background = [3]u8{ 32, 32, 36 };
-const secondary_cursor_background = [3]u8{ 110, 90, 30 };
+/// Upstream defaults `editorCursor.foreground` (and the multi-cursor ids that
+/// fall back to it) to a light gray. The terminal paints the primary caret as
+/// a hardware block, so secondary blocks use the same cursor color family.
+const cursor_foreground_fallback = [3]u8{ 200, 200, 200 };
+const cursor_background_fallback = [3]u8{ 30, 30, 30 };
+/// Secondary blocks dim the cursor color over the editor background because a
+/// cell has no alpha channel.
+const secondary_cursor_dim_alpha: f32 = 0.7;
 
 pub const ConfigurationListener = editor_view.ConfigurationListener;
 pub const Cell = editor_view.Cell;
@@ -3294,9 +3301,21 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
             style.reverse = false;
         }
     } else if (flag & CellFlag.secondary_cursor != 0) {
-        style.reverse = true;
-        style.background = themedColor(palette, "editorMultiCursor.secondary.foreground", secondary_cursor_background);
-        style.color = themedColor(palette, "editorMultiCursor.secondary.background", .{ 30, 30, 30 });
+        // The primary caret is the hardware block in the terminal cursor
+        // color. Secondary blocks must read as the same caret family: use the
+        // same cursor foreground and glyph color, dimming the block over the
+        // editor background since cells carry no alpha.
+        const editor_background = if (palette) |colors| colors.background else color(cursor_background_fallback);
+        const cursor = if (palette) |colors|
+            colors.colorOr("editorMultiCursor.secondary.foreground", colors.color("editorCursor.foreground", cursor_foreground_fallback))
+        else
+            color(cursor_foreground_fallback);
+        style.background = fadeOver(cursor, secondary_cursor_dim_alpha, editor_background);
+        style.color = if (palette) |colors|
+            colors.colorOr("editorMultiCursor.secondary.background", colors.colorOr("editorCursor.background", editor_background))
+        else
+            color(cursor_background_fallback);
+        style.reverse = false;
     }
 }
 
@@ -3750,7 +3769,15 @@ test "View: secondary caret uses its wrapped view column" {
     const gutter = editor.gutterWidth();
     const grid = view.surface.grid();
     try std.testing.expectEqual(Cell{ .row = 0, .col = gutter + 1 }, view.cursorCell().?);
-    try std.testing.expect(grid.attrs[grid.index(gutter + 2, 1)] & ui.cell.Attr.inverse != 0);
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 149, .g = 149, .b = 149 }),
+        grid.bg[grid.index(gutter + 2, 1)],
+    );
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 30, .g = 30, .b = 30 }),
+        grid.fg[grid.index(gutter + 2, 1)],
+    );
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter + 2, 1)] & ui.cell.Attr.inverse);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter, 1)] & ui.cell.Attr.inverse);
 }
 
@@ -8313,6 +8340,31 @@ test "View: a secondary caret stays visible over the copy flash" {
 
     style = .{};
     applyFlagPaint(&style, CellFlag.secondary_cursor, null, true);
-    try std.testing.expectEqual(color(secondary_cursor_background), style.background.?);
-    try std.testing.expect(style.reverse.?);
+    // 0.7 * 200 + 0.3 * 30 = 149 over the fallback editor background.
+    try std.testing.expectEqual(color(.{ 149, 149, 149 }), style.background.?);
+    try std.testing.expectEqual(color(cursor_background_fallback), style.color.?);
+    try std.testing.expect(!style.reverse.?);
+}
+
+test "View: secondary caret dims the editor cursor color" {
+    const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(std.testing.allocator, &registry, "test-secondary-cursor", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.foreground", "#e0e0e0" },
+        .{ "editorCursor.foreground", "#aabbcc" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    var style: ui.style.PaintStyle = .{};
+    applyFlagPaint(&style, CellFlag.secondary_cursor, &palette, true);
+    // 0.7 * #aabbcc over the #101010 editor background.
+    try std.testing.expectEqual(color(.{ 124, 136, 148 }), style.background.?);
+    // The main cursor's glyph color is the editor background when the theme
+    // does not define `editorCursor.background`.
+    try std.testing.expectEqual(color(.{ 0x10, 0x10, 0x10 }), style.color.?);
+    try std.testing.expect(!style.reverse.?);
 }

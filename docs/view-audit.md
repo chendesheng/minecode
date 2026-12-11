@@ -221,10 +221,12 @@ also T). The four render stages and `ViewCursors` registration are upstream-shap
   `viewLineOptions()` reads `theme.scheme`, so the `ViewLine` high-contrast path
   can run.
 - `editor.wordHighlightTextBackground` and
-  `editorBracketMatch.foreground` are now resolved; secondary cursors use the
-  `editorMultiCursor.*` ids. Still unported: the snippet tabstop/final-tabstop
-  border ids, `editor.foldBackground`/`editor.foldPlaceholderForeground`
-  (R6/folding) and the overview-ruler decoration color ids.
+  `editorBracketMatch.foreground` are now resolved; secondary cursors resolve
+  the `editorMultiCursor.*` ids and paint a dimmed cursor-color block over the
+  editor background with the cursor glyph color. Still unported: the snippet
+  tabstop/final-tabstop border ids,
+  `editor.foldBackground`/`editor.foldPlaceholderForeground` (R6/folding) and
+  the overview-ruler decoration color ids.
 - `fontInfo` is now initialized with terminal cell metrics in
   `TerminalViewHost.initializeFontInfo` (half/full/max-digit widths, line
   height and monospace flag); `selections.zig`, `viewCursor.zig` and
@@ -239,9 +241,10 @@ secondary cursors are only painted when visible. `editor.cursorStyle` is
 mapped to DECSCUSR block/underline/bar shapes, and `shouldBlink` chooses the
 blinking vs steady DECSCUSR form; the workbench and preview cursor sync paths
 emit the sequence. Focus changes force the cursor part to repaint. Secondary
-secondary cursors still render as reverse-video blocks rather than per-shape
-bars/underlines — a terminal cell cannot share its glyph with a bar/underline
-cursor, so this is the documented **T** substitution; the cursor
+cursors render as dimmed cursor-color blocks (the cursor foreground family
+composited 70% over the editor background with the cursor glyph color) rather
+than per-shape bars/underlines — a terminal cell cannot share its glyph with a
+bar/underline cursor, so this is the documented **T** substitution; the cursor
 width/grapheme/token-class fields remain informational. Blink is delegated to
 the terminal's native cursor blink, not a TUI timer.
 
@@ -575,11 +578,14 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
   word-wrap-indicator left are real values. The computed options also refresh
   from the live scheme; a host test covers both. The corners/indicator still
   need their own paint work (R4/R9).
-- **V4 (medium) — fixed for secondary cursors.** The paint path now resolves
-  the upstream `editorMultiCursor.secondary.foreground/background` ids (both
-  inline and overview markers). A primary cursor joined by secondaries still
-  uses the single-cursor `editorCursor.*` ids; distinguishing the `.cursor-primary`
-  class when multiple cursors exist remains a documented approximation.
+- **V4 (medium) — fixed for secondary cursors.** The paint path resolves the
+  upstream `editorMultiCursor.secondary.foreground/background` ids (both inline
+  and overview markers). Inline blocks fall back to the `editorCursor.*` family
+  and dim the cursor color over the editor background, so secondary carets read
+  as the hardware primary caret instead of a reverse-video block. A primary
+  cursor joined by secondaries still uses the single-cursor `editorCursor.*`
+  ids; distinguishing the `.cursor-primary` class when multiple cursors exist
+  remains a documented approximation.
 - **V5 (medium) — fixed.** Zones are stored in a
   `StringArrayHashMapUnmanaged`, so iteration, overlapping-zone paint and
   `onDomNodeTop` follow insertion order like the upstream string-keyed object.
@@ -1220,6 +1226,9 @@ and the theme ids listed under O.
   for `ViewLines`/`View` line widths, kept the terminal host's paint-facing
   width wrapper, and validated model positions in `View.getOffsetForColumn`
   with regressions for out-of-window and clamped positions (C9).
+- Render remediation Phase 1dw: secondary caret blocks use the dimmed cursor
+  foreground family and cursor glyph color instead of reverse video, with
+  fallback and themed paint tests (V4).
 - Render remediation Phase 1dv: multi-line ghost text via a real additional-lines
   view zone; E ghost row closed as P with the accepted API-bridge remainder.
 - Render remediation Phase 1du: single-line ghost text uses injected decorations
