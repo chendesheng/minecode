@@ -100,13 +100,14 @@ workflow cases on Windows as well.
 
 A leading comment such as `# platforms: linux, macos` limits a case to the
 listed platforms; without it every platform runs the case. `run.py --list`
-shows the cases for the current platform. Windows runs the 23 portable cases.
-The POSIX-only cases cover integrated-terminal POSIX shell commands
+shows the cases for the current platform. Windows runs the 22 portable cases.
+The platform-specific cases cover integrated-terminal POSIX shell commands
 (`terminal`, `terminal-suggest`, `extension-host-restart`), editor
 undo/close control chords (`basic-editing`, `editor`, `dirty-buffer-close`),
-the task picker (`tasks`), external URL opener capture (`markdown`),
-workspace-settings EOL formatting (`editor-guide-settings`), and the SCM hunk
-workflow (`scm-workflow`).
+the task picker on Linux (`tasks`), external URL opener capture (`markdown`),
+workspace-settings EOL formatting (`editor-guide-settings`), the SCM hunk
+workflow (`scm-workflow`), and the quarantined Windows external-change/save
+race (`external-file-changes`).
 
 ## Syntax
 

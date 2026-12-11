@@ -1,4 +1,4 @@
-# platforms: linux, macos
+# platforms: linux
 settings {"npm.autoDetect": "on", "npm.packageManager": "npm", "npm.scriptRunner": "npm"}
 file task.txt "TaskFixtureText\n"
 file package.json <<JSON

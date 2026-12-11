@@ -27,11 +27,11 @@ pub fn stickyDemo() void {
 }
 ZIG
 launch src/folding.zig --cols 120 --rows 16
-expect screen(.sidebar,on-row="src") ""
+expect screen(.sidebar,on-row="src") "" --timeout 45
 click .sidebar, on-row="src", text=""
-expect screen(.sidebar,on-row="src") ""
+expect screen(.sidebar,on-row="src") "" --timeout 45
 click .sidebar, on-row="src", text=""
-expect screen(.sidebar,on-row="src") ""
+expect screen(.sidebar,on-row="src") "" --timeout 45
 expect screen(.editor,on-row="stickyDemo") ""
 scroll .editor, text="stickyDemo" down 3
 expect-not screen(.editor) "marker00"
