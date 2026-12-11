@@ -48,6 +48,7 @@ pub const ITextEditor = struct {
     set_cursor_fn: *const fn (context: *anyopaque, position: Position) anyerror!void,
     move_logical_line_fn: *const fn (context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void,
     move_wrapped_line_fn: *const fn (context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void,
+    move_wrapped_line_clamped_fn: *const fn (context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void,
     clamp_normal_fn: *const fn (context: *anyopaque) anyerror!void,
     apply_edits_fn: *const fn (context: *anyopaque, edits: []const ITextEdit, cursors: []const Position) anyerror!void,
     insert_text_fn: *const fn (context: *anyopaque, text: []const u8) anyerror!void,
@@ -100,6 +101,11 @@ pub const ITextEditor = struct {
     }
     pub fn moveWrappedLine(self: ITextEditor, down: bool, select: bool, count: usize) !void {
         return self.move_wrapped_line_fn(self.context, down, select, count);
+    }
+    /// Like `moveWrappedLine`, but a move past the first or last view line
+    /// leaves the caret in place (Helix `move_vertically` edge behavior).
+    pub fn moveWrappedLineClamped(self: ITextEditor, down: bool, select: bool, count: usize) !void {
+        return self.move_wrapped_line_clamped_fn(self.context, down, select, count);
     }
     pub fn clampNormal(self: ITextEditor) !void {
         return self.clamp_normal_fn(self.context);
@@ -272,6 +278,7 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .set_cursor_fn = editorSetCursor,
         .move_logical_line_fn = editorMoveLogicalLine,
         .move_wrapped_line_fn = editorMoveWrappedLine,
+        .move_wrapped_line_clamped_fn = editorMoveWrappedLineClamped,
         .clamp_normal_fn = editorClampNormal,
         .apply_edits_fn = editorApplyEdits,
         .insert_text_fn = editorInsertText,
@@ -345,6 +352,10 @@ fn editorMoveWrappedLine(context: *anyopaque, down: bool, select: bool, count: u
     while (remaining > 0) : (remaining -= 1) {
         if (down) try editor.moveDown(select) else try editor.moveUp(select);
     }
+}
+
+fn editorMoveWrappedLineClamped(context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void {
+    return editorFrom(context).moveWrappedLineClamped(down, select, count);
 }
 
 fn editorClampNormal(context: *anyopaque) anyerror!void {

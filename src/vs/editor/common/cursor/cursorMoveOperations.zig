@@ -230,6 +230,30 @@ pub const MoveOperations = struct {
         return cursor.move(inSelectionMode, result.lineNumber, result.column, result.leftoverVisibleColumns);
     }
 
+    /// Port extension for the native modal engines (`j`/`k`): `moveDown`, but
+    /// a move past the last line keeps the caret in place instead of landing
+    /// on the last column. The arrow-key command keeps the upstream edge
+    /// behavior, so the two variants share `down`'s `allowMoveOnLastLine`.
+    pub fn moveDownClamped(config: *const CursorConfiguration, model: ICursorSimpleModel, cursor: SingleCursorState, inSelectionMode: bool, linesCount: usize) SingleCursorState {
+        var lineNumber = cursor.position.lineNumber;
+        var column = cursor.position.column;
+        if (cursor.hasSelection() and !inSelectionMode) {
+            lineNumber = cursor.selection.endLineNumber;
+            column = cursor.selection.endColumn;
+        }
+
+        var result: CursorPosition = undefined;
+        var i: usize = 0;
+        while (true) {
+            result = down(config, model, lineNumber + i, column, cursor.leftoverVisibleColumns, linesCount, false);
+            const np = model.normalizePosition(model.context, Position.init(result.lineNumber, result.column), .None);
+            if (np.lineNumber > lineNumber) break;
+            i += 1;
+            if (!(i < 10 and lineNumber + i < model.getLineCount(model.context))) break;
+        }
+        return cursor.move(inSelectionMode, result.lineNumber, result.column, result.leftoverVisibleColumns);
+    }
+
     pub fn translateDown(config: *const CursorConfiguration, model: ICursorSimpleModel, cursor: SingleCursorState) SingleCursorState {
         const selection = cursor.selection;
         const selectionStart = down(config, model, selection.selectionStartLineNumber, selection.selectionStartColumn, cursor.selectionStartLeftoverVisibleColumns, 1, false);
@@ -255,6 +279,20 @@ pub const MoveOperations = struct {
             column = cursor.selection.startColumn;
         }
         const result = up(config, model, lineNumber, column, cursor.leftoverVisibleColumns, linesCount, true);
+        return cursor.move(inSelectionMode, result.lineNumber, result.column, result.leftoverVisibleColumns);
+    }
+
+    /// Port extension for the native modal engines (`j`/`k`): `moveUp`, but a
+    /// move past the first line keeps the caret in place instead of landing
+    /// on the first column.
+    pub fn moveUpClamped(config: *const CursorConfiguration, model: ICursorSimpleModel, cursor: SingleCursorState, inSelectionMode: bool, linesCount: usize) SingleCursorState {
+        var lineNumber = cursor.position.lineNumber;
+        var column = cursor.position.column;
+        if (cursor.hasSelection() and !inSelectionMode) {
+            lineNumber = cursor.selection.startLineNumber;
+            column = cursor.selection.startColumn;
+        }
+        const result = up(config, model, lineNumber, column, cursor.leftoverVisibleColumns, linesCount, false);
         return cursor.move(inSelectionMode, result.lineNumber, result.column, result.leftoverVisibleColumns);
     }
 

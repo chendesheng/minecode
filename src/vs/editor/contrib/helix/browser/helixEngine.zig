@@ -1721,13 +1721,15 @@ pub const HelixEngine = struct {
     /// cursor state with a zero desired column, so crossing a short line would
     /// lose the column and pin the following `j`/`k` to that short line.
     /// Upstream recomputes the new position from `old_visual_position` when a
-    /// vertical motion cannot change the line, so it is a no-op there; calling
-    /// the editor's wrapped-line move instead clamps to the first/last column
-    /// and clears the remembered column.
+    /// vertical motion cannot change the line, so it is a no-op there. The
+    /// clamped wrapped-line move keeps that edge behavior; the arrow-key
+    /// `moveWrappedLine` would land on the first/last column instead and clear
+    /// the remembered column.
     /// Helix `move_vertically` for j/k (visual lines with soft wrap) and
-    /// gj/gk (logical lines). The cassette documents do not wrap, so both
-    /// forms move by model lines; the remembered desired column matches
-    /// Helix's `old_visual_position` behavior.
+    /// gj/gk (logical lines). The terminal editor soft-wraps long lines; when
+    /// it does, j/k take the visual-line path, and otherwise they move by
+    /// model lines. The remembered desired column matches Helix's
+    /// `old_visual_position` behavior.
     fn verticalMove(self: *HelixEngine, down: bool, extend: bool, count: usize) !void {
         var text = try TextReader.init(self.editor.model);
         defer text.deinit();
@@ -1793,7 +1795,7 @@ pub const HelixEngine = struct {
                 try self.setSelections(points);
             }
         }
-        try self.editor.moveWrappedLine(down, extend, count);
+        try self.editor.moveWrappedLineClamped(down, extend, count);
         if (!extend) {
             // The editor moved its own cursor state; update the Helix store
             // without assigning the selection back and resetting the cursor.

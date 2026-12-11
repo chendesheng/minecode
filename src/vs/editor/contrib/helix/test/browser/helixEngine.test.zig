@@ -1521,6 +1521,19 @@ test "Helix: k on the first line does not move the caret" {
     try std.testing.expectEqual(Position.init(2, 3), h.cursor());
 }
 
+test "Helix: k on the wrapped first line does not move the caret" {
+    // The long first line wraps in the terminal editor, so `k` takes the
+    // visual-line path. Helix clamps the motion at the first line instead of
+    // moving the block cursor to the first column.
+    const h = try Harness.initWithWidth(std.testing.allocator, "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\nsecond line", 40);
+    defer h.deinit();
+    try std.testing.expect(h.editor.viewLineCount() > h.editor.model.getLineCount());
+    try h.editor.setCursorPosition(Position.init(1, 2));
+
+    try h.sendChar('k');
+    try std.testing.expectEqual(Position.init(1, 2), h.cursor());
+}
+
 test "Helix: j on the last line is a no-op and counts stop at the edge" {
     const h = try Harness.initWithWidth(std.testing.allocator, "0123456789abcdef\nab\n0123456789abcdef", 120);
     defer h.deinit();

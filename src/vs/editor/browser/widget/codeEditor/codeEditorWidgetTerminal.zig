@@ -68,6 +68,7 @@ const EditOperationType = cursorCommon.EditOperationType;
 const CursorCollection = @import("../../../common/cursor/cursorCollection.zig").CursorCollection;
 const TextModelCursorSimpleModel = @import("../../../common/cursor/textModelCursorSimpleModel.zig").TextModelCursorSimpleModel;
 const CursorMoveCommands = @import("../../../common/cursor/cursorMoveCommands.zig").CursorMoveCommands;
+const MoveOperations = @import("../../../common/cursor/cursorMoveOperations.zig").MoveOperations;
 const DeleteOperations = @import("../../../common/cursor/cursorDeleteOperations.zig").DeleteOperations;
 const TypeWithoutInterceptorsOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").TypeWithoutInterceptorsOperation;
 const EnterOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").EnterOperation;
@@ -3573,6 +3574,28 @@ pub const Editor = struct {
             self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
+    }
+
+    /// Wrapped-line cursor movement for the native modal engines. Unlike the
+    /// arrow-key `moveUp`/`moveDown`, a move past the first or last view line
+    /// keeps the caret in place instead of landing on the line's first or last
+    /// column: Helix `move_vertically` clamps at the document edge.
+    pub fn moveWrappedLineClamped(self: *Editor, down: bool, select: bool, count: usize) !void {
+        self.closeTypingGroup();
+        var remaining = @max(count, 1);
+        while (remaining > 0) : (remaining -= 1) {
+            const cursors = try self.cursorStatesCopy();
+            defer self.allocator.free(cursors);
+            const states = try self.allocator.alloc(PartialCursorState, cursors.len);
+            for (cursors, 0..) |cursor, index| {
+                const moved = if (down)
+                    MoveOperations.moveDownClamped(&self.cursor_config, self.view_lines.interface(), cursor.viewState, select, 1)
+                else
+                    MoveOperations.moveUpClamped(&self.cursor_config, self.view_lines.interface(), cursor.viewState, select, 1);
+                states[index] = CursorState.fromViewState(moved);
+            }
+            try self.applyCursorStates(states);
+        }
     }
 
     pub fn movePageUp(self: *Editor, select: bool) !void {
