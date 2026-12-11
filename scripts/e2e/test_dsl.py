@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from dsl import CASE_DIR, Interpreter, ScriptError, Locator, key_bytes, parse_script
+from dsl import CASE_DIR, Interpreter, ScriptError, Locator, fixture_path, key_bytes, parse_script
 from terminal import Fixture, Session, TerminalScreen, ENTER, HOME
 from run import main
 
@@ -611,6 +611,27 @@ class DSLTests(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(parse_script(path))
+
+
+
+@unittest.skipUnless(os.name == "nt", "Windows path resolution")
+class FixturePathTests(unittest.TestCase):
+    def test_resolve_escape_falls_back_to_lexical_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root).resolve()
+            (base / "src").mkdir()
+            (base / "src/alpha.txt").write_bytes(b"x")
+            real_resolve = Path.resolve
+
+            def fake(self, strict=False):
+                resolved = real_resolve(self, strict=strict)
+                if self.name == "alpha.txt":
+                    return Path("C:/outside/alpha.txt")
+                return resolved
+
+            with patch.object(Path, "resolve", fake):
+                self.assertEqual(fixture_path(base, "src/alpha.txt"),
+                                 base / "src/alpha.txt")
 
 
 if __name__ == "__main__":

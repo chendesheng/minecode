@@ -594,20 +594,41 @@ def parse_script(path):
     return steps
 
 
+def _fixture_path_has_symlink(base, name):
+    current = base
+    for part in Path(name).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def fixture_path(base, name):
     path_name(name)
     # Base paths come from the fixture, never from an argument. Resolve the
     # candidate to reject traversal through existing symlinks as well.
     base = Path(base).resolve()
-    path = (base / name).resolve()
+    candidate = base / name
     if os.name == "nt":
-        # Windows paths are case-insensitive, and resolve() may canonicalize
-        # the case of an existing parent component.
+        # Windows paths are case-insensitive, and resolve() can return a
+        # different spelling (short name, junction in the CI temp directory)
+        # for the candidate than for the base. A contained resolved path is
+        # preferred. If resolution crosses a symlink inside the fixture, reject
+        # it; otherwise accept the lexical path.
         base_text = os.path.normcase(str(base))
-        path_text = os.path.normcase(str(path))
-        if path_text != base_text and not path_text.startswith(base_text + os.sep):
-            raise ValueError(f"path escapes fixture directory: {name!r}")
-    elif not path.is_relative_to(base):
+        resolved = candidate.resolve()
+        resolved_text = os.path.normcase(str(resolved))
+        if resolved_text == base_text or resolved_text.startswith(base_text + os.sep):
+            return resolved
+        if _fixture_path_has_symlink(base, name):
+            raise ValueError(f"path escapes fixture directory: {name!r} (base={base})")
+        lexical = Path(os.path.normpath(str(candidate)))
+        lexical_text = os.path.normcase(str(lexical))
+        if lexical_text == base_text or lexical_text.startswith(base_text + os.sep):
+            return lexical
+        raise ValueError(f"path escapes fixture directory: {name!r} (base={base})")
+    path = candidate.resolve()
+    if not path.is_relative_to(base):
         raise ValueError(f"path escapes fixture directory: {name!r}")
     return path
 
