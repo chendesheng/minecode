@@ -1,6 +1,7 @@
 # Alt+Q quit failure: pty-host pump loop
 
-Status: **root cause found and fixed** (clean fix pending final CI run)
+Status: **resolved** (root cause proven and fixed; verified in CI run
+48693320692)
 
 This report is self-contained. It describes a CI failure in the Minecode
 terminal application, the actual root cause, how the diagnosis ruled out the
@@ -187,6 +188,9 @@ only hid a loop that had to be fixed in the pump.
   produced the 379k-line pump loop log.
 - The instrumented macOS CI run **with** the fix passed the complete installed
   TUI suite, including `tasks.e2e` and `hover.e2e`, with the retry reverted.
+- The clean fix on `main` (`46c198c6`) passed the full CI matrix in run
+  <https://github.com/chendesheng/minecode/actions/runs/48693320692>,
+  including `macOS (build & e2e)` and the installed-TUI `tasks.e2e` case.
 - Local checks: `zig build check`, `zig build check-tests`, `zig build
   test-tui`, formatting and diff checks.
 - Regression coverage: the installed-TUI `tasks.e2e` case now runs through the
@@ -213,10 +217,14 @@ not a fix; it only makes the race rarer and tests flaky.
 
 ## 9. Current state and references
 
-- The clean fix and the retry revert are applied on top of the current `main`.
-- The instrumented debug branch (`debug/alt-q-instrumentation`) is diagnostic
-  only and must not be merged.
-- The earlier rejected workaround commit is `8aa4997a`.
+- The clean fix and the retry revert are on `main` at `46c198c6`
+  (`fix(tui): stop pty host pump on exited task`).
+- The instrumented debug branch (`debug/alt-q-instrumentation`) was diagnostic
+  only, was not merged, and was deleted after verification.
+- The earlier rejected workaround commit is `8aa4997a`, reverted by the clean
+  fix.
+- The secondary split-ESC risk remains an input-layer issue for future work; it
+  did not cause this failure and no ESC decoder change is part of the fix.
 
 References:
 
@@ -226,6 +234,9 @@ References:
   <https://github.com/chendesheng/minecode/actions/runs/48688305443>
 - Instrumented verification (with fix):
   <https://github.com/chendesheng/minecode/actions/runs/48691652772>
+- Final clean fix verification:
+  <https://github.com/chendesheng/minecode/actions/runs/48693320692>
+- Fix commit: `46c198c6` (`fix(tui): stop pty host pump on exited task`)
 - Rejected workaround: `8aa4997a` (`test(e2e): retry split Alt+Q when
   quitting`)
 - Pump loop: `src/tui/workbench.zig` (`TerminalHostLoop.pumpPtyHost`)
