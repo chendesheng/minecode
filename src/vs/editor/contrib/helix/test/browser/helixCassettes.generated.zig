@@ -226,6 +226,7 @@ pub const files = [_]struct { name: []const u8, data: []const u8 }{
     .{ .name = "long_word_prev.json", .data = @embedFile("../data/oracle/long_word_prev.json") },
     .{ .name = "long_word_prev_punctuation.json", .data = @embedFile("../data/oracle/long_word_prev_punctuation.json") },
     .{ .name = "match_brackets_inner.json", .data = @embedFile("../data/oracle/match_brackets_inner.json") },
+    .{ .name = "move_up_first_line.json", .data = @embedFile("../data/oracle/move_up_first_line.json") },
     .{ .name = "multicursor_copy_next.json", .data = @embedFile("../data/oracle/multicursor_copy_next.json") },
     .{ .name = "multicursor_copy_next_edit.json", .data = @embedFile("../data/oracle/multicursor_copy_next_edit.json") },
     .{ .name = "multicursor_copy_prev.json", .data = @embedFile("../data/oracle/multicursor_copy_prev.json") },

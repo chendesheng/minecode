@@ -345,7 +345,7 @@ Run the focused suites with:
 
 ```sh
 zig build test-helix          # native engine unit tests
-zig build test-oracle-helix   # strict reference cassettes (309/309)
+zig build test-oracle-helix   # strict reference cassettes (308/308)
 ```
 
 ## Reference cassettes
@@ -405,7 +405,7 @@ extension active. Besides text/cursor, they assert split orientation, spatial
 group order, tab order and the active tab/group. They run in the full
 `zig build test` suite and the focused `zig build test-window-cassettes` lane.
 
-The Helix lane is green (250/250) and is gated in CI by the
+The Helix lane is green (308/308) and is gated in CI by the
 `cassette-conformance` job; the Vim lane is also green (346/346) and gated by
 `vim-cassette-conformance`. No cases or assertions are excluded from either
 lane. See
