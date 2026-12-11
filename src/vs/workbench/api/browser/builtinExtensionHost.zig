@@ -52,6 +52,7 @@ const tunnel = @import("../../../platform/tunnel/common/tunnel.zig");
 const TunnelProvider = @import("../../../../extensions/tunnel-forwarding/portForwarding.zig").TunnelProvider;
 const extension_api = @import("../common/extensionApi.zig");
 const builtin_extension = @import("../common/builtinExtension.zig");
+const IClipboardService = @import("../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
 
 const ITextEditor = extension_api.ITextEditor;
 const IStatusEntry = extension_api.IStatusEntry;
@@ -81,6 +82,7 @@ pub const Services = struct {
     history_back: *const fn (*anyopaque) anyerror!bool,
     history_forward: *const fn (*anyopaque) anyerror!bool,
     record_navigation: *const fn (*anyopaque) void,
+    clipboard: IClipboardService,
 };
 
 pub const BuiltinExtensionHost = struct {
@@ -147,6 +149,7 @@ pub const BuiltinExtensionHost = struct {
                 .go_forward_fn = historyGoForward,
                 .record_navigation_fn = historyRecord,
             },
+            .clipboard = services.clipboard,
         };
         try self.tunnel_provider.activate(&self.context);
         return self;

@@ -13,6 +13,7 @@ const Position = @import("../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../editor/common/core/range.zig").Range;
 const Selection = @import("../../../editor/common/core/selection.zig").Selection;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
+const IClipboardService = @import("../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
 const key_input = @import("./keyInput.zig");
 
 pub const IDisposable = lifecycle.IDisposable;
@@ -215,6 +216,7 @@ pub const IExtensionContext = struct {
     window: IWindowService,
     workspace: IWorkspaceService,
     history: IHistoryService,
+    clipboard: IClipboardService,
 };
 
 pub const IBuiltinExtension = struct {

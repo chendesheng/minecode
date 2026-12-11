@@ -177,6 +177,7 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         .history_back = Host.historyBack,
         .history_forward = Host.historyForward,
         .record_navigation = Host.recordNavigation,
+        .clipboard = self.clipboard_api,
     };
 }
 

@@ -11,7 +11,7 @@ extension host.
 
 - `IBuiltinExtension`: id, display name, version, `activate` and `deactivate`.
 - `IExtensionContext`: commands, raw key input, editor access, window/status,
-  workspace/configuration and a per-extension disposable store.
+  workspace/configuration, clipboard and a per-extension disposable store.
 - `ITextEditor`: the editor operations a built-in extension may use. It never
   exposes `Editor` or `Workbench` directly.
 

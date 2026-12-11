@@ -203,6 +203,12 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
             return null;
         }
     };
+    const no_clipboard = struct {
+        fn writeText(_: *anyopaque, _: []const u8) anyerror!void {}
+        fn readText(_: *anyopaque, a: std.mem.Allocator) anyerror![]u8 {
+            return a.dupe(u8, "");
+        }
+    };
 
     const base = IExtensionContext{
         .allocator = allocator,
@@ -226,6 +232,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
             .go_forward_fn = NoHistory.goForward,
             .record_navigation_fn = NoHistory.record,
         },
+        .clipboard = .{ .context = undefined, .write_text = no_clipboard.writeText, .read_text = no_clipboard.readText },
     };
 
     registry.activateAll(base);
