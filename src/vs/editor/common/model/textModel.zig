@@ -30,6 +30,7 @@ const LanguageConfigurationService = @import("../languages/languageConfiguration
 const ModelRawContentChangedEvent = @import("../textModelEvents.zig").ModelRawContentChangedEvent;
 const PieceTreeTextBuffer = @import("./pieceTreeTextBuffer/pieceTreeTextBuffer.zig").PieceTreeTextBuffer;
 const EditStack = @import("./editStack.zig").EditStack;
+const EditStackElement = @import("./editStack.zig").EditStackElement;
 const CursorStateComputer = @import("./editStack.zig").CursorStateComputer;
 const IntervalTree = @import("intervalTree.zig").IntervalTree;
 const IntervalNode = @import("intervalTree.zig").IntervalNode;
@@ -2068,6 +2069,20 @@ pub const TextModel = struct {
         const reverseEdits = result.reverseEdits;
         result.reverseEdits = null;
         return reverseEdits;
+    }
+
+    /// Helix `goto_last_modification`: end of the last change in the current
+    /// undo-stack revision, including after undo (the closest past element is
+    /// used instead of requiring a clean redo branch).
+    pub fn getLastEditPosition(self: *TextModel) ?Position {
+        const element = (self._undoRedoService.getLastPastElement(self.uri()) catch return null) orelse return null;
+        const edit = EditStackElement.fromPlatform(element) orelse return null;
+        const offset = switch (edit) {
+            .single_model => |single| single.lastEditPosition(self, self.getAllocator()),
+            .multi_model => null,
+        } orelse return null;
+        const length = self.getValueLength(null, false);
+        return self.getPositionAt(@min(offset, length));
     }
 
     pub fn undo(self: *TextModel) !void {

@@ -68,6 +68,11 @@ projection belong to the editor:
   like Helix's `Selection::normalize`, tracks the primary range across that
   sort/merge, and moves it back to index 0; this keeps `C` then `l` on the
   copied line, matching the reference's `primary_index`.
+- Counts follow Helix's lifecycle: a command consumes its count and any
+  completed keymap event clears it again, so commands that ignore a count
+  (paste, replace, insert-entry) cannot leak it into the next command.
+  `p`/`P`/`R` repeat their register text `count` times. A count survives the
+  prefix, register and pending-argument keys that still need another key.
 - `j`/`k` move by visual line: model lines when the document does not wrap and
   the editor's wrapped-line movement when it does. `gj`/`gk` move by logical
   line. The engine remembers the desired column across repeated vertical moves,
@@ -122,15 +127,15 @@ Motions (normal mode replaces the selection; select mode extends it):
 - `w`, `b`, `e`, `W`, `B`, `E`.
 - `f`/`F`/`t`/`T` across the whole document, selecting from the block
   cursor. `f`/`F` include the match; `t`/`T` exclude it and skip an
-  immediately adjacent match. `Alt-.` repeats the last find with its original
-  count and extend behavior.
+  immediately adjacent match. `Alt-.` repeats the last find, match-bracket or
+  bracket diagnostic motion with its original count and extend behavior.
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
-- `Home`/`End`, `Ctrl-o`/`Ctrl-i` (editor navigation history), `Ctrl-s` (save
-  the current selection to the history jumplist).
+- `Home`/`End`, `Ctrl-o`/`Ctrl-i` and `Tab` (editor navigation history),
+  `Ctrl-s` (save the current selection to the history jumplist).
 - `<n>G` jumps to line n (for example `2G`); the count is clamped to the last
   line that has content, so a trailing line break is never the target. A bare
-  `G` is a no-op: Helix has no Vim-style goto-last-line; `ge` is the last-line
-  motion.
+  `G` is a no-op: Helix has no Vim-style goto-last-line; `ge` is the last line
+  with content.
 - `]d`/`[d` move to the next/previous diagnostic in the current document through
   the editor's marker navigation commands.
 
@@ -144,7 +149,11 @@ Selection manipulation:
   forward selection.
 - `,` keeps the primary selection; `Alt-,` removes it.
 - `C`/`Alt-C` copy the selection to the next/previous line.
-- `(`/`)` rotate the primary selection.
+- `(`/`)` rotate the primary selection by the given count.
+- `K`/`Alt-K` keep/remove selections matching a regex prompt; `&` aligns the
+  selections by cursor column; `Alt-(`/`Alt-)` rotate selection contents in
+  groups of the given count.
+- `[space`/`]space` add a newline above/below each selection's line range.
 - `Alt-s` splits on newlines; `Alt-minus` merges all selections; `Alt-_`
   merges consecutive selections; `_` trims spaces and tabs while keeping line
   breaks.
@@ -155,19 +164,51 @@ Selection manipulation:
 Changes:
 
 - `d`, `Alt-d` (no yank), `c`, `Alt-c` (no yank), `y`, `p`, `P`, `R`, `r`,
-  `~`, `` ` ``, `Alt-``.
-- `i`, `a`, `I`, `A`, `o`, `O`; `.` repeats the last insertion; `u`/`U`
-  undo/redo; `Ctrl-R` is a TUI redo alias.
+  `~`, `` ` ``, `Alt-``. `r` accepts Enter and Tab, replaces every grapheme of
+  a multi-line selection and is a no-op for an empty selection. Register
+  commands leave select mode and return to normal.
+- `i`, `a`, `I`, `A`, `o`, `O`; `.` replays the command that entered insert
+  mode followed by the typed insert text (including `c`, `a`, `A` and
+  `o`/`O`), and honors a count; `u`/`U` undo/redo; `Ctrl-R` is a TUI redo
+  alias. `a` on the final grapheme appends a line ending before entering
+  insert mode, matching the reference.
 - `>`/`<` indent/outdent selected lines using the active editor model's
   indentation settings, mapping the original ranges through the edits and
   returning to normal mode. `=` runs format selection through the command service.
-- `J` joins lines inside the selections; `Alt-J` joins and selects the inserted
-  space.
-- `Ctrl-a`/`Ctrl-x` increment/decrement the number at or after each selection.
+- `J` joins lines inside the selections and strips a matching line-comment
+  token from the joined lines using the active language configuration;
+  `Alt-J` joins and selects the inserted space.
+- `Ctrl-a`/`Ctrl-x` increment/decrement a number when the whole selection is
+  that number; surrounding text makes the command a no-op like the reference.
+  Decimal, `0x`/`0o`/`0b` integers, `_` separators, zero padding, signs and
+  saturation are supported.
 - `Ctrl-c` toggles line comments.
+- `g.` jumps to the end of the last change in the current undo-stack revision,
+  including after undo. `gw` is editor-only word hints: two-character labels
+  appear over visible words in the active editor and selecting one moves and
+  reveals the selection. Labels are placed in the text area, never in the
+  gutter. Typing highlights the matched label prefix and dims the other
+  labels; the selected word is brought into view with Helix's scrolloff rule,
+  not centered. Escape, Tab or scrolling closes the hints and restores the
+  editor cursor.
 - `"` selects a register; `Q` starts/stops macro recording and `q` replays.
 - `/`, `?` (incremental, with match highlighting), `n`, `N`, `*`
   (word-boundary search), `Alt-*` (raw selection regex).
+
+Unavailable commands report a status message instead of silently diverging:
+`Alt-u`/`Alt-U` (history tree), shell pipe/insert keys (`|`, `!`, `$`,
+`Alt-|`, `Alt-!`), `Ctrl-z` suspend, and unimplemented window/space/bracket
+subkeys.
+
+### Window focus hints (TUI-specific)
+
+`F4` opens a hierarchical focus-hint overlay for the whole workbench. The first
+level labels the big areas (activity bar, side bar, editor panes, panel tabs
+such as Problems/Terminal, status bar) with one-letter labels. Selecting an
+area descends through its DOM contents; Backspace ascends one level and Escape
+or Tab closes the overlay. Selecting a leaf focuses the element or activates
+it like a pointer click. This is a TUI-only feature; it is separate from
+Helix's editor-only `gw`.
 
 ### System clipboard registers
 
@@ -184,16 +225,19 @@ service, the registers fall back to the internal unnamed/named storage.
 
 ### Minor modes
 
-- `g` goto mode: `gg` first line, `<n>gg` line n, `ge` last line, `gh`
-  line start, `gl` last grapheme before the line break, `gs` first non-blank, `gt`/`gc`/`gb` viewport
-  top/center/bottom, `gj`/`gk` textual line down/up, `gd` definition, `gD`
+- `g` goto mode: `gg` first line, `<n>gg`/`<n>G` line n (skipping a trailing
+  blank line), `ge` last non-blank line, `gh` line start, `gl` last grapheme
+  before the line break, `gs` first non-blank, `g|` column on every selection,
+  `gt`/`gc`/`gb` viewport top/center/bottom, `gj`/`gk` textual line down/up,
+  `g.` last modification, `gw` editor word hints, `gd` definition, `gD`
   declaration, `gy` type definition, `gi` implementation, `gr` references,
   `gf` file under cursor, `gn`/`gp` next/previous buffer, `gv` last selection.
-  `0`, `$` and `^` are TUI aliases for `gh`, `gl` and `gs`; `V` is a TUI alias
-  for `X`.
-- `[`/`]` bracket prefix: only `[d`/`]d` previous/next diagnostic are
-  supported. The other unimpaired (`[`/`]`) motions are not ported; Escape or
-  an unknown key cancels the prefix.
+  `0` and `^` are TUI aliases for `gh` and `gs`; `V` is a TUI alias for `X`.
+  `$` is Helix's shell-keep-pipe command, which is unavailable in the TUI.
+- `[`/`]` bracket prefix: `[d`/`]d` previous/next diagnostic and
+  `[space`/`]space` add-newline above/below. The other unimpaired (`[`/`]`)
+  motions are not ported and report that status; Escape or an unknown key
+  cancels the prefix.
 - `m` match mode: `mm` matching bracket, `ms`/`md`/`mr` add/delete/replace a
   simple bracket or quote surround, and `mi`/`ma` select inside/around a
   text object. Text objects are `w`/`W` (word/WORD), `p` (paragraph), a
@@ -205,17 +249,20 @@ service, the registers fall back to the internal unnamed/named storage.
   (plaintext declares `()[]{}`). Tree-sitter-only objects (`f`, `t`, `a`, `c`,
   `T`, `g`, `x`) report that the grammar object is unavailable.
 - `z` and `Z` view mode: `zc`/`zz` center, `zt` top, `zb` bottom, `zj`/`zk`
-  scroll one line, `Ctrl-d`/`Ctrl-u`/`Ctrl-f`/`Ctrl-b` page. `zm` is a no-op
-  because the terminal has no horizontal scroll.
+  scroll one line, `Ctrl-d`/`Ctrl-u`/`Ctrl-f`/`Ctrl-b`, `Backspace` and
+  `Space` page. `Z` is sticky until Escape; `zm` is a no-op because the
+  terminal has no horizontal scroll.
 - `Ctrl-w` window mode: `w` navigate groups, `v` vertical split, `s` horizontal
-  split, `h/j/k/l` navigate, `q` close, `o` close others, `=` even widths.
+  split, `h/j/k/l` navigate, `q` close the active editor group, `o` close
+  others, `=` even widths.
 - Space mode maps to existing workbench and editor commands: `space f`/`space b`
   quick open, `space e` explorer, `space s` document symbols, `space S`
   workspace symbols, `space /` find in files, `space d`/`space D` Problems
   (workspace diagnostics; the port has no document-only filter), `space a` code
   actions, `space r` rename, `space k` hover, `space h` references, `space c`
   line comment, `space C` block comment, `space w` window mode, `space ?`
-  command palette.
+  command palette. Unmapped picker/clipboard/DAP keys report that the command
+  is unavailable.
 
 ### Insert mode
 
@@ -226,8 +273,9 @@ service, the registers fall back to the internal unnamed/named storage.
   literal tab outside snippets.
 - `Ctrl-w`/`Alt-Backspace` and `Alt-d`/`Alt-Delete` delete a word backward or
   forward; `Ctrl-u` deletes to line start; `Ctrl-k` deletes to line end.
-- `Ctrl-r` inserts a register; `Ctrl-s` commits an undo checkpoint; Escape or
-  Ctrl-c returns to normal mode.
+- `Ctrl-r` inserts a register; `Ctrl-s` commits an undo checkpoint; `Ctrl-x`
+  triggers completion; Escape or Ctrl-c returns to normal mode. Home moves to
+  column 1 (the editor's smart-home position is not used).
 - Escape ends the insert undo group and collapses each selection one character
   to the left, matching Helix's one-character normal cursor.
 - `i` inserts before the selection, `a` after it, `I` at the first non-blank,
@@ -268,9 +316,10 @@ These are documented gaps, not hidden behavior:
 - Sticky view mode `Z` (the `Z` key enters plain view mode), horizontal
   scrolling `zm`, relative line numbers, themes and `config.toml`.
 - Insert-mode completion (`Ctrl-x`).
-- Selection filtering/alignment (`K`, `Alt-K`, `&`) and selection-content
-  rotation (`Alt-(`, `Alt-)`).
 - Change-history walking (`Alt-u`, `Alt-U`).
+- Unicode case mapping beyond ASCII and date/time increments.
+- The window-wide Vimium-style focus hints are TUI-specific (`F4`), not a
+  Helix upstream feature.
 - Vim/Helix plugins and any parallel undo or selection model.
 
 ## Layout
@@ -296,7 +345,7 @@ Run the focused suites with:
 
 ```sh
 zig build test-helix          # native engine unit tests
-zig build test-oracle-helix   # strict reference cassettes (250/250)
+zig build test-oracle-helix   # strict reference cassettes (309/309)
 ```
 
 ## Reference cassettes
@@ -331,9 +380,14 @@ one:
 
 The corpus covers the reference's bracket/quote/word text objects, surround
 add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
-`Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals). The
-`tutor_copy_selection_C_l` case pins the primary cursor after `C` then `l`: the
-motion must keep the copied selection on the second line primary.
+`Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals). It
+also records the basic key coverage added for the native key suite: arrows,
+Home/End, PageUp/PageDown, counted paste/replace, `r` Enter/Tab/multi-line
+cases, `K`/`Alt-K`, `&`, `Alt-(`/`Alt-)`, bracket-space newlines, sticky `Z`,
+`z` half-page keys, insert cursor movement/smart tab/registers, and trailing
+blank-line `ge`/`gg`. The `tutor_copy_selection_C_l` case pins the primary
+cursor after `C` then `l`: the motion must keep the copied selection on the
+second line primary.
 
 Fifteen `helix_lsp_*` cases cover the LSP action key sequences: goto
 definition/declaration/type definition/references/implementation, hover, code

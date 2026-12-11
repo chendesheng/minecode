@@ -1266,6 +1266,28 @@ const InputDelivery = struct {
         self.needs_render.* = true;
     }
 
+    const HintClickContext = struct {
+        delivery: *InputDelivery,
+        now_ms: i64,
+    };
+
+    fn applyHintAction(self: *InputDelivery, action: @import("hintOverlay.zig").Action, now_ms: i64) anyerror!void {
+        var context = HintClickContext{ .delivery = self, .now_ms = now_ms };
+        try self.workbench.applyHintAction(action, .{ .context = &context, .dispatch = dispatchHintClick });
+    }
+
+    fn dispatchHintClick(context: *anyopaque, x: usize, y: usize) anyerror!void {
+        const click_context: *HintClickContext = @ptrCast(@alignCast(context));
+        try click_context.delivery.clickHintPoint(x, y, click_context.now_ms);
+    }
+
+    fn clickHintPoint(self: *InputDelivery, x: usize, y: usize, now_ms: i64) anyerror!void {
+        var down_item = input.Item{ .mouse = .{ .kind = .down, .x = x, .y = y, .button = .left } };
+        try self.route(&down_item, now_ms);
+        var up_item = input.Item{ .mouse = .{ .kind = .up, .x = x, .y = y, .button = .left } };
+        try self.route(&up_item, now_ms);
+    }
+
     fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
         const workbench = self.workbench;
         var refresh_editor = true;
@@ -1319,6 +1341,15 @@ const InputDelivery = struct {
                 workbench.statusbar.main_part.clearHover();
                 const inline_completions = if (self.extension_host.*) |ext| &ext.inline_completions else null;
                 if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, self.needs_render)) return;
+                if (workbench.dispatchFocusedDomKey(event)) {
+                    if (workbench.takeHintAction()) |action| try self.applyHintAction(action, now_ms);
+                    self.needs_render.* = true;
+                    return;
+                }
+                if (try workbench.handleFocusHintsShortcut(event)) {
+                    self.needs_render.* = true;
+                    return;
+                }
                 if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
                 if (try terminal_workbench.handleTerminalKey(workbench, event)) return;
@@ -1383,6 +1414,10 @@ const InputDelivery = struct {
                 if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
             },
             .mouse => |*event| {
+                if (event.kind == .wheel and workbench.handleHintScroll()) {
+                    self.needs_render.* = true;
+                    return;
+                }
                 switch (event.kind) {
                     .down => workbench.window_events.fireWindowEvent(.pointer_down),
                     .up, .click, .dblclick => workbench.window_events.fireWindowEvent(.pointer_up),

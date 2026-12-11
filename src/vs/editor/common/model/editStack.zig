@@ -12,6 +12,7 @@ const UriHashMap = @import("../model.zig").UriHashMap;
 const TextModel = @import("./textModel.zig").TextModel;
 const UndoRedoService = @import("../../../platform/undoRedo/common/undoRedoService.zig").UndoRedoService;
 const Selection = @import("../core/selection.zig").Selection;
+const Position = @import("../core/position.zig").Position;
 const EOL = @import("../core/misc/eolCounter.zig").EOL;
 const TextChange = @import("../core/textChange.zig").TextChange;
 const compressConsecutiveTextChanges = @import("../core/textChange.zig").compressConsecutiveTextChanges;
@@ -537,6 +538,21 @@ pub const SingleModelEditStackElement = struct {
         };
     }
 
+    /// Position in the post-edit document of the change that produced this
+    /// stack element. Helix's `goto_last_modification` maps the change end
+    /// through the revision; VS Code's edit stack records the change and the
+    /// cursor state after it, so prefer the change overlapping that cursor.
+    pub fn lastEditPosition(self: *const SingleModelEditStackElement, model: *const TextModel, allocator: Allocator) ?usize {
+        switch (self._data) {
+            .unserialized => |*data| return lastChangePosition(data, model),
+            .serialized => |serialized| {
+                var data = SingleModelEditStackDataUnserialized.deserialize(allocator, serialized.items) catch return null;
+                defer data.deinit();
+                return lastChangePosition(&data, model);
+            },
+        }
+    }
+
     pub fn toString(self: *const SingleModelEditStackElement) !std.ArrayList(u8) {
         const allocator = self.allocator;
         var data = switch (self._data) {
@@ -750,6 +766,23 @@ test "SingleModelEditStackElement" {
     var str = try element.toString();
     defer str.deinit(allocator);
     try std.testing.expectEqualStrings("(replace@0 \"a\" with \"b\")", str.items);
+}
+
+fn lastChangePosition(data: *const SingleModelEditStackDataUnserialized, model: *const TextModel) ?usize {
+    if (data.changes.items.len == 0) return null;
+    var cursor_offset: ?usize = null;
+    if (data.afterCursorState) |selections| {
+        if (selections.len > 0) {
+            const position = selections[0].getPosition();
+            cursor_offset = model.getOffsetAt(Position.init(position.lineNumber, position.column));
+        }
+    }
+    if (cursor_offset) |offset| {
+        for (data.changes.items) |*change| {
+            if (offset >= change.newPosition and offset <= change.newEnd()) return change.newEnd();
+        }
+    }
+    return data.changes.items[data.changes.items.len - 1].newEnd();
 }
 
 pub const MultiModelEditStackElement = struct {

@@ -374,6 +374,22 @@ default. In the application the Helix indent/unindent commands use the active
 editor model's indentation options, but preserve Helix's transaction-based
 selection mapping rather than replacing selections with entire lines.
 
+The native key suite now covers the basic motion and editing surface:
+special key aliases, the Helix count lifecycle, select-mode exits, counted
+paste/replace, `r` Enter/Tab/multi-line/EOF cases, trailing-blank `ge`/`gg`,
+per-selection goto and bracket matching, sticky `Z`, `z` half-page keys,
+`K`/`Alt-K`, `&`, `Alt-(`/`Alt-)`, bracket-space newlines, dot-repeat of
+insert-entry commands, comment-aware joins, integer bases, append-at-EOF,
+and insert smart tab/completion/Home. Window, space and LSP keys assert
+command dispatch where the terminal host owns the effect. The remaining
+unported Helix behavior is the tree-sitter text objects/body motions, shell
+pipes, DAP, `Alt-u`/`Alt-U`, Unicode case mapping and the unimpaired `[`/`]`
+family; those keys report an explicit unavailable status where they are
+mapped. `g.` reads the last change position from the editor undo stack, and
+`gw` is an editor-only word-hint overlay. `F4` adds a TUI-specific
+hierarchical focus-hint overlay over the DOM focusable/interactive elements;
+it is not a Helix or VS Code upstream feature.
+
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit
 `4ef89209a239c1aea328cf13c05a2807e5c146d1`. Initialize it with

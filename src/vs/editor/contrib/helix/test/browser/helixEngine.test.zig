@@ -810,12 +810,24 @@ test "Helix: J and Alt-J join lines" {
     try std.testing.expectEqual(@as(usize, 5), selection.endColumn);
 }
 
-test "Helix: Ctrl-a and Ctrl-x increment numbers" {
+test "Helix: Ctrl-a and Ctrl-x increment the selected number" {
     const h = try Harness.init(std.testing.allocator, "x 41");
     defer h.deinit();
+    try h.sendChar('f');
+    try h.sendChar('4');
+    try h.sendChar(';');
+    try h.sendChar('v');
+    try h.sendChar('l');
     try h.sendCtrl('a');
     try h.expectValue("x 42");
     try h.sendCtrl('x');
+    try h.expectValue("x 41");
+}
+
+test "Helix: Ctrl-a does not scan around a non-numeric selection" {
+    const h = try Harness.init(std.testing.allocator, "x 41");
+    defer h.deinit();
+    try h.sendCtrl('a');
     try h.expectValue("x 41");
 }
 
@@ -1766,4 +1778,1010 @@ test "Helix: CRLF edits keep native line endings" {
     defer join_harness.deinit();
     try join_harness.sendChar('J');
     try join_harness.expectValue("one two\r\n");
+}
+
+// ---------------------------------------------------------------------------
+// Key coverage: special keys, select mode, counts and reference edge cases.
+// ---------------------------------------------------------------------------
+
+test "Helix: arrow keys mirror h, j, k and l" {
+    const h = try Harness.init(std.testing.allocator, "abc\ndef\nghi");
+    defer h.deinit();
+
+    try h.send(.right);
+    try std.testing.expectEqual(Position.init(1, 2), h.cursor());
+    try h.send(.down);
+    try std.testing.expectEqual(Position.init(2, 2), h.cursor());
+    try h.send(.left);
+    try std.testing.expectEqual(Position.init(2, 1), h.cursor());
+    try h.send(.up);
+    try std.testing.expectEqual(Position.init(1, 1), h.cursor());
+}
+
+test "Helix: Home and End go to the line bounds" {
+    const h = try Harness.init(std.testing.allocator, "  abc  \ndef");
+    defer h.deinit();
+
+    try h.send(.end);
+    try std.testing.expectEqual(Position.init(1, 7), h.cursor());
+    try h.send(.home);
+    try std.testing.expectEqual(Position.init(1, 1), h.cursor());
+    try h.sendChar('v');
+    try h.send(.end);
+    try std.testing.expectEqual(Position.init(1, 7), h.cursor());
+    try std.testing.expectEqual(Position.init(1, 1), (try h.firstSelection()).getSelectionStart());
+}
+
+test "Helix: PageDown and PageUp match Ctrl-f and Ctrl-b" {
+    const allocator = std.testing.allocator;
+    const text = try fillLines(allocator, "line\n", 80);
+    defer allocator.free(text);
+
+    const paged = try Harness.init(allocator, text);
+    defer paged.deinit();
+    try paged.editor.setCursorPosition(Position.init(40, 1));
+    try paged.send(.page_down);
+
+    const ctrl = try Harness.init(allocator, text);
+    defer ctrl.deinit();
+    try ctrl.editor.setCursorPosition(Position.init(40, 1));
+    try ctrl.sendCtrl('f');
+    try std.testing.expectEqual(ctrl.cursor(), paged.cursor());
+    try std.testing.expectEqual(ctrl.editor.topViewLine(), paged.editor.topViewLine());
+
+    try paged.send(.page_up);
+    try ctrl.sendCtrl('b');
+    try std.testing.expectEqual(ctrl.cursor(), paged.cursor());
+    try std.testing.expectEqual(ctrl.editor.topViewLine(), paged.editor.topViewLine());
+}
+
+test "Helix: Alt-d and Alt-c do not overwrite the yank register" {
+    const delete = try Harness.init(std.testing.allocator, "abc");
+    defer delete.deinit();
+    try delete.sendChar('y');
+    try delete.sendChar('l');
+    try delete.sendAlt('d');
+    try delete.sendChar('p');
+    try delete.expectValue("aca");
+
+    const change = try Harness.init(std.testing.allocator, "abc");
+    defer change.deinit();
+    try change.sendChar('y');
+    try change.sendChar('l');
+    try change.sendAlt('c');
+    try std.testing.expectEqual(Mode.insert, change.mode());
+    try change.send(.escape);
+    try change.sendChar('p');
+    try change.expectValue("aca");
+}
+
+test "Helix: equals formats the selected lines" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer h.deinit();
+    try h.sendChar('x');
+    try h.sendChar('=');
+    try std.testing.expectEqualStrings("editor.action.formatSelection", h.commands.last.?);
+    try std.testing.expectEqual(Mode.normal, h.mode());
+}
+
+test "Helix: Tab jumps forward like Ctrl-i" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.send(.tab);
+    try std.testing.expectEqual(@as(usize, 1), h.history.forward);
+
+    try h.sendCtrl('i');
+    try std.testing.expectEqual(@as(usize, 2), h.history.forward);
+}
+
+test "Helix: sticky Z view mode stays active until Escape" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\nfour\nfive");
+    defer h.deinit();
+    try h.editor.setCursorPosition(Position.init(3, 1));
+    try h.sendChar('Z');
+    try h.sendChar('t');
+    try std.testing.expectEqual(Mode.view_mode, h.mode());
+    try h.sendChar('j');
+    try std.testing.expectEqual(Mode.view_mode, h.mode());
+    try h.send(.escape);
+    try std.testing.expectEqual(Mode.normal, h.mode());
+}
+
+test "Helix: yank, paste, replace and case exit select mode" {
+    inline for (.{ 'y', 'p', 'P', 'R', 'r', '~' }) |key| {
+        const h = try Harness.init(std.testing.allocator, "one\ntwo");
+        defer h.deinit();
+        try h.sendChar('%');
+        try h.sendChar('v');
+        if (key == 'r') {
+            try h.sendChar('r');
+            try h.sendChar('X');
+        } else {
+            try h.sendChar(key);
+        }
+        try std.testing.expectEqual(Mode.normal, h.mode());
+    }
+}
+
+test "Helix: remove primary with one selection reports an error and keeps it" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendAlt(',');
+    try std.testing.expectEqual(@as(usize, 1), try h.selectionCount());
+    try std.testing.expectEqual(Position.init(1, 1), (try h.firstSelection()).getSelectionStart());
+    try std.testing.expectEqual(Position.init(1, 1), (try h.firstSelection()).getPosition());
+    try std.testing.expectEqualStrings("no selections remaining", h.window.message.?);
+}
+
+test "Helix: counted rotate moves the primary by count" {
+    const h = try Harness.init(std.testing.allocator, "a b c");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c");
+    try h.send(.enter);
+    try std.testing.expectEqual(@as(usize, 3), try h.selectionCount());
+    try h.sendChar('2');
+    try h.sendChar(')');
+    try std.testing.expectEqual(@as(usize, 5), (try h.firstSelection()).getSelectionStart().column);
+}
+
+test "Helix: X preserves a backward selection direction" {
+    const h = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer h.deinit();
+    try h.engine.setSelections(&.{Selection.init(2, 4, 1, 1)});
+    try h.sendChar('X');
+    const selection = try h.firstSelection();
+    try std.testing.expectEqual(Position.init(1, 1), selection.getPosition());
+    try std.testing.expectEqual(Position.init(2, 4), selection.getSelectionStart());
+}
+
+test "Helix: p, P and R honor counts" {
+    const paste = try Harness.init(std.testing.allocator, "x");
+    defer paste.deinit();
+    try paste.sendChar('y');
+    try paste.sendChar('3');
+    try paste.sendChar('p');
+    try paste.expectValue("xxxx");
+
+    const paste_before = try Harness.init(std.testing.allocator, "x");
+    defer paste_before.deinit();
+    try paste_before.sendChar('y');
+    try paste_before.sendChar('3');
+    try paste_before.sendChar('P');
+    try paste_before.expectValue("xxxx");
+
+    const replace = try Harness.init(std.testing.allocator, "abc");
+    defer replace.deinit();
+    try replace.sendChar('y');
+    try replace.sendChar('l');
+    try replace.sendChar('3');
+    try replace.sendChar('R');
+    try replace.expectValue("aaaac");
+}
+
+test "Helix: r accepts Enter and Tab" {
+    const newline = try Harness.init(std.testing.allocator, "a\nb");
+    defer newline.deinit();
+    try newline.sendChar('r');
+    try newline.send(.enter);
+    try newline.expectValue("\n\nb");
+
+    const tab = try Harness.init(std.testing.allocator, "ab");
+    defer tab.deinit();
+    try tab.sendChar('r');
+    try tab.send(.tab);
+    try tab.expectValue("\tb");
+}
+
+test "Helix: r replaces every grapheme and ignores an empty selection" {
+    const multiline = try Harness.init(std.testing.allocator, "a\nb");
+    defer multiline.deinit();
+    try multiline.sendChar('%');
+    try multiline.sendChar('r');
+    try multiline.sendChar('X');
+    try multiline.expectValue("XXX");
+
+    const undo = try Harness.init(std.testing.allocator, "abc");
+    defer undo.deinit();
+    try undo.sendChar('i');
+    try undo.sendText("X");
+    try undo.send(.escape);
+    try undo.sendChar('i');
+    try undo.sendText("Y");
+    try undo.send(.escape);
+    try undo.sendChar('u');
+    try undo.sendChar('g');
+    try undo.sendChar('l');
+    try undo.sendChar('g');
+    try undo.sendChar('.');
+    try std.testing.expectEqual(Position.init(1, 2), undo.cursor());
+
+    const empty = try Harness.init(std.testing.allocator, "abc");
+    defer empty.deinit();
+    try empty.sendChar('%');
+    try empty.sendChar(';');
+    try empty.sendChar('$');
+    try empty.sendChar('l');
+    try empty.sendChar('r');
+    try empty.sendChar('X');
+    try empty.expectValue("abc");
+}
+
+test "Helix: ge and counted gg skip a trailing blank line" {
+    const end = try Harness.init(std.testing.allocator, "one\ntwo\n");
+    defer end.deinit();
+    try end.sendChar('g');
+    try end.sendChar('e');
+    try std.testing.expectEqual(Position.init(2, 1), end.cursor());
+
+    const start = try Harness.init(std.testing.allocator, "one\ntwo\n");
+    defer start.deinit();
+    try start.sendChar('3');
+    try start.sendChar('g');
+    try start.sendChar('g');
+    try std.testing.expectEqual(Position.init(2, 1), start.cursor());
+}
+
+test "Helix: goto-column extends every selection on its own line" {
+    const h = try Harness.init(std.testing.allocator, "ab\ncd");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|c");
+    try h.send(.enter);
+    try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
+    try h.sendChar('v');
+    try h.sendChar('2');
+    try h.sendChar('g');
+    try h.sendChar('|');
+    try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
+    const selections = try h.selections();
+    defer h.allocator.free(selections);
+    var start_lines = [_]usize{ selections[0].getSelectionStart().lineNumber, selections[1].getSelectionStart().lineNumber };
+    std.mem.sort(usize, &start_lines, {}, std.sort.asc(usize));
+    try std.testing.expectEqual(@as(usize, 1), start_lines[0]);
+    try std.testing.expectEqual(@as(usize, 2), start_lines[1]);
+    for (selections) |selection| {
+        // Extending places the selection head after the target grapheme; the
+        // block cursor is the target column itself.
+        try std.testing.expectEqual(@as(usize, 3), selection.getPosition().column);
+    }
+}
+
+test "Helix: a command without a count does not leak a previous count" {
+    const delete = try Harness.init(std.testing.allocator, "abcdef");
+    defer delete.deinit();
+    try delete.sendChar('2');
+    try delete.sendChar('d');
+    try delete.sendChar('l');
+    try std.testing.expectEqual(Position.init(1, 2), delete.cursor());
+    try delete.expectValue("bcdef");
+
+    const insert = try Harness.init(std.testing.allocator, "abcdef");
+    defer insert.deinit();
+    try insert.sendChar('2');
+    try insert.sendChar('i');
+    try insert.sendText("X");
+    try insert.send(.escape);
+    try insert.sendChar('l');
+    try std.testing.expectEqual(Position.init(1, 3), insert.cursor());
+    try insert.expectValue("Xabcdef");
+}
+
+test "Helix: insert Backspace, Ctrl-h, Delete and Ctrl-d edit characters" {
+    const backspace = try Harness.init(std.testing.allocator, "abc");
+    defer backspace.deinit();
+    try backspace.sendChar('A');
+    try backspace.send(.backspace);
+    try backspace.expectValue("ab");
+
+    const ctrl_h = try Harness.init(std.testing.allocator, "abc");
+    defer ctrl_h.deinit();
+    try ctrl_h.sendChar('A');
+    try ctrl_h.sendCtrl('h');
+    try ctrl_h.expectValue("ab");
+
+    const delete = try Harness.init(std.testing.allocator, "abc");
+    defer delete.deinit();
+    try delete.sendChar('i');
+    try delete.send(.delete);
+    try delete.expectValue("bc");
+
+    const ctrl_d = try Harness.init(std.testing.allocator, "abc");
+    defer ctrl_d.deinit();
+    try ctrl_d.sendChar('i');
+    try ctrl_d.sendCtrl('d');
+    try ctrl_d.expectValue("bc");
+}
+
+test "Helix: insert Enter and Ctrl-j insert newlines" {
+    const enter = try Harness.init(std.testing.allocator, "abc");
+    defer enter.deinit();
+    try enter.sendChar('i');
+    try enter.send(.enter);
+    try enter.expectValue("\nabc");
+
+    const ctrl_j = try Harness.init(std.testing.allocator, "abc");
+    defer ctrl_j.deinit();
+    try ctrl_j.sendChar('i');
+    try ctrl_j.sendCtrl('j');
+    try ctrl_j.expectValue("\nabc");
+}
+
+test "Helix: insert Alt-Backspace and Alt-d delete words" {
+    const before = try Harness.init(std.testing.allocator, "one two");
+    defer before.deinit();
+    try before.sendChar('A');
+    const alt_backspace = ui.KeyEvent{ .key = .backspace, .mods = .{ .alt = true } };
+    try before.sendEvent(alt_backspace);
+    try before.expectValue("one ");
+
+    const forward = try Harness.init(std.testing.allocator, "one two");
+    defer forward.deinit();
+    try forward.sendChar('i');
+    const alt_d = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .alt = true } };
+    try forward.sendEvent(alt_d);
+    try forward.expectValue(" two");
+
+    const alt_delete = try Harness.init(std.testing.allocator, "one two");
+    defer alt_delete.deinit();
+    try alt_delete.sendChar('i');
+    const alt_del = ui.KeyEvent{ .key = .delete, .mods = .{ .alt = true } };
+    try alt_delete.sendEvent(alt_del);
+    try alt_delete.expectValue(" two");
+}
+
+test "Helix: insert Ctrl-r inserts the selected register" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendChar('"');
+    try h.sendChar('a');
+    try h.sendChar('y');
+    try h.sendChar('A');
+    try h.sendCtrl('r');
+    try h.sendChar('a');
+    try h.expectValue("abca");
+}
+
+test "Helix: insert Ctrl-s starts a new undo checkpoint" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendChar('i');
+    try h.sendText("X");
+    try h.sendCtrl('s');
+    try h.sendText("Y");
+    try h.send(.escape);
+    try h.sendChar('u');
+    try h.expectValue("Xabc");
+    try h.sendChar('u');
+    try h.expectValue("abc");
+}
+
+test "Helix: insert Ctrl-x triggers completion" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendChar('i');
+    try h.sendCtrl('x');
+    try std.testing.expectEqualStrings("editor.action.triggerSuggest", h.commands.last.?);
+}
+
+test "Helix: insert Tab uses smart tab" {
+    const whitespace = try Harness.init(std.testing.allocator, "  abc");
+    defer whitespace.deinit();
+    try whitespace.sendChar('i');
+    try whitespace.send(.tab);
+    try whitespace.expectValue("\t  abc");
+}
+
+test "Helix: insert Home and End move within the line" {
+    const home = try Harness.init(std.testing.allocator, "  abc");
+    defer home.deinit();
+    try home.sendChar('A');
+    try home.send(.home);
+    try home.sendText("X");
+    try home.expectValue("X  abc");
+
+    const end = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer end.deinit();
+    try end.sendChar('i');
+    try end.send(.end);
+    try end.sendText("X");
+    try end.send(.escape);
+    try end.expectValue("abcX\ndef");
+}
+
+test "Helix: insert arrow keys move the insertion point" {
+    const horizontal = try Harness.init(std.testing.allocator, "abc");
+    defer horizontal.deinit();
+    try horizontal.sendChar('A');
+    try horizontal.send(.left);
+    try horizontal.sendText("X");
+    try horizontal.expectValue("abXc");
+
+    const vertical = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer vertical.deinit();
+    try vertical.sendChar('A');
+    try vertical.send(.down);
+    try vertical.sendText("X");
+    try vertical.expectValue("abc\ndefX");
+}
+
+test "Helix: goto viewport top, center and bottom" {
+    const allocator = std.testing.allocator;
+    const text = try fillLines(allocator, "line\n", 80);
+    defer allocator.free(text);
+
+    const h = try Harness.init(allocator, text);
+    defer h.deinit();
+    try h.editor.setCursorPosition(Position.init(40, 1));
+    _ = h.editor.setTopViewLine(35);
+
+    try h.sendChar('g');
+    try h.sendChar('t');
+    try std.testing.expectEqual(@as(usize, 35), h.cursor().lineNumber);
+    try h.sendChar('g');
+    try h.sendChar('c');
+    try std.testing.expect(h.cursor().lineNumber > 35);
+    try h.sendChar('g');
+    try h.sendChar('b');
+    try std.testing.expect(h.cursor().lineNumber > 35);
+}
+
+test "Helix: gf opens the path under the selection" {
+    const h = try Harness.init(std.testing.allocator, "src/main.zig\n");
+    defer h.deinit();
+    try h.engine.setSelections(&.{Selection.init(1, 1, 1, 13)});
+    try h.sendChar('g');
+    try h.sendChar('f');
+    try std.testing.expectEqualStrings("src/main.zig", h.window.opened_path.?);
+}
+
+test "Helix: gn and gp switch buffers" {
+    const next = try Harness.init(std.testing.allocator, "abc");
+    defer next.deinit();
+    try next.sendChar('g');
+    try next.sendChar('n');
+    try std.testing.expectEqual(@as(isize, 1), next.window.tab_delta);
+
+    const previous = try Harness.init(std.testing.allocator, "abc");
+    defer previous.deinit();
+    try previous.sendChar('g');
+    try previous.sendChar('p');
+    try std.testing.expectEqual(@as(isize, -1), previous.window.tab_delta);
+}
+
+test "Helix: z view mode subkeys scroll and align" {
+    const allocator = std.testing.allocator;
+    const text = try fillLines(allocator, "line\n", 80);
+    defer allocator.free(text);
+
+    const align_view = try Harness.init(allocator, text);
+    defer align_view.deinit();
+    try align_view.editor.setCursorPosition(Position.init(40, 1));
+    try align_view.sendChar('z');
+    try align_view.sendChar('b');
+    try std.testing.expect(align_view.editor.topViewLine() < 40);
+
+    const half = try Harness.init(allocator, text);
+    defer half.deinit();
+    try half.editor.setCursorPosition(Position.init(40, 1));
+    try half.sendChar('z');
+    try half.sendChar(' ');
+    try std.testing.expect(half.cursor().lineNumber > 40);
+
+    const back = try Harness.init(allocator, text);
+    defer back.deinit();
+    try back.editor.setCursorPosition(Position.init(40, 1));
+    try back.sendChar('z');
+    try back.send(.backspace);
+    try std.testing.expect(back.editor.topViewLine() < 40);
+    try std.testing.expect(back.cursor().lineNumber < 40);
+}
+
+test "Helix: window mode dispatches navigation and layout commands" {
+    const cases = [_]struct { key: u21, command: []const u8 }{
+        .{ .key = 'w', .command = "workbench.action.navigateEditorGroups" },
+        .{ .key = 'v', .command = "workbench.action.splitEditorRight" },
+        .{ .key = 's', .command = "workbench.action.splitEditorDown" },
+        .{ .key = 'h', .command = "workbench.action.navigateLeft" },
+        .{ .key = 'l', .command = "workbench.action.navigateRight" },
+        .{ .key = 'j', .command = "workbench.action.navigateDown" },
+        .{ .key = 'k', .command = "workbench.action.navigateUp" },
+        .{ .key = 'o', .command = "workbench.action.closeOtherEditors" },
+        .{ .key = '=', .command = "workbench.action.evenEditorWidths" },
+    };
+    inline for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        try h.sendCtrl('w');
+        try h.sendChar(case.key);
+        try std.testing.expectEqualStrings(case.command, h.commands.last.?);
+    }
+
+    const close = try Harness.init(std.testing.allocator, "abc");
+    defer close.deinit();
+    try close.sendCtrl('w');
+    try close.sendChar('q');
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", close.commands.last.?);
+}
+
+test "Helix: space mode dispatches its commands" {
+    const cases = [_]struct { key: u21, command: []const u8 }{
+        .{ .key = 'f', .command = "workbench.action.quickOpen" },
+        .{ .key = 'b', .command = "workbench.action.quickOpen" },
+        .{ .key = 'e', .command = "workbench.view.explorer" },
+        .{ .key = 's', .command = "workbench.action.gotoSymbol" },
+        .{ .key = 'S', .command = "workbench.action.showAllSymbols" },
+        .{ .key = '/', .command = "workbench.action.findInFiles" },
+        .{ .key = 'd', .command = "workbench.panel.markers" },
+        .{ .key = 'a', .command = "editor.action.codeAction" },
+        .{ .key = 'r', .command = "editor.action.rename" },
+        .{ .key = 'k', .command = "editor.action.showHover" },
+        .{ .key = 'h', .command = "editor.action.findReferences" },
+        .{ .key = 'c', .command = "editor.action.commentLine" },
+        .{ .key = 'C', .command = "editor.action.blockComment" },
+        .{ .key = '?', .command = "workbench.action.showCommands" },
+    };
+    inline for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        try h.sendChar(' ');
+        try h.sendChar(case.key);
+        try std.testing.expectEqualStrings(case.command, h.commands.last.?);
+    }
+}
+
+test "Helix: K keeps and Alt-K removes selections matching a regex" {
+    const keep = try Harness.init(std.testing.allocator, "a b c");
+    defer keep.deinit();
+    try keep.sendChar('%');
+    try keep.sendChar('s');
+    try keep.sendText("a|b|c");
+    try keep.send(.enter);
+    try std.testing.expectEqual(@as(usize, 3), try keep.selectionCount());
+    try keep.sendChar('K');
+    try keep.sendText("a");
+    try keep.send(.enter);
+    try std.testing.expectEqual(@as(usize, 1), try keep.selectionCount());
+    try keep.expectValue("a b c");
+
+    const remove = try Harness.init(std.testing.allocator, "a b c");
+    defer remove.deinit();
+    try remove.sendChar('%');
+    try remove.sendChar('s');
+    try remove.sendText("a|b|c");
+    try remove.send(.enter);
+    try remove.sendAlt('K');
+    try remove.sendText("a");
+    try remove.send(.enter);
+    try std.testing.expectEqual(@as(usize, 2), try remove.selectionCount());
+    try remove.expectValue("a b c");
+
+    const none = try Harness.init(std.testing.allocator, "a b c");
+    defer none.deinit();
+    try none.sendChar('%');
+    try none.sendChar('s');
+    try none.sendText("a|b|c");
+    try none.send(.enter);
+    try none.sendChar('K');
+    try none.sendText("z");
+    try none.send(.enter);
+    try std.testing.expectEqual(@as(usize, 3), try none.selectionCount());
+    try std.testing.expectEqualStrings("no selections remaining", none.window.message.?);
+}
+
+test "Helix: ampersand aligns selections by cursor column" {
+    const h = try Harness.init(std.testing.allocator, "  a\n b\nc");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c");
+    try h.send(.enter);
+    try h.sendChar('&');
+    try h.expectValue("  a\n  b\n  c");
+}
+
+test "Helix: Alt-) and Alt-( rotate selection contents" {
+    const h = try Harness.init(std.testing.allocator, "a b c");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c");
+    try h.send(.enter);
+    try h.sendAlt(')');
+    try h.expectValue("c a b");
+    try h.sendAlt('(');
+    try h.expectValue("a b c");
+}
+
+test "Helix: bracket-space adds newlines above and below" {
+    const above = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer above.deinit();
+    try above.sendChar('[');
+    try above.sendChar(' ');
+    try above.expectValue("\none\ntwo");
+
+    const below = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer below.deinit();
+    try below.sendChar(']');
+    try below.sendChar(' ');
+    try below.expectValue("one\n\ntwo");
+
+    const counted = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer counted.deinit();
+    try counted.sendChar('2');
+    try counted.sendChar('[');
+    try counted.sendChar(' ');
+    try counted.expectValue("\n\none\ntwo");
+}
+
+test "Helix: counted C copies to multiple lines" {
+    const h = try Harness.init(std.testing.allocator, "a\nb\nc");
+    defer h.deinit();
+    try h.sendChar('2');
+    try h.sendChar('C');
+    try std.testing.expectEqual(@as(usize, 3), try h.selectionCount());
+    try std.testing.expectEqual(Position.init(3, 1), h.cursor());
+    try h.expectValue("a\nb\nc");
+}
+
+test "Helix: C copies a multi-line block" {
+    const h = try Harness.init(std.testing.allocator, "a\nb\nc\nd");
+    defer h.deinit();
+    try h.sendChar('x');
+    try h.sendChar('x');
+    try std.testing.expectEqual(@as(usize, 1), try h.selectionCount());
+    try h.sendChar('C');
+    try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
+    try std.testing.expectEqual(Position.init(4, 1), h.cursor());
+    try h.expectValue("a\nb\nc\nd");
+}
+
+test "Helix: r ignores a count and clears it" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendChar('3');
+    try h.sendChar('r');
+    try h.sendChar('X');
+    try h.expectValue("Xbc");
+    try h.sendChar('l');
+    try std.testing.expectEqual(Position.init(1, 2), h.cursor());
+}
+
+test "Helix: Alt-. repeats match-bracket and bracket motions" {
+    const match = try Harness.init(std.testing.allocator, "(a)");
+    defer match.deinit();
+    try match.sendChar('m');
+    try match.sendChar('m');
+    try std.testing.expectEqual(Position.init(1, 3), match.cursor());
+    try match.sendAlt('.');
+    try std.testing.expectEqual(Position.init(1, 1), match.cursor());
+
+    const bracket = try Harness.init(std.testing.allocator, "abc");
+    defer bracket.deinit();
+    try bracket.sendChar('[');
+    try bracket.sendChar('d');
+    try std.testing.expectEqual(@as(usize, 1), bracket.commands.calls);
+    try bracket.sendAlt('.');
+    try std.testing.expectEqual(@as(usize, 2), bracket.commands.calls);
+    try std.testing.expectEqualStrings("editor.action.marker.prev", bracket.commands.last.?);
+}
+
+test "Helix: K prompt Escape keeps the selections" {
+    const h = try Harness.init(std.testing.allocator, "a b c");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c");
+    try h.send(.enter);
+    try h.sendChar('K');
+    try h.sendText("a");
+    try h.send(.escape);
+    try std.testing.expectEqual(@as(usize, 3), try h.selectionCount());
+    try std.testing.expectEqual(Mode.normal, h.mode());
+}
+
+test "Helix: align and rotate contents are no-ops for one selection" {
+    const align_selection = try Harness.init(std.testing.allocator, "abc");
+    defer align_selection.deinit();
+    try align_selection.sendChar('&');
+    try align_selection.expectValue("abc");
+
+    const rotate = try Harness.init(std.testing.allocator, "abc");
+    defer rotate.deinit();
+    try rotate.sendAlt(')');
+    try rotate.expectValue("abc");
+}
+
+test "Helix: z m is a view no-op" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree");
+    defer h.deinit();
+    try h.sendChar('z');
+    try h.sendChar('m');
+    try std.testing.expectEqual(Mode.normal, h.mode());
+    try std.testing.expectEqual(Position.init(1, 1), h.cursor());
+}
+
+test "Helix: counted X ignores the count and clears it" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer h.deinit();
+    try h.sendChar('2');
+    try h.sendChar('X');
+    try h.sendChar('d');
+    try h.expectValue("two");
+    try h.sendChar('l');
+    try std.testing.expectEqual(Position.init(1, 2), h.cursor());
+}
+
+test "Helix: Alt-x preserves a backward selection direction" {
+    const h = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer h.deinit();
+    try h.engine.setSelections(&.{Selection.init(2, 4, 1, 1)});
+    try h.sendAlt('x');
+    const selection = try h.firstSelection();
+    try std.testing.expectEqual(Position.init(1, 1), selection.getPosition());
+    try std.testing.expectEqual(Position.init(2, 4), selection.getSelectionStart());
+}
+
+test "Helix: dot repeats change, line-end, append and open-below entries" {
+    const change = try Harness.init(std.testing.allocator, "abc");
+    defer change.deinit();
+    try change.sendChar('c');
+    try change.sendText("X");
+    try change.send(.escape);
+    try change.sendChar('.');
+    try change.expectValue("XXc");
+
+    const line_end = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer line_end.deinit();
+    try line_end.sendChar('A');
+    try line_end.sendText("X");
+    try line_end.send(.escape);
+    try line_end.sendChar('j');
+    try line_end.sendChar('.');
+    try line_end.expectValue("abcX\ndefX");
+
+    const append = try Harness.init(std.testing.allocator, "abc");
+    defer append.deinit();
+    try append.sendChar('a');
+    try append.sendText("X");
+    try append.send(.escape);
+    try append.sendChar('.');
+    try append.expectValue("aXXbc");
+
+    const open = try Harness.init(std.testing.allocator, "abc");
+    defer open.deinit();
+    try open.sendChar('o');
+    try open.sendText("X");
+    try open.send(.escape);
+    try open.sendChar('.');
+    try open.expectValue("abc\nX\nX");
+}
+
+test "Helix: J strips a matching line-comment token" {
+    const h = try Harness.init(std.testing.allocator, "// one\n// two");
+    defer h.deinit();
+    const service = h.editor.model.bracketPairs().languageConfigurationService;
+    var registration = try service.registry.register(h.editor.languageId(), .{
+        .comments = .{ .lineComment = .{ .comment = "//", .noIndent = null }, .blockComment = null },
+        .brackets = null,
+        .wordPattern = null,
+        .indentationRules = null,
+        .onEnterRules = null,
+        .autoClosingPairs = null,
+        .surroundingPairs = null,
+        .colorizedBracketPairs = null,
+        .autoCloseBefore = null,
+        .folding = null,
+    }, 0);
+    defer registration.dispose();
+    try h.sendChar('x');
+    try h.sendChar('J');
+    try h.expectValue("// one two");
+}
+
+test "Helix: case changes leave non-ASCII codepoints unchanged" {
+    const h = try Harness.init(std.testing.allocator, "a\u{00e9}");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('~');
+    try h.expectValue("A\u{00e9}");
+}
+
+test "Helix: Ctrl-a supports integer bases, separators and zero padding" {
+    const cases = [_]struct { from: []const u8, to: []const u8 }{
+        .{ .from = "0x10", .to = "0x11" },
+        .{ .from = "0b101", .to = "0b110" },
+        .{ .from = "0o17", .to = "0o20" },
+        .{ .from = "1_000", .to = "1_001" },
+        .{ .from = "007", .to = "008" },
+        .{ .from = "-5", .to = "-4" },
+    };
+    inline for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, case.from);
+        defer h.deinit();
+        try h.sendChar('%');
+        try h.sendCtrl('a');
+        try h.expectValue(case.to);
+    }
+}
+
+test "Helix: Alt-) groups selection contents by count" {
+    const h = try Harness.init(std.testing.allocator, "a b c d");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c|d");
+    try h.send(.enter);
+    try h.sendChar('2');
+    try h.sendAlt(')');
+    try h.expectValue("b a d c");
+}
+
+test "Helix: cursor and text-object commands cover word and bracket pairs" {
+    const objects = [_]struct { text: []const u8, column: usize, kind: u21, expected: []const u8 }{
+        .{ .text = "f(abc)", .column = 3, .kind = '(', .expected = "f()" },
+        .{ .text = "f[abc]", .column = 3, .kind = '[', .expected = "f[]" },
+        .{ .text = "f{abc}", .column = 3, .kind = '{', .expected = "f{}" },
+        .{ .text = "x = \"hello\";", .column = 7, .kind = '"', .expected = "x = \"\";" },
+        .{ .text = "x = 'hello';", .column = 7, .kind = '\'', .expected = "x = '';" },
+        .{ .text = "x = `hello`;", .column = 7, .kind = '`', .expected = "x = ``;" },
+        .{ .text = "hello world", .column = 3, .kind = 'w', .expected = " world" },
+        .{ .text = "hello world", .column = 3, .kind = 'W', .expected = " world" },
+    };
+    inline for (objects) |case| {
+        const h = try Harness.init(std.testing.allocator, case.text);
+        defer h.deinit();
+        try h.editor.setCursorPosition(Position.init(1, case.column));
+        try h.sendChar('m');
+        try h.sendChar('i');
+        try h.sendChar(case.kind);
+        try h.sendChar('d');
+        try h.expectValue(case.expected);
+    }
+}
+
+test "Helix: unsupported history, shell, window and space keys report status" {
+    const history = try Harness.init(std.testing.allocator, "abc");
+    defer history.deinit();
+    try history.sendAlt('u');
+    try std.testing.expectEqualStrings("Helix: earlier history unavailable", history.window.message.?);
+    try history.sendAlt('U');
+    try std.testing.expectEqualStrings("Helix: later history unavailable", history.window.message.?);
+    try history.sendChar('g');
+    try history.sendChar('.');
+    try history.sendChar('g');
+    try history.sendChar('w');
+    try std.testing.expectEqual(@as(usize, 1), history.window.word_hint_requests);
+    try history.sendChar('|');
+    try std.testing.expectEqualStrings("Helix: shell commands unavailable", history.window.message.?);
+    try history.sendChar('$');
+    try std.testing.expectEqualStrings("Helix: shell commands unavailable", history.window.message.?);
+    try history.sendCtrl('z');
+    try std.testing.expectEqualStrings("Helix: suspend unavailable", history.window.message.?);
+
+    const window = try Harness.init(std.testing.allocator, "abc");
+    defer window.deinit();
+    try window.sendCtrl('w');
+    try window.sendChar('t');
+    try std.testing.expectEqualStrings("Helix: window command unavailable", window.window.message.?);
+
+    const space = try Harness.init(std.testing.allocator, "abc");
+    defer space.deinit();
+    try space.sendChar(' ');
+    try space.sendChar('j');
+    try std.testing.expectEqualStrings("Helix: command unavailable", space.window.message.?);
+
+    const bracket = try Harness.init(std.testing.allocator, "abc");
+    defer bracket.deinit();
+    try bracket.sendChar('[');
+    try bracket.sendChar('p');
+    try std.testing.expectEqualStrings("Helix: unimpaired motion unavailable", bracket.window.message.?);
+}
+
+test "Helix: documented TUI aliases stay available" {
+    const zero = try Harness.init(std.testing.allocator, "abc");
+    defer zero.deinit();
+    try zero.sendChar('l');
+    try zero.sendChar('l');
+    try zero.sendChar('0');
+    try std.testing.expectEqual(Position.init(1, 1), zero.cursor());
+
+    const caret = try Harness.init(std.testing.allocator, "  abc");
+    defer caret.deinit();
+    try caret.sendChar('l');
+    try caret.sendChar('l');
+    try caret.sendChar('l');
+    try caret.sendChar('^');
+    try std.testing.expectEqual(Position.init(1, 3), caret.cursor());
+
+    const bounds = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer bounds.deinit();
+    try bounds.sendChar('V');
+    try bounds.sendChar('d');
+    try bounds.expectValue("two");
+
+    const newline = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer newline.deinit();
+    try newline.send(.enter);
+    try std.testing.expectEqual(Position.init(2, 1), newline.cursor());
+
+    const backspace = try Harness.init(std.testing.allocator, "abc");
+    defer backspace.deinit();
+    try backspace.sendChar('l');
+    try backspace.send(.backspace);
+    try std.testing.expectEqual(Position.init(1, 1), backspace.cursor());
+
+    const delete = try Harness.init(std.testing.allocator, "abc");
+    defer delete.deinit();
+    try delete.send(.delete);
+    try delete.expectValue("bc");
+
+    const redo = try Harness.init(std.testing.allocator, "abc");
+    defer redo.deinit();
+    try redo.sendChar('i');
+    try redo.sendText("X");
+    try redo.send(.escape);
+    try redo.sendChar('u');
+    try redo.expectValue("abc");
+    try redo.sendCtrl('r');
+    try redo.expectValue("Xabc");
+}
+
+test "Helix: a on the final grapheme appends a line ending" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.sendChar('g');
+    try h.sendChar('l');
+    try h.sendChar('a');
+    try h.sendText("X");
+    try h.send(.escape);
+    try h.expectValue("abcX\n");
+}
+
+test "Helix: g. jumps to the last edit position from undo history" {
+    const insert = try Harness.init(std.testing.allocator, "abc");
+    defer insert.deinit();
+    try insert.sendChar('i');
+    try insert.sendText("XY");
+    try insert.send(.escape);
+    try insert.sendChar('g');
+    try insert.sendChar('l');
+    try insert.sendChar('g');
+    try insert.sendChar('.');
+    try std.testing.expectEqual(Position.init(1, 3), insert.cursor());
+
+    const replacement = try Harness.init(std.testing.allocator, "abc");
+    defer replacement.deinit();
+    try replacement.sendChar('r');
+    try replacement.sendChar('X');
+    try replacement.sendChar('g');
+    try replacement.sendChar('l');
+    try replacement.sendChar('g');
+    try replacement.sendChar('.');
+    try std.testing.expectEqual(Position.init(1, 2), replacement.cursor());
+
+    const undo = try Harness.init(std.testing.allocator, "abc");
+    defer undo.deinit();
+    try undo.sendChar('i');
+    try undo.sendText("X");
+    try undo.send(.escape);
+    try undo.sendChar('i');
+    try undo.sendText("Y");
+    try undo.send(.escape);
+    try undo.sendChar('u');
+    try undo.sendChar('g');
+    try undo.sendChar('l');
+    try undo.sendChar('g');
+    try undo.sendChar('.');
+    try std.testing.expectEqual(Position.init(1, 2), undo.cursor());
+
+    const empty = try Harness.init(std.testing.allocator, "abc");
+    defer empty.deinit();
+    try empty.sendChar('g');
+    try empty.sendChar('l');
+    try empty.sendChar('g');
+    try empty.sendChar('.');
+    try std.testing.expectEqual(Position.init(1, 3), empty.cursor());
 }

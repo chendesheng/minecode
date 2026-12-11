@@ -50,6 +50,8 @@ pub const Mode = enum {
     search_backward,
     select_regex,
     split_regex,
+    keep_selections,
+    remove_selections,
     surround_add,
     surround_delete,
     surround_replace,
@@ -57,8 +59,26 @@ pub const Mode = enum {
 
 const CaseMode = enum { smart, ignore, sensitive };
 
+/// The command that entered insert mode. Helix's `.` replays this command
+/// before replaying the typed insert events.
+const InsertEntry = enum {
+    insert,
+    append,
+    line_start,
+    line_end,
+    open_above,
+    open_below,
+    change,
+};
+
 const Find = struct { char: u21, forward: bool, till: bool };
 const FindMotion = struct { find: Find, count: usize, extend: bool };
+const LastMotion = union(enum) {
+    find: FindMotion,
+    match_bracket,
+    bracket_next,
+    bracket_prev,
+};
 const RecordedKey = struct { key: ui.Key, mods: ui.Modifiers };
 
 const RegisterEntry = struct {
@@ -200,6 +220,9 @@ pub const HelixEngine = struct {
     mode: Mode = .normal,
     /// The mode a minor mode returns to; set when a minor mode is entered.
     minor_select: bool = false,
+    /// `Z` enters Helix's sticky view mode: view commands stay in that mode
+    /// until Escape instead of returning after one command like `z`.
+    sticky_view: bool = false,
     /// Whether a prompt was entered from select mode.
     prompt_select: bool = false,
     count: usize = 0,
@@ -211,7 +234,7 @@ pub const HelixEngine = struct {
     pending_find: ?Find = null,
     pending_text_object: ?bool = null,
     surround: ?SurroundState = null,
-    last_find: ?FindMotion = null,
+    last_motion: ?LastMotion = null,
     last_macro: ?usize = null,
     command_buffer: std.ArrayList(u8),
     search_buffer: std.ArrayList(u8),
@@ -249,6 +272,9 @@ pub const HelixEngine = struct {
     /// Whether Esc restores the cursor one grapheme to the left. Only
     /// Helix's `append_mode` (`a`) does that.
     insert_restore_cursor: bool = false,
+    /// Command that most recently entered insert mode, replayed by `.`.
+    /// Null until an insert command has run, so `.` is a no-op at startup.
+    last_insert_entry: ?InsertEntry = null,
     insert_group: bool = false,
     registers: *Registers,
     owns_registers: bool = false,
@@ -382,6 +408,8 @@ pub const HelixEngine = struct {
             .search_backward => std.fmt.bufPrint(&self.status_buf, "?{s}", .{self.search_buffer.items}) catch "?",
             .select_regex => std.fmt.bufPrint(&self.status_buf, "s/{s}", .{self.regex_buffer.items}) catch "s/",
             .split_regex => std.fmt.bufPrint(&self.status_buf, "S/{s}", .{self.regex_buffer.items}) catch "S/",
+            .keep_selections => std.fmt.bufPrint(&self.status_buf, "keep:{s}", .{self.regex_buffer.items}) catch "keep:",
+            .remove_selections => std.fmt.bufPrint(&self.status_buf, "remove:{s}", .{self.regex_buffer.items}) catch "remove:",
             .surround_add => "ms",
             .surround_delete => "md",
             .surround_replace => "mr",
@@ -434,7 +462,16 @@ pub const HelixEngine = struct {
             }
         }
         errdefer self.editor_closed = false;
+        const count_was_active = self.count_active;
         const consumed = try self.dispatchKey(event);
+        // Helix clears the count after a completed keymap event unless the
+        // key opened a prefix/prompt or was itself a count digit. Commands
+        // that do not consume a count (paste, replace, insert-entry, ...)
+        // must not leak it into the next command.
+        if (!self.isCommandPrefix() and !isCountDigitEvent(event, count_was_active)) {
+            self.count = 0;
+            self.count_active = false;
+        }
         if (self.editor_closed) {
             // `:q`, `:q!`, `:wq`, `:x`, `:bd` and the window close commands
             // can destroy the editor while the key is being handled. The tab
@@ -462,6 +499,7 @@ pub const HelixEngine = struct {
             .command_line => self.handleCommandLine(event),
             .search_forward, .search_backward => self.handleSearchInput(event),
             .select_regex, .split_regex => self.handleRegexInput(event),
+            .keep_selections, .remove_selections => self.handleSelectionFilterInput(event),
             .surround_add, .surround_delete, .surround_replace => self.handleSurroundInput(event),
             else => self.handleNormalKey(event),
         };
@@ -773,7 +811,10 @@ pub const HelixEngine = struct {
 
     fn isLinewiseSelection(self: *HelixEngine, selection: Selection) bool {
         if (selection.isEmpty() or selection.startColumn != 1) return false;
-        if (selection.endLineNumber > selection.startLineNumber and selection.endColumn == 1) return true;
+        // Helix requires the selected slice to span at least two lines before
+        // it is linewise; a one-line range is never linewise.
+        if (selection.endLineNumber <= selection.startLineNumber) return false;
+        if (selection.endColumn == 1) return true;
         return selection.endLineNumber == self.editor.model.getLineCount() and
             selection.endColumn == self.lineMaxColumn(selection.endLineNumber);
     }
@@ -1283,6 +1324,14 @@ pub const HelixEngine = struct {
                     if (iterator.nextCodepoint()) |char| try self.replaceChars(char);
                     return true;
                 },
+                .enter => {
+                    try self.replaceChars('\n');
+                    return true;
+                },
+                .tab => {
+                    try self.replaceChars('\t');
+                    return true;
+                },
                 .escape => {
                     self.mode = if (self.minor_select) .select else .normal;
                     return true;
@@ -1347,18 +1396,22 @@ pub const HelixEngine = struct {
                 return true;
             },
             .backspace => {
+                self.desired_column = null;
                 try self.moveChar(false, false, 1);
                 return true;
             },
             .delete => {
+                self.desired_column = null;
                 try self.deleteSelections(true);
                 return true;
             },
             .left => {
+                self.desired_column = null;
                 try self.moveChar(false, self.extendMode(), self.takeCount());
                 return true;
             },
             .right => {
+                self.desired_column = null;
                 try self.moveChar(true, self.extendMode(), self.takeCount());
                 return true;
             },
@@ -1371,22 +1424,33 @@ pub const HelixEngine = struct {
                 return true;
             },
             .home => {
+                self.desired_column = null;
                 try self.gotoLineBoundary(.start, self.extendMode());
                 return true;
             },
             .end => {
+                self.desired_column = null;
                 try self.gotoLineBoundary(.end, self.extendMode());
                 return true;
             },
             .page_up => {
+                self.desired_column = null;
                 try self.page(false, self.extendMode());
                 return true;
             },
             .page_down => {
+                self.desired_column = null;
                 try self.page(true, self.extendMode());
                 return true;
             },
-            .insert, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .tab, .backtab, .paste_start, .paste_end => return false,
+            .tab => {
+                self.desired_column = null;
+                if (self.history) |history| {
+                    _ = try history.goForward();
+                }
+                return true;
+            },
+            .insert, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .backtab, .paste_start, .paste_end => return false,
         }
     }
 
@@ -1426,7 +1490,7 @@ pub const HelixEngine = struct {
             'T' => self.pending_find = .{ .char = 0, .forward = false, .till = true },
             '0' => try self.gotoLineBoundary(.start, self.extendMode()),
             '^' => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
-            '$' => try self.gotoLineBoundary(.end, self.extendMode()),
+            '|', '$', '!' => self.window.setMessage("Helix: shell commands unavailable"),
             'G' => {
                 // Helix `goto_line`: a counted jump only. Bare `G` is a
                 // no-op; the last line is `ge` (`goto_last_line`).
@@ -1454,10 +1518,12 @@ pub const HelixEngine = struct {
             },
             'z' => {
                 self.minor_select = self.extendMode();
+                self.sticky_view = false;
                 self.mode = .view_mode;
             },
             'Z' => {
                 self.minor_select = self.extendMode();
+                self.sticky_view = true;
                 self.mode = .view_mode;
             },
             ':' => {
@@ -1488,14 +1554,16 @@ pub const HelixEngine = struct {
             '_' => try self.trimSelections(),
             ',' => try self.keepPrimary(),
             'C' => try self.copySelection(true),
-            '(' => try self.rotatePrimary(false),
-            ')' => try self.rotatePrimary(true),
+            'K' => try self.beginSelectionFilter(false),
+            '&' => try self.alignSelections(),
+            '(' => try self.rotatePrimary(false, self.takeCount()),
+            ')' => try self.rotatePrimary(true, self.takeCount()),
             'd' => try self.deleteSelections(true),
             'c' => try self.changeSelections(true),
             'y' => try self.yankSelections(),
-            'p' => try self.paste(true),
-            'P' => try self.paste(false),
-            'R' => try self.replaceWithYanked(),
+            'p' => try self.paste(true, self.takeCount()),
+            'P' => try self.paste(false, self.takeCount()),
+            'R' => try self.replaceWithYanked(self.takeCount()),
             'r' => self.pending_replace = true,
             '~' => try self.switchCase(.toggle),
             '`' => try self.switchCase(.lower),
@@ -1547,6 +1615,7 @@ pub const HelixEngine = struct {
             'x' => try self.incrementNumbers(-1, self.takeCount()),
             'd' => try self.halfPage(true, self.extendMode()),
             'u' => try self.halfPage(false, self.extendMode()),
+            'z' => self.window.setMessage("Helix: suspend unavailable"),
             'f' => try self.page(true, self.extendMode()),
             'b' => try self.page(false, self.extendMode()),
             else => {},
@@ -1558,16 +1627,30 @@ pub const HelixEngine = struct {
         switch (char) {
             '.' => {
                 const count = self.takeCount();
-                if (self.last_find) |motion| {
+                if (self.last_motion) |motion| switch (motion) {
                     // Helix Editor::repeat_last_motion repeats the captured
                     // motion, including its original count and extend mode.
-                    for (0..count) |_| try self.findChar(motion.find.char, motion.find.forward, motion.find.till, motion.count, motion.extend);
-                }
+                    .find => |find| for (0..count) |_| try self.findChar(find.find.char, find.find.forward, find.find.till, find.count, find.extend),
+                    .match_bracket => for (0..count) |_| try self.matchBracket(),
+                    .bracket_next => for (0..count) |_| {
+                        _ = try self.commands.execute("editor.action.marker.next");
+                    },
+                    .bracket_prev => for (0..count) |_| {
+                        _ = try self.commands.execute("editor.action.marker.prev");
+                    },
+                };
             },
             ';' => try self.flipSelections(),
             ':' => try self.ensureSelectionsForward(),
+            'u' => self.window.setMessage("Helix: earlier history unavailable"),
+            'U' => self.window.setMessage("Helix: later history unavailable"),
+            '|' => self.window.setMessage("Helix: shell commands unavailable"),
+            '!' => self.window.setMessage("Helix: shell commands unavailable"),
             ',' => try self.removePrimary(),
             'C' => try self.copySelection(false),
+            'K' => try self.beginSelectionFilter(true),
+            '(' => try self.rotateSelectionContents(false, self.takeOptionalCount()),
+            ')' => try self.rotateSelectionContents(true, self.takeOptionalCount()),
             'J' => try self.joinSelections(true),
             'd' => try self.deleteSelections(false),
             'c' => try self.changeSelections(false),
@@ -1588,6 +1671,13 @@ pub const HelixEngine = struct {
 
     fn extendMode(self: *HelixEngine) bool {
         return self.mode == .select or self.minor_select;
+    }
+
+    /// Helix `exit_select_mode`: commands that edit through a register leave
+    /// select mode and return to normal.
+    fn exitSelectMode(self: *HelixEngine) void {
+        if (self.mode == .select) self.mode = .normal;
+        self.minor_select = false;
     }
 
     fn primaryHead(self: *HelixEngine) Position {
@@ -1741,15 +1831,22 @@ pub const HelixEngine = struct {
 
     fn gotoPosition(self: *HelixEngine, position: Position, extend: bool) !void {
         const clamped = self.clampPosition(position);
-        if (extend) {
-            const selections = try self.getSelections();
-            defer self.allocator.free(selections);
-            if (selections.len == 0) return;
-            const anchor = selections[0].getSelectionStart();
-            try self.setSelections(&[_]Selection{Selection.init(anchor.lineNumber, anchor.column, clamped.lineNumber, clamped.column)});
-        } else {
-            try self.setSelections(&[_]Selection{Selection.init(clamped.lineNumber, clamped.column, clamped.lineNumber, clamped.column)});
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        if (selections.len == 0) return;
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const target_offset = self.editor.model.getOffsetAt(clamped);
+        const updated = try self.allocator.alloc(Selection, selections.len);
+        defer self.allocator.free(updated);
+        for (selections, 0..) |selection, index| {
+            if (extend) {
+                updated[index] = self.selectionFromRange(try helixSelection.readerPutCursor(&text, self.selectionRange(selection), target_offset, true));
+            } else {
+                updated[index] = self.selectionFromRange(try helixSelection.ensureReaderInvariants(&text, helixSelection.Range.point(target_offset)));
+            }
         }
+        try self.setMovedSelections(&text, updated);
     }
 
     // Helix commands.rs: goto_line_impl and goto_line_without_jumplist. `G`
@@ -1845,11 +1942,11 @@ pub const HelixEngine = struct {
             updated[index] = self.selectionFromRange(helixSelection.putCursor(text.items, origin, target, true));
         }
         try self.setNormalizedSelections(updated);
-        self.last_find = .{
+        self.last_motion = .{ .find = .{
             .find = .{ .char = char, .forward = forward, .till = till },
             .count = count,
             .extend = extend,
-        };
+        } };
     }
 
     /// Helix `scroll()`: move the viewport by `offset` view lines. With
@@ -2042,6 +2139,16 @@ pub const HelixEngine = struct {
         return self.editor.model.getOffsetAt(Position.init(line, 1));
     }
 
+    /// Helix `goto_last_line`/`goto_line` skip a trailing blank line instead
+    /// of landing on the empty line created by a final newline.
+    fn lastContentLine(self: *HelixEngine) usize {
+        const line_count = self.editor.model.getLineCount();
+        if (line_count <= 1) return 1;
+        const content = self.editor.model.getLineContent(line_count) catch return line_count;
+        defer content.deinit();
+        return if (content.items.len == 0) line_count - 1 else line_count;
+    }
+
     fn extendToLineBounds(self: *HelixEngine, include_break: bool) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2049,7 +2156,12 @@ pub const HelixEngine = struct {
         defer self.allocator.free(updated);
         for (selections, 0..) |selection, index| {
             const range = try self.lineBoundsRange(selection, include_break);
-            updated[index] = Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+            // Helix preserves the range direction (`with_direction`), so the
+            // block cursor stays at the original end of a backward selection.
+            updated[index] = if (selection.getDirection() == .RTL)
+                Selection.init(range.endLineNumber, range.endColumn, range.startLineNumber, range.startColumn)
+            else
+                Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
         }
         try self.setNormalizedSelections(updated);
     }
@@ -2112,35 +2224,171 @@ pub const HelixEngine = struct {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len <= 1) {
-            if (selections.len == 1) {
-                const position = selections[0].getPosition();
-                try self.setNormalizedSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, position.lineNumber, position.column)});
-            }
+            self.window.setMessage("no selections remaining");
             return;
         }
         try self.setNormalizedSelections(selections[1..]);
     }
 
-    fn rotatePrimary(self: *HelixEngine, forward: bool) !void {
+    fn rotatePrimary(self: *HelixEngine, forward: bool, count: usize) !void {
         // Selection order carries Helix's primary selection, so this command
         // must not sort the selections the way normalization does.
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len <= 1) return;
+        const step = @max(count, 1) % selections.len;
         const rotated = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(rotated);
-        if (forward) {
-            rotated[selections.len - 1] = selections[0];
-            for (selections[1..], 0..) |selection, index| rotated[index] = selection;
-        } else {
-            rotated[0] = selections[selections.len - 1];
-            for (selections[0 .. selections.len - 1], 0..) |selection, index| rotated[index + 1] = selection;
+        for (0..selections.len) |index| {
+            const source = if (forward)
+                (index + step) % selections.len
+            else
+                (index + selections.len - step) % selections.len;
+            rotated[index] = selections[source];
         }
         try self.setSelections(rotated);
     }
 
     fn isLinewiseRange(self: *HelixEngine, selection: Selection) bool {
         return self.isLinewiseSelection(selection);
+    }
+
+    /// Helix `align_selections`: pad the text before each selection so the
+    /// cursor columns line up within each selection column group.
+    fn alignSelections(self: *HelixEngine) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const normalized = try self.normalizeSelections(selections);
+        defer self.allocator.free(normalized);
+        if (normalized.len <= 1) return;
+
+        const Group = struct { max_column: usize = 0, indices: std.ArrayList(usize) };
+        var groups: std.ArrayList(Group) = .empty;
+        defer {
+            for (groups.items) |*group| group.indices.deinit(self.allocator);
+            groups.deinit(self.allocator);
+        }
+        var column_index: usize = 0;
+        var previous_line: usize = 0;
+        for (normalized, 0..) |selection, index| {
+            const cursor = self.selectionCursor(selection);
+            if (index > 0 and cursor.lineNumber == previous_line) {
+                column_index += 1;
+            } else {
+                column_index = 0;
+            }
+            previous_line = cursor.lineNumber;
+            if (column_index >= groups.items.len) {
+                try groups.append(self.allocator, .{ .indices = std.ArrayList(usize).empty });
+            }
+            const group = &groups.items[column_index];
+            try group.indices.append(self.allocator, index);
+            group.max_column = @max(group.max_column, cursor.column);
+        }
+
+        const Padding = struct { offset: usize, len: usize };
+        var padding_edits: std.ArrayList(Padding) = .empty;
+        defer padding_edits.deinit(self.allocator);
+        const starts = try self.allocator.alloc(usize, normalized.len);
+        defer self.allocator.free(starts);
+        for (normalized, 0..) |selection, index| {
+            starts[index] = self.editor.model.getOffsetAt(selection.getStartPosition());
+        }
+
+        var edits = ArrayList(PendingEdit).init(self.allocator);
+        defer edits.deinit();
+        var owned: std.ArrayList([]u8) = .empty;
+        defer {
+            for (owned.items) |text| self.allocator.free(text);
+            owned.deinit(self.allocator);
+        }
+        for (groups.items) |group| {
+            for (group.indices.items) |index| {
+                const selection = normalized[index];
+                const cursor = self.selectionCursor(selection);
+                if (cursor.column >= group.max_column) continue;
+                const padding = group.max_column - cursor.column;
+                const spaces = try self.allocator.alloc(u8, padding);
+                @memset(spaces, ' ');
+                errdefer self.allocator.free(spaces);
+                try owned.append(self.allocator, spaces);
+                const start = selection.getStartPosition();
+                try padding_edits.append(self.allocator, .{ .offset = starts[index], .len = padding });
+                try edits.append(.{
+                    .range = Range.fromPositions(start, start),
+                    .text = spaces,
+                });
+            }
+        }
+        if (edits.items.len == 0) return;
+        self.beginUndoGroup();
+        defer self.endUndoGroup();
+        try self.applyEditBatch(edits.items, .cursor_start);
+
+        // Helix maps the original selections through the padding changes; the
+        // inserted spaces land before the selection, so every padding edit at
+        // or before a selection start shifts that selection right.
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const updated = try self.allocator.alloc(Selection, normalized.len);
+        defer self.allocator.free(updated);
+        for (normalized, 0..) |_, index| {
+            var shift: usize = 0;
+            for (padding_edits.items) |padding| {
+                if (padding.offset <= starts[index]) shift += padding.len;
+            }
+            const offset = @min(starts[index] + shift, text.len);
+            updated[index] = self.selectionFromRange(try helixSelection.ensureReaderInvariants(&text, helixSelection.Range.point(offset)));
+        }
+        try self.setNormalizedSelections(updated);
+    }
+
+    /// Helix `rotate_selection_contents_*`: rotate the text fragments among
+    /// the selections. Without a count the whole set is one group.
+    fn rotateSelectionContents(self: *HelixEngine, forward: bool, group_count: ?usize) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const normalized = try self.normalizeSelections(selections);
+        defer self.allocator.free(normalized);
+        if (normalized.len <= 1) return;
+
+        const ranges = try self.allocator.alloc(Range, normalized.len);
+        defer self.allocator.free(ranges);
+        const texts = try self.allocator.alloc([]u8, normalized.len);
+        defer {
+            for (texts) |text| self.allocator.free(text);
+            self.allocator.free(texts);
+        }
+        for (normalized, 0..) |selection, index| {
+            ranges[index] = Range.init(
+                selection.startLineNumber,
+                selection.startColumn,
+                selection.endLineNumber,
+                selection.endColumn,
+            );
+            texts[index] = try self.rangeText(ranges[index]);
+        }
+
+        var edits = ArrayList(PendingEdit).init(self.allocator);
+        defer edits.deinit();
+        const len = normalized.len;
+        const group = std.math.clamp(group_count orelse len, 1, len);
+        var start: usize = 0;
+        while (start < len) : (start += group) {
+            const end = @min(start + group, len);
+            const count = end - start;
+            for (start..end) |index| {
+                const local = index - start;
+                const source = if (forward)
+                    start + (local + count - 1) % count
+                else
+                    start + (local + 1) % count;
+                try edits.append(.{ .range = ranges[index], .text = texts[source] });
+            }
+        }
+        self.beginUndoGroup();
+        defer self.endUndoGroup();
+        try self.applyEditBatch(edits.items, .inserted_range);
     }
 
     // ------------------------------------------------------------------
@@ -2276,6 +2524,7 @@ pub const HelixEngine = struct {
         }
         try self.beginInsertRanges(insert_ranges);
         self.insert_restore_cursor = false;
+        self.last_insert_entry = .change;
         self.mode = .insert;
         self.insert_group = true;
         self.resetInsertRecording();
@@ -2284,6 +2533,7 @@ pub const HelixEngine = struct {
     }
 
     fn yankSelections(self: *HelixEngine) !void {
+        defer self.exitSelectMode();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
@@ -2303,7 +2553,8 @@ pub const HelixEngine = struct {
         if (try self.setRegisterFromRanges(normalized, ranges.items, &texts)) self.editor.flashRanges(ranges.items);
     }
 
-    fn paste(self: *HelixEngine, after: bool) !void {
+    fn paste(self: *HelixEngine, after: bool, count: usize) !void {
+        defer self.exitSelectMode();
         var loaded = (try self.readRegister(self.takeRegister())) orelse return;
         defer loaded.deinit(self.allocator);
         const register = &loaded;
@@ -2324,37 +2575,48 @@ pub const HelixEngine = struct {
         for (normalized, 0..) |selection, index| {
             const entry = register.entries.items[if (register.entries.items.len == 1) 0 else @min(index, register.entries.items.len - 1)];
             const range = try self.effectiveRange(selection);
+            const repeated = try self.repeatText(entry.text, count);
             if (entry.linewise) {
                 const start_line = selection.startLineNumber;
                 var end_line = selection.endLineNumber;
                 if (end_line > start_line and selection.endColumn == 1) end_line -= 1;
-                if (after) {
-                    if (end_line < self.editor.model.getLineCount()) {
-                        const text = try self.withTrailingNewline(entry.text, true, false);
-                        try owned.append(self.allocator, text);
-                        try edits.append(.{ .range = Range.init(end_line + 1, 1, end_line + 1, 1), .text = text });
-                    } else {
-                        const text = try self.withTrailingNewline(entry.text, true, true);
-                        try owned.append(self.allocator, text);
-                        try edits.append(.{ .range = Range.init(end_line, self.lineMaxColumn(end_line), end_line, self.lineMaxColumn(end_line)), .text = text });
-                    }
-                } else {
-                    const text = try self.withTrailingNewline(entry.text, true, false);
-                    try owned.append(self.allocator, text);
-                    try edits.append(.{ .range = Range.init(start_line, 1, start_line, 1), .text = text });
-                }
+                const text = if (after and end_line < self.editor.model.getLineCount())
+                    try self.withTrailingNewline(repeated, true, false)
+                else if (after)
+                    try self.withTrailingNewline(repeated, true, true)
+                else
+                    try self.withTrailingNewline(repeated, true, false);
+                self.allocator.free(repeated);
+                try owned.append(self.allocator, text);
+                const position = if (after)
+                    if (end_line < self.editor.model.getLineCount())
+                        Position.init(end_line + 1, 1)
+                    else
+                        Position.init(end_line, self.lineMaxColumn(end_line))
+                else
+                    Position.init(start_line, 1);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text });
             } else {
+                try owned.append(self.allocator, repeated);
                 const position = if (after)
                     (if (range.isEmpty()) try self.positionAfter(selection.getPosition()) else range.endPosition())
                 else
                     selection.getStartPosition();
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = entry.text });
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = repeated });
             }
         }
         if (edits.items.len == 0) return;
         self.beginUndoGroup();
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .inserted_range);
+    }
+
+    /// Helix `paste_impl::map_value`: repeat the register text `count` times.
+    fn repeatText(self: *HelixEngine, text: []const u8, count: usize) ![]u8 {
+        const copies = @max(count, 1);
+        const output = try self.allocator.alloc(u8, text.len * copies);
+        for (0..copies) |index| @memcpy(output[index * text.len ..][0..text.len], text);
+        return output;
     }
 
     fn withTrailingNewline(self: *HelixEngine, text: []const u8, trailing: bool, leading: bool) ![]u8 {
@@ -2368,7 +2630,8 @@ pub const HelixEngine = struct {
         return output.toOwnedSlice(self.allocator);
     }
 
-    fn replaceWithYanked(self: *HelixEngine) !void {
+    fn replaceWithYanked(self: *HelixEngine, count: usize) !void {
+        defer self.exitSelectMode();
         var loaded = (try self.readRegister(self.takeRegister())) orelse return;
         defer loaded.deinit(self.allocator);
         const register = &loaded;
@@ -2393,7 +2656,9 @@ pub const HelixEngine = struct {
                 if (end_line > selection.startLineNumber and selection.endColumn == 1) end_line -= 1;
                 range = try self.linewiseRange(selection.startLineNumber, end_line - selection.startLineNumber + 1);
             }
-            const text = try self.withTrailingNewline(entry.text, entry.linewise, false);
+            const repeated = try self.repeatText(entry.text, count);
+            const text = try self.withTrailingNewline(repeated, entry.linewise, false);
+            self.allocator.free(repeated);
             try owned.append(self.allocator, text);
             try edits.append(.{ .range = range, .text = text });
         }
@@ -2404,6 +2669,7 @@ pub const HelixEngine = struct {
     }
 
     fn replaceChars(self: *HelixEngine, char: u21) !void {
+        defer self.exitSelectMode();
         var encoded: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(char, &encoded) catch return;
         const selections = try self.getSelections();
@@ -2421,21 +2687,18 @@ pub const HelixEngine = struct {
         }
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
+            if (range.isEmpty()) continue;
             const text = try self.rangeText(range);
             defer self.allocator.free(text);
             var replacement: std.ArrayList(u8) = .empty;
             errdefer replacement.deinit(self.allocator);
+            // Helix maps each grapheme of the selection to the replacement
+            // character, including line endings.
             var index: usize = 0;
             while (index < text.len) {
-                if (text[index] == '\n') {
-                    try replacement.append(self.allocator, '\n');
-                    index += 1;
-                    continue;
-                }
                 try replacement.appendSlice(self.allocator, encoded[0..len]);
-                index += std.unicode.utf8ByteSequenceLength(text[index]) catch 1;
+                index = helixSelection.nextGraphemeBoundary(text, index);
             }
-            if (replacement.items.len == 0) try replacement.appendSlice(self.allocator, encoded[0..len]);
             const slice = try replacement.toOwnedSlice(self.allocator);
             try owned.append(self.allocator, slice);
             try edits.append(.{ .range = range, .text = slice });
@@ -2449,6 +2712,7 @@ pub const HelixEngine = struct {
     const CaseChange = enum { toggle, lower, upper };
 
     fn switchCase(self: *HelixEngine, change: CaseChange) !void {
+        defer self.exitSelectMode();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
@@ -2522,6 +2786,28 @@ pub const HelixEngine = struct {
         defer text.deinit();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
+        // Helix `append_mode` makes room at the end of the document before
+        // entering insert mode, so `a` on the final grapheme appends a line
+        // ending even before any text is typed.
+        if (kind == .after and text.items.len > 0) {
+            var at_end = false;
+            for (selections) |selection| {
+                const range = self.selectionRange(selection);
+                if (!range.isEmpty() and range.upper() == text.items.len) {
+                    at_end = true;
+                    break;
+                }
+            }
+            if (at_end) {
+                const cursors = try self.allocator.alloc(Position, selections.len);
+                defer self.allocator.free(cursors);
+                for (selections, 0..) |selection, index| cursors[index] = selection.getPosition();
+                const end = self.editor.model.getPositionAt(text.items.len);
+                try self.editor.applyEdits(&.{.{ .range = Range.fromPositions(end, end), .text = "\n" }}, cursors);
+                text.deinit();
+                text = try self.modelValue();
+            }
+        }
         // Preserve selection order: index 0 is Helix's primary selection.
         const ordered = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(ordered);
@@ -2556,6 +2842,12 @@ pub const HelixEngine = struct {
         errdefer self.endUndoGroup();
         try self.beginInsertRanges(ranges);
         self.insert_restore_cursor = kind == .after;
+        self.last_insert_entry = switch (kind) {
+            .before => .insert,
+            .after => .append,
+            .line_start => .line_start,
+            .line_end => .line_end,
+        };
         self.mode = .insert;
         self.insert_group = true;
         self.resetInsertRecording();
@@ -2608,6 +2900,7 @@ pub const HelixEngine = struct {
         }
         try self.beginInsertRanges(ranges);
         self.insert_restore_cursor = false;
+        self.last_insert_entry = if (above) .open_above else .open_below;
         self.mode = .insert;
         self.insert_group = true;
         self.resetInsertRecording();
@@ -2757,8 +3050,17 @@ pub const HelixEngine = struct {
                 try self.finishInsert();
                 return true;
             },
+            .tab => {
+                try self.smartTab();
+                return true;
+            },
             .backtab => {
                 self.editor.dispatchEditorKeyWithFallback(event, .{ .key = .{ .text = "\t" } });
+                return true;
+            },
+            .home => {
+                try self.insertGotoLineStart();
+                try self.syncInsertRangesToCursor();
                 return true;
             },
             .backspace => if (event.mods.alt) {
@@ -2773,6 +3075,10 @@ pub const HelixEngine = struct {
             else => {},
         }
         self.editor.dispatchEditorKey(event);
+        switch (event.key) {
+            .left, .right, .up, .down, .end, .page_up, .page_down => try self.syncInsertRangesToCursor(),
+            else => {},
+        }
         return true;
     }
 
@@ -2787,6 +3093,7 @@ pub const HelixEngine = struct {
             'h' => self.editor.dispatchEditorKey(&.{ .key = .backspace }),
             'j' => self.editor.dispatchEditorKey(&.{ .key = .enter }),
             'c' => try self.finishInsert(),
+            'x' => _ = try self.commands.execute("editor.action.triggerSuggest"),
             else => return false,
         }
         return true;
@@ -2805,6 +3112,64 @@ pub const HelixEngine = struct {
         if (!self.insert_group) return;
         self.endUndoGroup();
         self.beginUndoGroup();
+    }
+
+    /// Helix insert-mode Home (`goto_line_start`): move every insertion point
+    /// to column 1 rather than the editor's smart-home column.
+    fn insertGotoLineStart(self: *HelixEngine) !void {
+        const selections = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(selections);
+        const points = try self.allocator.alloc(Selection, selections.len);
+        defer self.allocator.free(points);
+        for (selections, 0..) |selection, index| {
+            const line = selection.getPosition().lineNumber;
+            points[index] = Selection.init(line, 1, line, 1);
+        }
+        try self.editor.setSelections(points);
+    }
+
+    /// Cursor movement in insert mode changes the selection, so the remembered
+    /// insert ranges must follow the editor point before Escape collapses them.
+    fn syncInsertRangesToCursor(self: *HelixEngine) !void {
+        const selections = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(selections);
+        self.insert_ranges.clearRetainingCapacity();
+        try self.insert_ranges.ensureTotalCapacity(selections.len);
+        for (selections) |selection| {
+            const position = selection.getPosition();
+            self.insert_ranges.appendAssumeCapacity(helixSelection.Range.point(self.editor.model.getOffsetAt(position)));
+        }
+    }
+
+    /// Helix `smart_tab`: when every cursor follows only whitespace on its
+    /// line insert a literal tab; otherwise defer to the editor's tab command.
+    fn smartTab(self: *HelixEngine) !void {
+        // The completion menu consumes Tab before Helix's keymap does.
+        if (self.editor.editorSuggestionsOpen()) {
+            self.editor.dispatchEditorKey(&.{ .key = .tab });
+            return;
+        }
+        const selections = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(selections);
+        var whitespace = selections.len > 0;
+        for (selections) |selection| {
+            const position = selection.getPosition();
+            const line = self.editor.model.getLineContent(position.lineNumber) catch {
+                whitespace = false;
+                break;
+            };
+            defer line.deinit();
+            const end = @min(position.column - 1, line.items.len);
+            for (line.items[0..end]) |byte| {
+                if (byte != ' ' and byte != '\t') {
+                    whitespace = false;
+                    break;
+                }
+            }
+            if (!whitespace) break;
+        }
+        if (!whitespace) return;
+        try self.editor.insertText("\t");
     }
 
     fn deleteWordBefore(self: *HelixEngine) !void {
@@ -2898,12 +3263,11 @@ pub const HelixEngine = struct {
     }
 
     fn repeatInsert(self: *HelixEngine, count: usize) !void {
-        if (self.last_insert_text.items.len == 0) return;
+        const entry = self.last_insert_entry orelse return;
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(self.allocator);
         var remaining = @max(count, 1);
         while (remaining > 0) : (remaining -= 1) try text.appendSlice(self.allocator, self.last_insert_text.items);
-        if (text.items.len == 0) return;
 
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2911,10 +3275,86 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        for (normalized) |selection| {
-            const position = self.selectionCursor(selection);
-            try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
+        var above_buffer: std.ArrayList(u8) = .empty;
+        defer above_buffer.deinit(self.allocator);
+        var below_buffer: std.ArrayList(u8) = .empty;
+        defer below_buffer.deinit(self.allocator);
+        if (entry == .open_above) {
+            try above_buffer.appendSlice(self.allocator, text.items);
+            try above_buffer.append(self.allocator, '\n');
+        } else if (entry == .open_below) {
+            try below_buffer.append(self.allocator, '\n');
+            try below_buffer.appendSlice(self.allocator, text.items);
         }
+        switch (entry) {
+            .insert => for (normalized) |selection| {
+                const position = self.selectionCursor(selection);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
+            },
+            .append => {
+                var before = try self.modelValue();
+                defer before.deinit();
+                var changes: std.ArrayList(helixSelection.Change) = .empty;
+                defer changes.deinit(self.allocator);
+                const expanded = try self.allocator.alloc(helixSelection.Range, normalized.len);
+                defer self.allocator.free(expanded);
+                for (normalized, 0..) |selection, index| {
+                    const range = self.selectionRange(selection);
+                    expanded[index] = range;
+                    const cursor = self.selectionCursor(selection);
+                    const offset = self.editor.model.getOffsetAt(cursor);
+                    try edits.append(.{ .range = Range.fromPositions(cursor, cursor), .text = text.items });
+                    try changes.append(self.allocator, .{ .start = offset, .end = offset, .inserted_len = text.items.len });
+                }
+                if (edits.items.len == 0) return;
+                self.beginUndoGroup();
+                defer self.endUndoGroup();
+                try self.applyEditBatch(edits.items, .cursor_end);
+                // append_mode expands the range before the insert; map that
+                // expanded range through the insertion rather than selecting
+                // only the inserted text.
+                std.mem.sort(helixSelection.Change, changes.items, {}, struct {
+                    fn lessThan(_: void, a: helixSelection.Change, b: helixSelection.Change) bool {
+                        return a.start < b.start;
+                    }
+                }.lessThan);
+                var after = try TextReader.init(self.editor.model);
+                defer after.deinit();
+                const mapped = try self.allocator.alloc(Selection, normalized.len);
+                defer self.allocator.free(mapped);
+                for (expanded, 0..) |range_value, index| {
+                    const mapped_range = helixSelection.mapRange(changes.items, range_value);
+                    mapped[index] = self.selectionFromRange(try helixSelection.ensureReaderInvariants(&after, mapped_range));
+                }
+                try self.setNormalizedSelections(mapped);
+                return;
+            },
+            .line_start => for (normalized) |selection| {
+                const line = self.selectionCursor(selection).lineNumber;
+                const position = self.firstNonBlank(line);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
+            },
+            .line_end => for (normalized) |selection| {
+                const line = self.selectionCursor(selection).lineNumber;
+                const position = self.lineEndPosition(line);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
+            },
+            .open_below => for (normalized) |selection| {
+                const line = self.selectionCursor(selection).lineNumber;
+                const position = self.lineEndPosition(line);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = below_buffer.items });
+            },
+            .open_above => for (normalized) |selection| {
+                const line = self.selectionCursor(selection).lineNumber;
+                const position = Position.init(line, 1);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = above_buffer.items });
+            },
+            .change => for (normalized) |selection| {
+                const range = try self.effectiveRange(selection);
+                try edits.append(.{ .range = range, .text = text.items });
+            },
+        }
+        if (edits.items.len == 0) return;
         self.beginUndoGroup();
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .cursor_end);
@@ -3431,6 +3871,78 @@ pub const HelixEngine = struct {
         return true;
     }
 
+    fn beginSelectionFilter(self: *HelixEngine, remove: bool) !void {
+        self.regex_buffer.clearRetainingCapacity();
+        self.prompt_select = self.extendMode();
+        self.mode = if (remove) .remove_selections else .keep_selections;
+    }
+
+    fn handleSelectionFilterInput(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+        switch (event.key) {
+            .escape => {
+                self.regex_buffer.clearRetainingCapacity();
+                self.finishPrompt();
+            },
+            .enter => {
+                const remove = self.mode == .remove_selections;
+                const pattern = try self.allocator.dupe(u8, self.regex_buffer.items);
+                defer self.allocator.free(pattern);
+                self.finishPrompt();
+                if (pattern.len > 0) try self.applySelectionFilter(pattern, remove);
+            },
+            .backspace => removeLastCodepoint(&self.regex_buffer),
+            .char => |char| {
+                if (event.mods.ctrl) {
+                    switch (char) {
+                        'u' => self.regex_buffer.clearRetainingCapacity(),
+                        'w' => removeLastWord(&self.regex_buffer),
+                        else => {},
+                    }
+                    return true;
+                }
+                if (event.mods.alt) return true;
+                var buffer: [4]u8 = undefined;
+                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
+                try self.regex_buffer.appendSlice(self.allocator, buffer[0..len]);
+            },
+            .text => |text| try self.regex_buffer.appendSlice(self.allocator, text),
+            else => return false,
+        }
+        return true;
+    }
+
+    /// Helix `keep_or_remove_matches`: keep or drop each selection whose
+    /// fragment matches the regex.
+    fn applySelectionFilter(self: *HelixEngine, pattern: []const u8, remove: bool) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const match_case = self.matchCase(pattern);
+        var result: std.ArrayList(Selection) = .empty;
+        defer result.deinit(self.allocator);
+        for (selections) |selection| {
+            const range = Range.init(
+                selection.startLineNumber,
+                selection.startColumn,
+                selection.endLineNumber,
+                selection.endColumn,
+            );
+            var scope = [_]Range{range};
+            const scope_slice: []Range = scope[0..];
+            var matches = self.editor.model.findMatches(pattern, scope_slice, true, match_case, null, false, 1) catch {
+                self.window.setMessage("invalid regex");
+                return;
+            };
+            defer matches.deinit(self.editor.model.getAllocator());
+            const matched = matches.items.len > 0;
+            if (matched != remove) try result.append(self.allocator, selection);
+        }
+        if (result.items.len == 0) {
+            self.window.setMessage("no selections remaining");
+            return;
+        }
+        try self.setNormalizedSelections(result.items);
+    }
+
     fn handleSurroundInput(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         switch (event.key) {
             .escape => {
@@ -3559,9 +4071,41 @@ pub const HelixEngine = struct {
     fn finishMinor(self: *HelixEngine) void {
         self.mode = if (self.minor_select) .select else .normal;
         self.minor_select = false;
+        self.sticky_view = false;
         self.pending_text_object = null;
         self.count = 0;
         self.count_active = false;
+    }
+
+    /// Whether the current key opened a prefix, prompt or pending argument
+    /// that still needs another key. Counts stay alive across these keys.
+    fn isCommandPrefix(self: *const HelixEngine) bool {
+        switch (self.mode) {
+            .goto_mode,
+            .match_mode,
+            .view_mode,
+            .window_mode,
+            .space_mode,
+            .left_bracket_mode,
+            .right_bracket_mode,
+            .command_line,
+            .search_forward,
+            .search_backward,
+            .select_regex,
+            .split_regex,
+            .surround_add,
+            .surround_delete,
+            .surround_replace,
+            => return true,
+            else => {},
+        }
+        return self.waiting_register or
+            self.pending_find != null or
+            self.pending_replace or
+            self.pending_insert_register or
+            self.pending_text_object != null or
+            self.surround != null or
+            self.selected_register != null;
     }
 
     fn handleGotoKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -3580,7 +4124,6 @@ pub const HelixEngine = struct {
 
     fn handleGotoChar(self: *HelixEngine, char: u21) !void {
         const extend = self.extendMode();
-        const head = self.primaryHead();
         switch (char) {
             'g' => {
                 if (self.count_active) {
@@ -3595,7 +4138,7 @@ pub const HelixEngine = struct {
             },
             'e' => {
                 self.recordJump();
-                try self.gotoPosition(Position.init(self.editor.model.getLineCount(), 1), extend);
+                try self.gotoPosition(Position.init(self.lastContentLine(), 1), extend);
             },
             'h' => try self.gotoLineBoundary(.start, extend),
             'l' => try self.gotoLineBoundary(.end, extend),
@@ -3616,9 +4159,36 @@ pub const HelixEngine = struct {
             'v' => {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
+            '.' => {
+                if (self.editor.model.getLastEditPosition()) |position| {
+                    try self.gotoPosition(position, extend);
+                }
+            },
+            'w' => {
+                if (!(try self.window.startWordHints())) {
+                    self.window.setMessage("Helix: goto word unavailable");
+                }
+            },
             '|' => {
                 const column = self.takeCount();
-                try self.gotoPosition(Position.init(head.lineNumber, @min(column, self.lineMaxColumn(head.lineNumber))), extend);
+                var reader = try TextReader.init(self.editor.model);
+                defer reader.deinit();
+                const selections = try self.getSelections();
+                defer self.allocator.free(selections);
+                const updated = try self.allocator.alloc(Selection, selections.len);
+                defer self.allocator.free(updated);
+                for (selections, 0..) |selection, index| {
+                    const range = self.selectionRange(selection);
+                    const cursor = try helixSelection.readerCursor(&reader, range);
+                    const line = self.editor.model.getPositionAt(cursor).lineNumber;
+                    const target = self.editor.model.getOffsetAt(Position.init(line, @min(column, self.lineMaxColumn(line))));
+                    if (extend) {
+                        updated[index] = self.selectionFromRange(try helixSelection.readerPutCursor(&reader, range, target, true));
+                    } else {
+                        updated[index] = self.selectionFromRange(try helixSelection.ensureReaderInvariants(&reader, helixSelection.Range.point(target)));
+                    }
+                }
+                try self.setMovedSelections(&reader, updated);
             },
             else => {},
         }
@@ -3976,17 +4546,22 @@ pub const HelixEngine = struct {
                         'b' => self.alignView(.bottom),
                         'j' => try self.scrollView(1, true, false, self.extendMode()),
                         'k' => try self.scrollView(1, false, false, self.extendMode()),
+                        ' ' => try self.halfPage(true, self.extendMode()),
                         'm' => {},
                         else => {},
                     }
                 }
-                self.finishMinor();
+                if (!self.sticky_view) self.finishMinor();
             },
             .text => |text| {
                 if (text.len > 0) {
                     var char_event = KeyInputEvent{ .key = .{ .char = text[0] } };
                     _ = try self.handleViewKey(&char_event);
                 }
+            },
+            .backspace => {
+                try self.halfPage(false, self.extendMode());
+                if (!self.sticky_view) self.finishMinor();
             },
             else => self.finishMinor(),
         }
@@ -4008,7 +4583,7 @@ pub const HelixEngine = struct {
                     'q', 'c' => try self.closeActiveGroup(),
                     'o' => _ = try self.commands.execute("workbench.action.closeOtherEditors"),
                     '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
-                    else => {},
+                    else => self.window.setMessage("Helix: window command unavailable"),
                 }
                 self.finishMinor();
             },
@@ -4048,7 +4623,7 @@ pub const HelixEngine = struct {
                         self.mode = .window_mode;
                         return true;
                     },
-                    else => {},
+                    else => self.window.setMessage("Helix: command unavailable"),
                 }
                 self.finishMinor();
             },
@@ -4070,7 +4645,12 @@ pub const HelixEngine = struct {
             .escape => self.finishMinor(),
             .char => |char| {
                 if (char == 'd') {
+                    self.last_motion = if (forward) .bracket_next else .bracket_prev;
                     _ = try self.commands.execute(if (forward) "editor.action.marker.next" else "editor.action.marker.prev");
+                } else if (char == ' ') {
+                    try self.addNewline(!forward);
+                } else {
+                    self.window.setMessage("Helix: unimpaired motion unavailable");
                 }
                 self.finishMinor();
             },
@@ -4120,6 +4700,62 @@ pub const HelixEngine = struct {
     // ------------------------------------------------------------------
     // Line-oriented edits and selection filters
     // ------------------------------------------------------------------
+
+    /// Helix `add_newline_above/below`: insert a line ending at the start
+    /// (above) or end (below) of every selection's line range.
+    fn addNewline(self: *HelixEngine, above: bool) !void {
+        const count = @max(self.takeCount(), 1);
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const normalized = try self.normalizeSelections(selections);
+        defer self.allocator.free(normalized);
+        const newlines = try self.allocator.alloc(u8, count);
+        defer self.allocator.free(newlines);
+        @memset(newlines, '\n');
+        var edits = ArrayList(PendingEdit).init(self.allocator);
+        defer edits.deinit();
+        const Insertion = struct { offset: usize, len: usize };
+        var insertions: std.ArrayList(Insertion) = .empty;
+        defer insertions.deinit(self.allocator);
+        const starts = try self.allocator.alloc(usize, normalized.len);
+        defer self.allocator.free(starts);
+        for (normalized, 0..) |selection, index| {
+            starts[index] = self.editor.model.getOffsetAt(selection.getStartPosition());
+        }
+        const line_count = self.editor.model.getLineCount();
+        for (normalized) |selection| {
+            const start_line = @min(selection.startLineNumber, selection.endLineNumber);
+            var end_line = @max(selection.startLineNumber, selection.endLineNumber);
+            if (end_line > start_line and selection.endColumn == 1) end_line -= 1;
+            const line = if (above) start_line else @min(end_line + 1, line_count);
+            const offset = self.lineStartOffset(line);
+            try insertions.append(self.allocator, .{ .offset = offset, .len = count });
+            try edits.append(.{
+                .range = Range.fromPositions(Position.init(line, 1), Position.init(line, 1)),
+                .text = newlines,
+            });
+        }
+        if (edits.items.len == 0) return;
+        self.beginUndoGroup();
+        defer self.endUndoGroup();
+        try self.applyEditBatch(edits.items, .cursor_start);
+
+        // Helix maps the selection through the inserted line endings: a
+        // newline at the selection start shifts it onto the new line.
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const updated = try self.allocator.alloc(Selection, normalized.len);
+        defer self.allocator.free(updated);
+        for (normalized, 0..) |_, index| {
+            var shift: usize = 0;
+            for (insertions.items) |insertion| {
+                if (insertion.offset <= starts[index]) shift += insertion.len;
+            }
+            const offset = @min(starts[index] + shift, text.len);
+            updated[index] = self.selectionFromRange(try helixSelection.ensureReaderInvariants(&text, helixSelection.Range.point(offset)));
+        }
+        try self.setNormalizedSelections(updated);
+    }
 
     fn lineSelections(self: *HelixEngine, selections: []const Selection) ![]Selection {
         const result = try self.allocator.alloc(Selection, selections.len);
@@ -4226,10 +4862,12 @@ pub const HelixEngine = struct {
     }
 
     fn toggleComments(self: *HelixEngine) !void {
+        defer self.exitSelectMode();
         try self.applyLineCommand("editor.action.commentLine");
     }
 
     fn toggleBlockComments(self: *HelixEngine) !void {
+        defer self.exitSelectMode();
         try self.applyLineCommand("editor.action.blockComment");
     }
 
@@ -4256,6 +4894,20 @@ pub const HelixEngine = struct {
         try self.setNormalizedSelections(updated);
     }
 
+    fn lineCommentToken(self: *HelixEngine) ?[]const u8 {
+        const service = self.editor.model.bracketPairs().languageConfigurationService;
+        const configuration = service.resolved(self.editor.language_id) orelse return null;
+        const comments = configuration.comments orelse return null;
+        return comments.lineCommentToken;
+    }
+
+    fn leadingCommentToken(content: []const u8, token: []const u8) bool {
+        var index: usize = 0;
+        while (index < content.len and (content[index] == ' ' or content[index] == '\t')) index += 1;
+        if (index + token.len > content.len) return false;
+        return std.mem.eql(u8, content[index .. index + token.len], token);
+    }
+
     fn joinSelections(self: *HelixEngine, select_space: bool) !void {
         var text_value = try self.modelValue();
         defer text_value.deinit();
@@ -4271,6 +4923,7 @@ pub const HelixEngine = struct {
         defer edits.deinit();
         var changes = ArrayList(helixSelection.Change).init(self.allocator);
         defer changes.deinit();
+        const line_comment = self.lineCommentToken();
         for (normalized) |selection| {
             const range = self.selectionRange(selection);
             const start_line = self.lineOfOffset(text, range.from());
@@ -4278,11 +4931,33 @@ pub const HelixEngine = struct {
             if (start_line == end_line) {
                 end_line = @min(end_line + 1, line_count);
             }
+            var current_comment_token: ?[]const u8 = null;
+            if (line_comment) |token| {
+                const first = self.editor.model.getLineContent(start_line) catch null;
+                if (first) |line| {
+                    defer line.deinit();
+                    if (leadingCommentToken(line.items, token)) current_comment_token = token;
+                }
+            }
             var line = start_line;
             while (line < end_line) : (line += 1) {
                 const seg_start = self.lineEndOffset(line);
                 var seg_end = self.lineStartOffset(line + 1);
                 while (seg_end < text.len and (text[seg_end] == ' ' or text[seg_end] == '\t')) seg_end += 1;
+                if (line_comment) |token| {
+                    if (seg_end + token.len <= text.len and
+                        std.mem.eql(u8, text[seg_end .. seg_end + token.len], token))
+                    {
+                        if (current_comment_token != null and
+                            std.mem.eql(u8, current_comment_token.?, token))
+                        {
+                            seg_end += token.len;
+                            while (seg_end < text.len and (text[seg_end] == ' ' or text[seg_end] == '\t')) seg_end += 1;
+                        } else {
+                            current_comment_token = token;
+                        }
+                    }
+                }
                 const separator: []const u8 = if (seg_end == self.lineEndOffset(line + 1)) "" else " ";
                 try edits.append(.{
                     .range = Range.fromPositions(
@@ -4327,24 +5002,122 @@ pub const HelixEngine = struct {
         return self.lineStartOffset(line) + (self.lineMaxColumn(line) - 1);
     }
 
-    const Number = struct { start: usize, end: usize, value: i64 };
-
-    fn findNumber(text: []const u8, start: usize) ?Number {
-        var index = start;
-        while (index < text.len) : (index += 1) {
-            const byte = text[index];
-            const begins_number = if (byte == '-')
-                index + 1 < text.len and std.ascii.isDigit(text[index + 1])
-            else
-                std.ascii.isDigit(byte);
-            if (!begins_number) continue;
-            const begin = index;
-            if (byte == '-') index += 1;
-            while (index < text.len and std.ascii.isDigit(text[index])) : (index += 1) {}
-            const value = std.fmt.parseInt(i64, text[begin..index], 10) catch return null;
-            return .{ .start = begin, .end = index, .value = value };
+    /// Helix `increment::integer`: decimal, hexadecimal, octal and binary
+    /// numbers, with optional `_` separators, leading-zero width and
+    /// saturation. The whole selected fragment must be the number.
+    fn incrementText(allocator: Allocator, text: []const u8, amount: i64) !?[]u8 {
+        if (text.len == 0 or text[0] == '_' or text[text.len - 1] == '_') return null;
+        var radix: u8 = 10;
+        var index: usize = 0;
+        var negative = false;
+        if (text[0] == '-') {
+            negative = true;
+            index = 1;
         }
-        return null;
+        if (text.len >= index + 2 and text[index] == '0') {
+            switch (text[index + 1]) {
+                'x' => {
+                    radix = 16;
+                    index += 2;
+                    negative = false;
+                },
+                'o' => {
+                    radix = 8;
+                    index += 2;
+                    negative = false;
+                },
+                'b' => {
+                    radix = 2;
+                    index += 2;
+                    negative = false;
+                },
+                else => {},
+            }
+        }
+        if (index >= text.len) return null;
+
+        var digits: std.ArrayList(u8) = .empty;
+        defer digits.deinit(allocator);
+        var separators: std.ArrayList(usize) = .empty;
+        defer separators.deinit(allocator);
+        var rtl: usize = 0;
+        for (text[index..]) |byte| {
+            if (byte == '_') {
+                try separators.append(allocator, rtl);
+                continue;
+            }
+            const valid = switch (radix) {
+                2 => byte == '0' or byte == '1',
+                8 => byte >= '0' and byte <= '7',
+                10 => std.ascii.isDigit(byte),
+                16 => std.ascii.isHex(byte),
+                else => false,
+            };
+            if (!valid) return null;
+            try digits.append(allocator, byte);
+            rtl += 1;
+        }
+        if (digits.items.len == 0) return null;
+
+        var body: std.ArrayList(u8) = .empty;
+        defer body.deinit(allocator);
+        if (radix == 10) {
+            const parsed = std.fmt.parseInt(i128, digits.items, 10) catch return null;
+            const signed: i128 = if (negative) -parsed else parsed;
+            var buffer: [64]u8 = undefined;
+            const incremented = std.math.add(i128, signed, @as(i128, amount)) catch
+                (if (amount > 0) @as(i128, std.math.maxInt(i128)) else @as(i128, std.math.minInt(i128)));
+            const rendered = std.fmt.bufPrint(&buffer, "{d}", .{incremented}) catch return null;
+            var digit_part = rendered;
+            if (digit_part.len > 0 and digit_part[0] == '-') {
+                try body.append(allocator, '-');
+                digit_part = digit_part[1..];
+            }
+            // Preserve zero padding such as `007`.
+            const pad = if (digits.items.len > digit_part.len) digits.items.len - digit_part.len else 0;
+            try body.appendNTimes(allocator, '0', pad);
+            try body.appendSlice(allocator, digit_part);
+        } else {
+            const parsed = std.fmt.parseInt(u128, digits.items, radix) catch return null;
+            const signed: i128 = std.math.cast(i128, parsed) orelse return null;
+            const incremented = std.math.add(i128, signed, amount) catch std.math.maxInt(i128);
+            const value: u128 = if (incremented < 0) 0 else @intCast(incremented);
+            const prefix: []const u8 = switch (radix) {
+                2 => "0b",
+                8 => "0o",
+                16 => "0x",
+                else => unreachable,
+            };
+            try body.appendSlice(allocator, prefix);
+            var lower: usize = 0;
+            var upper: usize = 0;
+            for (digits.items) |byte| {
+                if (std.ascii.isLower(byte)) lower += 1;
+                if (std.ascii.isUpper(byte)) upper += 1;
+            }
+            var rendered_buffer: [64]u8 = undefined;
+            const rendered = switch (radix) {
+                2 => std.fmt.bufPrint(&rendered_buffer, "{b}", .{value}) catch return null,
+                8 => std.fmt.bufPrint(&rendered_buffer, "{o}", .{value}) catch return null,
+                16 => if (upper > lower)
+                    std.fmt.bufPrint(&rendered_buffer, "{X}", .{value}) catch return null
+                else
+                    std.fmt.bufPrint(&rendered_buffer, "{x}", .{value}) catch return null,
+                else => unreachable,
+            };
+            const pad = if (digits.items.len > rendered.len) digits.items.len - rendered.len else 0;
+            try body.appendNTimes(allocator, '0', pad);
+            try body.appendSlice(allocator, rendered);
+        }
+
+        // Restore the original right-to-left separator positions.
+        for (separators.items) |digit_index| {
+            const rtl_index = digits.items.len - digit_index;
+            if (rtl_index >= body.items.len) continue;
+            const position = body.items.len - rtl_index;
+            if (position > 0 and position < body.items.len) try body.insert(allocator, position, '_');
+        }
+        return try body.toOwnedSlice(allocator);
     }
 
     fn incrementNumbers(self: *HelixEngine, delta: i64, count: usize) !void {
@@ -4363,38 +5136,21 @@ pub const HelixEngine = struct {
         }
         const amount = delta * @as(i64, @intCast(@max(count, 1)));
         for (normalized) |selection| {
-            var range = try self.effectiveRange(selection);
-            var number: ?Number = null;
-            if (!range.isEmpty()) {
-                const text = try self.rangeText(range);
-                defer self.allocator.free(text);
-                number = findNumber(text, 0);
-            }
-            if (number == null) {
-                const head = selection.getPosition();
-                const content = try self.editor.model.getLineContent(head.lineNumber);
-                defer content.deinit();
-                if (findNumber(content.items, @min(head.column - 1, content.items.len))) |found| {
-                    number = found;
-                    range = Range.init(
-                        head.lineNumber,
-                        found.start + 1,
-                        head.lineNumber,
-                        found.end + 1,
-                    );
-                }
-            }
-            const found = number orelse continue;
-            var buffer: [64]u8 = undefined;
-            const replacement = std.fmt.bufPrint(&buffer, "{d}", .{found.value + amount}) catch continue;
-            const copy = try self.allocator.dupe(u8, replacement);
-            try owned.append(self.allocator, copy);
-            try edits.append(.{ .range = range, .text = copy });
+            const range = try self.effectiveRange(selection);
+            // Helix increments the selected text only; an empty or non-numeric
+            // selection is a no-op instead of scanning around the cursor.
+            if (range.isEmpty()) continue;
+            const text = try self.rangeText(range);
+            defer self.allocator.free(text);
+            const replacement = try incrementText(self.allocator, text, amount) orelse continue;
+            try owned.append(self.allocator, replacement);
+            try edits.append(.{ .range = range, .text = replacement });
         }
         if (edits.items.len == 0) return;
         self.beginUndoGroup();
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .inserted_range);
+        self.exitSelectMode();
     }
 
     fn copySelection(self: *HelixEngine, down: bool) !void {
@@ -4588,13 +5344,36 @@ pub const HelixEngine = struct {
     }
 
     fn matchBracket(self: *HelixEngine) !void {
-        const head = self.primaryHead();
-        const pair = self.editor.model.bracketPairs().matchBracket(head, null) orelse return;
-        const opening = pair[0];
-        const closing = pair[1];
-        const target = if (opening.containsPosition(&head)) closing.startPosition() else opening.startPosition();
+        const extend = self.extendMode();
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const updated = try self.allocator.alloc(Selection, selections.len);
+        defer self.allocator.free(updated);
+        var found = false;
+        for (selections, 0..) |selection, index| {
+            const range = self.selectionRange(selection);
+            const cursor = try helixSelection.readerCursor(&text, range);
+            const position = self.editor.model.getPositionAt(cursor);
+            const pair = self.editor.model.bracketPairs().matchBracket(position, null) orelse {
+                updated[index] = selection;
+                continue;
+            };
+            const opening = pair[0];
+            const closing = pair[1];
+            const target = if (opening.containsPosition(&position)) closing.startPosition() else opening.startPosition();
+            const target_offset = self.editor.model.getOffsetAt(target);
+            updated[index] = self.selectionFromRange(if (extend)
+                try helixSelection.readerPutCursor(&text, range, target_offset, true)
+            else
+                try helixSelection.ensureReaderInvariants(&text, helixSelection.Range.point(target_offset)));
+            found = true;
+        }
+        if (!found) return;
+        self.last_motion = .match_bracket;
         self.recordJump();
-        try self.gotoPosition(target, self.extendMode());
+        try self.setMovedSelections(&text, updated);
     }
 
     fn gotoFileUnderCursor(self: *HelixEngine) !void {
@@ -4859,6 +5638,14 @@ pub const HelixEngine = struct {
         return count;
     }
 
+    fn takeOptionalCount(self: *HelixEngine) ?usize {
+        if (!self.count_active) return null;
+        const count = @max(self.count, 1);
+        self.count = 0;
+        self.count_active = false;
+        return count;
+    }
+
     fn resetPending(self: *HelixEngine) void {
         self.count = 0;
         self.count_active = false;
@@ -4879,6 +5666,7 @@ pub const HelixEngine = struct {
         self.freeSearchOrigin();
         self.prompt_select = false;
         self.minor_select = false;
+        self.sticky_view = false;
         self.resetPending();
         self.mode = .normal;
     }
@@ -4889,6 +5677,22 @@ fn clearRecordedKeys(allocator: Allocator, list: *ArrayList(RecordedKey)) void {
         if (recorded.key == .text) allocator.free(recorded.key.text);
     }
     list.clearRetainingCapacity();
+}
+
+fn isCountDigitEvent(event: *const KeyInputEvent, count_was_active: bool) bool {
+    const char: ?u21 = switch (event.key) {
+        .char => |char| char,
+        .text => |text| blk: {
+            var view = std.unicode.Utf8View.init(text) catch break :blk null;
+            var iterator = view.iterator();
+            const first = iterator.nextCodepoint() orelse break :blk null;
+            if (iterator.nextCodepoint() != null) break :blk null;
+            break :blk first;
+        },
+        else => null,
+    };
+    const value = char orelse return false;
+    return (value >= '1' and value <= '9') or (value == '0' and count_was_active);
 }
 
 fn isMacroStopKey(event: *const KeyInputEvent) bool {

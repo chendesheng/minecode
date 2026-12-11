@@ -13,6 +13,12 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     };
 }
 
+fn tabSuggestionsOpen(context: *anyopaque) bool {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    const suggest = tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return false;
+    return suggest.isOpen();
+}
+
 fn tabCancelEditorSuggestions(context: *anyopaque) void {
     const tab: *Tab = @ptrCast(@alignCast(context));
     const suggest = tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return;
@@ -79,6 +85,7 @@ pub const Services = struct {
     force_close_active_group: *const fn (*anyopaque) anyerror!void,
     open_path: *const fn (*anyopaque, []const u8) anyerror!void,
     switch_tab: *const fn (*anyopaque, isize) anyerror!void,
+    start_word_hints: ?*const fn (*anyopaque) anyerror!void = null,
     history_back: *const fn (*anyopaque) anyerror!bool,
     history_forward: *const fn (*anyopaque) anyerror!bool,
     record_navigation: *const fn (*anyopaque) void,
@@ -134,6 +141,7 @@ pub const BuiltinExtensionHost = struct {
                 .force_close_active_group_fn = forceCloseActiveGroup,
                 .open_path_fn = openPath,
                 .switch_tab_fn = switchTab,
+                .start_word_hints_fn = startWordHints,
             },
             .workspace = .{
                 .update_user_configuration_fn = updateUserConfiguration,
@@ -220,6 +228,7 @@ pub const BuiltinExtensionHost = struct {
             .context = tab,
             .dispatch = tabDispatchEditorKey,
             .cancel_suggestions = tabCancelEditorSuggestions,
+            .suggestions_open = tabSuggestionsOpen,
         };
         return editor;
     }
@@ -611,6 +620,12 @@ fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     try self.services.open_path(self.services.context, path);
+}
+
+fn startWordHints(context: *anyopaque) anyerror!void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const start = self.services.start_word_hints orelse return;
+    try start(self.services.context);
 }
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {

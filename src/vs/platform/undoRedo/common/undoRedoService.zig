@@ -903,6 +903,16 @@ pub const UndoRedoService = struct {
         }
     }
 
+    /// Returns the closest past element even when redo elements exist. Used
+    /// by last-modification navigation while an undo branch is still open.
+    pub fn getLastPastElement(self: *UndoRedoService, resource: Uri) !?*IUndoRedoElement {
+        var strResource = try self.getUriComparisonKey(resource);
+        defer strResource.deinit();
+        const editStack = self._editStacks.getPtr(strResource.items) orelse return null;
+        const closestPastElement = editStack.getClosestPastElement() orelse return null;
+        return closestPastElement.actual();
+    }
+
     pub fn getLastElement(self: *UndoRedoService, resource: Uri) !?*IUndoRedoElement {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();

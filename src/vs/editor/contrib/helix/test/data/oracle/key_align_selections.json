@@ -1,0 +1,99 @@
+{
+  "case": "key_align_selections",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "%",
+    "s",
+    "a",
+    "|",
+    "b",
+    "|",
+    "c",
+    "<CR>",
+    "&"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "  a\n b\nc"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            3
+          ],
+          "cursors": [
+            [
+              1,
+              3
+            ],
+            [
+              2,
+              3
+            ],
+            [
+              3,
+              3
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 3,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                3
+              ],
+              "head": [
+                1,
+                4
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                3
+              ],
+              "head": [
+                2,
+                4
+              ]
+            },
+            {
+              "anchor": [
+                3,
+                3
+              ],
+              "head": [
+                3,
+                4
+              ]
+            }
+          ],
+          "text": "  a\n  b\n  c"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -75,7 +75,7 @@ python3 scripts/oracle/generate_cassette_index.py --check
 The index check validates the Git index as well as the directory, so it rejects
 case aliases even if a case-insensitive checkout hides one of them.
 
-The corpus is a curated set plus generated coverage variants (348 Vim and 256
+The corpus is a curated set plus generated coverage variants (348 Vim and 309
 Helix cassettes, including 28 local-release candidate Helix recordings; the 15
 LSP-action recordings' unchanged states are verified by the pinned `check`).
 Every case has `seed.buffers` and `states[].buffers`; a

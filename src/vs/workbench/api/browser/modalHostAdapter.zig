@@ -10,6 +10,7 @@ pub fn window(service: extension_api.IWindowService) modal_host.IWindowService {
         .force_close_active_group_fn = service.force_close_active_group_fn,
         .open_path_fn = service.open_path_fn,
         .switch_tab_fn = service.switch_tab_fn,
+        .start_word_hints_fn = service.start_word_hints_fn,
     };
 }
 

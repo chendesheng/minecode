@@ -33,7 +33,7 @@ diff --git a/helix-term/tests/test/record.rs b/helix-term/tests/test/record.rs
 new file mode 100644
 --- /dev/null
 +++ b/helix-term/tests/test/record.rs
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,456 @@
 +// CI-only cassette recorder for the minecode Helix oracle.
 +//
 +// This file is added by scripts/oracle/helix/record.patch and is never part of
@@ -112,6 +112,15 @@ new file mode 100644
 +            "<Tab>" => keys.push_str("<tab>"),
 +            "<BS>" | "<Backspace>" => keys.push_str("<backspace>"),
 +            "<Space>" => keys.push_str("<space>"),
++            "<Left>" | "<left>" => keys.push_str("<left>"),
++            "<Right>" | "<right>" => keys.push_str("<right>"),
++            "<Up>" | "<up>" => keys.push_str("<up>"),
++            "<Down>" | "<down>" => keys.push_str("<down>"),
++            "<Home>" | "<home>" => keys.push_str("<home>"),
++            "<End>" | "<end>" => keys.push_str("<end>"),
++            "<PageUp>" | "<pageup>" => keys.push_str("<pageup>"),
++            "<PageDown>" | "<pagedown>" => keys.push_str("<pagedown>"),
++            "<Del>" | "<Delete>" | "<delete>" | "<del>" => keys.push_str("<del>"),
 +            "<lt>" => keys.push_str("<lt>"),
 +            "<gt>" => keys.push_str("<gt>"),
 +            "<" => keys.push_str("<lt>"),

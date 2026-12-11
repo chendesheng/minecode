@@ -1048,7 +1048,8 @@ modes, multiple selections, registers, macros, `.` repeat, incremental search
 with find-match highlighting, command line,
 goto/match/view/window/space minor modes, LSP navigation (`gd`/`gD`/`gy`/`gr`/
 `gi`), hover, rename, code actions, document/workspace symbols and diagnostics
-(`space s`/`S`/`d`/`D`/`a`/`r`/`k`, `[d`/`]d`), linewise, surround and text-object
+(`space s`/`S`/`d`/`D`/`a`/`r`/`k`, `[d`/`]d`), `g.` last modification,
+editor-only `gw` two-key word hints with reveal-on-jump, linewise, surround and text-object
 operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 `:reload`, `:bn`, `:bp`, `:bd`, `:sp`, `:vsp`, `:noh`, `:set`) are implemented
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
@@ -1060,8 +1061,10 @@ Bracket matching and bracket text objects in both engines use the ported VS
 Code bracket-pair AST, so they honor the language's configured bracket pairs
 and skip brackets inside comments and strings; `< >` text objects require a
 language configuration that declares them.
-See [helix.md](helix.md) for the supported surface and
-deliberate gaps.
+Press `F4` for TUI-specific hierarchical focus hints across the whole
+workbench: one-letter labels cover the big areas, then drill into their DOM
+contents; Backspace ascends, Escape/Tab exits. See [helix.md](helix.md) for the
+supported surface and deliberate gaps.
 
 ## JSON, JSONC, TypeScript, and JavaScript
 

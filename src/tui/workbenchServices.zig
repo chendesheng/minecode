@@ -146,6 +146,9 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         fn switchTab(context: *anyopaque, delta: isize) !void {
             try get(context).switchTab(delta);
         }
+        fn startWordHints(context: *anyopaque) !void {
+            try get(context).startWordHints();
+        }
         fn historyBack(context: *anyopaque) !bool {
             return get(context).goBackInHistory();
         }
@@ -174,6 +177,7 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         .force_close_active_group = Host.closeActiveGroup,
         .open_path = Host.openPath,
         .switch_tab = Host.switchTab,
+        .start_word_hints = Host.startWordHints,
         .history_back = Host.historyBack,
         .history_forward = Host.historyForward,
         .record_navigation = Host.recordNavigation,

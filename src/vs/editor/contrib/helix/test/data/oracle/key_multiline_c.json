@@ -1,0 +1,79 @@
+{
+  "case": "key_multiline_C",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "x",
+    "x",
+    "C"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "a\nb\nc\nd"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            4,
+            1
+          ],
+          "cursors": [
+            [
+              2,
+              2
+            ],
+            [
+              4,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 2,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                3,
+                1
+              ]
+            },
+            {
+              "anchor": [
+                3,
+                1
+              ],
+              "head": [
+                4,
+                2
+              ]
+            }
+          ],
+          "text": "a\nb\nc\nd"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

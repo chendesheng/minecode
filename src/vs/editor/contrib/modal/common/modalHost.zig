@@ -37,6 +37,7 @@ pub const ITextEditor = struct {
         context: *anyopaque,
         dispatch: *const fn (context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void,
         cancel_suggestions: ?*const fn (context: *anyopaque) void = null,
+        suggestions_open: ?*const fn (context: *anyopaque) bool = null,
     },
 
     get_selection_fn: *const fn (context: *anyopaque) Selection,
@@ -118,6 +119,10 @@ pub const ITextEditor = struct {
     }
     pub fn cancelEditorSuggestions(self: ITextEditor) void {
         if (self.keyboard_input.cancel_suggestions) |cancel| cancel(self.keyboard_input.context);
+    }
+    pub fn editorSuggestionsOpen(self: ITextEditor) bool {
+        const open = self.keyboard_input.suggestions_open orelse return false;
+        return open(self.keyboard_input.context);
     }
     pub fn newline(self: ITextEditor) !void {
         return self.newline_fn(self.context);
@@ -231,6 +236,7 @@ pub const IWindowService = struct {
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
+    start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);
@@ -243,6 +249,11 @@ pub const IWindowService = struct {
     }
     pub fn switchTab(self: IWindowService, delta: isize) !void {
         return self.switch_tab_fn(self.context, delta);
+    }
+    pub fn startWordHints(self: IWindowService) !bool {
+        const start = self.start_word_hints_fn orelse return false;
+        try start(self.context);
+        return true;
     }
 };
 

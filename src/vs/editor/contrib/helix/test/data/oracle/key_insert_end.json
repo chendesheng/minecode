@@ -1,0 +1,66 @@
+{
+  "case": "key_insert_end",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "i",
+    "<End>",
+    "X",
+    "<Esc>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "abc\ndef"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            5
+          ],
+          "cursors": [
+            [
+              1,
+              5
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                2,
+                1
+              ]
+            }
+          ],
+          "text": "abcX\ndef"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

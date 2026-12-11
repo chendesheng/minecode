@@ -81,6 +81,7 @@ pub const IWindowService = struct {
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
+    start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
     pub fn createStatusEntry(self: IWindowService, id: []const u8, name: []const u8) !IStatusEntry {
         return self.create_status_entry_fn(self.context, id, name);
@@ -99,6 +100,11 @@ pub const IWindowService = struct {
     }
     pub fn switchTab(self: IWindowService, delta: isize) !void {
         return self.switch_tab_fn(self.context, delta);
+    }
+    pub fn startWordHints(self: IWindowService) !bool {
+        const start = self.start_word_hints_fn orelse return false;
+        try start(self.context);
+        return true;
     }
 };
 

@@ -49,7 +49,7 @@ pub const Harness = struct {
             .engine = undefined,
             .highlights = HighlightRecorder.init(allocator),
             .commands = .{},
-            .window = .{},
+            .window = .{ .allocator = allocator },
             .history = .{},
             .clipboard = .{ .allocator = allocator },
         };
@@ -68,6 +68,7 @@ pub const Harness = struct {
 
     pub fn deinit(self: *Harness) void {
         self.engine.deinit();
+        self.window.deinit();
         self.highlights.deinit();
         self.clipboard.deinit();
         self.editor.deinit();
@@ -208,6 +209,7 @@ pub const HighlightRecorder = struct {
 
 pub const CommandState = struct {
     last: ?[]const u8 = null,
+    calls: usize = 0,
 
     pub fn interface(self: *CommandState) modal_host.ICommandService {
         return .{ .context = self, .execute_fn = execute };
@@ -215,6 +217,7 @@ pub const CommandState = struct {
     pub fn execute(context: *anyopaque, id: []const u8) anyerror!bool {
         const self: *CommandState = @ptrCast(@alignCast(context));
         self.last = id;
+        self.calls += 1;
         return true;
     }
 };
@@ -249,11 +252,18 @@ pub const HistoryState = struct {
 };
 
 pub const WindowState = struct {
+    allocator: std.mem.Allocator = std.testing.allocator,
     message: ?[]const u8 = null,
     forced_close: bool = false,
     forced_group_close: bool = false,
-    opened_path: ?[]const u8 = null,
+    opened_path: ?[]u8 = null,
     tab_delta: isize = 0,
+    word_hint_requests: usize = 0,
+
+    pub fn deinit(self: *WindowState) void {
+        if (self.opened_path) |path| self.allocator.free(path);
+        self.opened_path = null;
+    }
 
     pub fn interface(self: *WindowState) modal_host.IWindowService {
         return .{
@@ -262,6 +272,7 @@ pub const WindowState = struct {
             .force_close_active_group_fn = forceCloseGroup,
             .open_path_fn = openPath,
             .switch_tab_fn = switchTab,
+            .start_word_hints_fn = startWordHints,
         };
     }
     pub fn setMessage(context: *anyopaque, text: []const u8) void {
@@ -274,7 +285,12 @@ pub const WindowState = struct {
     }
     pub fn openPath(context: *anyopaque, path: []const u8) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));
-        self.opened_path = path;
+        if (self.opened_path) |old| self.allocator.free(old);
+        self.opened_path = try self.allocator.dupe(u8, path);
+    }
+    pub fn startWordHints(context: *anyopaque) anyerror!void {
+        const self: *WindowState = @ptrCast(@alignCast(context));
+        self.word_hint_requests += 1;
     }
     pub fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));

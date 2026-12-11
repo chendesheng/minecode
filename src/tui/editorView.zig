@@ -1813,6 +1813,99 @@ pub const View = struct {
 
     /// The text row of a model position, or null when it is outside the
     /// viewport. Content widgets use this to decide above/below placement.
+    /// Exact surface cell for a model position: gutter, horizontal scroll,
+    /// tabs, wide glyphs and wrapped lines are resolved through the same
+    /// view-line mapping as pointer placement.
+    pub fn cellForModelPosition(self: *View, position: Position) ?Cell {
+        self.ensureRendered() catch return null;
+        const view_position = self.editor.viewPositionOfModelPosition(position);
+        const top = self.editor.topViewLine();
+        if (view_position.lineNumber < top or view_position.lineNumber >= top + self.editor.textHeight()) return null;
+        const gutter = self.editor.gutterWidth();
+        var low: usize = gutter;
+        var high: usize = self.editor.screen_width;
+        while (low < high) {
+            const mid = low + (high - low) / 2;
+            const mapped = self.positionAtCell(view_position.lineNumber, mid) catch return null;
+            if (mapped.column < view_position.column) low = mid + 1 else high = mid;
+        }
+        if (low >= self.editor.screen_width) return null;
+        const mapped = self.positionAtCell(view_position.lineNumber, low) catch return null;
+        // A word left of the horizontal scroll window has no visible cell.
+        if (mapped.column > view_position.column) return null;
+        return .{
+            .row = view_position.lineNumber - top + self.top_inset_rows,
+            .col = low,
+        };
+    }
+
+    pub const WordRect = struct {
+        range: Range,
+        cell: Cell,
+    };
+
+    /// Visible word starts in the current editor area, using the same word
+    /// class as Helix's `gw` (word characters, at least two graphemes).
+    pub fn visibleWordRects(self: *View, allocator: std.mem.Allocator) ![]WordRect {
+        self.ensureRendered() catch return &.{};
+        const model = self.editor.model;
+        const top = self.editor.topViewLine();
+        const bottom = top + self.editor.textHeight();
+        var result: std.ArrayList(WordRect) = .empty;
+        errdefer result.deinit(allocator);
+        var last_model_line: usize = 0;
+        var view_line = top;
+        while (view_line < bottom) : (view_line += 1) {
+            const model_line = self.editor.modelLineNumber(view_line);
+            if (model_line == last_model_line) continue;
+            last_model_line = model_line;
+            const content_string = model.getLineContent(model_line) catch continue;
+            defer content_string.deinit();
+            const content = content_string.items;
+            const line_offset = model.getOffsetAt(Position.init(model_line, 1));
+            var index: usize = 0;
+            var run_start: usize = 0;
+            var run_end: usize = 0;
+            var run_chars: usize = 0;
+            var in_word = false;
+            while (index < content.len) {
+                const len = std.unicode.utf8ByteSequenceLength(content[index]) catch 1;
+                const codepoint = std.unicode.utf8Decode(content[index .. index + len]) catch content[index];
+                const ascii_word = codepoint < 0x80 and std.ascii.isAlphanumeric(@as(u8, @intCast(codepoint)));
+                const word = ascii_word or codepoint == '_' or codepoint >= 0x80;
+                if (word) {
+                    if (!in_word) {
+                        run_start = index;
+                        run_chars = 0;
+                        in_word = true;
+                    }
+                    run_chars += 1;
+                    run_end = index + len;
+                } else if (in_word) {
+                    if (run_chars >= 2) {
+                        const start = model.getPositionAt(line_offset + run_start);
+                        const end = model.getPositionAt(line_offset + index);
+                        if (self.cellForModelPosition(start)) |cell| try result.append(allocator, .{
+                            .range = Range.fromPositions(start, end),
+                            .cell = cell,
+                        });
+                    }
+                    in_word = false;
+                }
+                index += len;
+            }
+            if (in_word and run_chars >= 2) {
+                const start = model.getPositionAt(line_offset + run_start);
+                const end = model.getPositionAt(line_offset + run_end);
+                if (self.cellForModelPosition(start)) |cell| try result.append(allocator, .{
+                    .range = Range.fromPositions(start, end),
+                    .cell = cell,
+                });
+            }
+        }
+        return result.toOwnedSlice(allocator);
+    }
+
     pub fn visibleRowOf(self: *View, position: Position) ?usize {
         const view_position = self.editor.viewPositionOfModelPosition(position);
         return self.editor.visibleRowOfViewLine(view_position.lineNumber);

@@ -45,6 +45,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const ui = @import("ui");
+const hint_overlay = @import("hintOverlay.zig");
 const list_service = @import("../vs/platform/list/browser/listService.zig");
 const grid_mod = @import("../vs/base/browser/ui/grid/grid.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
@@ -614,6 +615,7 @@ pub const TerminalWorkbench = struct {
     outline_creator: ?DocumentSymbolsOutlineCreator = null,
     code_lens_cache: ?*@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache = null,
     focus: Focus = .editor,
+    focus_hints: ?hint_overlay.Overlay = null,
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
@@ -2516,6 +2518,8 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
+        if (self.focus_hints) |*overlay| overlay.deinit();
+        self.focus_hints = null;
         self.window_events.joinHandlers();
         // Hide open pickers while their providers and focus targets are still alive.
         self.quick_access.input.hide();
@@ -6750,6 +6754,245 @@ pub const TerminalWorkbench = struct {
         return .{ .context = self, .render = renderWatermarkShortcuts };
     }
 
+    pub const HintClick = struct {
+        context: *anyopaque,
+        dispatch: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!void,
+    };
+
+    pub fn applyHintAction(self: *TerminalWorkbench, action: hint_overlay.Action, click: ?HintClick) !void {
+        switch (action) {
+            .none => {},
+            .area => |area| self.focusHintArea(area),
+            .word => |word| try self.selectHintWord(word),
+            .click => |rect| {
+                if (click) |callback| {
+                    const x: usize = @intFromFloat(@max(rect.floatX() + rect.floatW() / 2, 0));
+                    const y: usize = @intFromFloat(@max(rect.floatY() + rect.floatH() / 2, 0));
+                    try callback.dispatch(callback.context, x, y);
+                }
+            },
+            .dom => |target| {
+                const x: usize = @intFromFloat(@max(target.rect.floatX() + target.rect.floatW() / 2, 0));
+                const y: usize = @intFromFloat(@max(target.rect.floatY() + target.rect.floatH() / 2, 0));
+                const doc = self.ui_window.document();
+                if (doc.elementFromPoint(x, y)) |node| {
+                    if (node.isFocusable() and node.focus()) return;
+                }
+                if (click) |callback| try callback.dispatch(callback.context, x, y);
+            },
+        }
+    }
+
+    pub fn handleFocusHintsShortcut(self: *TerminalWorkbench, event: *const ui.KeyEvent) !bool {
+        if (event.key != .f4 or event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
+        try self.startFocusHints();
+        return true;
+    }
+
+    pub fn startWordHints(self: *TerminalWorkbench) !void {
+        if (self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible()) return;
+        const pane = self.activePane() orelse return;
+        const tab = pane.activeTab() orelse return;
+        if (self.focus_hints == null) self.focus_hints = hint_overlay.Overlay.init(self.allocator);
+        var overlay = &self.focus_hints.?;
+        const palette = self.theme_palette;
+        const foreground = if (palette) |colors| colors.colorOr("badge.foreground", .{ .r = 0, .g = 0, .b = 0 }) else ui.Color{ .r = 0, .g = 0, .b = 0 };
+        const background = if (palette) |colors| colors.colorOr("badge.background", .{ .r = 245, .g = 197, .b = 66 }) else ui.Color{ .r = 245, .g = 197, .b = 66 };
+        try overlay.start(self.ui_window.document(), self.cols, self.rows, foreground, background);
+        overlay.setCloseListener(self, restoreHintFocus);
+        overlay.min_label_len = 2;
+        const view: *@import("editorView.zig").View = @ptrCast(@alignCast(tab.view.context));
+        const words = try view.visibleWordRects(overlay.allocator());
+        if (words.len == 0) {
+            overlay.close();
+            return;
+        }
+        const nodes = try overlay.allocator().alloc(*hint_overlay.HintNode, words.len);
+        for (words, 0..) |word, index| {
+            const node = try overlay.allocator().create(hint_overlay.HintNode);
+            node.* = .{
+                .rect = ui.Rect.fromFloats(
+                    @as(f64, @floatFromInt(pane.rect.x.snap())) + @as(f64, @floatFromInt(word.cell.col)),
+                    @as(f64, @floatFromInt(pane.rect.y.snap())) + @as(f64, @floatFromInt(pane.chromeHeight() + word.cell.row)),
+                    1,
+                    1,
+                ),
+                .action = .{ .word = word.range },
+            };
+            nodes[index] = node;
+        }
+        try overlay.show(nodes);
+        self.requestFrame();
+    }
+
+    pub fn selectHintWord(self: *TerminalWorkbench, word: @import("../vs/editor/common/core/range.zig").Range) !void {
+        const pane = self.activePane() orelse return;
+        const tab = pane.activeTab() orelse return;
+        self.focusEditor();
+        const model = tab.editor.model;
+        const start = word.getStartPosition();
+        const end = word.getEndPosition();
+        const end_offset = model.getOffsetAt(end);
+        const TextReader = @import("../vs/editor/contrib/modal/common/textReader.zig").TextReader;
+        const helix_selection = @import("../vs/editor/contrib/helix/browser/helixSelection.zig");
+        var reader = try TextReader.init(model);
+        defer reader.deinit();
+        const display_end_offset = try helix_selection.readerPrevBoundary(&reader, end_offset);
+        const display_end = model.getPositionAt(display_end_offset);
+        const selection = @import("../vs/editor/common/core/selection.zig").Selection.init(
+            start.lineNumber,
+            start.column,
+            @max(display_end.lineNumber, start.lineNumber),
+            if (display_end.lineNumber == start.lineNumber) @max(display_end.column, start.column) else display_end.column,
+        );
+        try tab.editor.setSelections(&.{selection});
+        self.ensureHintCursorVisible(tab.editor, selection);
+    }
+
+    fn ensureHintCursorVisible(self: *TerminalWorkbench, editor: *Editor, selection: @import("../vs/editor/common/core/selection.zig").Selection) void {
+        _ = self;
+        const height = editor.textHeight();
+        if (height == 0) return;
+        const scrolloff = @min(5, (height -| 1) / 2);
+        const view_count = editor.viewLineCount();
+        const cursor_model = selection.getPosition();
+        const cursor = editor.viewPositionOfModelPosition(cursor_model).lineNumber;
+        const top = editor.topViewLine();
+        var next = top;
+        if (cursor < top +| scrolloff) {
+            next = cursor -| scrolloff;
+        } else if (cursor +| scrolloff >= top +| height) {
+            next = cursor -| (height -| scrolloff -| 1);
+        }
+        next = std.math.clamp(next, 1, view_count);
+        if (next != top) _ = editor.setTopViewLine(next);
+    }
+
+    pub fn startFocusHints(self: *TerminalWorkbench) !void {
+        if (self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible()) return;
+        if (self.focus_hints == null) self.focus_hints = hint_overlay.Overlay.init(self.allocator);
+        var overlay = &self.focus_hints.?;
+        const palette = self.theme_palette;
+        const foreground = if (palette) |colors| colors.colorOr("badge.foreground", .{ .r = 0, .g = 0, .b = 0 }) else ui.Color{ .r = 0, .g = 0, .b = 0 };
+        const background = if (palette) |colors| colors.colorOr("badge.background", .{ .r = 245, .g = 197, .b = 66 }) else ui.Color{ .r = 245, .g = 197, .b = 66 };
+        try overlay.start(self.ui_window.document(), self.cols, self.rows, foreground, background);
+        overlay.setCloseListener(self, restoreHintFocus);
+        const arena = overlay.allocator();
+        var roots: std.ArrayList(*hint_overlay.HintNode) = .empty;
+        defer roots.deinit(arena);
+
+        if (self.layout.isVisible(.activitybar)) if (self.layout.getContainer(.activitybar)) |node| {
+            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .activitybar);
+        };
+        if (self.layout.isVisible(.sidebar)) if (self.layout.getContainer(.sidebar)) |node| {
+            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .sidebar);
+        };
+        if (self.layout.isVisible(.editor)) for (self.part.group_views.items) |pane| {
+            try addHintArea(&roots, arena, self.ui_window.document(), pane.rect, .editor);
+        };
+        if (self.layout.isVisible(.panel)) {
+            var panel_targets: usize = 0;
+            for (self.panel_part.title_nodes.items) |tab| {
+                const rect = tab.node.boundingRect();
+                if (rect.floatW() <= 0 or rect.floatH() <= 0) continue;
+                const leaf = try arena.create(hint_overlay.HintNode);
+                leaf.* = .{ .rect = rect, .action = .{ .click = rect } };
+                try roots.append(arena, leaf);
+                panel_targets += 1;
+            }
+            if (panel_targets == 0) if (self.layout.getContainer(.panel)) |node| {
+                try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .panel);
+            };
+        }
+        if (self.layout.isVisible(.statusbar)) if (self.layout.getContainer(.statusbar)) |node| {
+            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .statusbar);
+        };
+        if (roots.items.len == 0) {
+            overlay.close();
+            return;
+        }
+        try overlay.show(try roots.toOwnedSlice(arena));
+        self.requestFrame();
+    }
+
+    fn restoreHintFocus(context: *anyopaque) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        switch (self.focus) {
+            .editor, .breadcrumbs => self.focusEditor(),
+            .sidebar => self.layout_api.focusPart(.sidebar),
+            .statusbar => self.layout_api.focusPart(.statusbar),
+            else => self.layout_api.focusPart(.panel),
+        }
+        self.requestFrame();
+    }
+
+    pub fn handleHintScroll(self: *TerminalWorkbench) bool {
+        if (!self.hintOverlayActive()) return false;
+        self.cancelFocusHints();
+        return true;
+    }
+
+    pub fn hintOverlayActive(self: *const TerminalWorkbench) bool {
+        const overlay = &(self.focus_hints orelse return false);
+        return overlay.active;
+    }
+
+    fn addHintArea(roots: *std.ArrayList(*hint_overlay.HintNode), arena: std.mem.Allocator, doc: *ui.Document, rect: ui.Rect, area: hint_overlay.Area) !void {
+        if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
+        const descendants = try hint_overlay.buildAreaChildren(arena, doc, rect);
+        var children: std.ArrayList(*hint_overlay.HintNode) = .empty;
+        defer children.deinit(arena);
+        try children.appendSlice(arena, descendants);
+        const focus_leaf = try arena.create(hint_overlay.HintNode);
+        focus_leaf.* = .{
+            .rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY(), 1, 1),
+            .action = .{ .area = area },
+        };
+        try children.append(arena, focus_leaf);
+        const node = try arena.create(hint_overlay.HintNode);
+        node.* = .{ .rect = rect, .action = .{ .area = area }, .children = try children.toOwnedSlice(arena) };
+        try roots.append(arena, node);
+    }
+
+    pub fn cancelFocusHints(self: *TerminalWorkbench) void {
+        if (self.focus_hints) |*overlay| {
+            if (overlay.active) {
+                overlay.close();
+                self.requestFrame();
+            }
+        }
+    }
+
+    /// Dispatches keys to a focused DOM node outside the main workbench
+    /// container. The hint overlay is such a node; this keeps keyboard
+    /// ownership in the DOM instead of adding feature-specific key routing.
+    pub fn dispatchFocusedDomKey(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
+        const doc = self.ui_window.document();
+        const focused = doc.focusedElement() orelse return false;
+        var current: ?*ui.Node = focused;
+        while (current) |node| : (current = node.parent) {
+            if (node == self.layout.main_container) return false;
+        }
+        doc.dispatchEvent(event);
+        return event.default_prevented or event.propagation_stopped;
+    }
+
+    pub fn takeHintAction(self: *TerminalWorkbench) ?hint_overlay.Action {
+        const overlay = &(self.focus_hints orelse return null);
+        return overlay.takeAction();
+    }
+
+    pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
+        switch (area) {
+            .activitybar => self.layout_api.focusPart(.activitybar),
+            .sidebar => self.layout_api.focusPart(.sidebar),
+            .editor => self.focusEditor(),
+            .panel => self.layout_api.focusPart(.panel),
+            .statusbar => self.layout_api.focusPart(.statusbar),
+        }
+        self.requestFrame();
+    }
+
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         if (focus != .sidebar and self.list_search.active) stopListSearch(self, false);
         if (self.focus != focus) {
@@ -7014,6 +7257,7 @@ pub const TerminalWorkbench = struct {
         self.terminal_tabbed_view.tab_list.dragging_pane_sash = null;
         self.terminal_tabbed_view.tab_list.dragged_instance = null;
         self.terminal_tabbed_view.tab_list.drag_target = null;
+        self.cancelFocusHints();
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
         if (new_cols == self.cols and new_rows == self.rows) return;
