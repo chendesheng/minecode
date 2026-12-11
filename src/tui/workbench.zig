@@ -185,6 +185,12 @@ pub const TerminalHostLoop = struct {
                 self.workbench.disposeExitedTerminal(instance) catch |err| {
                     self.failure = err;
                 };
+                // A reusable task terminal stays mounted with its host exit
+                // state intact, so this index must advance or the pump will
+                // re-process the same exited process forever and starve the
+                // window input loop. Disposal of a non-reused instance shifts
+                // the next instance into this index, which must be checked.
+                if (index < service.instanceCount() and service.instanceAt(index).? == instance) index += 1;
                 continue;
             }
             index += 1;

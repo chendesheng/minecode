@@ -579,16 +579,8 @@ class Session:
             raise AssertionError(f"Timed out waiting for child process {match!r}")
 
     def quit(self, timeout=15):
-        # A terminal can split the two bytes of Alt+Q across reads; the app
-        # then sees Escape followed by q and keeps running. Retry the chord
-        # while pumping so a transient split cannot fail a test.
-        deadline = time.monotonic() + timeout
-        while self.process.poll() is None and time.monotonic() < deadline:
-            self.send(ALT_Q)
-            wake = min(deadline, time.monotonic() + 0.25)
-            while self.process.poll() is None and time.monotonic() < wake:
-                self.pump()
-        self.wait_for_exit(0)
+        self.send(ALT_Q)
+        self.wait_for_exit(timeout)
 
     def crash(self):
         # Only the disposable fixture process is killed. Do not run shutdown
