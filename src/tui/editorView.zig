@@ -47,9 +47,13 @@
 //! browser's selection layer over the text. High-contrast themes use the opaque
 //! `editor.selectionForeground` instead. Decoration flags are applied after the
 //! selection, matching the browser layer order (`SelectionsOverlay` before
-//! `DecorationsOverlay`). The old ANSI reverse-video paint is gone: inverse
-//! cells made an indentation guide's overlay glyph fall out of the selection
-//! band and read as a black line.
+//! `DecorationsOverlay`). Translucent decoration colors are composited over
+//! the selection background, so an occurrence highlight blends with the
+//! selected cells instead of hiding them; an opaque decoration color would
+//! erase the selection on a single cell background, so the selection keeps
+//! the cell there. The old ANSI reverse-video paint is gone: inverse cells
+//! made an indentation guide's overlay glyph fall out of the selection band
+//! and read as a black line.
 //!
 //! The ported `IndentGuidesOverlay` owns the guide assembly (indentation,
 //! bracket pairs and the active scope); this file maps its class names to theme
@@ -3146,29 +3150,61 @@ fn applySelectionPaint(style: *ui.style.PaintStyle, palette: ?*const theme_color
     style.color = fadeOver(text, selection_text_alpha, background);
 }
 
+/// Paints a decoration background over the color already underneath it.
+/// Upstream stacks each decoration `<div>` over the selection and the other
+/// overlays. A cell has one background, so a translucent authored color (for
+/// example `editor.wordHighlightBackground`) is composited over the selection
+/// here. An opaque color cannot blend: it would erase the selection, so the
+/// selection keeps the cell and this returns false so the caller also skips
+/// the decoration's foreground. Without a palette there is no alpha to
+/// resolve; the opaque fallback likewise leaves a selected cell alone.
+fn setDecorationBackground(
+    style: *ui.style.PaintStyle,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    id: []const u8,
+    fallback: [3]u8,
+    selection_under: bool,
+) bool {
+    const colors = palette orelse {
+        if (selection_under) return false;
+        style.background = color(fallback);
+        return true;
+    };
+    if (selection_under) {
+        const raw = colors.rawColor(id) orelse return false;
+        if (raw.a >= 0.999) return false;
+        style.background = colors.colorOver(id, fallback, style.background orelse colors.background);
+        return true;
+    }
+    style.background = colors.colorOver(id, fallback, style.background orelse colors.background);
+    return true;
+}
+
 fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme_colors_mod.ThemeColors, focused: bool) void {
     // The browser adds `SelectionsOverlay` before `DecorationsOverlay`, so the
-    // selection paints first and any decoration background/foreground below
-    // keeps precedence (find matches stay visible inside a selection).
-    if (flag & CellFlag.selected != 0) applySelectionPaint(style, palette, focused);
+    // selection paints first and every decoration background is stacked over
+    // it. A cell has one background, so translucent decoration colors
+    // composite with the selection instead of hiding it.
+    const selection_under = flag & CellFlag.selected != 0;
+    if (selection_under) applySelectionPaint(style, palette, focused);
     if (flag & CellFlag.search_range_highlight != 0) {
-        style.background = themedColor(palette, "editor.rangeHighlightBackground", search_range_highlight_background);
+        _ = setDecorationBackground(style, palette, "editor.rangeHighlightBackground", search_range_highlight_background, selection_under);
     }
     if (flag & CellFlag.symbol_highlight != 0) {
-        style.background = themedColor(palette, "editor.symbolHighlightBackground", find_match_background);
+        _ = setDecorationBackground(style, palette, "editor.symbolHighlightBackground", find_match_background, selection_under);
     }
     if (flag & CellFlag.word_highlight_text != 0) {
-        style.background = themedColor(palette, "editor.wordHighlightTextBackground", word_highlight_background);
+        _ = setDecorationBackground(style, palette, "editor.wordHighlightTextBackground", word_highlight_background, selection_under);
     } else if (flag & CellFlag.word_highlight != 0) {
-        style.background = themedColor(palette, "editor.wordHighlightBackground", word_highlight_background);
+        _ = setDecorationBackground(style, palette, "editor.wordHighlightBackground", word_highlight_background, selection_under);
     } else if (flag & CellFlag.word_highlight_strong != 0) {
-        style.background = themedColor(palette, "editor.wordHighlightStrongBackground", word_highlight_strong_background);
+        _ = setDecorationBackground(style, palette, "editor.wordHighlightStrongBackground", word_highlight_strong_background, selection_under);
     }
     if (flag & CellFlag.hover_highlight != 0) {
-        style.background = themedColor(palette, "editor.hoverHighlightBackground", hover_highlight_background);
+        _ = setDecorationBackground(style, palette, "editor.hoverHighlightBackground", hover_highlight_background, selection_under);
     }
     if (flag & CellFlag.bracket_match != 0) {
-        style.background = themedColor(palette, "editorBracketMatch.background", bracket_match_background);
+        _ = setDecorationBackground(style, palette, "editorBracketMatch.background", bracket_match_background, selection_under);
         // Upstream paints the bracket glyph with `foreground` and the box with
         // `border`; the terminal keeps the glyph color and approximates the
         // box with an underline in the border color.
@@ -3176,34 +3212,37 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
         style.underline = true;
     }
     if (flag & CellFlag.quickfix_highlight != 0) {
-        style.background = themedColor(palette, "editor.findMatchHighlightBackground", find_match_background);
+        _ = setDecorationBackground(style, palette, "editor.findMatchHighlightBackground", find_match_background, selection_under);
     }
     if (flag & CellFlag.current_find_match != 0) {
-        style.background = themedColor(palette, "editor.findMatchBackground", current_find_match_background);
-        style.color = themedColor(palette, "editor.findMatchForeground", current_find_match_foreground);
-        // Upstream draws a 2px border around the current match. Cells have no
-        // separate underline-color channel, so the themed border becomes an
-        // underline in its color (documented cell substitution).
-        if (palette) |colors| if (colors.hasColor("editor.findMatchBorder")) {
-            style.color = colors.color("editor.findMatchBorder", current_find_match_foreground);
-            style.underline = true;
-        };
+        // An opaque match color over a selection would hide the selection; in
+        // that case the selection's own foreground stays too.
+        if (setDecorationBackground(style, palette, "editor.findMatchBackground", current_find_match_background, selection_under)) {
+            style.color = themedColor(palette, "editor.findMatchForeground", current_find_match_foreground);
+            // Upstream draws a 2px border around the current match. Cells have
+            // no separate underline-color channel, so the themed border becomes
+            // an underline in its color (documented cell substitution).
+            if (palette) |colors| if (colors.hasColor("editor.findMatchBorder")) {
+                style.color = colors.color("editor.findMatchBorder", current_find_match_foreground);
+                style.underline = true;
+            };
+        }
     } else if (flag & CellFlag.find_match != 0) {
-        style.background = themedColor(palette, "editor.findMatchHighlightBackground", find_match_background);
+        _ = setDecorationBackground(style, palette, "editor.findMatchHighlightBackground", find_match_background, selection_under);
     } else if (flag & CellFlag.search_editor_match != 0) {
-        style.background = themedColor(palette, "searchEditor.findMatchBackground", .{ 63, 56, 24 });
+        _ = setDecorationBackground(style, palette, "searchEditor.findMatchBackground", .{ 63, 56, 24 }, selection_under);
     } else if (flag & CellFlag.find_scope != 0) {
-        style.background = themedColor(palette, "editor.findRangeHighlightBackground", find_scope_background);
+        _ = setDecorationBackground(style, palette, "editor.findRangeHighlightBackground", find_scope_background, selection_under);
     }
     // The snippet border ids have no cell-border plane on this paint path;
     // underline the tabstop text in the border color as the documented cell
     // substitution (same approximation as in-place replace).
     if (flag & CellFlag.snippet_placeholder != 0) {
-        style.background = themedColor(palette, "editor.snippetTabstopHighlightBackground", snippet_placeholder_background);
+        _ = setDecorationBackground(style, palette, "editor.snippetTabstopHighlightBackground", snippet_placeholder_background, selection_under);
         style.color = themedColor(palette, "editor.snippetTabstopHighlightBorder", .{ 92, 107, 133 });
         style.underline = true;
     } else if (flag & CellFlag.finish_snippet_placeholder != 0) {
-        style.background = themedColor(palette, "editor.snippetFinalTabstopHighlightBackground", finish_snippet_placeholder_background);
+        _ = setDecorationBackground(style, palette, "editor.snippetFinalTabstopHighlightBackground", finish_snippet_placeholder_background, selection_under);
         style.color = themedColor(palette, "editor.snippetFinalTabstopHighlightBorder", .{ 122, 102, 68 });
         style.underline = true;
     }
@@ -3236,12 +3275,12 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
     if (flag & CellFlag.diagnostic_inline_unnecessary != 0) style.dim = true;
     if (flag & CellFlag.diagnostic_deprecated != 0) style.strikethrough = true;
     if (flag & CellFlag.inline_deleted_text != 0) {
-        style.background = themedColor(palette, "diffEditor.removedTextBackground", diff_delete_char_background);
+        _ = setDecorationBackground(style, palette, "diffEditor.removedTextBackground", diff_delete_char_background, selection_under);
         style.strikethrough = true;
     } else if (flag & CellFlag.char_insert != 0) {
-        style.background = themedColor(palette, "diffEditor.insertedTextBackground", diff_insert_char_background);
+        _ = setDecorationBackground(style, palette, "diffEditor.insertedTextBackground", diff_insert_char_background, selection_under);
     } else if (flag & CellFlag.char_delete != 0) {
-        style.background = themedColor(palette, "diffEditor.removedTextBackground", diff_delete_char_background);
+        _ = setDecorationBackground(style, palette, "diffEditor.removedTextBackground", diff_delete_char_background, selection_under);
     }
     if (flag & CellFlag.diff_deleted_selection != 0) applySelectionPaint(style, palette, focused);
     if (flag & CellFlag.selection_flash != 0) {
@@ -3866,6 +3905,94 @@ test "View: selection uses the installed theme colors" {
         grid.fg[grid.index(gutter, 0)],
     );
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter, 0)] & ui.cell.Attr.inverse);
+}
+
+test "View: highlight backgrounds composite over a selection" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try editor_all.createFromText(allocator, io, "foo foo", "test.txt", 20, 3);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    try editor.setSelection(Range.init(1, 1, 1, 4));
+
+    const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-occurrences", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.foreground", "#e0e0e0" },
+        .{ "editor.selectionBackground", "#204080" },
+        .{ "editor.inactiveSelectionBackground", "#204080" },
+        // Half-transparent gray: the browser stacks it over the selection.
+        .{ "editor.wordHighlightBackground", "#80808080" },
+        .{ "editor.findMatchBackground", "#80808080" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.setThemeColors(palette.interface());
+    try view.setWordHighlights(&[_]editorBrowser.Decoration{
+        .{ .range = Range.init(1, 1, 1, 4), .kind = .word_highlight },
+        .{ .range = Range.init(1, 5, 1, 8), .kind = .word_highlight },
+    });
+    try view.refresh();
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const grid = view.surface.grid();
+    const gutter = editor.gutterWidth();
+    // Selection #204080 under the half-transparent #808080 highlight.
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 80, .g = 96, .b = 128 }),
+        grid.bg[grid.index(gutter, 0)],
+    );
+    // The unselected occurrence is the same highlight over the editor
+    // background, so the two ranges stay visually distinct.
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 72, .g = 72, .b = 72 }),
+        grid.bg[grid.index(gutter + 4, 0)],
+    );
+    try std.testing.expect(grid.bg[grid.index(gutter, 0)] != grid.bg[grid.index(gutter + 4, 0)]);
+
+    // Helix's search selection is also the current find match. The match
+    // highlight must composite with the selection too, not cover it.
+    try view.setWordHighlights(&.{});
+    try view.setSearchHighlights(&[_]editorBrowser.Decoration{
+        .{ .range = Range.init(1, 1, 1, 4), .kind = .current_find_match },
+    });
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 80, .g = 96, .b = 128 }),
+        view.surface.grid().bg[view.surface.grid().index(gutter, 0)],
+    );
+
+    // An opaque highlight cannot blend, so the selection keeps the cell rather
+    // than disappearing under the match color.
+    const opaque_theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-opaque", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.selectionBackground", "#204080" },
+        .{ "editor.inactiveSelectionBackground", "#204080" },
+        .{ "editor.findMatchBackground", "#808080" },
+    });
+    defer opaque_theme.deinit();
+    const opaque_palette = theme_colors_mod.ThemeColors.init(opaque_theme);
+    view.setThemeColors(opaque_palette.interface());
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 0x20, .g = 0x40, .b = 0x80 }),
+        view.surface.grid().bg[view.surface.grid().index(gutter, 0)],
+    );
 }
 
 test "View: inactive selection uses the inactive theme color" {
@@ -6899,11 +7026,13 @@ test "view: selection paint replaces reverse video and stays below decorations" 
     try std.testing.expectEqual(@as(u8, 179), style.color.?.b);
 
     // `SelectionsOverlay` is added before `DecorationsOverlay`, so a find match
-    // keeps its own background inside a selection.
+    // is painted over the selection. Without a palette there is no alpha to
+    // resolve and the fallback is opaque, so the selection keeps the cell
+    // instead of disappearing under the fallback color.
     var combined = ui.style.PaintStyle{};
     applyFlagPaint(&combined, CellFlag.selected | CellFlag.find_match, null, false);
     try std.testing.expectEqual(
-        ui.cell.packColor(color(find_match_background)),
+        ui.cell.packColor(color(selection_background_dark)),
         ui.cell.packColor(combined.background.?),
     );
 }

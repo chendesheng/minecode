@@ -3213,9 +3213,14 @@ a palette item.
   additionally uses `Alt-N`/`Alt-Shift-N`. F7/Shift-F7 use the upstream
   `hasWordHighlights` and editor-text-focus context; otherwise diff navigation
   follows the accessible diff viewer binding. Notebook-cell UI, browser-style
-  screen-reader announcements, and minimap decorations remain unported. Colors are composited from the
-  `editor.wordHighlightBackground`/`wordHighlightStrongBackground` theme IDs
-  because cells have no alpha.
+  screen-reader announcements, and minimap decorations remain unported. Colors
+  are composited from the `editor.wordHighlightBackground`/
+  `wordHighlightStrongBackground` theme IDs because cells have no alpha; a
+  range that also lies inside a selection is composited over the selection
+  background, mirroring the browser's stacked `SelectionsOverlay` and
+  `DecorationsOverlay`, and an opaque highlight leaves the selection color in
+  place. The selection therefore stays visible under the highlight in both
+  cases.
 - `src/vs/editor/contrib/bracketMatching` ports the controller logic: jump to
   bracket, select to bracket, remove brackets, and the cached bracket-match
   data used for visual highlighting. The TUI turns that data into model
