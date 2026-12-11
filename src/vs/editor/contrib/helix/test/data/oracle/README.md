@@ -46,8 +46,7 @@ jump (`2G`) and the trailing-line clamp (`9G`). They were captured locally from
 the installed pinned Helix 25.07.1 binary (`a05c151b`): the resulting block
 cursor and selection were observed by inserting and deleting in disposable
 documents, and the viewport follows the reference's `ensure_cursor_in_view`
-scrolloff. They are candidate reference states until the pinned integration
-recorder verifies them.
+scrolloff. The pinned `record-cassettes` check verified their recorded states.
 
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,
