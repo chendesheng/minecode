@@ -1630,6 +1630,22 @@ in [terminal-ui.md](terminal-ui.md).
   `listSupportsKeyboardNavigation` is unnecessary because the command only
   starts for lists that provide the callbacks.
 
+- TUI job control is the one window action with no upstream counterpart.
+  `workbench.action.suspend` (**Suspend**) is registered in
+  `src/vs/workbench/electron-browser/desktop.contribution.zig` and bound to
+  `Ctrl-Z` with `!terminalFocus`, so a focused integrated terminal keeps the
+  chord for the process running in it. Only POSIX builds register the action.
+  It routes through `IHostService.request_suspend`; the native window installs
+  that continuation from `src/tui/app.zig`, writes the interactive-screen
+  reset, restores the shell's termios and stops the process group with
+  `SIGTSTP`. After `SIGCONT` the window re-enters raw mode and the alternate
+  screen, applies a pending resize and calls `ui.Frame.invalidate()` so the
+  next frame encodes every cell instead of diffing against content the
+  terminal no longer holds. The ported Helix engine forwards its upstream
+  `C-z` binding to the same command instead of consuming the chord. The chord
+  overshadows the editor's upstream `Ctrl-Z` undo; Undo remains in the command
+  palette and both commands stay user-rebindable.
+
 - Native Vim and Helix set the active editor's cursor style through the
   compiled-in extension API (`IEditorService.setActiveCursorStyle`), a native
   adaptation of VS Code's `TextEditor.options.cursorStyle` update. The editor

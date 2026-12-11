@@ -430,11 +430,12 @@ lists every registered command. All of these can be rebound in
 | Action | Keys |
 | --- | --- |
 | Quit / save | `Alt-Q` / `Ctrl-S` |
+| Suspend to the shell (POSIX) | `Ctrl-Z` |
 | Quick open (type `>` for commands) | `Ctrl-P` |
 | Command palette | `F1`, `Alt-P` |
 | Find / replace in editor | `Ctrl-F` / `Ctrl-R` |
 | Find in files | `Ctrl-Shift-F`, `Alt-F` |
-| Undo a workspace Replace All | `Ctrl-Z` in any affected editor |
+| Undo a workspace Replace All | **Undo** in any affected editor (`Ctrl-Z` suspends) |
 | Toggle side bar / panel | `Ctrl-B` / `Ctrl-J` |
 | Focus side bar / status bar | `Ctrl-0` / `Ctrl-Alt-S` |
 | Next / previous tab | `Ctrl-PgDn` / `Ctrl-PgUp`, `Alt-1..9` by position |
@@ -452,6 +453,14 @@ lists every registered command. All of these can be rebound in
 | Add cursor below / select next occurrence | `Ctrl-Alt-Down` / `Ctrl-D` |
 | Move / copy line | `Alt-Up`/`Alt-Down` / `Shift-Alt-Up`/`Shift-Alt-Down` |
 | Toggle line / block comment | `Ctrl-/` / `Alt-/` |
+
+`Ctrl-Z` stops the process for shell job control: the workbench restores the
+terminal modes, the invoking shell's prompt returns, and `fg` resumes the
+window with a full repaint. A focused integrated terminal keeps `Ctrl-Z` for
+the process running in it, and Windows builds have no equivalent stop. The
+shortcut takes precedence over the editor's upstream `Ctrl-Z` undo; **Undo**
+stays available from the command palette, and both commands can be rebound in
+`keybindings.json`.
 
 The integrated terminal runs through the native pty-host process. The
 workbench starts the hidden host child automatically and falls back to the
@@ -482,7 +491,8 @@ idle. The terminal flushes its last output before notifying listeners and closin
 
 The panel handles interactive programs (alternate screen, colors, cursor
 addressing), UTF-8 and grapheme clusters, scrollback, native PTY resize,
-mouse and focus reporting, and bracketed paste. The default `Alt+Q` binding runs **Quit Minecode** even when the terminal has focus.
+mouse and focus reporting, and bracketed paste. The default `Alt+Q` binding runs **Quit Minecode** even when the terminal has focus; `Ctrl-Z` is the
+exception, because the focused terminal sends it to the process running in it.
 
 Terminal tabs form a resizable list beside the shell. By default the list is on
 the right and hides with one terminal. The `terminal.integrated.tabs` settings
