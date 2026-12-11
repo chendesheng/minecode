@@ -52,8 +52,8 @@ The `move_up_first_line` case records `k` with the block cursor on the first
 line's second column in a document whose first line is longer than the
 viewport. Helix keeps the cursor in place instead of moving it to the first
 column. It was captured locally from the installed pinned Helix 25.07.1
-binary (`a05c151b`) by observing the unchanged block cursor after `k`; it is
-a candidate reference state until the pinned integration recorder verifies it.
+binary (`a05c151b`) by observing the unchanged block cursor after `k`. The
+pinned `record-cassettes` check verified its recorded state.
 
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,
