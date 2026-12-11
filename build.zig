@@ -461,8 +461,6 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build
     const install_host = b.addInstallFile(b.path("host/dist/extensionHost.mjs"), runtime_dir ++ "/extensionHost.mjs");
     install_host.step.dependOn(&host_build.step);
     host_step.dependOn(&install_host.step);
-    const mermaid = b.addInstallFile(b.path("host/render-mermaid.mjs"), runtime_dir ++ "/render-mermaid.mjs");
-    host_step.dependOn(&mermaid.step);
     const math_renderer = b.addInstallFile(b.path("host/render-math.mjs"), runtime_dir ++ "/render-math.mjs");
     host_step.dependOn(&math_renderer.step);
     const product = b.addInstallFile(b.path("vscode/product.json"), runtime_dir ++ "/product.json");

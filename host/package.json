@@ -26,7 +26,6 @@
     "@vscode/ripgrep": "^1.18.0",
     "@vscode/spdlog": "^0.15.8",
     "@vscode/sync-api-common": "0.7.2",
-    "beautiful-mermaid": "1.1.3",
     "byline": "5.0.0",
     "esbuild": "^0.25.0",
     "file-type": "21.3.2",

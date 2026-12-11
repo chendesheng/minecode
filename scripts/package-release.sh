@@ -83,7 +83,7 @@ done < "$root/src/vs/platform/product/common/galleryExtensions.txt"
 lib_src="$install_root/lib/minecode"
 if [ -d "$lib_src" ]; then
     mkdir -p "$stage/lib/minecode"
-    for item in extensionHost.mjs render-math.mjs render-mermaid.mjs product.json extensions; do
+    for item in extensionHost.mjs render-math.mjs product.json extensions; do
         if [ -e "$lib_src/$item" ]; then
             cp -R "$lib_src/$item" "$stage/lib/minecode/$item"
         fi
