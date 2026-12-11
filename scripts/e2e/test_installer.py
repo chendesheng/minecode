@@ -365,7 +365,7 @@ class InstallerTests(unittest.TestCase):
         self.env.update(FIXTURE_TARGET="MSYS_NT", FIXTURE_ARCH="x86_64",
                         FIXTURE_EXECUTABLE="minecode.exe",
                         SYSTEMROOT="C:\\Windows")
-        self.restricted_path()
+        self.restricted_path(extra=("awk",))
         log = self.root / "extract.log"
         self.env["FIXTURE_EXTRACT_LOG"] = str(log)
         self.env["FIXTURE_WIN_TAR"] = str(self.bin / "system-tar")
@@ -396,7 +396,7 @@ PYCODE
         self.env.update(FIXTURE_TARGET="MSYS_NT", FIXTURE_ARCH="x86_64",
                         FIXTURE_EXECUTABLE="minecode.exe")
         self.env.pop("SYSTEMROOT", None)
-        self.restricted_path()
+        self.restricted_path(extra=("awk",))
         log = self.root / "extract.log"
         self.env["FIXTURE_EXTRACT_LOG"] = str(log)
         # Git Bash resolves tar.exe to GNU tar; Expand-Archive stays the
