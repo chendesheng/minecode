@@ -1061,10 +1061,10 @@ Bracket matching and bracket text objects in both engines use the ported VS
 Code bracket-pair AST, so they honor the language's configured bracket pairs
 and skip brackets inside comments and strings; `< >` text objects require a
 language configuration that declares them.
-Press `F4` for TUI-specific hierarchical focus hints across the whole
-workbench: one-letter labels cover the big areas, then drill into their DOM
-contents; Backspace ascends, Escape/Tab exits. See [helix.md](helix.md) for the
-supported surface and deliberate gaps.
+Press `F4` for TUI-specific focus hints across the whole workbench: every
+visible focusable/interactive control is labelled at once with a two-character
+label; typing it focuses or activates the control; Escape/Tab/scroll exits.
+See [helix.md](helix.md) for the supported surface and deliberate gaps.
 
 ## JSON, JSONC, TypeScript, and JavaScript
 

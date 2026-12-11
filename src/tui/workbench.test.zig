@@ -20980,14 +20980,14 @@ test "Workbench: gw word hints select an editor word" {
     try std.testing.expectEqual(@as(usize, 5), selection.endColumn);
 }
 
-test "Workbench: F4 hint levels descend and Backspace ascends" {
+test "Workbench: F4 labels all visible focusable targets at once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "levels.txt", "hello world");
+    const path = try seedFile(allocator, io, &tmp, "flat-hints.txt", "hello world");
     defer allocator.free(path);
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 90, 24);
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 26);
     defer workbench_window.deinit();
     const workbench = workbench_window.workbench;
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -20997,28 +20997,20 @@ test "Workbench: F4 hint levels descend and Backspace ascends" {
     try workbench.startFocusHints();
     const overlay = &(workbench.focus_hints orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
-    try std.testing.expect(overlay.level.len > 0);
-    try std.testing.expect(overlay.level[0].label_len == 1);
-    var group: ?*@import("hintOverlay.zig").HintNode = null;
-    for (overlay.level) |node| {
-        if (node.hasChildren()) {
-            group = node;
-            break;
-        }
-    }
-    try std.testing.expect(group != null);
+    try std.testing.expect(overlay.level.len > 1);
     const doc = workbench.ui_window.document();
-    var group_buffer = [1]u8{group.?.label[0]};
-    var key = ui.KeyEvent{ .key = .{ .text = group_buffer[0..] } };
-    doc.dispatchEvent(&key);
-    try std.testing.expect(overlay.path.items.len == 1);
-    var back = ui.KeyEvent{ .key = .backspace };
-    doc.dispatchEvent(&back);
-    try std.testing.expect(overlay.path.items.len == 0);
-
+    for (overlay.level) |node| try std.testing.expectEqual(@as(u8, 2), node.label_len);
+    const target = overlay.level[0];
+    for (target.label[0..target.label_len]) |label| {
+        var label_buffer = [1]u8{label};
+        var key = ui.KeyEvent{ .key = .{ .text = label_buffer[0..] } };
+        doc.dispatchEvent(&key);
+    }
+    try std.testing.expect(!overlay.active);
+    const action = workbench.takeHintAction() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.meta.activeTag(action) != .none);
     workbench.focusHintArea(.editor);
     try std.testing.expectEqual(Focus.editor, workbench.focus);
-    workbench.cancelFocusHints();
 }
 
 test "Workbench: gw word hints handle non-ASCII text" {

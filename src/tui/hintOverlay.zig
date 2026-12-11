@@ -19,16 +19,11 @@ pub const Action = union(enum) {
 pub const HintNode = struct {
     rect: ui.Rect,
     action: Action = .none,
-    children: []const *HintNode = &.{},
     label: [2]u8 = undefined,
     label_len: u8 = 0,
     label_x: usize = 0,
     label_y: usize = 0,
     matched_len: u8 = 0,
-
-    pub fn hasChildren(self: *const HintNode) bool {
-        return self.children.len != 0;
-    }
 };
 
 const Candidate = struct {
@@ -99,35 +94,6 @@ fn collectCandidates(doc: *ui.Document, allocator: std.mem.Allocator, area: ui.R
     return result;
 }
 
-fn nodeDepth(node: *const ui.Node) usize {
-    var depth: usize = 0;
-    var current: ?*const ui.Node = node;
-    while (current) |value| : (current = value.parent) depth += 1;
-    return depth;
-}
-
-fn isAncestor(ancestor: *const ui.Node, node: *const ui.Node) bool {
-    var current: ?*const ui.Node = node;
-    while (current) |value| : (current = value.parent) {
-        if (value == ancestor) return true;
-    }
-    return false;
-}
-
-fn lowestCommonAncestor(a: *ui.Node, b: *ui.Node) *ui.Node {
-    var left: ?*ui.Node = a;
-    var right: ?*ui.Node = b;
-    var left_depth = nodeDepth(a);
-    var right_depth = nodeDepth(b);
-    while (left_depth > right_depth) : (left_depth -= 1) left = left.?.parent;
-    while (right_depth > left_depth) : (right_depth -= 1) right = right.?.parent;
-    while (left != right) {
-        left = left.?.parent orelse return a;
-        right = right.?.parent orelse return a;
-    }
-    return left orelse a;
-}
-
 fn makeLeaf(allocator: std.mem.Allocator, node: *ui.Node, rect: ui.Rect) !*HintNode {
     const result = try allocator.create(HintNode);
     result.* = .{
@@ -137,84 +103,36 @@ fn makeLeaf(allocator: std.mem.Allocator, node: *ui.Node, rect: ui.Rect) !*HintN
     return result;
 }
 
-fn buildChild(allocator: std.mem.Allocator, child: *ui.Node, candidates: []const Candidate) anyerror!?*HintNode {
-    if (candidates.len == 1 and candidates[0].node == child) {
-        return try makeLeaf(allocator, child, candidates[0].rect);
-    }
-    return try buildContainer(allocator, child, candidates);
-}
-
-fn buildContainer(allocator: std.mem.Allocator, node: *ui.Node, candidates: []const Candidate) anyerror!?*HintNode {
-    if (candidates.len == 0) return null;
-    if (candidates.len == 1 and candidates[0].node == node) {
-        return try makeLeaf(allocator, node, candidates[0].rect);
-    }
-
-    var groups = std.AutoHashMap(*ui.Node, std.ArrayList(Candidate)).init(allocator);
-    defer {
-        var iterator = groups.valueIterator();
-        while (iterator.next()) |list| list.deinit(allocator);
-        groups.deinit();
-    }
-    for (candidates) |candidate| {
-        var child = candidate.node;
-        while (child.parent) |parent| {
-            if (parent == node) break;
-            child = parent;
-        }
-        const entry = try groups.getOrPut(child);
-        if (!entry.found_existing) entry.value_ptr.* = .empty;
-        try entry.value_ptr.append(allocator, candidate);
-    }
-
-    if (groups.count() == 0) return null;
-    if (groups.count() == 1) {
-        var iterator = groups.iterator();
-        const entry = iterator.next().?;
-        return try buildChild(allocator, entry.key_ptr.*, entry.value_ptr.items);
-    }
-
-    var children: std.ArrayList(*HintNode) = .empty;
-    defer children.deinit(allocator);
-    var iterator = groups.iterator();
-    while (iterator.next()) |entry| {
-        if (try buildChild(allocator, entry.key_ptr.*, entry.value_ptr.items)) |built| {
-            try children.append(allocator, built);
-        }
-    }
-    if (children.items.len == 0) return null;
-    if (children.items.len == 1) return children.items[0];
-
-    const result = try allocator.create(HintNode);
-    result.* = .{
-        .rect = node.boundingRect(),
-        .children = try children.toOwnedSlice(allocator),
-    };
-    return result;
-}
-
-/// Build the direct child groups for a measured workbench area. Returns an
-/// empty slice when the area has no interactive descendants.
-pub fn buildAreaChildren(allocator: std.mem.Allocator, doc: *ui.Document, area: ui.Rect) ![]const *HintNode {
-    var candidates = try collectCandidates(doc, allocator, area);
+/// Build one flat level containing every visible focusable/interactive DOM
+/// node. This is the Vimium-style F4 pass: all targets are labelled at once,
+/// with no area hierarchy to descend through.
+pub fn buildFlatTargets(allocator: std.mem.Allocator, doc: *ui.Document, viewport: ui.Rect) ![]const *HintNode {
+    var candidates = try collectCandidates(doc, allocator, viewport);
     defer candidates.deinit(allocator);
     if (candidates.items.len == 0) return &.{};
+    std.mem.sort(Candidate, candidates.items, {}, struct {
+        fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+            const area_a = a.rect.floatW() * a.rect.floatH();
+            const area_b = b.rect.floatW() * b.rect.floatH();
+            if (area_a != area_b) return area_a < area_b;
+            return a.rect.floatY() < b.rect.floatY();
+        }
+    }.lessThan);
 
-    var lca = candidates.items[0].node;
-    for (candidates.items[1..]) |candidate| {
-        lca = lowestCommonAncestor(lca, candidate.node);
+    var seen = std.AutoHashMap(u64, void).init(allocator);
+    defer seen.deinit();
+    var result: std.ArrayList(*HintNode) = .empty;
+    defer result.deinit(allocator);
+    for (candidates.items) |candidate| {
+        const x: usize = candidate.rect.x.snap();
+        const y: usize = candidate.rect.y.snap();
+        const key = (@as(u64, y) << 32) | @as(u32, @truncate(x));
+        const entry = try seen.getOrPut(key);
+        if (entry.found_existing) continue;
+        try result.append(allocator, try makeLeaf(allocator, candidate.node, candidate.rect));
+        if (result.items.len == 676) break;
     }
-    if (candidates.items.len == 1) {
-        const leaf = try makeLeaf(allocator, candidates.items[0].node, candidates.items[0].rect);
-        const single = try allocator.alloc(*HintNode, 1);
-        single[0] = leaf;
-        return single;
-    }
-    const built = try buildContainer(allocator, lca, candidates.items) orelse return &.{};
-    if (built.hasChildren()) return built.children;
-    const single = try allocator.alloc(*HintNode, 1);
-    single[0] = built;
-    return single;
+    return result.toOwnedSlice(allocator);
 }
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz";
@@ -271,7 +189,6 @@ pub const Overlay = struct {
     doc: ?*ui.Document = null,
     root: ?*ui.Node = null,
     roots: []const *HintNode = &.{},
-    path: std.ArrayList(*HintNode) = .empty,
     level: []const *HintNode = &.{},
     typed: [2]u8 = .{ 0, 0 },
     typed_len: u8 = 0,
@@ -296,7 +213,6 @@ pub const Overlay = struct {
         self.on_close = null;
         self.on_close_context = null;
         self.close();
-        self.path.deinit(self.base_allocator);
         self.arena.deinit();
     }
 
@@ -314,7 +230,6 @@ pub const Overlay = struct {
         self.background = background;
         self.roots = &.{};
         self.level = &.{};
-        self.path.clearRetainingCapacity();
         self.typed_len = 0;
         self.pending_action = .none;
         self.min_label_len = 1;
@@ -341,7 +256,6 @@ pub const Overlay = struct {
 
     pub fn show(self: *Overlay, roots: []const *HintNode) !void {
         self.roots = roots;
-        self.path.clearRetainingCapacity();
         self.typed_len = 0;
         try self.renderLevel();
     }
@@ -356,7 +270,6 @@ pub const Overlay = struct {
         self.active = false;
         self.level = &.{};
         self.roots = &.{};
-        self.path.clearRetainingCapacity();
         self.typed_len = 0;
         if (was_active) {
             if (self.on_close) |close_fn| close_fn(self.on_close_context orelse return);
@@ -395,12 +308,7 @@ pub const Overlay = struct {
                     self.renderLevel() catch self.close();
                     return;
                 }
-                if (self.path.items.len > 0) {
-                    _ = self.path.pop();
-                    self.renderLevel() catch self.close();
-                } else {
-                    self.close();
-                }
+                self.close();
                 return;
             },
             .char => |codepoint| {
@@ -442,15 +350,6 @@ pub const Overlay = struct {
     }
 
     fn commit(self: *Overlay, node: *HintNode) void {
-        if (node.hasChildren()) {
-            self.path.append(self.base_allocator, node) catch {
-                self.close();
-                return;
-            };
-            self.typed_len = 0;
-            self.renderLevel() catch self.close();
-            return;
-        }
         self.pending_action = node.action;
         self.close();
     }
@@ -458,7 +357,7 @@ pub const Overlay = struct {
     fn renderLevel(self: *Overlay) !void {
         const root = self.root orelse return;
         root.clearChildren();
-        const nodes = if (self.path.getLastOrNull()) |parent| parent.children else self.roots;
+        const nodes = self.roots;
         if (nodes.len == 0) {
             self.close();
             return;
@@ -478,7 +377,11 @@ pub const Overlay = struct {
             const width: usize = 2;
             while (x + width > self.cols and x > 0) x -= 1;
             var offset: usize = 0;
-            while (offset + width <= self.cols - x and occupied[y * self.cols + x + offset]) offset += 1;
+            while (offset + width <= self.cols - x) {
+                const at = y * self.cols + x + offset;
+                if (!occupied[at] and !occupied[at + 1]) break;
+                offset += 1;
+            }
             if (offset + width > self.cols - x) continue;
             x += offset;
             for (x..x + width) |cell| occupied[y * self.cols + cell] = true;

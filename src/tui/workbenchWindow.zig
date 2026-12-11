@@ -6877,42 +6877,49 @@ pub const TerminalWorkbench = struct {
         const background = if (palette) |colors| colors.colorOr("badge.background", .{ .r = 245, .g = 197, .b = 66 }) else ui.Color{ .r = 245, .g = 197, .b = 66 };
         try overlay.start(self.ui_window.document(), self.cols, self.rows, foreground, background);
         overlay.setCloseListener(self, restoreHintFocus);
-        const arena = overlay.allocator();
-        var roots: std.ArrayList(*hint_overlay.HintNode) = .empty;
-        defer roots.deinit(arena);
-
-        if (self.layout.isVisible(.activitybar)) if (self.layout.getContainer(.activitybar)) |node| {
-            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .activitybar);
-        };
-        if (self.layout.isVisible(.sidebar)) if (self.layout.getContainer(.sidebar)) |node| {
-            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .sidebar);
-        };
-        if (self.layout.isVisible(.editor)) for (self.part.group_views.items) |pane| {
-            try addHintArea(&roots, arena, self.ui_window.document(), pane.rect, .editor);
-        };
-        if (self.layout.isVisible(.panel)) {
-            var panel_targets: usize = 0;
-            for (self.panel_part.title_nodes.items) |tab| {
-                const rect = tab.node.boundingRect();
-                if (rect.floatW() <= 0 or rect.floatH() <= 0) continue;
-                const leaf = try arena.create(hint_overlay.HintNode);
-                leaf.* = .{ .rect = rect, .action = .{ .click = rect } };
-                try roots.append(arena, leaf);
-                panel_targets += 1;
-            }
-            if (panel_targets == 0) if (self.layout.getContainer(.panel)) |node| {
-                try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .panel);
-            };
-        }
-        if (self.layout.isVisible(.statusbar)) if (self.layout.getContainer(.statusbar)) |node| {
-            try addHintArea(&roots, arena, self.ui_window.document(), node.boundingRect(), .statusbar);
-        };
-        if (roots.items.len == 0) {
+        overlay.min_label_len = 2;
+        const viewport = ui.Rect.fromFloats(0, 0, @floatFromInt(self.cols), @floatFromInt(self.rows));
+        const flat = try hint_overlay.buildFlatTargets(overlay.allocator(), self.ui_window.document(), viewport);
+        var targets: std.ArrayList(*hint_overlay.HintNode) = .empty;
+        defer targets.deinit(overlay.allocator());
+        try targets.appendSlice(overlay.allocator(), flat);
+        try self.appendChromeHintTargets(&targets, overlay.allocator());
+        if (targets.items.len == 0) {
             overlay.close();
             return;
         }
-        try overlay.show(try roots.toOwnedSlice(arena));
+        try overlay.show(try targets.toOwnedSlice(overlay.allocator()));
         self.requestFrame();
+    }
+
+    fn appendChromeHintTargets(self: *TerminalWorkbench, targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator) !void {
+        for (self.panel_part.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.panel_part.title_action_nodes.items) |action| try appendClickHint(targets, allocator, action.node.boundingRect());
+        for (self.sidebar_part.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.sidebar_part.bar_nodes.items) |button| try appendClickHint(targets, allocator, button.node.boundingRect());
+        const bar = self.statusbar.main_part;
+        const bar_rect = bar.rect;
+        for (bar.nodes.items) |entry| {
+            if (entry.hit_width == 0) continue;
+            try appendClickHint(targets, allocator, ui.Rect.fromFloats(
+                @floatFromInt(bar_rect.x.snap() + entry.hit_x),
+                @floatFromInt(bar_rect.y.snap()),
+                @floatFromInt(entry.hit_width),
+                1,
+            ));
+        }
+    }
+
+    fn appendClickHint(targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator, rect: ui.Rect) !void {
+        if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        for (targets.items) |existing| {
+            if (existing.rect.x.snap() == x and existing.rect.y.snap() == y) return;
+        }
+        const node = try allocator.create(hint_overlay.HintNode);
+        node.* = .{ .rect = rect, .action = .{ .click = rect } };
+        try targets.append(allocator, node);
     }
 
     fn restoreHintFocus(context: *anyopaque) void {
@@ -6935,23 +6942,6 @@ pub const TerminalWorkbench = struct {
     pub fn hintOverlayActive(self: *const TerminalWorkbench) bool {
         const overlay = &(self.focus_hints orelse return false);
         return overlay.active;
-    }
-
-    fn addHintArea(roots: *std.ArrayList(*hint_overlay.HintNode), arena: std.mem.Allocator, doc: *ui.Document, rect: ui.Rect, area: hint_overlay.Area) !void {
-        if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
-        const descendants = try hint_overlay.buildAreaChildren(arena, doc, rect);
-        var children: std.ArrayList(*hint_overlay.HintNode) = .empty;
-        defer children.deinit(arena);
-        try children.appendSlice(arena, descendants);
-        const focus_leaf = try arena.create(hint_overlay.HintNode);
-        focus_leaf.* = .{
-            .rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY(), 1, 1),
-            .action = .{ .area = area },
-        };
-        try children.append(arena, focus_leaf);
-        const node = try arena.create(hint_overlay.HintNode);
-        node.* = .{ .rect = rect, .action = .{ .area = area }, .children = try children.toOwnedSlice(arena) };
-        try roots.append(arena, node);
     }
 
     pub fn cancelFocusHints(self: *TerminalWorkbench) void {

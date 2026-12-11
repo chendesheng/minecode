@@ -386,9 +386,10 @@ unported Helix behavior is the tree-sitter text objects/body motions, shell
 pipes, DAP, `Alt-u`/`Alt-U`, Unicode case mapping and the unimpaired `[`/`]`
 family; those keys report an explicit unavailable status where they are
 mapped. `g.` reads the last change position from the editor undo stack, and
-`gw` is an editor-only word-hint overlay. `F4` adds a TUI-specific
-hierarchical focus-hint overlay over the DOM focusable/interactive elements;
-it is not a Helix or VS Code upstream feature.
+`gw` is an editor-only word-hint overlay. `F4` adds a TUI-specific flat
+focus-hint overlay over visible DOM focusable/interactive elements and the
+workbench's hit-tested tabs, tree rows and status entries; it is not a Helix or
+VS Code upstream feature.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit

@@ -202,13 +202,13 @@ subkeys.
 
 ### Window focus hints (TUI-specific)
 
-`F4` opens a hierarchical focus-hint overlay for the whole workbench. The first
-level labels the big areas (activity bar, side bar, editor panes, panel tabs
-such as Problems/Terminal, status bar) with one-letter labels. Selecting an
-area descends through its DOM contents; Backspace ascends one level and Escape
-or Tab closes the overlay. Selecting a leaf focuses the element or activates
-it like a pointer click. This is a TUI-only feature; it is separate from
-Helix's editor-only `gw`.
+`F4` opens a flat focus-hint overlay for the whole workbench. Every visible
+focusable/interactive control is labelled at once with a two-character label:
+activity entries, editor and sidebar/panel tabs, tree rows, toolbar and
+status-bar entries. Typing the label focuses the element or activates it like
+a pointer click. Backspace clears the typed prefix; Escape, Tab or a scroll
+closes the overlay. There are no levels to descend. This is a TUI-only feature;
+it is separate from Helix's editor-only `gw`.
 
 ### System clipboard registers
 
