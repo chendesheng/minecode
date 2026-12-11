@@ -603,6 +603,50 @@ def _fixture_path_has_symlink(base, name):
     return False
 
 
+def read_file_bytes(path):
+    """Read a fixture file without blocking the editor's atomic save.
+
+    A Windows read handle that does not share delete makes the editor's
+    replace-based save fail with a sharing violation. Fixture assertions must
+    share read, write and delete so they can race a save safely.
+    """
+    if os.name != "nt":
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                                  ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    GENERIC_READ = 0x80000000
+    SHARE_ALL = 0x1 | 0x2 | 0x4
+    OPEN_EXISTING = 3
+    FILE_ATTRIBUTE_NORMAL = 0x80
+    handle = kernel32.CreateFileW(str(path), GENERIC_READ, SHARE_ALL, None,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    if handle == ctypes.c_void_p(-1).value:
+        return None
+    try:
+        data = bytearray()
+        buffer = ctypes.create_string_buffer(65536)
+        read = wintypes.DWORD(0)
+        while kernel32.ReadFile(handle, buffer, len(buffer), ctypes.byref(read), None):
+            if read.value == 0:
+                break
+            data.extend(buffer.raw[:read.value])
+        return bytes(data)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def fixture_path(base, name):
     path_name(name)
     # Base paths come from the fixture, never from an argument. Resolve the
@@ -749,12 +793,8 @@ class Interpreter:
             return any(y == cursor.y and x <= col < x + cell_width(text) for y, x, text in rows)
         if cmd == "expect file":
             path = self.workspace_path(args[0])
-            try:
-                return path.is_file() and path.read_bytes() == args[1].encode("utf-8")
-            except PermissionError:
-                # Windows file sharing can briefly deny a read while the editor
-                # or its extension host has the file open.
-                return False
+            data = read_file_bytes(path)
+            return data is not None and data == args[1].encode("utf-8")
         if cmd in {"expect extension-host ready", "expect log"}:
             log = self.log_path("main.log" if cmd == "expect extension-host ready" else args[0])
             needles = ["startup: extension-host-ready="] if cmd == "expect extension-host ready" else args[1:]
