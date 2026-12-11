@@ -49,7 +49,10 @@ expect-all
     expect-not screen(:4) "local DiscardUniqueContents"
     expect-not screen(:2) "discard.txt ●"
 end
-type Ctrl+Z
+# Ctrl-Z suspends on POSIX; run Undo from the command palette.
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter
 expect screen(:4) "local DiscardUniqueContents"
 type Ctrl+W
 expect screen() "Don't Save"

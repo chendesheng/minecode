@@ -9,12 +9,19 @@ expect-all
     expect file("edit.txt") equals "NewOriginalText\n"
     expect screen(:2) "edit.txt ×"
 end
-type Ctrl+Z Ctrl+S
+# Ctrl-Z suspends on POSIX; run Undo from the command palette.
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter
+type Ctrl+S
 expect-all
     expect file("edit.txt") equals "OriginalText\n"
     expect screen(:2) "edit.txt ×"
 end
-type Ctrl+Y Ctrl+S
+type Ctrl+P ">Redo"
+expect screen(.picker) "Redo"
+type Enter
+type Ctrl+S
 expect-all
     expect file("edit.txt") equals "NewOriginalText\n"
     expect screen(:2) "edit.txt ×"

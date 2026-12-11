@@ -42,14 +42,19 @@ expect-all
     expect screen(.editor) "*Added alpha needle"
     expect screen(.editor) "*bravo needle"
 end
-type Ctrl+Z
+# Ctrl-Z suspends on POSIX; run Undo from the command palette.
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter
 expect-all
     expect-not screen(.editor) "*Added"
     expect-not screen(.editor) "*bravo"
     expect screen(.editor) "Added alpha needle"
     expect screen(.editor) "bravo needle"
 end
-type Ctrl+Y
+type Ctrl+P ">Redo"
+expect screen(.picker) "Redo"
+type Enter
 expect-all
     expect screen(.editor) "*Added alpha needle"
     expect screen(.editor) "*bravo needle"
