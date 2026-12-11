@@ -41,6 +41,14 @@ These cases cover `f/F/t/T` (including count, adjacency, no match, select mode
 and repeat), long-word motion `W/B/E`, line boundaries `gh/gl/gs`, reverse
 search `?/N`, `P/R`, `U`, indent/unindent `>/<`, and regex split `S`.
 
+The `goto_line_*` cases record `G` with no count (`G` is a no-op), a counted
+jump (`2G`) and the trailing-line clamp (`9G`). They were captured locally from
+the installed pinned Helix 25.07.1 binary (`a05c151b`): the resulting block
+cursor and selection were observed by inserting and deleting in disposable
+documents, and the viewport follows the reference's `ensure_cursor_in_view`
+scrolloff. They are candidate reference states until the pinned integration
+recorder verifies them.
+
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,
 every buffer's text, and the `layout` record: split orientation, spatial
