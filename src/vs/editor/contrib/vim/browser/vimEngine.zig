@@ -14,6 +14,7 @@ const bracket_text_objects = @import("../../../common/model/bracketPairsTextMode
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const modal_host = @import("../../modal/common/modalHost.zig");
+const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const ui = @import("ui");
 
 const ITextEditor = modal_host.ITextEditor;
@@ -98,6 +99,17 @@ pub const Registers = struct {
     }
 };
 
+/// Vim's system clipboard registers. `+` is the system clipboard and `*` the
+/// primary selection; a terminal exposes one clipboard, so both use the host
+/// clipboard service.
+fn isSystemRegister(name: u8) bool {
+    return name == '+' or name == '*';
+}
+
+fn hasTrailingLineEnding(text: []const u8) bool {
+    return std.mem.endsWith(u8, text, "\n") or std.mem.endsWith(u8, text, "\r");
+}
+
 pub const VimEngine = struct {
     allocator: Allocator,
     editor: ITextEditor,
@@ -166,6 +178,9 @@ pub const VimEngine = struct {
     status_buf: [192]u8 = undefined,
     ignore_case: bool = false,
     history: ?modal_host.IHistoryService = null,
+    /// System clipboard used by the `+`/`*` registers. Null when the host
+    /// offers no clipboard service; the internal registers keep working.
+    clipboard: ?clipboard.IClipboardService = null,
     macros: [26]?ArrayList(RecordedKey) = std.mem.zeroes([26]?ArrayList(RecordedKey)),
     macro_register: ?usize = null,
     pending_macro_record: bool = false,
@@ -265,6 +280,10 @@ pub const VimEngine = struct {
 
     pub fn setHistoryService(self: *VimEngine, history: modal_host.IHistoryService) void {
         self.history = history;
+    }
+
+    pub fn setClipboardService(self: *VimEngine, service: ?clipboard.IClipboardService) void {
+        self.clipboard = service;
     }
 
     fn recordJump(self: *VimEngine) void {
@@ -1304,7 +1323,7 @@ pub const VimEngine = struct {
             const register = self.selectedRegister();
             const text = try self.rangeText(range);
             defer self.allocator.free(text);
-            try self.registers.set(register, text, linewise);
+            try self.writeRegister(register, text, linewise);
             if (register != '_') self.editor.flashRanges(&.{range});
             try self.editor.setCursor(range.startPosition());
             return;
@@ -1316,7 +1335,7 @@ pub const VimEngine = struct {
         defer if (!keep_group) self.editor.endUndoGroup();
         const text = try self.rangeText(range);
         defer self.allocator.free(text);
-        try self.registers.set(self.selectedRegister(), text, linewise);
+        try self.writeRegister(self.selectedRegister(), text, linewise);
         try self.editor.setCursor(range.startPosition());
         try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
         if (operator == .change) {
@@ -1377,7 +1396,7 @@ pub const VimEngine = struct {
         self.did_change = true;
         const text = try self.rangeText(range);
         defer self.allocator.free(text);
-        try self.registers.set(self.selectedRegister(), text, false);
+        try self.writeRegister(self.selectedRegister(), text, false);
         try self.editor.setCursor(range.startPosition());
         try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
         self.insert_group = true;
@@ -2222,7 +2241,7 @@ pub const VimEngine = struct {
                 try register_text.appendSlice(self.allocator, text);
             }
             const register = self.selectedRegister();
-            try self.registers.set(register, register_text.items, false);
+            try self.writeRegister(register, register_text.items, false);
             if (register != '_') self.editor.flashRanges(ranges.items);
             self.mode = .normal;
             self.visual_block = null;
@@ -2359,7 +2378,8 @@ pub const VimEngine = struct {
     }
 
     fn put(self: *VimEngine, before: bool, count: usize) !void {
-        const register = self.registers.get(self.pending_register orelse 0) orelse return;
+        const register = (try self.readRegister(self.pending_register orelse 0)) orelse return;
+        defer self.allocator.free(register.text);
         self.did_change = true;
         self.pending_register = null;
         var text: std.ArrayList(u8) = .empty;
@@ -2535,19 +2555,48 @@ pub const VimEngine = struct {
         if (text.len == 0) return;
         self.did_change = true;
         const name = text[0];
-        if (self.registers.get(name)) |register| try self.editor.insertText(register.text);
+        const register = (try self.readRegister(name)) orelse return;
+        defer self.allocator.free(register.text);
+        try self.editor.insertText(register.text);
     }
 
     fn insertRegisterAt(self: *VimEngine, char: u21) !void {
         if (char > 0xff) return;
         self.did_change = true;
-        if (self.registers.get(@intCast(char))) |register| try self.editor.insertText(register.text);
+        const register = (try self.readRegister(@intCast(char))) orelse return;
+        defer self.allocator.free(register.text);
+        try self.editor.insertText(register.text);
     }
 
     fn selectedRegister(self: *VimEngine) u8 {
         const register = self.pending_register orelse 0;
         self.pending_register = null;
         return register;
+    }
+
+    /// Stores a register value. A system register also writes the text to the
+    /// host clipboard; linewise text already carries its trailing line break,
+    /// matching what `p` inserts.
+    fn writeRegister(self: *VimEngine, name: u8, text: []const u8, linewise: bool) !void {
+        if (isSystemRegister(name)) {
+            if (self.clipboard) |service| try service.writeText(text);
+        }
+        try self.registers.set(name, text, linewise);
+    }
+
+    /// Reads a register as an owned copy. System registers read the clipboard
+    /// so external copies are visible to `p`; an unsupported read falls back
+    /// to the last value written through the register.
+    fn readRegister(self: *VimEngine, name: u8) !?Register {
+        if (isSystemRegister(name)) {
+            if (self.clipboard) |service| {
+                if (service.readText(self.allocator)) |contents| {
+                    return .{ .text = contents, .linewise = hasTrailingLineEnding(contents) };
+                } else |_| {}
+            }
+        }
+        const register = self.registers.get(name) orelse return null;
+        return .{ .text = try self.allocator.dupe(u8, register.text), .linewise = register.linewise };
     }
 
     fn rangeText(self: *VimEngine, range: Range) ![]u8 {

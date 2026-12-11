@@ -908,6 +908,41 @@ test "Vim: named register prefix survives to the register command" {
     try std.testing.expectEqual(Position.init(2, 1), h.cursor());
 }
 
+test "Vim: + and * yank to the system clipboard" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer h.deinit();
+
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('y');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("one\n", h.clipboard.value());
+
+    try h.sendChar('"');
+    try h.sendChar('*');
+    try h.sendChar('y');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("one\n", h.clipboard.value());
+}
+
+test "Vim: +p reads the system clipboard" {
+    const paste = try Harness.init(std.testing.allocator, "one");
+    defer paste.deinit();
+    try paste.clipboard.set("ZZ");
+    try paste.sendChar('"');
+    try paste.sendChar('+');
+    try paste.sendChar('p');
+    try paste.expectValue("oZZne");
+
+    const linewise = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer linewise.deinit();
+    try linewise.clipboard.set("ZZ\n");
+    try linewise.sendChar('"');
+    try linewise.sendChar('+');
+    try linewise.sendChar('p');
+    try linewise.expectValue("one\nZZ\ntwo");
+}
+
 test "Vim: blackhole register discards the deleted text" {
     const h = try Harness.init(std.testing.allocator, "one\ntwo");
     defer h.deinit();

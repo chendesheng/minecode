@@ -170,6 +170,80 @@ test "Helix: named registers" {
     try h.expectValue("abac");
 }
 
+test "Helix: + and * yank to the system clipboard" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer h.deinit();
+
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('y');
+    try h.sendChar('l');
+    try std.testing.expectEqualStrings("o", h.clipboard.value());
+
+    // A line selection keeps its trailing line break, like upstream's
+    // `Registers::write` for clipboard registers.
+    try h.sendChar('x');
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("one\n", h.clipboard.value());
+
+    try h.sendChar('"');
+    try h.sendChar('*');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("one\n", h.clipboard.value());
+}
+
+test "Helix: +p reads the system clipboard" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+
+    try h.clipboard.set("xyz");
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('p');
+    try h.expectValue("axyzbc");
+}
+
+test "Helix: +p reuses yanked fragments only while the clipboard matches" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('y');
+    try h.sendChar('l');
+    try std.testing.expectEqualStrings("a", h.clipboard.value());
+
+    // An external copy replaces the saved fragment.
+    try h.clipboard.set("ZZ");
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('p');
+    try h.expectValue("abZZc");
+}
+
+test "Helix: +p reuses the fragments of a matching multi-selection yank" {
+    const h = try Harness.init(std.testing.allocator, "foo foo");
+    defer h.deinit();
+
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("foo");
+    try h.send(.enter);
+    try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
+
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('y');
+    try std.testing.expectEqualStrings("foo\nfoo", h.clipboard.value());
+
+    try h.sendChar('"');
+    try h.sendChar('+');
+    try h.sendChar('p');
+    try h.expectValue("foofoo foofoo");
+}
+
 test "Helix: multi-selection regex change and keep primary" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();

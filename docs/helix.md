@@ -145,6 +145,19 @@ Changes:
 - `/`, `?` (incremental, with match highlighting), `n`, `N`, `*`
   (word-boundary search), `Alt-*` (raw selection regex).
 
+### System clipboard registers
+
+`"` selects `+` (the system clipboard) and `*` (the primary selection) like any
+named register. A terminal exposes a single system clipboard, so both names
+resolve to the host clipboard service. A yank, delete or change through either
+register writes the joined selection fragments to the clipboard (OSC 52, with
+the last text retained in memory); `p`, `P`, `R` and `Ctrl-r` read the
+clipboard. When it still contains the last yank, the saved per-selection
+fragments are reused so a multi-selection paste stays separate; otherwise the
+external clipboard is one fragment. A trailing line break makes the paste
+linewise, matching Helix's `paste_impl`. If the host offers no clipboard
+service, the registers fall back to the internal unnamed/named storage.
+
 ### Minor modes
 
 - `g` goto mode: `gg` first line, `<n>gg`/`<n>G` line n, `ge` last line, `gh`
@@ -223,8 +236,6 @@ These are documented gaps, not hidden behavior:
   `c`, `T`, `g`, `x`), syntax-aware expand/shrink, and the unimpaired `[`/`]`
   motions other than `[d`/`]d`.
 - Shell integration (`|`, `!`, `$`, `:sh`, `:pipe`, `:read`, `:write`).
-- System clipboard registers; only the internal unnamed/named and black-hole
-  registers are implemented.
 - LSP actions without an existing editor/workbench command: the jumplist
   (`space j`), changed-file (`space g`) and last-picker (`space '`) pickers, and
   first/last diagnostic (`[D`/`]D`). Rename, code actions, document and

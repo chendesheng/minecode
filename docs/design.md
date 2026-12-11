@@ -21,8 +21,11 @@ registry. Cursor undo is an editor-owned event subscriber; column selection
 uses the cursor column-selection state and configuration service. Clipboard
 commands share the platform clipboard contract, while the terminal binding
 stores the local copy metadata and writes OSC 52. External clipboard input
-normally arrives through terminal paste events. Compare with Clipboard explicitly requests a native text read. Find and suggest commands target their mounted
-controllers; suggestion details focus belongs to the suggestion widget.
+normally arrives through terminal paste events. Compare with Clipboard
+explicitly requests a native text read. Built-in extensions receive the same
+contract as `IExtensionContext.clipboard`; the native Helix and Vim `+`/`*`
+registers use it. Find and suggest commands target their mounted controllers;
+suggestion details focus belongs to the suggestion widget.
 Editor default keybindings are declared next to their commands, as upstream's
 `kbOpts`: `Editor.ShortcutAction.keybindings` for core editing commands,
 contribution shortcut declarations, `Action2.keybindings` for editor actions,

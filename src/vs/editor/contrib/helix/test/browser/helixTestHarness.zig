@@ -5,6 +5,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const modal_host = @import("../../../modal/common/modalHost.zig");
+const clipboard_mod = @import("../../../../../platform/clipboard/common/clipboardService.zig");
 const HelixEngine = @import("../../browser/helixEngine.zig").HelixEngine;
 const helixSelection = @import("../../browser/helixSelection.zig");
 const Mode = @import("../../browser/helixEngine.zig").Mode;
@@ -21,6 +22,7 @@ pub const Harness = struct {
     commands: CommandState,
     window: WindowState,
     history: HistoryState,
+    clipboard: TestClipboard,
 
     pub fn init(allocator: std.mem.Allocator, text: []const u8) !*Harness {
         return initWithWidth(allocator, text, 60);
@@ -49,6 +51,7 @@ pub const Harness = struct {
             .commands = .{},
             .window = .{},
             .history = .{},
+            .clipboard = .{ .allocator = allocator },
         };
         editor.setSearchHighlightSink(.{ .context = &self.highlights, .set = HighlightRecorder.set });
         self.engine = try HelixEngine.init(
@@ -59,12 +62,14 @@ pub const Harness = struct {
             null,
         );
         self.engine.setHistoryService(self.history.interface());
+        self.engine.setClipboardService(self.clipboard.interface());
         return self;
     }
 
     pub fn deinit(self: *Harness) void {
         self.engine.deinit();
         self.highlights.deinit();
+        self.clipboard.deinit();
         self.editor.deinit();
         self.allocator.destroy(self.editor);
         self.allocator.destroy(self);
@@ -273,5 +278,41 @@ pub const WindowState = struct {
     pub fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));
         self.tab_delta = delta;
+    }
+};
+
+/// In-memory stand-in for the terminal clipboard service. The engine's `+`
+/// and `*` registers read and write through this interface.
+pub const TestClipboard = struct {
+    allocator: std.mem.Allocator,
+    text: ?[]u8 = null,
+
+    pub fn deinit(self: *TestClipboard) void {
+        if (self.text) |text| self.allocator.free(text);
+        self.* = undefined;
+    }
+
+    pub fn value(self: *const TestClipboard) []const u8 {
+        return self.text orelse "";
+    }
+
+    pub fn set(self: *TestClipboard, text: []const u8) !void {
+        const copy = try self.allocator.dupe(u8, text);
+        if (self.text) |old| self.allocator.free(old);
+        self.text = copy;
+    }
+
+    pub fn interface(self: *TestClipboard) clipboard_mod.IClipboardService {
+        return .{ .context = self, .write_text = writeText, .read_text = readText };
+    }
+
+    fn writeText(context: *anyopaque, text: []const u8) anyerror!void {
+        const self: *TestClipboard = @ptrCast(@alignCast(context));
+        try self.set(text);
+    }
+
+    fn readText(context: *anyopaque, allocator: std.mem.Allocator) anyerror![]u8 {
+        const self: *TestClipboard = @ptrCast(@alignCast(context));
+        return allocator.dupe(u8, self.value());
     }
 };

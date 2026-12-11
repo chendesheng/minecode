@@ -17,6 +17,7 @@ const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const modal_host = @import("../../modal/common/modalHost.zig");
+const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const ui = @import("ui");
 
 const ITextEditor = modal_host.ITextEditor;
@@ -90,7 +91,44 @@ const Register = struct {
             try self.entries.append(.{ .text = copy, .linewise = entry.linewise });
         }
     }
+
+    fn clone(self: *const Register, allocator: Allocator) !Register {
+        var copy = Register.init(allocator);
+        errdefer copy.deinit(allocator);
+        for (self.entries.items) |entry| {
+            const text = try allocator.dupe(u8, entry.text);
+            errdefer allocator.free(text);
+            try copy.entries.append(.{ .text = text, .linewise = entry.linewise });
+        }
+        return copy;
+    }
 };
+
+/// Helix's `*`/`+` registers. Upstream resolves `+` to the system clipboard
+/// and `*` to the primary selection; a terminal exposes one clipboard, so both
+/// use the host clipboard service.
+fn isSystemRegister(name: u8) bool {
+    return name == '+' or name == '*';
+}
+
+fn hasTrailingLineEnding(text: []const u8) bool {
+    return std.mem.endsWith(u8, text, "\n") or std.mem.endsWith(u8, text, "\r");
+}
+
+/// Whether `contents` is the fragments of `register` joined by LF, which is
+/// how `writeSystemRegister` stored them.
+fn registerMatchesContents(register: *const Register, contents: []const u8) bool {
+    var remaining = contents;
+    for (register.entries.items, 0..) |entry, index| {
+        if (index > 0) {
+            if (remaining.len == 0 or remaining[0] != '\n') return false;
+            remaining = remaining[1..];
+        }
+        if (!std.mem.startsWith(u8, remaining, entry.text)) return false;
+        remaining = remaining[entry.text.len..];
+    }
+    return remaining.len == 0;
+}
 
 pub const Registers = struct {
     allocator: Allocator,
@@ -156,6 +194,9 @@ pub const HelixEngine = struct {
     window: IWindowService,
     commands: ICommandService,
     history: ?modal_host.IHistoryService = null,
+    /// System clipboard used by the `+`/`*` registers. Null when the host
+    /// offers no clipboard service; the internal registers keep working.
+    clipboard: ?clipboard.IClipboardService = null,
     mode: Mode = .normal,
     /// The mode a minor mode returns to; set when a minor mode is entered.
     minor_select: bool = false,
@@ -289,6 +330,10 @@ pub const HelixEngine = struct {
 
     pub fn setHistoryService(self: *HelixEngine, history: modal_host.IHistoryService) void {
         self.history = history;
+    }
+
+    pub fn setClipboardService(self: *HelixEngine, service: ?clipboard.IClipboardService) void {
+        self.clipboard = service;
     }
 
     /// Helix-visible selections. While an insert session is active the editor
@@ -1856,6 +1901,50 @@ pub const HelixEngine = struct {
         return name;
     }
 
+    /// Helix `Registers::write`: a system register also writes the joined
+    /// selection fragments to the host clipboard. Upstream writes the OS line
+    /// ending; the engine normalizes fragments to LF, so LF is the separator.
+    fn writeSystemRegister(self: *HelixEngine, name: u8, entries: []const RegisterEntry) !void {
+        if (!isSystemRegister(name)) return;
+        const service = self.clipboard orelse return;
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
+        for (entries, 0..) |entry, index| {
+            if (index > 0) try text.append(self.allocator, '\n');
+            try text.appendSlice(self.allocator, entry.text);
+        }
+        try service.writeText(text.items);
+    }
+
+    /// Helix `Registers::read` for the system registers. The clipboard is the
+    /// source of truth; when it still holds the fragments written by the last
+    /// yank, the saved entries are reused so a multi-selection paste keeps its
+    /// separate fragments. A failed or unsupported read falls back to them.
+    fn readRegister(self: *HelixEngine, name: u8) !?Register {
+        const saved = self.registers.get(name);
+        if (!isSystemRegister(name)) {
+            return if (saved) |register| try register.clone(self.allocator) else null;
+        }
+        const service = self.clipboard orelse {
+            return if (saved) |register| try register.clone(self.allocator) else null;
+        };
+        const contents = service.readText(self.allocator) catch {
+            return if (saved) |register| try register.clone(self.allocator) else null;
+        };
+        defer self.allocator.free(contents);
+        if (saved) |register| {
+            if (registerMatchesContents(register, contents)) return try register.clone(self.allocator);
+        }
+        var register = Register.init(self.allocator);
+        errdefer register.deinit(self.allocator);
+        if (contents.len > 0) {
+            const text = try self.allocator.dupe(u8, contents);
+            errdefer self.allocator.free(text);
+            try register.entries.append(.{ .text = text, .linewise = hasTrailingLineEnding(contents) });
+        }
+        return register;
+    }
+
     fn selectLines(self: *HelixEngine, count: usize) !void {
         var text = try self.modelValue();
         defer text.deinit();
@@ -2011,6 +2100,7 @@ pub const HelixEngine = struct {
         }
         if (entries.items.len == 0) return false;
         const register = self.takeRegister();
+        try self.writeSystemRegister(register, entries.items);
         try self.registers.set(register, entries.items);
         return register != '_';
     }
@@ -2153,7 +2243,9 @@ pub const HelixEngine = struct {
     }
 
     fn paste(self: *HelixEngine, after: bool) !void {
-        const register = self.registers.get(self.takeRegister()) orelse return;
+        var loaded = (try self.readRegister(self.takeRegister())) orelse return;
+        defer loaded.deinit(self.allocator);
+        const register = &loaded;
         if (register.entries.items.len == 0) return;
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2216,7 +2308,9 @@ pub const HelixEngine = struct {
     }
 
     fn replaceWithYanked(self: *HelixEngine) !void {
-        const register = self.registers.get(self.takeRegister()) orelse return;
+        var loaded = (try self.readRegister(self.takeRegister())) orelse return;
+        defer loaded.deinit(self.allocator);
+        const register = &loaded;
         if (register.entries.items.len == 0) return;
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2729,7 +2823,9 @@ pub const HelixEngine = struct {
     }
 
     fn insertRegisterAt(self: *HelixEngine, name: u8) !void {
-        const register = self.registers.get(name) orelse return;
+        var loaded = (try self.readRegister(name)) orelse return;
+        defer loaded.deinit(self.allocator);
+        const register = &loaded;
         if (register.entries.items.len == 0) return;
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(self.allocator);

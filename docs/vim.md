@@ -62,7 +62,8 @@ Normal/edit:
 - Operators `d c y`, `>`/`<` indentation, `f`/`t` operator motions,
   doubled linewise forms (`dd`, `cc`, `yy`), `x X s S D C Y`.
 - `i I a A o O`, `p P`, `r`, `~`, `J`/`gJ`, `Ctrl-A`/`Ctrl-X`.
-- Registers: unnamed and named (`"a`–`"z`).
+- Registers: unnamed, named (`"a`–`"z`), black hole (`"_`) and the system
+  clipboard registers `"+`/`"*`.
 - Macro recording/replay (`q{a-z}`, `@{a-z}`, `@@`) with a recursion guard.
 - Text objects: `iw aw iW aW`, `i(`/`a(`/`ib`/`ab`, `i[`/`a[`,
   `i{`/`a{`, and `i"`/`a"`, `i'`/`a'`, `` i` ``/`` a` ``. `i<`/`a<` work only
@@ -77,6 +78,12 @@ Normal/edit:
 - `u`, `Ctrl-R`.
 - Insert mode: text, Enter, Tab, Backspace, Delete, arrows, `Ctrl-W`, `Ctrl-U`,
   `Ctrl-R` register insert, `Esc`.
+
+`"+` (system clipboard) and `"*` (primary selection) both resolve to the
+terminal's single system clipboard. They are written by the register-consuming
+commands (`y`, `d`, `c`, visual operators) and read by `p`, `P` and `Ctrl-r`;
+a trailing line break marks the value linewise, and a failed or unsupported
+clipboard read falls back to the last value written through the register.
 
 Command surface:
 
@@ -177,7 +184,6 @@ it does not port upstream's SQLite storage or cross-window propagation.
 - Vimscript evaluation, `.vimrc`, plugins and Neovim integration.
 - Global marks. Local marks are supported.
 - Multi-cursor operators.
-- System clipboard registers fall back to the unnamed register.
 
 These are documented gaps, not hidden behavior. Do not add VSCodeVim back as a
 fallback; extend the native engine instead.

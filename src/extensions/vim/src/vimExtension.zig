@@ -53,6 +53,7 @@ const VimExtensionState = struct {
         const engine = try VimEngine.init(self.allocator, editor, modal_adapter.window(self.context.window), modal_adapter.commands(self.context.commands), &self.registers);
         errdefer engine.deinit();
         engine.setHistoryService(modal_adapter.history(self.context.history));
+        engine.setClipboardService(self.context.clipboard);
         try self.engines.put(key, engine);
         return engine;
     }
