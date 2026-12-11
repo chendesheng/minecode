@@ -9166,7 +9166,11 @@ test "command palette preserves registration order, metadata and editor precondi
     try std.testing.expectEqual(editing.len, editing_index);
     const fixture = @embedFile("fixtures/workbench-palette.jsonl");
     const mac_open = "[\"workbench.action.files.openFileFolder\",\"Open...\",\"File\",\"\",true,false,false,true,true]\n";
-    const expected = try std.mem.replaceOwned(u8, allocator, fixture, mac_open, if (@import("builtin").os.tag == .macos) mac_open else "");
+    const without_mac = try std.mem.replaceOwned(u8, allocator, fixture, mac_open, if (@import("builtin").os.tag == .macos) mac_open else "");
+    defer allocator.free(without_mac);
+    // POSIX job control only; the Windows palette has no Suspend action.
+    const suspend_line = "[\"workbench.action.suspend\",\"Suspend\",\"\",\"\",true,false,false,true,true]\n";
+    const expected = try std.mem.replaceOwned(u8, allocator, without_mac, suspend_line, if (@import("builtin").os.tag == .windows) "" else suspend_line);
     defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, snapshot.written());
 }
@@ -19339,6 +19343,47 @@ test "Workbench: default editor keybindings resolve through the ported registry"
     try Expect.binding(global, allocator, "workbench.action.files.save", "ctrl+s");
     try Expect.binding(global, allocator, "workbench.action.quickOpen", "ctrl+p");
     try std.testing.expect((try global.service.lookupKeybinding(allocator, "editor.action.clipboardCopyAction", false)) == null);
+}
+
+test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest; // POSIX job control.
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "suspend.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+
+    const global = try wb.ensureGlobalService();
+    const found = (try global.service.lookupKeybinding(allocator, "workbench.action.suspend", false)) orelse
+        return error.MissingDefaultBinding;
+    try std.testing.expectEqualStrings("ctrl+z", found.getUserSettingsLabel().?);
+
+    // The native window supplies the real SIGTSTP stop; the command only
+    // routes to it, so a counting handler proves the whole path.
+    var suspends: usize = 0;
+    wb.setSuspendHandler(.{ .context = &suspends, .run = struct {
+        fn run(context: *anyopaque) !void {
+            const count: *usize = @ptrCast(@alignCast(context));
+            count.* += 1;
+        }
+    }.run });
+
+    const ctrl_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &ctrl_z));
+    try std.testing.expectEqual(@as(usize, 1), suspends);
+
+    // A focused integrated terminal keeps Ctrl+Z for the process running in
+    // it, matching the shell's own job control on the same chord.
+    const keys = try wb.ensureContextKeys();
+    const terminal_focus = try keys.createKey("terminalFocus", .{ .boolean = true });
+    terminal_focus.set(.{ .boolean = true });
+    defer terminal_focus.set(.{ .boolean = false });
+    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(wb, &ctrl_z)));
+    try std.testing.expectEqual(@as(usize, 1), suspends);
 }
 
 test "Remaining commands: find navigation and replacement share the find controller" {

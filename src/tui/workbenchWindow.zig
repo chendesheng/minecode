@@ -2368,6 +2368,10 @@ pub const TerminalWorkbench = struct {
             .themes = &theme_actions,
         });
         try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_action);
+        // POSIX job control only. Windows consoles have no equivalent stop and
+        // must keep Ctrl+Z for the editor's undo.
+        if (builtin.os.tag != .windows)
+            try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").suspend_action);
         self.tunnel_view = .{
             .commands = &self.commands.platform,
             .message_context = self,
@@ -7297,6 +7301,20 @@ pub const TerminalWorkbench = struct {
 
     pub fn pointerShape(self: *const TerminalWorkbench) ui.Pointer {
         return self.pointer;
+    }
+
+    /// Native windows supply the POSIX job-control stop for
+    /// `workbench.action.suspend`; a workbench without a native terminal
+    /// (tests) leaves the host request unset.
+    pub fn setSuspendHandler(self: *TerminalWorkbench, handler: ?@import("../vs/base/common/async.zig").Continuation) void {
+        self.host_api.request_suspend = handler;
+    }
+
+    /// Restores the terminal pointer shape and forgets the emitted shape so
+    /// the next frame re-emits the requested one. The native window calls this
+    /// when it hands the terminal back to the shell.
+    pub fn resetPointerShape(self: *TerminalWorkbench, writer: *std.Io.Writer) !void {
+        try self.pointer_state.reset(writer);
     }
 };
 

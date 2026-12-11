@@ -530,6 +530,43 @@ fn finishWindow(workbench: *Workbench, registry: *EditorFactoryRegistry, state: 
     return reload_status;
 }
 
+/// Native terminal state for the POSIX job-control stop behind
+/// `workbench.action.suspend`.
+const SuspendHost = struct {
+    out: *Io.Writer,
+    orig_termios: *tui.RawModeState,
+    workbench: *Workbench,
+    terminal_host: *TerminalHostLoop,
+    needs_render: *bool,
+};
+
+/// Returns the terminal to the shell, stops the process with `SIGTSTP` and
+/// rebuilds the interactive screen when `fg` resumes it. The shell may have
+/// changed the terminal while the process was stopped, so raw mode, the
+/// alternate screen and the frame are re-established instead of resumed from
+/// in-memory state.
+fn suspendToBackground(context: *anyopaque) !void {
+    const host: *SuspendHost = @ptrCast(@alignCast(context));
+    if (builtin.os.tag == .windows) return;
+    try host.workbench.resetPointerShape(host.out);
+    try tui.suspendProcess(host.out, host.orig_termios.*);
+    // SIGCONT resumes execution here.
+    host.orig_termios.* = try tui.enableRawMode();
+    tui.rememberOrigTermios(host.orig_termios.*);
+    try tui.enableBracketedPaste(host.out);
+    try tui.enterAltScreen(host.out);
+    try tui.disableLineWrap(host.out);
+    try tui.enableMouseCapture(host.out);
+    // A resize signal delivered while stopped must apply before the rebuilt
+    // frame so it is not painted at the old size.
+    if (try tui.resizedSize()) |size| host.terminal_host.resize(size);
+    try tui.clearScreen(host.out);
+    // The terminal no longer holds the previous frame; present every cell.
+    host.workbench.frame.invalidate();
+    host.needs_render.* = true;
+    try host.out.flush();
+}
+
 fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState) !u8 {
     const io = init.io;
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
@@ -640,7 +677,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     // release it before the safe allocator checks for leaks on exit.
     defer word_character_classifier.freeWordClassifierCache();
 
-    const orig_termios = try tui.enableRawMode();
+    var orig_termios = try tui.enableRawMode();
     tui.rememberOrigTermios(orig_termios);
     defer tui.disableRawMode(orig_termios) catch {};
 
@@ -1162,6 +1199,15 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
     };
+    var suspend_host = SuspendHost{
+        .out = out,
+        .orig_termios = &orig_termios,
+        .workbench = workbench,
+        .terminal_host = &terminal_host,
+        .needs_render = &needs_render,
+    };
+    workbench.setSuspendHandler(.{ .context = &suspend_host, .run = suspendToBackground });
+    defer workbench.setSuspendHandler(null);
     defer workbench.window_events.joinHandlers();
     while (true) {
         const now_ms = time_compat.milliTimestamp(workbench.async_io);

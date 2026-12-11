@@ -486,11 +486,44 @@ pub fn restoreTerminalForCrash() void {
     }
 }
 
+/// Leaves the interactive screen for shell job control. Unlike the crash
+/// sequence it writes no newline: the shell's prompt appears where the TUI
+/// ended, at the cursor position the alternate screen restored.
+pub const suspend_restore_sequence = "\x1b[0m\x1b[0 q\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1049l\x1b[?7h\x1b[?25h";
+
+/// Stops the process with `SIGTSTP` so the parent shell regains the terminal.
+/// Every interactive mode is reversed first and raw mode is restored, so the
+/// shell owns a cooked terminal while the process is stopped. Returns after
+/// `SIGCONT`; the caller re-enters raw mode and repaints.
+pub fn suspendProcess(out: anytype, state: RawModeState) !void {
+    if (is_windows) return error.SuspendUnsupported;
+    try writeAll(out, suspend_restore_sequence);
+    try out.flush();
+    disableRawMode(state) catch {};
+    // Stop the whole job, like the terminal's own Ctrl+Z. The job includes the
+    // extension host and pty host, and the shell resumes all of them with
+    // `fg`. `raise` is thread-directed and on macOS leaves the worker threads
+    // running, so the process would keep going instead of stopping.
+    _ = std.c.kill(0, .TSTP);
+}
+
 pub const panic = std.debug.FullPanic(myPanic);
 
 pub fn myPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
     restoreTerminalForCrash();
     std.debug.defaultPanic(msg, first_trace_addr);
+}
+
+test "suspend restore sequence returns the terminal to the shell without a newline" {
+    const sequence = suspend_restore_sequence;
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1049l") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?2004l") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1006l") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1003l") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?7h") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?25h") != null);
+    // The shell prompt stays on the line the TUI ended.
+    try std.testing.expect(!std.mem.endsWith(u8, sequence, "\r\n"));
 }
 
 test "crash restore sequence leaves the alternate screen and re-enables terminal modes" {

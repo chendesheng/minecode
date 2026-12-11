@@ -17,6 +17,9 @@ pub const IHostService = struct {
     request_shutdown: @import("../../../../base/common/async.zig").Continuation,
 
     request_reload: ?@import("../../../../base/common/async.zig").Continuation = null,
+    /// TUI-only job control: asks the native window to stop the process and
+    /// hand the terminal back to the shell. Browser windows have no equivalent.
+    request_suspend: ?@import("../../../../base/common/async.zig").Continuation = null,
     open_window_context: ?*anyopaque = null,
     open_window_fn: ?*const fn (*anyopaque, WindowTarget) anyerror!void = null,
 
@@ -26,6 +29,12 @@ pub const IHostService = struct {
 
     pub fn reload(self: IHostService) !void {
         try (self.request_reload orelse return error.WindowReloadUnavailable).call();
+    }
+
+    /// Stops the process for shell job control and returns after `SIGCONT`.
+    /// The native window restores its terminal modes around the stop.
+    pub fn suspendToBackground(self: IHostService) !void {
+        try (self.request_suspend orelse return error.SuspendUnavailable).call();
     }
 
     pub fn shutdown(self: IHostService) !void {
