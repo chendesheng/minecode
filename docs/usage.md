@@ -629,9 +629,16 @@ Press `Ctrl+,` (or run **Preferences: Open Settings (UI)**) to open the Settings
 editor as an editor tab. **Manage → Settings** opens the same pane. The gear
 sits just above the foot of the default activity bar (one blank cell below it)
 or at the top right when `workbench.activityBar.location` is `top` or
-`bottom`. Type to search, or use `@modified`, `@tag:`, `@id:`,
-`@lang:` and `@ext:` filters, or the header `[Filter]` menu. Typing `@` opens
-completion suggestions. Settings opens on **Commonly Used**. Expand a category
+`bottom`. Type to search, or click **Filter Settings** at the right end of
+the search box. Click a checked filter again to remove it. **Stable**,
+**Preview** and **Experimental** replace one another. Type `@` for suggestions
+such as `@modified`, `@feature:terminal`, `@lang:`, `@ext:` and `@id:`.
+The clear icon beside the filter button erases the whole query and focuses
+search. `Esc` dismisses open suggestions first, then clears the query.
+When a tag filter leaves no matches, **Clear Filters** keeps your search words.
+In plain icon mode the clear and filter buttons use `×` and `▽`.
+
+Settings opens on **Commonly Used**. Expand a category
 in the left tree to browse its subcategories. The category tree and the settings
 list scroll independently. Use the wheel over either pane or drag its scrollbar.
 The number beside each category shows its total while browsing and its

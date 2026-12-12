@@ -12,6 +12,15 @@ const preferences = @import("../../../services/preferences/common/preferences.zi
 const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const keyCodes = @import("../../../../base/common/keyCodes.zig");
 const code_editor_service = @import("../../../../editor/browser/services/codeEditorService.zig");
+const settings = @import("settingsEditor2.zig");
+const clear_id = @import("../common/preferences.zig").SETTINGS_EDITOR_COMMAND_CLEAR_SEARCH_RESULTS;
+const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
+const in_settings: Expr = .{ .Defined = preferences.CONTEXT_SETTINGS_EDITOR };
+const in_search: Expr = .{ .Defined = preferences.CONTEXT_SETTINGS_SEARCH_FOCUS };
+// The terminal Settings input handles suggestions locally, after global
+// bindings. Give its Escape handler the precedence of VS Code's hideSuggestWidget.
+const no_suggestions: Expr = .{ .Not = "suggestWidgetVisible" };
+const clear_search_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &in_search, &no_suggestions }) };
 
 const open_settings_id = "workbench.action.openSettings";
 const open_settings_keybinding = keybindings.IKeybindingRule{
@@ -83,7 +92,26 @@ pub const preferences_actions = [_]actions.Action2{
         .context = @constCast(&{}),
         .run_fn = openDefaultKeybindingsFile,
     },
+    .{
+        .command = .{ .id = clear_id, .title = "Clear Settings Search Results", .category = "Preferences", .precondition = &in_settings },
+        .f1 = true,
+        .keybindings = &.{.{
+            .id = clear_id,
+            .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib),
+            .when = &clear_search_when,
+            .bindings = .{ .primary = @backingInt(keyCodes.KeyCode.Escape) },
+        }},
+        .context = @constCast(&{}),
+        .run_fn = clearSearchResults,
+    },
 };
+
+fn clearSearchResults(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
+    const pane = editors.activeEditorPane() orelse return;
+    if (!std.mem.eql(u8, pane.getId(), settings.SettingsEditor2.ID)) return;
+    if (settings.fromTab(@ptrCast(@alignCast(pane.context)))) |editor| try editor.clearSearchResults();
+}
 
 fn service(accessor: ServicesAccessor) !*preferences.IPreferencesService {
     return try accessor.get(preferences.preferences_service_id);

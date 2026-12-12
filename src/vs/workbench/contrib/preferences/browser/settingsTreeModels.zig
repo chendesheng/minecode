@@ -127,6 +127,7 @@ pub const SettingsTreeModel = struct {
     arena: std.heap.ArenaAllocator,
     configuration_service: configuration.IConfigurationService,
     view_state: ISettingsEditorViewState = .{},
+    languages: ?*@import("../../../../editor/common/services/languageService.zig").LanguageService = null,
     root: ?*SettingsTreeElement = null,
     search_root: ?*SettingsTreeElement = null,
     elements_by_key: std.StringHashMap(*SettingsTreeElement),
@@ -257,6 +258,9 @@ pub const SettingsTreeModel = struct {
         if (!matchesAnyFeature(setting, self.view_state.feature_filters)) return null;
         if (!matchesAnyId(setting, self.view_state.id_filters)) return null;
         if (!matchesAllLanguages(setting, self.view_state.language_filter)) return null;
+        if (self.view_state.language_filter) |language| {
+            if (self.languages) |service| if (!service.isRegisteredLanguageId(language)) return null;
+        }
 
         const inspected = try inspectSetting(arena, setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
         if (setting.deprecation_message != null and setting.deprecation_message.?.len > 0 and !setting.deprecation_message_show_in_settings and !inspected.is_configured) return null;
@@ -600,6 +604,17 @@ pub fn matchesAllTags(
     for (tags) |tag| {
         if (std.mem.eql(u8, tag, preferences.MODIFIED_SETTING_TAG)) {
             if (!isConfiguredForTarget(setting.key, target, language_filter, configuration_service)) return false;
+        } else if (std.mem.eql(u8, tag, "stable")) {
+            if (hasTag(setting, "preview") or hasTag(setting, "experimental")) return false;
+        } else if (std.mem.eql(u8, tag, preferences.POLICY_SETTING_TAG)) {
+            const inspected = configuration_service.inspect(setting.key, .{
+                .override_identifier = language_filter,
+                .resource = switch (target) {
+                    .folder => |folder| folder,
+                    else => null,
+                },
+            });
+            if (inspected.policy == null) return false;
         } else if (!hasTag(setting, tag)) {
             return false;
         }
@@ -648,15 +663,24 @@ pub fn matchesAnyExtension(setting: *const ISetting, filters: []const []const u8
     if (filters.len == 0) return true;
     const info = setting.extension_info orelse return false;
     for (filters) |filter| {
-        if (std.mem.indexOf(u8, info.id, filter) != null) return true;
+        if (std.ascii.eqlIgnoreCase(info.id, filter)) return true;
     }
     return false;
 }
 
 pub fn matchesAnyFeature(setting: *const ISetting, filters: []const []const u8) bool {
     if (filters.len == 0) return true;
-    for (filters) |filter| {
-        if (std.mem.startsWith(u8, setting.key, filter)) return true;
+    if (setting.extension_info != null) return false;
+    for (settingsLayout.tocData.children) |group| {
+        const chat = std.mem.eql(u8, group.id, "chat");
+        if (!chat and !std.mem.eql(u8, group.id, "features")) continue;
+        for (group.children) |entry| {
+            const feature = if (chat) "chat" else entry.id["features/".len..];
+            for (filters) |filter| {
+                if (!std.mem.eql(u8, feature, filter)) continue;
+                for (entry.settings) |pattern| if (settingMatches(pattern, setting.key)) return true;
+            }
+        }
     }
     return false;
 }
@@ -674,9 +698,7 @@ pub fn matchesAnyId(setting: *const ISetting, filters: []const []const u8) bool 
 }
 
 pub fn matchesAllLanguages(setting: *const ISetting, language_filter: ?[]const u8) bool {
-    const language = language_filter orelse return true;
-    if (!setting.is_language_tag_setting) return true;
-    return std.mem.indexOf(u8, setting.key, language) != null;
+    return language_filter == null or setting.scope == .LANGUAGE_OVERRIDABLE;
 }
 
 fn computedTags(arena: Allocator, setting: *const ISetting, is_configured: bool) ![]const []const u8 {
@@ -698,8 +720,8 @@ pub const ParsedQuery = struct {
 };
 
 /// Upstream `parseQuery`. Tokens are split on whitespace; the `@tag:`, `@ext:`,
-/// `@feature:`, `@id:` and `@lang:` tokens become filters, and `@modified` is a
-/// tag filter.
+/// `@feature:`, `@id:` and `@lang:` tokens become filters. The menu's
+/// standalone toggle tokens also contribute tag filters.
 pub fn parseQuery(allocator: Allocator, query: []const u8) !ParsedQuery {
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(allocator);
@@ -715,18 +737,18 @@ pub fn parseQuery(allocator: Allocator, query: []const u8) !ParsedQuery {
 
     var tokens = std.mem.tokenizeAny(u8, query, " \t");
     while (tokens.next()) |token| {
-        if (std.mem.eql(u8, token, "@modified")) {
-            try tags.append(allocator, try allocator.dupe(u8, preferences.MODIFIED_SETTING_TAG));
+        if (std.mem.eql(u8, token, "@modified") or std.mem.eql(u8, token, "@stable") or std.mem.eql(u8, token, "@" ++ preferences.POLICY_SETTING_TAG)) {
+            try tags.append(allocator, try allocator.dupe(u8, token[1..]));
         } else if (std.mem.startsWith(u8, token, "@tag:")) {
             try tags.append(allocator, try allocator.dupe(u8, token[5..]));
         } else if (std.mem.startsWith(u8, token, "@ext:")) {
-            try extensions.append(allocator, try allocator.dupe(u8, token[5..]));
+            if (token.len > 5) try extensions.append(allocator, try allocator.dupe(u8, token[5..]));
         } else if (std.mem.startsWith(u8, token, "@feature:")) {
-            try features.append(allocator, try allocator.dupe(u8, token[9..]));
+            if (token.len > 9) try features.append(allocator, try allocator.dupe(u8, token[9..]));
         } else if (std.mem.startsWith(u8, token, "@id:")) {
-            try ids.append(allocator, try allocator.dupe(u8, token[4..]));
+            if (token.len > 4) try ids.append(allocator, try allocator.dupe(u8, token[4..]));
         } else if (std.mem.startsWith(u8, token, "@lang:")) {
-            language = try allocator.dupe(u8, token[6..]);
+            if (token.len > 6 and language == null) language = try allocator.dupe(u8, token[6..]);
         } else {
             if (text.items.len > 0) try text.append(allocator, ' ');
             try text.appendSlice(allocator, token);
@@ -805,6 +827,24 @@ test "settingsTreeModels: wildcard setting patterns are case-insensitive" {
     try std.testing.expect(settingMatches("editor.*suggest*", "editor.quickSuggestions"));
     try std.testing.expect(!settingMatches("files.*", "editor.fontSize"));
     try std.testing.expect(settingMatches("EDITOR.FONT*", "editor.fontSize"));
+}
+
+test "settingsTreeModels: search menu toggles and unfinished filter prefixes" {
+    var query = try parseQuery(std.testing.allocator, "font @stable @hasPolicy @tag:expassigned @ext: @id: @feature: @lang: @lang:zig @lang:python");
+    defer freeParsedQuery(std.testing.allocator, &query);
+    try std.testing.expectEqualStrings("font", query.text);
+    try std.testing.expectEqual(3, query.tag_filters.len);
+    try std.testing.expectEqualStrings("stable", query.tag_filters[0]);
+    try std.testing.expectEqualStrings("hasPolicy", query.tag_filters[1]);
+    try std.testing.expectEqualStrings("expassigned", query.tag_filters[2]);
+    try std.testing.expectEqual(0, query.extension_filters.len);
+    try std.testing.expectEqual(0, query.feature_filters.len);
+    try std.testing.expectEqual(0, query.id_filters.len);
+    try std.testing.expectEqualStrings("zig", query.language_filter.?);
+    const setting = ISetting{ .key = "terminal.integrated.scrollback", .value_type = .number, .scope = .WINDOW };
+    try std.testing.expect(matchesAnyFeature(&setting, &.{"terminal"}));
+    try std.testing.expect(!matchesAnyFeature(&setting, &.{"term"}));
+    try std.testing.expect(!matchesAllLanguages(&setting, "zig"));
 }
 
 test "Settings display format uses group paths, acronyms and known terms" {

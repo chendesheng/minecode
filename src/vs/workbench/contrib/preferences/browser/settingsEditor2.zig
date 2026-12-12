@@ -10,6 +10,9 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const theme_colors = @import("../../../browser/themeColors.zig");
 const preferences = @import("../../../services/preferences/common/preferences.zig");
+const commands = @import("../common/preferences.zig");
+const icons = @import("preferencesIcons.zig");
+const FilterDropdown = @import("settingsSearchMenu.zig").SettingsSearchFilterDropdownMenuActionViewItem;
 const preferencesModels = @import("../../../services/preferences/common/preferencesModels.zig");
 const preferencesEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig");
 const treeModels = @import("./settingsTreeModels.zig");
@@ -31,6 +34,7 @@ pub const SettingsEditor2 = struct {
 
     allocator: Allocator,
     input: *preferencesEditorInput.SettingsEditor2Input,
+    context_changed: ?ContextChanged = null,
     catalog: *preferencesModels.Settings2EditorModel,
     tree: *treeModels.SettingsTreeModel,
     arena: std.heap.ArenaAllocator,
@@ -75,7 +79,8 @@ pub const SettingsEditor2 = struct {
     writing_setting: bool = false,
     search_timer: DeadlineTimer = .{},
     pending_query: std.ArrayList(u8) = .empty,
-    suggestion_matches: std.ArrayList(usize) = .empty,
+    suggestion_arena: std.heap.ArenaAllocator,
+    suggestion_matches: []const []const u8 = &.{},
     suggestion_visible: bool = false,
     suggestion_index: usize = 0,
     suggestion_token_start: usize = 0,
@@ -84,7 +89,15 @@ pub const SettingsEditor2 = struct {
     defaults_scroll: usize = 0,
 
     const Focus = enum { search, toc, tree, control };
-    const suggestions = [_][]const u8{ "@modified", "@tag:", "@id:", "@lang:", "@ext:", "@feature:" };
+    const suggestions = [_][]const u8{
+        "@modified",         "@tag:notebookLayout",     "@tag:notebookOutputLayout", "@tag:requireTrustedWorkspace", "@tag:workspaceTrust",
+        "@tag:sync",         "@tag:usesOnlineServices", "@tag:telemetry",            "@tag:accessibility",           "@tag:preview",
+        "@tag:experimental", "@tag:expassigned",        "@tag:agentMerge",           "@tag:chatPermissions",         "@tag:advanced",
+        "@id:",              "@ext:",                   "@feature:scm",              "@feature:explorer",            "@feature:search",
+        "@feature:debug",    "@feature:extensions",     "@feature:terminal",         "@feature:task",                "@feature:problems",
+        "@feature:output",   "@feature:comments",       "@feature:remote",           "@feature:timeline",            "@feature:notebook",
+        "@feature:chat",     "@hasPolicy",              "@lang:",
+    };
     pub fn init(
         allocator: Allocator,
         io: std.Io,
@@ -99,6 +112,7 @@ pub const SettingsEditor2 = struct {
             .catalog = input.model,
             .tree = try treeModels.SettingsTreeModel.init(allocator, input.configuration),
             .arena = std.heap.ArenaAllocator.init(allocator),
+            .suggestion_arena = .init(allocator),
             .search_box = ui.InputBox.init(allocator),
             .edit_box = ui.InputBox.init(allocator),
             .toc = TOCTree.init(allocator),
@@ -135,7 +149,7 @@ pub const SettingsEditor2 = struct {
         self.rows.deinit(self.allocator);
         self.query.deinit(self.allocator);
         self.pending_query.deinit(self.allocator);
-        self.suggestion_matches.deinit(self.allocator);
+        self.suggestion_arena.deinit();
         self.search_timer.cancel();
         if (self.defaults_text) |text| self.allocator.free(text);
         self.search_box.deinit();
@@ -159,6 +173,7 @@ pub const SettingsEditor2 = struct {
 
     pub fn setOptions(self: *SettingsEditor2, query: ?[]const u8, target: preferences.SettingsTarget) void {
         if (query) |value| {
+            self.setSuggestionVisible(false);
             self.search_timer.cancel();
             self.pending_query.clearRetainingCapacity();
             self.pending_query.appendSlice(self.allocator, value) catch return;
@@ -184,7 +199,7 @@ pub const SettingsEditor2 = struct {
         self.open_enum_on_paint = false;
         self.closeListWidget();
         if (self.editing_row != null) self.cancelEdit();
-        self.focus = .search;
+        self.setFocus(.search);
         self.focusSearch();
         self.edit_box.focused = false;
     }
@@ -224,55 +239,85 @@ pub const SettingsEditor2 = struct {
 
     // ---- model rebuild -------------------------------------------------
 
-    fn refreshSuggestions(self: *SettingsEditor2, query: []const u8) void {
-        self.suggestion_visible = false;
-        self.suggestion_matches.clearRetainingCapacity();
-        if (query.len == 0) return;
-        var token_start = query.len;
-        while (token_start > 0 and query[token_start - 1] != ' ' and query[token_start - 1] != '\t') token_start -= 1;
-        if (token_start >= query.len or query[token_start] != '@') return;
-        const token = query[token_start..];
-        for (suggestions, 0..) |suggestion, index| {
-            if (token.len <= suggestion.len and std.ascii.eqlIgnoreCase(suggestion[0..token.len], token)) {
-                self.suggestion_matches.append(self.allocator, index) catch return;
+    fn refreshSuggestions(self: *SettingsEditor2, query: []const u8) !void {
+        self.suggestion_matches = &.{};
+        defer self.setSuggestionVisible(self.suggestion_matches.len != 0);
+        _ = self.suggestion_arena.reset(.retain_capacity);
+        const arena = self.suggestion_arena.allocator();
+        const start = if (std.mem.lastIndexOfAny(u8, query, " \t")) |i| i + 1 else 0;
+        const token = query[start..];
+        if (!std.mem.startsWith(u8, token, "@")) return;
+
+        var matches: std.ArrayList([]const u8) = .empty;
+        if (std.mem.startsWith(u8, token, "@lang:") or std.mem.startsWith(u8, token, "@ext:")) {
+            var ids: std.StringHashMapUnmanaged(void) = .empty;
+            const language = std.mem.startsWith(u8, token, "@lang:");
+            if (language) {
+                if (self.tree.languages) |languages| {
+                    for (try languages.getRegisteredLanguageIds(arena)) |id| try ids.put(arena, id, {});
+                }
+            } else {
+                for (self.catalog.settingsGroups()) |group| {
+                    for (group.sections) |section| for (section.settings) |setting| {
+                        if (setting.extension_info) |info| try ids.put(arena, info.id, {});
+                    };
+                }
+            }
+            var it = ids.keyIterator();
+            while (it.next()) |id| {
+                const item = try std.mem.concat(arena, u8, &.{ if (language) "@lang:" else "@ext:", id.* });
+                if (std.ascii.startsWithIgnoreCase(item, token) and std.mem.indexOf(u8, query[0..start], item) == null) try matches.append(arena, item);
+            }
+            std.mem.sort([]const u8, matches.items, {}, struct {
+                fn less(_: void, a: []const u8, b: []const u8) bool {
+                    return std.mem.lessThan(u8, a, b);
+                }
+            }.less);
+        } else {
+            for (suggestions) |item| {
+                if (std.ascii.startsWithIgnoreCase(item, token) and std.mem.indexOf(u8, query, item) == null) try matches.append(arena, item);
             }
         }
-        if (self.suggestion_matches.items.len == 0) return;
-        self.suggestion_visible = true;
-        self.suggestion_token_start = token_start;
-        if (self.suggestion_index >= self.suggestion_matches.items.len) self.suggestion_index = 0;
+        self.suggestion_matches = matches.items;
+        self.suggestion_token_start = start;
+        self.suggestion_index = 0;
+    }
+
+    fn suggestionWindow(self: *const SettingsEditor2) []const []const u8 {
+        const count = @min(self.suggestion_matches.len, self.height -| 4);
+        const first = self.suggestion_index + 1 -| count;
+        return self.suggestion_matches[first..][0..count];
     }
 
     fn applySuggestion(self: *SettingsEditor2) !void {
-        if (!self.suggestion_visible or self.suggestion_matches.items.len == 0) return;
-        const suggestion = suggestions[self.suggestion_matches.items[self.suggestion_index]];
+        if (!self.suggestion_visible or self.suggestion_matches.len == 0) return;
+        const suggestion = self.suggestion_matches[self.suggestion_index];
         var updated: std.ArrayList(u8) = .empty;
         const current = self.search_box.getValue();
         const prefix_end = @min(self.suggestion_token_start, current.len);
         try updated.appendSlice(self.arena.allocator(), current[0..prefix_end]);
         try updated.appendSlice(self.arena.allocator(), suggestion);
-        self.suggestion_visible = false;
-        try self.scheduleSearch(updated.items);
-        try self.flushSearch();
-        self.suggestion_visible = false;
+        if (!std.mem.endsWith(u8, suggestion, ":")) try updated.append(self.arena.allocator(), ' ');
+        try self.replaceSearch(updated.items, false);
     }
 
     fn renderSuggestions(self: *SettingsEditor2, fg: ui.Color, selection: ui.Color, dim: ui.Color) !void {
-        if (self.suggestion_matches.items.len == 0) return;
+        if (self.suggestion_matches.len == 0) return;
         const width = self.suggestionWidth();
-        const height = self.suggestion_matches.items.len + 2;
+        const visible = self.suggestionWindow();
+        const height = visible.len + 2;
         const x: usize = 1;
         const y: usize = 2;
         try addBox(self.body.?, x, y, width, height, selection);
-        for (self.suggestion_matches.items, 0..) |index, position| {
-            const selected = position == self.suggestion_index;
-            try addText(self.body.?, x + 2, y + 1 + position, width -| 3, suggestions[index], .{ .color = if (selected) fg else dim, .bold = selected });
+        for (visible, 0..) |item, position| {
+            const selected = position == @min(self.suggestion_index, visible.len -| 1);
+            try addText(self.body.?, x + 2, y + 1 + position, width -| 3, item, .{ .color = if (selected) fg else dim, .bold = selected });
         }
     }
 
     fn suggestionWidth(self: *const SettingsEditor2) usize {
         var width: usize = 0;
-        for (self.suggestion_matches.items) |index| width = @max(width, suggestions[index].len);
+        for (self.suggestion_matches) |item| width = @max(width, markdown.textWidth(item));
         return @min(self.width -| 2, width + 4);
     }
 
@@ -292,7 +337,6 @@ pub const SettingsEditor2 = struct {
         self.search_timer.cancel();
         if (std.mem.eql(u8, self.pending_query.items, self.query.items)) return;
         try self.setQuery(self.pending_query.items);
-        self.refreshSuggestions(self.query.items);
         try self.rebuild();
     }
 
@@ -304,7 +348,7 @@ pub const SettingsEditor2 = struct {
     fn rebuild(self: *SettingsEditor2) !void {
         self.closeListWidget();
         self.status_message = null;
-        if (self.focus == .control) self.focus = .tree;
+        if (self.focus == .control) self.setFocus(.tree);
         _ = self.arena.reset(.free_all);
         self.rows.clearRetainingCapacity();
         self.toc.rows.clearRetainingCapacity();
@@ -526,6 +570,7 @@ pub const SettingsEditor2 = struct {
     /// Enters the read-only default-settings view generated from the
     /// `DefaultSettings` model. Passing null returns to the Settings UI.
     pub fn setDefaultSettings(self: *SettingsEditor2, defaults: ?*@import("../../../services/preferences/common/preferencesModels.zig").DefaultSettings) void {
+        defer self.contextChanged();
         self.open_enum_on_paint = false;
         if (self.activeSelect()) |control| control.closePopup();
         if (defaults) |model| {
@@ -534,7 +579,7 @@ pub const SettingsEditor2 = struct {
             self.defaults_text = model.toJsonText(self.allocator) catch null;
             self.defaults_scroll = 0;
             self.show_defaults = self.defaults_text != null;
-            self.focus = .tree;
+            self.setFocus(.tree);
             self.status_message = null;
         } else {
             self.show_defaults = false;
@@ -586,12 +631,70 @@ pub const SettingsEditor2 = struct {
         _ = border;
     }
 
+    const SearchAction = enum { clear, filter };
+    const SearchActionRect = struct {
+        x: usize,
+        width: usize,
+
+        fn contains(self: SearchActionRect, x: usize) bool {
+            return x >= self.x and x < self.x + self.width;
+        }
+    };
+
+    fn searchActionRect(self: *const SettingsEditor2, action: SearchAction) SearchActionRect {
+        const width: usize = @min(3, self.width / 2);
+        return .{ .x = self.width - (if (action == .clear) 2 * width else width), .width = width };
+    }
+
+    fn renderSearchAction(self: *SettingsEditor2, action: SearchAction, fg: ui.Color, dim: ui.Color) !void {
+        const rect = self.searchActionRect(action);
+        if (rect.width == 0) return;
+        const clear = action == .clear;
+        const enabled = !clear or self.search_box.getValue().len != 0;
+        const icon = if (clear) icons.preferencesClearInputIcon else icons.preferencesFilterIcon;
+        const glyph = if (self.palette) |p| p.icon(icon) else icon.fallback;
+        const title = if (clear) "Clear Settings Search Input" else "Filter Settings";
+        const node = try self.body.?.document.createElement(.div);
+        try node.addClass(settingsCss.Class.search_action_label);
+        try node.setAttribute("role", "button");
+        try node.setAttribute("title", title);
+        try node.setAttribute("aria-label", title);
+        try node.setAttribute("aria-disabled", if (enabled) "false" else "true");
+        try node.setAttribute("data-action-id", if (clear) commands.SETTINGS_EDITOR_COMMAND_CLEAR_SEARCH_RESULTS else commands.SETTINGS_EDITOR_COMMAND_SUGGEST_FILTERS);
+        if (!clear) try node.setAttribute("aria-haspopup", "menu");
+        try node.setStyle(.{
+            .left = .{ .cells = @floatFromInt(rect.x) },
+            .width = .{ .cells = @floatFromInt(rect.width) },
+            .color = if (enabled) fg else dim,
+            .background = self.search_box.background,
+            .pointer = if (enabled) .pointer else .default,
+        });
+        if (enabled) try node.setHoverStyle(.{ .background = self.themeColor("toolbar.hoverBackground", .{ 80, 80, 80 }) });
+        _ = try node.appendText(glyph);
+        _ = try self.body.?.appendChild(node);
+    }
+
+    const no_results = "No Settings Found";
+    const clear_filters = "Clear Filters";
+
+    fn clearFiltersRect(self: *const SettingsEditor2) ?struct { x: usize, y: usize } {
+        if (self.settings_count != 0 or self.tree.view_state.tag_filters.len == 0) return null;
+        const x = 1 + no_results.len + " - ".len;
+        if (self.width < x + clear_filters.len) return .{ .x = 1, .y = self.bodyTop() + 1 };
+        return .{ .x = x, .y = self.bodyTop() };
+    }
+
+    fn hitsClearFilters(self: *const SettingsEditor2, x: usize, y: usize) bool {
+        const link = self.clearFiltersRect() orelse return false;
+        return y == link.y and x >= link.x and x < link.x + clear_filters.len;
+    }
+
     fn renderHeader(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color) !void {
         const width = self.width;
         const search_x: usize = 1;
-        const filter_width: usize = 9;
+        const actions_x = self.searchActionRect(.clear).x;
         const count_width: usize = if (self.query.items.len != 0 and width > 42) 20 else 0;
-        const search_width = width -| (search_x + filter_width + count_width + 1);
+        const search_width = actions_x -| (search_x + count_width);
         if (search_width > 4) {
             const container = self.search_container orelse try doc.createElement(.div);
             try container.setStyle(.{
@@ -618,9 +721,10 @@ pub const SettingsEditor2 = struct {
         if (count_width > 0) {
             const count = self.settings_count;
             const message = if (count == 0) "No Settings Found" else if (count == 1) "1 Setting Found" else try std.fmt.allocPrint(self.render_arena.allocator(), "{d} Settings Found", .{count});
-            try addText(self.body.?, width -| (count_width + filter_width), 0, count_width, message, .{ .color = dim });
+            try addText(self.body.?, actions_x -| count_width, 0, count_width, message, .{ .color = dim, .background = self.search_box.background });
         }
-        try addText(self.body.?, width -| filter_width, 0, filter_width, "[Filter]", .{ .color = fg });
+        try self.renderSearchAction(.clear, fg, dim);
+        try self.renderSearchAction(.filter, fg, dim);
         try addText(self.body.?, 1, 1, 5, "User", .{ .color = fg, .bold = self.target == .user, .underline = self.target == .user });
         if (self.input.workspace) |workspace| {
             if (workspace.getWorkbenchState() != .EMPTY) {
@@ -654,7 +758,13 @@ pub const SettingsEditor2 = struct {
     fn renderBody(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, accent: ui.Color) !void {
         const start = self.bodyTop();
         if (self.query.items.len != 0 and self.settings_count == 0) {
-            try addText(self.body.?, 1, start, self.width -| 2, "No Settings Found", .{ .color = fg });
+            const link = self.clearFiltersRect();
+            const message = if (link != null and link.?.y == start) no_results ++ " - " else no_results;
+            try addText(self.body.?, 1, start, self.width -| 1, message, .{ .color = fg });
+            if (link) |pos| try addTextWithClass(self.body.?, pos.x, pos.y, @min(clear_filters.len, self.width -| pos.x), clear_filters, .{
+                .color = self.themeColor("textLink.foreground", .{ 55, 148, 255 }),
+                .bold = self.focus == .tree,
+            }, .clear_search_filters);
             return;
         }
         if (self.listHeight() == 0) return;
@@ -928,7 +1038,7 @@ pub const SettingsEditor2 = struct {
         if (event.mods.ctrl) {
             const character = event.asKeyboardEvent().key;
             if (std.mem.eql(u8, character, "f")) {
-                self.focus = .search;
+                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             }
@@ -949,7 +1059,7 @@ pub const SettingsEditor2 = struct {
         if (self.suggestion_visible) {
             switch (event.key) {
                 .down => {
-                    if (self.suggestion_index + 1 < self.suggestion_matches.items.len) self.suggestion_index += 1;
+                    if (self.suggestion_index + 1 < self.suggestion_matches.len) self.suggestion_index += 1;
                     return true;
                 },
                 .up => {
@@ -961,7 +1071,7 @@ pub const SettingsEditor2 = struct {
                     return true;
                 },
                 .escape => {
-                    self.suggestion_visible = false;
+                    self.setSuggestionVisible(false);
                     return true;
                 },
                 else => {},
@@ -970,17 +1080,14 @@ pub const SettingsEditor2 = struct {
         switch (event.key) {
             .escape => {
                 if (self.search_box.getValue().len > 0 or self.query.items.len > 0) {
-                    self.search_timer.cancel();
-                    self.pending_query.clearRetainingCapacity();
-                    try self.setQuery("");
-                    try self.rebuild();
+                    try self.clearSearchResults();
                     return true;
                 }
                 return false;
             },
             .down, .enter, .tab => {
                 try self.flushSearch();
-                self.focus = .tree;
+                self.setFocus(.tree);
                 self.blurSearch();
                 return true;
             },
@@ -989,7 +1096,7 @@ pub const SettingsEditor2 = struct {
         }
         if (!self.search_box.handleKey(event)) return false;
         const after = self.search_box.getValue();
-        self.refreshSuggestions(after);
+        try self.refreshSuggestions(after);
         try self.scheduleSearch(after);
         return true;
     }
@@ -1013,7 +1120,7 @@ pub const SettingsEditor2 = struct {
                     var index = self.selected_toc;
                     while (index > 0 and self.toc.rows.items[index].depth >= row.depth) index -= 1;
                     try self.chooseCategory(index);
-                } else if (event.key == .enter) self.focus = .tree;
+                } else if (event.key == .enter) self.setFocus(.tree);
                 return true;
             },
             .f9 => {
@@ -1024,12 +1131,12 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .escape => {
-                self.focus = .search;
+                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             },
             .tab => {
-                self.focus = .tree;
+                self.setFocus(.tree);
                 return true;
             },
             else => return false,
@@ -1037,6 +1144,10 @@ pub const SettingsEditor2 = struct {
     }
 
     fn handleTreeKey(self: *SettingsEditor2, event: *ui.KeyEvent) !bool {
+        if (event.key == .enter and self.clearFiltersRect() != null) {
+            try self.clearSearchFilters();
+            return true;
+        }
         switch (event.key) {
             .up => {
                 self.selected_row = self.selected_row -| 1;
@@ -1073,7 +1184,7 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .left => {
-                if (self.tocWidth() > 0) self.focus = .toc;
+                if (self.tocWidth() > 0) self.setFocus(.toc);
                 return true;
             },
             .char => |ch| {
@@ -1094,12 +1205,12 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .escape => {
-                self.focus = .search;
+                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             },
             .tab => {
-                self.focus = if (self.tocWidth() > 0) .toc else .search;
+                self.setFocus(if (self.tocWidth() > 0) .toc else .search);
                 if (self.focus == .search) self.focusSearch();
                 return true;
             },
@@ -1119,7 +1230,7 @@ pub const SettingsEditor2 = struct {
             },
             .tab => {
                 try self.commitEdit();
-                self.focus = .tree;
+                self.setFocus(.tree);
                 return true;
             },
             else => {},
@@ -1139,55 +1250,80 @@ pub const SettingsEditor2 = struct {
         }
     };
 
-    const FilterAction = struct {
-        pane: *SettingsEditor2,
-        token: []const u8,
-
-        pub fn run(action: *@This()) !void {
-            try action.pane.applyFilterToken(action.token);
-        }
-    };
-
-    fn showFilterMenu(self: *SettingsEditor2, anchor: contextMenuHandler.Anchor) void {
-        const service = self.input.context_menu orelse return;
-        const menu = contextMenuHandler.Menu.init(self.allocator, @as(u8, 0), struct {
-            fn run(_: *u8, _: []const u8) !void {}
-        }.run) catch return;
-        const items = [_]struct { label: []const u8, token: []const u8 }{
-            .{ .label = "Modified", .token = "@modified" },
-            .{ .label = "Advanced", .token = "@tag:advanced" },
-            .{ .label = "Experimental", .token = "@tag:experimental" },
-            .{ .label = "Setting ID...", .token = "@id:" },
-            .{ .label = "Language...", .token = "@lang:" },
-            .{ .label = "Extension...", .token = "@ext:" },
-        };
-        for (items) |item| {
-            menu.addAction(item.token, item.label, null, FilterAction{ .pane = self, .token = item.token }) catch return;
-        }
-        service.showContextMenu(menu, anchor) catch {
-            menu.deinit();
-        };
+    fn setFocus(self: *SettingsEditor2, focus: Focus) void {
+        const was_search = self.focus == .search;
+        self.focus = focus;
+        if (was_search != (focus == .search)) self.contextChanged();
     }
 
-    /// Appends a filter token to the current query. Tokens ending in `:` leave
-    /// focus in the search box so the user can finish the id/language/extension.
-    pub fn applyFilterToken(self: *SettingsEditor2, token: []const u8) !void {
-        const current = self.search_box.getValue();
-        var query: std.ArrayList(u8) = .empty;
-        if (current.len > 0) {
-            try query.appendSlice(self.arena.allocator(), current);
-            if (current[current.len - 1] != ' ') try query.append(self.arena.allocator(), ' ');
+    fn setSuggestionVisible(self: *SettingsEditor2, visible: bool) void {
+        if (self.suggestion_visible == visible) return;
+        self.suggestion_visible = visible;
+        self.contextChanged();
+    }
+
+    fn contextChanged(self: *SettingsEditor2) void {
+        if (self.context_changed) |listener| listener.run(listener.context);
+    }
+
+    pub fn searchFocused(self: *const SettingsEditor2) bool {
+        return !self.show_defaults and self.focus == .search;
+    }
+
+    pub fn clearSearchResults(self: *SettingsEditor2) !void {
+        self.focusPane();
+        try self.replaceSearch("", false);
+    }
+
+    fn clearSearchFilters(self: *SettingsEditor2) !void {
+        var words = std.mem.tokenizeScalar(u8, self.search_box.getValue(), ' ');
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
+        while (words.next()) |word| {
+            if (isFilter(word)) continue;
+            if (text.items.len > 0) try text.append(self.allocator, ' ');
+            try text.appendSlice(self.allocator, word);
         }
-        try query.appendSlice(self.arena.allocator(), token);
-        try self.scheduleSearch(query.items);
+        try self.replaceSearch(text.items, false);
+    }
+
+    fn isFilter(word: []const u8) bool {
+        for (suggestions) |prefix| {
+            if (std.mem.startsWith(u8, word, prefix)) return true;
+        }
+        return false;
+    }
+
+    // A programmatic action replaces any not-yet-applied text, including
+    // the case where the new value already matches the displayed results.
+    fn replaceSearch(self: *SettingsEditor2, value: []const u8, suggest: bool) !void {
+        try self.search_box.setValue(value);
+        try self.scheduleSearch(value);
         try self.flushSearch();
-        if (token.len > 0 and token[token.len - 1] == ':') {
-            self.focus = .search;
-            self.focusSearch();
-        } else {
-            self.focus = .tree;
-            self.blurSearch();
-        }
+        if (suggest) try self.refreshSuggestions(value) else self.setSuggestionVisible(false);
+    }
+
+    fn showFilterMenu(self: *SettingsEditor2, rect: SearchActionRect) !void {
+        const service = self.input.context_menu orelse return;
+        self.setSuggestionVisible(false);
+        const menu = FilterDropdown{
+            .allocator = self.allocator,
+            .widget = self,
+            .get_value = struct {
+                fn get(ptr: *anyopaque) []const u8 {
+                    const pane: *SettingsEditor2 = @ptrCast(@alignCast(ptr));
+                    return pane.search_box.getValue();
+                }
+            }.get,
+            .set_and_focus = struct {
+                fn set(ptr: *anyopaque, value: []const u8, suggest: bool) !void {
+                    const pane: *SettingsEditor2 = @ptrCast(@alignCast(ptr));
+                    try pane.replaceSearch(value, suggest);
+                    pane.focusPane();
+                }
+            }.set,
+        };
+        try menu.show(service, .{ .x = self.origin_x + rect.x, .y = self.origin_y, .width = rect.width, .height = 1, .opening_press = true });
     }
 
     fn showRowContextMenu(self: *SettingsEditor2, setting: *const preferences.ISetting, anchor: contextMenuHandler.Anchor) void {
@@ -1280,13 +1416,13 @@ pub const SettingsEditor2 = struct {
                 const text = valueText(self.arena.allocator(), row.element.value) catch "";
                 try self.edit_box.setValue(text);
                 self.edit_box.focused = true;
-                self.focus = .control;
+                self.setFocus(.control);
             },
             .array, .object, .boolean_object, .include, .exclude => {
                 const items = row.items orelse return self.openJsonForSetting();
                 self.closeListWidget();
                 self.list_widget = settingsWidgets.ListSettingWidget.init(self.allocator, items);
-                self.focus = .control;
+                self.setFocus(.control);
                 self.revealListItem();
             },
             .complex_object => try self.beginJsonEdit(row),
@@ -1304,7 +1440,7 @@ pub const SettingsEditor2 = struct {
         self.editing_json = true;
         try self.edit_box.setValue(text);
         self.edit_box.focused = true;
-        self.focus = .control;
+        self.setFocus(.control);
         self.status_message = "Editing the value as JSON. Enter commits; Escape cancels. Ctrl+J opens the file.";
     }
 
@@ -1312,7 +1448,7 @@ pub const SettingsEditor2 = struct {
         if (self.list_widget) |*widget| {
             widget.deinit();
             self.list_widget = null;
-            self.focus = .tree;
+            self.setFocus(.tree);
         }
     }
 
@@ -1379,13 +1515,13 @@ pub const SettingsEditor2 = struct {
     fn cancelEdit(self: *SettingsEditor2) void {
         self.editing_row = null;
         self.editing_json = false;
-        self.focus = .tree;
+        self.setFocus(.tree);
         self.edit_box.focused = false;
     }
 
     fn commitEdit(self: *SettingsEditor2) !void {
         const index = self.editing_row orelse {
-            self.focus = .tree;
+            self.setFocus(.tree);
             return;
         };
         if (index >= self.rows.items.len) return;
@@ -1403,7 +1539,7 @@ pub const SettingsEditor2 = struct {
             self.editing_row = null;
             self.editing_json = false;
             self.edit_box.focused = false;
-            self.focus = .tree;
+            self.setFocus(.tree);
             return;
         }
         var value: std.json.Value = undefined;
@@ -1429,7 +1565,7 @@ pub const SettingsEditor2 = struct {
         self.editing_row = null;
         self.editing_json = false;
         self.edit_box.focused = false;
-        self.focus = .tree;
+        self.setFocus(.tree);
     }
 
     fn onConfigurationChanged(change: configuration.Change, self: *SettingsEditor2) !void {
@@ -1446,7 +1582,7 @@ pub const SettingsEditor2 = struct {
         for (self.rows.items, 0..) |row, index| {
             if (row.kind == .setting and std.mem.eql(u8, row.element.id, key)) {
                 self.selected_row = index;
-                self.focus = .tree;
+                self.setFocus(.tree);
                 break;
             }
         }
@@ -1541,7 +1677,7 @@ pub const SettingsEditor2 = struct {
             for (self.rows.items, 0..) |row, i| {
                 if (row.kind == .setting and std.mem.eql(u8, row.element.id, id)) {
                     self.selected_row = i;
-                    self.focus = .tree;
+                    self.setFocus(.tree);
                     self.clampScroll();
                     return;
                 }
@@ -1558,7 +1694,13 @@ pub const SettingsEditor2 = struct {
     }
 
     pub fn pointerAt(self: *SettingsEditor2, x: usize, y: usize) !?ui.Pointer {
-        if (y == 0) return if (x >= self.width -| 9) .pointer else .text;
+        if (y == 0) {
+            if (self.searchActionRect(.filter).contains(x)) return .pointer;
+            if (self.searchActionRect(.clear).contains(x)) return if (self.search_box.getValue().len != 0) .pointer else .default;
+            return .text;
+        }
+        if (self.hitsClearFilters(x, y)) return .pointer;
+        if (self.settings_count == 0 and y >= self.bodyTop()) return .default;
         if (y == 1 or x < self.tocWidth()) return .pointer;
         if (self.rowAt(y)) |hit| if (self.isControlHit(self.rows.items[hit.index], hit.line, x) or self.settingLinkAt(self.rows.items[hit.index], hit.line, x) != null) return .pointer;
         return .default;
@@ -1657,12 +1799,12 @@ pub const SettingsEditor2 = struct {
         if (self.handleScrollMouse(event)) return true;
         if (self.show_defaults) return false;
         if (event.kind != .down) return changed;
-        if (self.suggestion_visible and event.y >= 3 and event.y - 3 < self.suggestion_matches.items.len and event.x >= 1 and event.x < 1 + self.suggestionWidth()) {
-            self.suggestion_index = event.y - 3;
+        if (self.suggestion_visible and event.y >= 3 and event.y - 3 < self.suggestionWindow().len and event.x >= 1 and event.x < 1 + self.suggestionWidth()) {
+            self.suggestion_index = (self.suggestion_index + 1 -| self.suggestionWindow().len) + event.y - 3;
             try self.applySuggestion();
             return true;
         }
-        if (event.y != 0) self.suggestion_visible = false;
+        if (event.y != 0) self.setSuggestionVisible(false);
         if (self.list_widget != null) {
             if (self.rowAt(event.y)) |hit| {
                 const row = self.rows.items[hit.index];
@@ -1683,11 +1825,12 @@ pub const SettingsEditor2 = struct {
         }
         const anchor = contextMenuHandler.Anchor{ .x = self.origin_x + event.x, .y = self.origin_y + event.y, .opening_press = true };
         if (event.y == 0) {
-            if (event.x >= self.width -| 9) {
-                self.showFilterMenu(anchor);
-            } else {
-                self.focusPane();
-            }
+            const filter = self.searchActionRect(.filter);
+            if (filter.contains(event.x)) {
+                if (event.button == .left) try self.showFilterMenu(filter);
+            } else if (self.searchActionRect(.clear).contains(event.x)) {
+                if (event.button == .left and self.search_box.getValue().len > 0) try self.clearSearchResults();
+            } else self.focusPane();
             return true;
         }
         if (event.y == 1) {
@@ -1704,6 +1847,10 @@ pub const SettingsEditor2 = struct {
             try self.rebuild();
             return true;
         }
+        if (event.button == .left and self.hitsClearFilters(event.x, event.y)) {
+            try self.clearSearchFilters();
+            return true;
+        }
         if (event.y < self.bodyTop()) return false;
         if (event.x < toc_width) {
             const index = self.toc.scroll + event.y - self.bodyTop();
@@ -1714,14 +1861,14 @@ pub const SettingsEditor2 = struct {
                 try self.toc.refresh(self.tree.root.?);
             }
             try self.chooseCategory(index);
-            self.focus = .toc;
+            self.setFocus(.toc);
             return true;
         }
         const hit = self.rowAt(event.y) orelse return false;
         const row = self.rows.items[hit.index];
         const was_selected = self.selected_row == hit.index and self.focus != .search;
         self.selected_row = hit.index;
-        self.focus = .tree;
+        self.setFocus(.tree);
         if (event.button == .right and row.kind == .setting) {
             self.showRowContextMenu(row.element.setting.?, anchor);
         } else if (self.settingLinkAt(row, hit.line, event.x)) |key| {
@@ -1831,15 +1978,26 @@ pub fn fromTab(tab: *pane_mod.Tab) ?*SettingsEditor2 {
     return @ptrCast(@alignCast((tab.registered_pane orelse return null).context));
 }
 
-pub fn descriptor(opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening) @import("../../../browser/parts/editor/editorPaneRegistry.zig").Descriptor {
-    return .{ .id = SettingsEditor2.ID, .input_type_id = preferencesEditorInput.SettingsEditor2Input.ID, .context = opening, .create = createTab };
-}
+const ContextChanged = struct {
+    context: *anyopaque,
+    run: *const fn (*anyopaque) void,
+};
+
+pub const PaneFactory = struct {
+    opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening,
+    context_changed: *const fn (*anyopaque) void,
+
+    pub fn register(self: *PaneFactory, registry: *@import("../../../browser/parts/editor/editorPaneRegistry.zig").Registry, icon_registry: *@import("../../../../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
+        try icons.register(icon_registry);
+        try registry.registerEditorPane(.{ .id = SettingsEditor2.ID, .input_type_id = preferencesEditorInput.SettingsEditor2Input.ID, .context = self, .create = createTab });
+    }
+};
 
 fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
-    const opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening = @ptrCast(@alignCast(context));
+    const factory: *PaneFactory = @ptrCast(@alignCast(context));
+    const opening = factory.opening;
     const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
     const pane = try SettingsEditor2.init(opening.allocator, opening.io, settings, opening.window_events);
-    errdefer pane.deinit();
     pane.search_box.copy_support = opening.copy_support;
     pane.edit_box.copy_support = opening.copy_support;
     if (opening.theme_palette) |palette| pane.setThemeColors(palette.*);
@@ -1851,8 +2009,16 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
         }
     }.focus;
     control.set_input_options = setInputOptions;
+    const tab = pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, input, placement.width, placement.height, "Settings", false, control) catch |err| {
+        pane.deinit();
+        return err;
+    };
+    errdefer tab.deinit();
+    if (opening.language_catalog.*) |catalog| try tab.editor.applyLanguageCatalog(catalog);
+    pane.tree.languages = tab.editor.language_service;
     setInputOptions(pane, input);
-    return pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, input, placement.width, placement.height, "Settings", false, control);
+    pane.context_changed = .{ .context = opening.host.context, .run = factory.context_changed };
+    return tab;
 }
 
 fn setInputOptions(context: *anyopaque, input: *EditorInput) void {

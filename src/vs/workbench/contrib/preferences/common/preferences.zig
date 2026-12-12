@@ -2,6 +2,10 @@
 // `src/vs/workbench/contrib/preferences/common/preferences.ts`.
 const std = @import("std");
 
+pub const SETTINGS_EDITOR_COMMAND_CLEAR_SEARCH_RESULTS = "settings.action.clearSearchResults";
+pub const SETTINGS_EDITOR_COMMAND_SUGGEST_FILTERS = "settings.action.suggestFilters";
+pub const EXP_ASSIGNMENT_SETTING_TAG = "expassigned";
+
 pub fn wordifyKey(allocator: std.mem.Allocator, key: []const u8) ![]const u8 {
     var words: std.ArrayList(u8) = .empty;
     defer words.deinit(allocator);

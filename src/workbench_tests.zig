@@ -166,6 +166,7 @@ comptime {
     _ = @import("./vs/workbench/services/preferences/browser/preferencesService.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsLayout.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/settingsTreeModels.zig");
+    _ = @import("./vs/workbench/contrib/preferences/test/browser/settingsSearchMenu.test.zig");
     _ = @import("./vs/workbench/contrib/preferences/browser/preferencesSearch.zig");
 }
 comptime {

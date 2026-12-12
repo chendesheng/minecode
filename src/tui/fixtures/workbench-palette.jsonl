@@ -82,6 +82,7 @@
 ["workbench.action.openWorkspaceSettingsFile","Open Workspace Settings (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.openGlobalKeybindingsFile","Open Keyboard Shortcuts (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.openDefaultKeybindingsFile","Open Default Keyboard Shortcuts (JSON)","Preferences","",true,false,false,true,true]
+["settings.action.clearSearchResults","Clear Settings Search Results","Preferences","",true,false,true,false,false]
 ["workbench.action.selectTheme","Color Theme","Preferences","",true,false,false,true,true]
 ["workbench.action.selectIconTheme","File Icon Theme","Preferences","",true,false,false,true,true]
 ["workbench.action.selectProductIconTheme","Product Icon Theme","Preferences","",true,false,false,true,true]

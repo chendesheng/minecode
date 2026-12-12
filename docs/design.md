@@ -1472,10 +1472,20 @@ in [terminal-ui.md](terminal-ui.md).
   `workbench.action.openSettings`). It builds its catalog from the
   configuration registry, renders the upstream TOC/group/setting list with the
   user/workspace/folder target selector, filters with the local search
-  provider (`@modified`, `@tag:`, `@id:`, `@lang:`, `@ext:`) with a header
-  filter menu and `@` completion suggestions, debounces the
-  query on the window deadline queue like upstream, and edits
-  bool/enum/number/string settings through the configuration service. A row
+  provider and debounces the query on the window deadline queue.
+  The search header renders the count, clear and filter product icons in
+  that order. Each icon has a three-cell target when space permits.
+  Clear uses the live input to determine enablement and replaces any pending
+  query. The Settings search Escape binding and the palette command share
+  that operation. The global Escape binding defers to the input while
+  suggestions are visible so the first press dismisses the popup.
+  When tag filters leave no matches, **Clear Filters** removes words
+  beginning with a Settings suggestion prefix and keeps the search terms.
+  `settingsSearchMenu.zig` builds the right-aligned context menu from the
+  current query. Language suggestions use the document's workbench language
+  catalog and extension suggestions use registered configuration contributors.
+  Feature filters match core Settings table-of-contents patterns.
+  The pane edits bool/enum/number/string settings through the configuration service. A row
   context menu (`Shift+F9` or right-click) offers Reset Setting, Copy Setting
   ID, Copy Setting as JSON and Copy Setting as URL. Writes
   go through the new JSONC-preserving `ConfigurationEditing` path, so comments,

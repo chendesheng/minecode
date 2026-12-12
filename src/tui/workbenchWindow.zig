@@ -374,6 +374,7 @@ pub const TerminalWorkbench = struct {
     /// Registered non-resource editor panes (the Settings editor is the first
     /// descriptor).
     editor_panes: editor_pane_registry.Registry,
+    settings_editor_factory: @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
     extension_editor_factory: @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").PaneFactory,
     /// Native file opening and event-driven reload owner.
     editor_opening: editor_service_mod.EditorOpening,
@@ -1765,7 +1766,16 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
         self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_service, .clipboard = self.clipboard_api };
         try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
-        try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").descriptor(&self.editor_opening));
+        self.settings_editor_factory = .{
+            .opening = &self.editor_opening,
+            .context_changed = struct {
+                fn changed(context: *anyopaque) void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    host.updateContextKeys();
+                }
+            }.changed,
+        };
+        try self.settings_editor_factory.register(&self.editor_panes, &self.icon_registry);
         self.editor_api = self.editors.interface();
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
@@ -6294,6 +6304,7 @@ pub const TerminalWorkbench = struct {
         const text_editor = target != null;
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
         const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
+        const settings_pane = if (active) |tab| @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab) else null;
         const geometry_value = self.geometry();
         const visible_diff = blk: {
             for (self.part.group_views.items) |pane| {
@@ -6305,6 +6316,9 @@ pub const TerminalWorkbench = struct {
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,
+            .in_settings_editor = if (settings_pane) |pane| !pane.show_defaults else false,
+            .in_settings_search = self.focus == .editor and if (settings_pane) |pane| pane.searchFocused() else false,
+            .suggest_widget_visible = if (settings_pane) |pane| pane.suggestion_visible else false,
             .active_pane_id = if (multi_diff != null) @import("../vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else if (active) |tab| tab.pane_id orelse tab.input.editor_id orelse tab.input.type_id else "",
             .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
             .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,

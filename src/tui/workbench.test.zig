@@ -5168,13 +5168,72 @@ test "Workbench: settings search suggests and applies @ filters" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "@modified") != null);
+    // The upstream list is taller than this viewport. Navigate to the
+    // language filter, then return to the first item before accepting.
+    for (1..pane.suggestion_matches.len) |_| _ = try pane.handleKey(&.{ .key = .down });
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "@lang:") != null);
+    for (1..pane.suggestion_matches.len) |_| _ = try pane.handleKey(&.{ .key = .up });
 
     key = .{ .key = .enter };
     _ = try pane.handleKey(&key);
     try std.testing.expect(!pane.suggestion_visible);
     try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "@modified") != null);
     try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "scrollback") != null);
+}
+
+test "Workbench: settings search actions clear pending input, preserve words and restore focus" {
+    const a = std.testing.allocator;
+    var registry = color_utils.ColorRegistry.init(a);
+    defer registry.deinit();
+    const Theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig").ColorThemeData;
+    const theme = try Theme.createUnloadedTheme(a, &registry, "vs-dark", &.{});
+    defer theme.deinit();
+    const window = try TestWindow.init(a, std.testing.io, &.{}, 110, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{});
+    wb.theme_palette = try a.create(theme_colors_mod.ThemeColors);
+    wb.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
+    wb.icon_presentation.font_mode = .nerd;
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    try paintSettingsPane(wb, pane, 100, 24);
+    const grid = &wb.frame.next;
+    try std.testing.expectEqual(@as(u32, 0xeabf), grid.cluster[grid.index(95, 0)]);
+    try std.testing.expectEqual(@as(u32, 0xeaf1), grid.cluster[grid.index(98, 0)]);
+    try std.testing.expectEqual(ui.Pointer.default, (try pane.pointerAt(95, 0)).?);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try pane.pointerAt(98, 0)).?);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .{ .text = "scrollback @" } }));
+    try std.testing.expect(pane.suggestion_visible);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try pane.pointerAt(95, 0)).?);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 95, .y = 0 }));
+    try pane.flushSearch();
+    try std.testing.expect(!pane.suggestion_visible);
+    try std.testing.expectEqualStrings("", pane.search_box.getValue());
+    try std.testing.expectEqualStrings("", pane.query.items);
+    try std.testing.expectEqual(.search, pane.focus);
+    try std.testing.expect(pane.search_box.focused);
+
+    pane.setOptions("scrollback @modified", .user);
+    try paintSettingsPane(wb, pane, 100, 24);
+    try std.testing.expectEqual(@as(usize, 0), pane.settings_count);
+    const message = try grid.rowText(a, 2);
+    defer a.free(message);
+    try std.testing.expect(std.mem.indexOf(u8, message, "No Settings Found - Clear Filters") != null);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 22, .y = 2 }));
+    try std.testing.expectEqualStrings("scrollback", pane.search_box.getValue());
+    try pane.flushSearch();
+    try std.testing.expect(pane.settings_count > 0);
+    try wb.commands.execute("settings.action.clearSearchResults");
+    try std.testing.expectEqualStrings("", pane.search_box.getValue());
+    try std.testing.expect(try pane.handleKey(&.{ .key = .{ .text = "word wrap" } }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
+    try std.testing.expectEqualStrings("", pane.search_box.getValue());
+    wb.icon_presentation.font_mode = .plain;
+    try paintSettingsPane(wb, pane, 34, 20);
+    try std.testing.expectEqual(@as(u32, '×'), grid.cluster[grid.index(29, 0)]);
+    try std.testing.expectEqual(@as(u32, '▽'), grid.cluster[grid.index(32, 0)]);
 }
 
 test "Workbench: settings filter menu applies a modified filter" {
@@ -5194,7 +5253,7 @@ test "Workbench: settings filter menu applies a modified filter" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const click = ui.MouseEvent{ .kind = .down, .x = pane.width -| 5, .y = 0 };
+    const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = pane.width -| 2, .y = 0 };
     try std.testing.expect(try pane.handleMouse(&click));
     try std.testing.expect(workbench.context_menu_service.current != null);
     try chooseContextMenuItem(workbench, "Modified");
@@ -5207,6 +5266,26 @@ test "Workbench: settings filter menu applies a modified filter" {
         }
     }
     try std.testing.expect(found);
+    try std.testing.expectEqual(.search, pane.focus);
+    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(workbench.context_menu_service.current.?.items.items[0].checked);
+    try chooseContextMenuItem(workbench, "Modified");
+    try std.testing.expectEqualStrings("", pane.search_box.getValue());
+    try std.testing.expect(try pane.handleMouse(&click));
+    try chooseContextMenuItem(workbench, "Language...");
+    try std.testing.expect(pane.suggestion_visible);
+    try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
+    // Global bindings see this Escape before the pane's suggestion list.
+    try std.testing.expect(!try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .escape }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
+    try std.testing.expect(!pane.suggestion_visible);
+    try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .escape }));
+    try std.testing.expectEqualStrings("", pane.search_box.getValue());
+    try std.testing.expect(try pane.handleMouse(&click));
+    try chooseContextMenuItem(workbench, "Setting ID...");
+    try std.testing.expect(!pane.suggestion_visible);
+    try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@id:"));
 }
 
 test "Workbench: invalid setting values are rejected before writing" {
