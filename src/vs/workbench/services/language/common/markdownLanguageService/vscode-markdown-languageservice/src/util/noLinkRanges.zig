@@ -137,7 +137,7 @@ pub fn compute(arena: Allocator, tokens: []const Token, inline_code: []const Ran
 
     const inline_ranges = try arena.dupe(Range, inline_code);
     if (inline_ranges.len > 1) {
-        std.mem.sort(Range, inline_ranges, {}, rangeLessThan);
+        std.mem.sortUnstable(Range, inline_ranges, {}, rangeLessThan);
     }
     var inline_disjoint = true;
     if (inline_ranges.len > 1) {

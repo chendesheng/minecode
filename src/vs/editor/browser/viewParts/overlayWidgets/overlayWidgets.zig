@@ -129,7 +129,7 @@ pub const ViewOverlayWidgets = struct {
                 .ordinal = if (widget.get_stack_ordinal) |get| (get(widget.context) orelse 0) else 0,
             };
         }
-        std.mem.sort(Ordered, order, {}, struct {
+        std.mem.sortUnstable(Ordered, order, {}, struct {
             fn lessThan(_: void, a: Ordered, b: Ordered) bool {
                 if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
                 return a.index < b.index;

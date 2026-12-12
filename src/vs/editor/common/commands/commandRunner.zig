@@ -253,7 +253,8 @@ const CursorComputer = struct {
         }
 
         for (groups) |*group| {
-            std.mem.sort(ValidEditOperation, group.items, {}, struct {
+            // BuilderState assigns a unique minor index within each command.
+            std.mem.sortUnstable(ValidEditOperation, group.items, {}, struct {
                 fn lessThan(_: void, a: ValidEditOperation, b: ValidEditOperation) bool {
                     const a_minor = if (a.identifier) |id| id.minor else 0;
                     const b_minor = if (b.identifier) |id| id.minor else 0;

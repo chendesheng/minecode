@@ -53,7 +53,7 @@ pub fn getAdditionalLineHeights(allocator: Allocator, editor: *Editor, ignored_z
         const model_line = if (whitespace.afterLineNumber == 0) 0 else editor.modelLineNumber(@min(whitespace.afterLineNumber, editor.viewLineCount()));
         try result.append(allocator, .{ .line_number = model_line, .height = @intFromFloat(whitespace.height) });
     }
-    std.mem.sort(AdditionalLineHeightInfo, result.items, {}, struct {
+    std.mem.sortUnstable(AdditionalLineHeightInfo, result.items, {}, struct {
         fn lessThan(_: void, left: AdditionalLineHeightInfo, right: AdditionalLineHeightInfo) bool {
             return left.line_number < right.line_number;
         }

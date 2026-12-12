@@ -1262,7 +1262,7 @@ pub const AbstractTaskService = struct {
         var list: std.ArrayList(*ActiveTask) = .empty;
         var it = self.active.valueIterator();
         while (it.next()) |active| if (std.mem.eql(u8, active.*.id, id)) try list.append(a, active.*);
-        std.mem.sort(*ActiveTask, list.items, {}, struct {
+        std.mem.sortUnstable(*ActiveTask, list.items, {}, struct {
             fn lessThan(_: void, lhs: *ActiveTask, rhs: *ActiveTask) bool {
                 return lhs.sequence < rhs.sequence;
             }

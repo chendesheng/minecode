@@ -555,7 +555,7 @@ pub const MultiDiffEditorInput = struct {
                 .context_keys = entry.item.context_keys.entries,
             };
         }
-        std.mem.sort(ResolvedItem, values, {}, struct {
+        std.mem.sortUnstable(ResolvedItem, values, {}, struct {
             fn less(_: void, left: ResolvedItem, right: ResolvedItem) bool {
                 return left.source_index < right.source_index;
             }

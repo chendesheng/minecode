@@ -103,7 +103,7 @@ fn runCopy(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sele
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
     defer allocator.free(selections);
-    std.mem.sort(Selection, selections, {}, lessThan);
+    std.mem.sortUnstable(Selection, selections, {}, lessThan);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -173,7 +173,7 @@ fn runPaste(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sel
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
     defer allocator.free(selections);
-    std.mem.sort(Selection, selections, {}, lessThan);
+    std.mem.sortUnstable(Selection, selections, {}, lessThan);
     const commands = try allocator.alloc(replace.ReplaceCommand, selections.len);
     defer allocator.free(commands);
     const preserves = try allocator.alloc(replace.ReplaceCommandThatPreservesSelection, selections.len);

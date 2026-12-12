@@ -257,7 +257,7 @@ pub const TextModelDiffs = struct {
 
         const indices = try self.allocator.dupe(usize, diff_indices);
         defer self.allocator.free(indices);
-        std.mem.sort(usize, indices, {}, usizeLessThan);
+        std.mem.sortUnstable(usize, indices, {}, std.sort.asc(usize));
         var i: usize = 1;
         while (i < indices.len) : (i += 1) {
             if (indices[i] == indices[i - 1]) return error.BugIndicatingError;
@@ -422,10 +422,6 @@ pub const TextModelDiffs = struct {
 fn disposeDiffsValue(_: ?*anyopaque, allocator: Allocator, diffs: []const DetailedLineRangeMapping) void {
     deinitDiffContents(allocator, diffs);
     allocator.free(@constCast(diffs));
-}
-
-fn usizeLessThan(_: void, a: usize, b: usize) bool {
-    return a < b;
 }
 
 fn deinitDiffContents(allocator: Allocator, diffs: []const DetailedLineRangeMapping) void {

@@ -159,7 +159,7 @@ pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, 
         const Entry = struct { item: T, path: []const u8, index: usize };
         const entries = try a.alloc(Entry, items.len);
         for (items, entries, 0..) |item, *entry, i| entry.* = .{ .item = item, .path = try std_uri.path(getUri(item), a), .index = i };
-        std.mem.sort(Entry, entries, {}, struct {
+        std.mem.sortUnstable(Entry, entries, {}, struct {
             fn less(_: void, left: Entry, right: Entry) bool {
                 const order = comparers.comparePaths(left.path, right.path);
                 return order < 0 or (order == 0 and left.index < right.index);

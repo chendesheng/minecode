@@ -129,7 +129,7 @@ pub const AbstractLineHighlightOverlay = struct {
             }
             if (!found) line_numbers.append(self.allocator, line_number) catch {};
         }
-        std.mem.sort(usize, line_numbers.items, {}, std.sort.asc(usize));
+        std.mem.sortUnstable(usize, line_numbers.items, {}, std.sort.asc(usize));
         if (!std.mem.eql(usize, self.cursor_line_numbers.items, line_numbers.items)) {
             self.cursor_line_numbers.clearRetainingCapacity();
             self.cursor_line_numbers.appendSlice(self.allocator, line_numbers.items) catch {};

@@ -599,7 +599,7 @@ pub fn scoreFuzzy2(
                 total_score += single.score.?;
                 try all_matches.appendSlice(allocator, single.matches);
             }
-            std.mem.sort(Match, all_matches.items, {}, struct {
+            std.mem.sortUnstable(Match, all_matches.items, {}, struct {
                 fn lessThan(_: void, a: Match, b: Match) bool {
                     return a.start < b.start;
                 }
@@ -768,12 +768,12 @@ pub fn scoreItemFuzzy(
                 if (single.label_match) |matches| try label_matches.appendSlice(allocator, matches);
                 if (single.description_match) |matches| try description_matches.appendSlice(allocator, matches);
             }
-            std.mem.sort(Match, label_matches.items, {}, struct {
+            std.mem.sortUnstable(Match, label_matches.items, {}, struct {
                 fn lessThan(_: void, a: Match, b: Match) bool {
                     return a.start < b.start;
                 }
             }.lessThan);
-            std.mem.sort(Match, description_matches.items, {}, struct {
+            std.mem.sortUnstable(Match, description_matches.items, {}, struct {
                 fn lessThan(_: void, a: Match, b: Match) bool {
                     return a.start < b.start;
                 }

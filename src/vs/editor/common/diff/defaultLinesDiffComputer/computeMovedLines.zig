@@ -402,7 +402,8 @@ fn computeUnchangedMoves(
         return false;
     }
 
-    std.mem.sort(LineRangeMapping, added_moves, {}, struct {
+    // Subtracting original_set above gives these moves disjoint source ranges.
+    std.mem.sortUnstable(LineRangeMapping, added_moves, {}, struct {
         fn lessThan(_: void, a: LineRangeMapping, b: LineRangeMapping) bool {
             return a.original.startLineNumber < b.original.startLineNumber;
         }

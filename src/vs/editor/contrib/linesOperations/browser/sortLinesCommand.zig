@@ -67,9 +67,9 @@ fn getSortData(allocator: Allocator, model: *TextModel, selection: Selection, de
     }
 
     if (descending) {
-        std.mem.sort([]const u8, data.sorted.items, {}, lessThanDescending);
+        std.mem.sortUnstable([]const u8, data.sorted.items, {}, lessThanDescending);
     } else {
-        std.mem.sort([]const u8, data.sorted.items, {}, lessThanAscending);
+        std.mem.sortUnstable([]const u8, data.sorted.items, {}, lessThanAscending);
     }
     return data;
 }

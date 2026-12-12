@@ -798,7 +798,7 @@ pub const WordHighlighter = struct {
             self.ranges.clearRetainingCapacity();
             self.decorations.clearRetainingCapacity();
         } else {
-            std.mem.sort(Range, self.ranges.items, {}, lessThanRange);
+            std.mem.sortUnstable(Range, self.ranges.items, {}, lessThanRange);
         }
 
         if (had_decorations or self.decorations.items.len > 0) {

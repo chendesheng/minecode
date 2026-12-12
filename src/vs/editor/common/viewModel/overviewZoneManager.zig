@@ -260,7 +260,7 @@ pub const OverviewZoneManager = struct {
 
         self._colorZonesInvalid = false;
 
-        std.mem.sort(ColorZone, all_color_zones.items, {}, colorZoneLessThan);
+        std.mem.sortUnstable(ColorZone, all_color_zones.items, {}, colorZoneLessThan);
         return all_color_zones.toOwnedSlice();
     }
 

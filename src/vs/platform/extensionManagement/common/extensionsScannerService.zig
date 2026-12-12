@@ -153,7 +153,7 @@ pub fn scanExtensionsFromLocation(
     }
 
     // Make sure extensions are in the same order always, like upstream.
-    std.mem.sort(ScannedExtension, extensions.items, {}, lessThanLocation);
+    std.mem.sortUnstable(ScannedExtension, extensions.items, {}, lessThanLocation);
     return extensions.toOwnedSlice(allocator);
 }
 

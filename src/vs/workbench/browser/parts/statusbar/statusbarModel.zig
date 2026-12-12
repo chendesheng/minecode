@@ -391,7 +391,7 @@ pub const StatusbarModel = struct {
             .entries = self.entries_list.items,
             .order = order.items,
         };
-        std.mem.sort(usize, numbered.items, sort_context, numberedLessThan);
+        std.mem.sortUnstable(usize, numbered.items, sort_context, numberedLessThan);
 
         var sorted: std.ArrayList(Entry) = .empty;
         errdefer sorted.deinit(self.allocator);

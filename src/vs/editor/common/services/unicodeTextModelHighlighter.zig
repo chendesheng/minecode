@@ -149,7 +149,7 @@ const CodePointHighlighter = struct {
         while (key_it.next()) |key| : (i += 1) {
             result[i] = key.*;
         }
-        std.mem.sort(u32, result, {}, std.sort.asc(u32));
+        std.mem.sortUnstable(u32, result, {}, std.sort.asc(u32));
         return result;
     }
 

@@ -189,7 +189,7 @@ pub const BracketMatchingController = struct {
             if (selection.isEmpty()) try positions.append(self.allocator, selection.getStartPosition());
         }
         if (positions.items.len > 1) {
-            std.mem.sort(Position, positions.items, {}, struct {
+            std.mem.sortUnstable(Position, positions.items, {}, struct {
                 fn lessThan(_: void, a: Position, b: Position) bool {
                     return Position.compare(a, b) < 0;
                 }

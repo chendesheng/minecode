@@ -548,7 +548,7 @@ fn isAsciiDigit(ch: u8) bool {
 
 pub const WordPartOperations = struct {
     fn sortRangesByEnds(items: *[3]?Range) void {
-        std.mem.sort(?Range, items, {}, struct {
+        std.mem.sortUnstable(?Range, items, {}, struct {
             fn lessThan(_: void, a: ?Range, b: ?Range) bool {
                 if (a == null) return false;
                 if (b == null) return true;
@@ -558,7 +558,7 @@ pub const WordPartOperations = struct {
     }
 
     fn sortRangesByStarts(items: *[3]?Range) void {
-        std.mem.sort(?Range, items, {}, struct {
+        std.mem.sortUnstable(?Range, items, {}, struct {
             fn lessThan(_: void, a: ?Range, b: ?Range) bool {
                 if (a == null) return false;
                 if (b == null) return true;
@@ -593,7 +593,7 @@ pub const WordPartOperations = struct {
             WordOperations.moveWordLeft(wordSeparators, model, position, .WordEnd, has_multicursor),
             WordOperations.moveWordPartLeft(model, position),
         };
-        std.mem.sort(Position, &candidates, {}, struct {
+        std.mem.sortUnstable(Position, &candidates, {}, struct {
             fn lessThan(_: void, a: Position, b: Position) bool {
                 return Position.compare(a, b) < 0;
             }
@@ -607,7 +607,7 @@ pub const WordPartOperations = struct {
             WordOperations.moveWordRight(wordSeparators, model, position, .WordEnd),
             WordOperations.moveWordPartRight(model, position),
         };
-        std.mem.sort(Position, &candidates, {}, struct {
+        std.mem.sortUnstable(Position, &candidates, {}, struct {
             fn lessThan(_: void, a: Position, b: Position) bool {
                 return Position.compare(a, b) < 0;
             }

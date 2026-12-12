@@ -54,7 +54,8 @@ pub fn toLineRanges(allocator: std.mem.Allocator, selections: []const Selection,
     var ranges: std.ArrayList(Range) = .empty;
     defer ranges.deinit(allocator);
     for (selections) |s| try ranges.append(allocator, Range.init(s.startLineNumber, 1, s.endLineNumber, model.getLineMaxColumn(s.endLineNumber)));
-    std.mem.sort(Range, ranges.items, {}, startsBefore);
+    // Ranges with the same start intersect down to the shortest one.
+    std.mem.sortUnstable(Range, ranges.items, {}, startsBefore);
     var count: usize = 0;
     for (ranges.items) |range| {
         if (count > 0) {

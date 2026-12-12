@@ -1453,7 +1453,7 @@ pub const Server = struct {
         while (iterator.next()) |document_ptr| {
             try open_uris.append(arena, document_ptr.*.uri);
         }
-        std.mem.sort([]const u8, open_uris.items, {}, uriLessThan);
+        std.mem.sortUnstable([]const u8, open_uris.items, {}, uriLessThan);
         for (open_uris.items) |uri| {
             const resource = uri_mod.parse(arena, uri) catch continue;
             const key = resource.resourceKey(arena) catch continue;

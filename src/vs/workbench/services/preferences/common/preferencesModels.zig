@@ -139,7 +139,7 @@ pub const DefaultSettings = struct {
 
         const final = try arena.alloc(ISettingsGroup, groups.items.len);
         for (groups.items, final) |*group, *out| {
-            std.mem.sort(ISetting, group.settings.items, {}, struct {
+            std.mem.sortUnstable(ISetting, group.settings.items, {}, struct {
                 fn lessThan(_: void, a: ISetting, b: ISetting) bool {
                     return std.mem.lessThan(u8, a.key, b.key);
                 }

@@ -271,7 +271,7 @@ pub const SettingsEditor2 = struct {
                 const item = try std.mem.concat(arena, u8, &.{ if (language) "@lang:" else "@ext:", id.* });
                 if (std.ascii.startsWithIgnoreCase(item, token) and std.mem.indexOf(u8, query[0..start], item) == null) try matches.append(arena, item);
             }
-            std.mem.sort([]const u8, matches.items, {}, struct {
+            std.mem.sortUnstable([]const u8, matches.items, {}, struct {
                 fn less(_: void, a: []const u8, b: []const u8) bool {
                     return std.mem.lessThan(u8, a, b);
                 }

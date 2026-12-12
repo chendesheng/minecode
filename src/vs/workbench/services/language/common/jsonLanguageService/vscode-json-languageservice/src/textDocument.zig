@@ -240,7 +240,7 @@ pub const TextDocument = struct {
                 .order = i,
             };
         }
-        std.mem.sort(IndexedEdit, indexed, {}, struct {
+        std.mem.sortUnstable(IndexedEdit, indexed, {}, struct {
             fn lessThan(_: void, a: IndexedEdit, b: IndexedEdit) bool {
                 if (a.start != b.start) return a.start < b.start;
                 if (a.end != b.end) return a.end < b.end;

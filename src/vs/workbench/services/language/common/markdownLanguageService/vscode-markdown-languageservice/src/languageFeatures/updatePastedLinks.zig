@@ -639,7 +639,7 @@ fn sortPastes(allocator: Allocator, document: *const TextDocument, pastes: []con
     const order = try allocator.alloc(usize, pastes.len);
     defer allocator.free(order);
     for (order, 0..) |*slot, index| slot.* = index;
-    std.mem.sort(usize, order, SortPastesContext{ .document = document, .pastes = pastes }, pasteLessThan);
+    std.mem.sortUnstable(usize, order, SortPastesContext{ .document = document, .pastes = pastes }, pasteLessThan);
 
     const sorted = try allocator.alloc(TextEdit, pastes.len);
     for (order, 0..) |paste_index, index| sorted[index] = pastes[paste_index];
@@ -651,7 +651,7 @@ fn previewEdits(allocator: Allocator, document: *const TextDocument, edits: []co
     const order = try allocator.alloc(usize, edits.len);
     defer allocator.free(order);
     for (order, 0..) |*slot, index| slot.* = index;
-    std.mem.sort(usize, order, edits, editLessThan);
+    std.mem.sortUnstable(usize, order, edits, editLessThan);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -740,6 +740,28 @@ pub fn deinitEdits(allocator: Allocator, edits: []TextEdit) void {
 }
 
 const testing = @import("std").testing;
+
+test "update pasted links: insertions at the same offset keep input order" {
+    const allocator = testing.allocator;
+    var document = try TextDocument.init(allocator, "file:///workspace/doc.md", "markdown", 1, "-");
+    defer document.deinit();
+
+    const letters = "aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpP";
+    var edits: [letters.len]TextEdit = undefined;
+    for (&edits, 0..) |*edit, i| {
+        const column = i % 2;
+        edit.* = .{ .range = Range.create(0, column, 0, column), .new_text = letters[i..][0..1] };
+    }
+
+    const sorted = try sortPastes(allocator, &document, &edits);
+    defer allocator.free(sorted);
+    for (sorted, "abcdefghijklmnopABCDEFGHIJKLMNOP") |edit, letter| {
+        try testing.expectEqual(letter, edit.new_text[0]);
+    }
+    const preview = try previewEdits(allocator, &document, &edits);
+    defer allocator.free(preview);
+    try testing.expectEqualStrings("abcdefghijklmnop-ABCDEFGHIJKLMNOP", preview);
+}
 
 test "update pasted links: metadata JSON round trips source and definitions" {
     const allocator = testing.allocator;

@@ -214,7 +214,7 @@ pub const OutlineModel = struct {
         const sorted = try allocator.alloc(OutlineMarker, markers.len);
         defer allocator.free(sorted);
         @memcpy(sorted, markers);
-        std.mem.sort(OutlineMarker, sorted, {}, struct {
+        std.mem.sortUnstable(OutlineMarker, sorted, {}, struct {
             fn lessThan(_: void, a: OutlineMarker, b: OutlineMarker) bool {
                 return range_mod.compareRangesUsingStarts(&a.range, &b.range) < 0;
             }

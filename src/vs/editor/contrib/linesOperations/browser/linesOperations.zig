@@ -499,7 +499,7 @@ fn deleteToBoundary(editor: ICodeEditor, right: bool) !void {
             r.* = Range.init(s.startLineNumber, 1, s.endLineNumber, s.endColumn);
         }
     }
-    std.mem.sort(Range, ranges, {}, rangeLessThan);
+    std.mem.sortUnstable(Range, ranges, {}, rangeLessThan);
     var count: usize = 1;
     for (ranges[1..]) |r| {
         if (Range.intersectRanges(&ranges[count - 1], &r) != null) {

@@ -141,7 +141,7 @@ fn sortAndCompactRanges(context: *Context) void {
         context.inline_ranges_sorted = true;
         return;
     }
-    std.mem.sort(Range, items, {}, rangeStartLessThan);
+    std.mem.sortUnstable(Range, items, {}, rangeStartLessThan);
     // Merge overlapping/nested ranges (e.g. an image inside a link) into
     // disjoint sorted intervals so binary search is exact in O(log L).
     var write: usize = 0;

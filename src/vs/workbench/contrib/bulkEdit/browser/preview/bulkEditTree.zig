@@ -154,7 +154,7 @@ pub const BulkEditDataSource = struct {
 
     fn fileChildren(self: BulkEditDataSource, a: Allocator, operations: []*preview.BulkFileOperation, category: ?*preview.BulkCategory) ![]Tree.Element {
         const ordered = try a.dupe(*preview.BulkFileOperation, operations);
-        std.mem.sort(*preview.BulkFileOperation, ordered, {}, struct {
+        std.mem.sortUnstable(*preview.BulkFileOperation, ordered, {}, struct {
             fn less(_: void, lhs: *preview.BulkFileOperation, rhs: *preview.BulkFileOperation) bool {
                 return std.mem.order(u8, lhs.key, rhs.key) == .lt;
             }

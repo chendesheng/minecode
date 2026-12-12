@@ -813,7 +813,7 @@ pub const SCMViewPane = struct {
         const arena = self.arena.allocator();
         const order = try arena.alloc(usize, resources.len);
         for (order, 0..) |*value, index| value.* = index;
-        std.mem.sort(usize, order, SortContext{
+        std.mem.sortUnstable(usize, order, SortContext{
             .key = self.effectiveSortKey(),
             .resources = resources,
         }, resourceLessThan);
@@ -2852,6 +2852,26 @@ test "scmView: list sort keys follow scm.defaultViewSortKey" {
     try testing.expectEqualStrings("b.zig", labels[0]);
     try testing.expectEqualStrings("c.zig", labels[1]);
     try testing.expectEqualStrings("a.zig", labels[2]);
+}
+
+test "scmView: sorting by name keeps provider order for equal basenames" {
+    var paths: [32][16]u8 = undefined;
+    var resources: [paths.len]ResourceSpec = undefined;
+    for (&resources, &paths, 0..) |*resource, *path, i| {
+        const name = if (i % 2 == 0) "b.zig" else "a.zig";
+        resource.* = .{ .relative = try std.fmt.bufPrint(path, "{d}/{s}", .{ i, name }) };
+    }
+    var fixture: Fixture = undefined;
+    try fixture.init(testing.allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &resources },
+    }, .{ .default_view_sort_key = .name });
+    defer fixture.deinit();
+
+    const order = try fixture.view.sortedResourceIndices(fixture.provider.groups[0].resources.items);
+    for (0..resources.len / 2) |i| {
+        try testing.expectEqual(i * 2 + 1, order[i]);
+        try testing.expectEqual(i * 2, order[resources.len / 2 + i]);
+    }
 }
 
 test "scmView: tree mode groups folders, compacts chains and sorts folders first" {

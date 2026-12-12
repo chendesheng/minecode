@@ -116,7 +116,7 @@ fn fileMatchToSearchResultFormat(
     defer allocator.free(context_lines);
     var keys = file.contexts.keyIterator();
     for (context_lines) |*number| number.* = keys.next().?.*;
-    std.mem.sort(usize, context_lines, {}, std.sort.asc(usize));
+    std.mem.sortUnstable(usize, context_lines, {}, std.sort.asc(usize));
     var context_index: usize = 0;
     var last_source_line: ?usize = null;
 

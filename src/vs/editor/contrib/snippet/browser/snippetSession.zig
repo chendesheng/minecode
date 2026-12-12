@@ -452,7 +452,7 @@ pub const OneSnippet = struct {
             }
             if (!found) try unique.append(self.allocator, placeholder.index);
         }
-        std.mem.sort(f64, unique.items, {}, struct {
+        std.mem.sortUnstable(f64, unique.items, {}, struct {
             fn lessThan(_: void, a: f64, b: f64) bool {
                 return a < b;
             }
@@ -501,7 +501,7 @@ pub const OneSnippet = struct {
                 try self.placeholder_groups.append(self.allocator, group);
             }
         }
-        std.mem.sort(std.ArrayListUnmanaged(*Marker), self.placeholder_groups.items, {}, struct {
+        std.mem.sortUnstable(std.ArrayListUnmanaged(*Marker), self.placeholder_groups.items, {}, struct {
             fn lessThan(_: void, a: std.ArrayListUnmanaged(*Marker), b: std.ArrayListUnmanaged(*Marker)) bool {
                 return comparePlaceholders(a.items[0], b.items[0]) < 0;
             }
@@ -836,7 +836,7 @@ pub const SnippetSession = struct {
                     if (entry.ranges.len == 0) continue;
                     var sorted = try self.allocator.dupe(Range, entry.ranges);
                     defer self.allocator.free(sorted);
-                    std.mem.sort(Range, sorted, {}, rangeLessThan);
+                    std.mem.sortUnstable(Range, sorted, {}, rangeLessThan);
                     for (selections_owned) |selection| {
                         const selection_range = rangeOfSelection(selection);
                         if (sorted[0].containsRange(&selection_range)) {
@@ -869,7 +869,7 @@ pub const SnippetSession = struct {
                 try remove_keys.append(self.allocator, entry.key_ptr.*);
                 continue;
             }
-            std.mem.sort(Range, ranges.items, {}, rangeLessThan);
+            std.mem.sortUnstable(Range, ranges.items, {}, rangeLessThan);
             var valid = true;
             for (ranges.items, 0..) |range, index| {
                 const selection_range = rangeOfSelection(selections[index]);

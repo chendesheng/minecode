@@ -1212,7 +1212,7 @@ fn normalizeLineRanges(allocator: Allocator, ranges: []const Range) ![]Range {
 
     const sorted = try allocator.dupe(Range, ranges);
     defer allocator.free(sorted);
-    std.mem.sort(Range, sorted, {}, rangeLess);
+    std.mem.sortUnstable(Range, sorted, {}, rangeLess);
 
     var result: std.ArrayList(Range) = .empty;
     errdefer result.deinit(allocator);

@@ -806,7 +806,7 @@ fn benchPeakRssBytes() usize {
 }
 
 fn benchPercentile(samples: []i64, p: usize) i64 {
-    std.mem.sort(i64, samples, {}, std.sort.asc(i64));
+    std.mem.sortUnstable(i64, samples, {}, std.sort.asc(i64));
     return samples[(samples.len - 1) * p / 100];
 }
 

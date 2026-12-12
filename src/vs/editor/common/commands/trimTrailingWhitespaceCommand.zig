@@ -90,7 +90,7 @@ pub fn trimTrailingWhitespace(
     var sorted_cursors: std.ArrayList(Position) = .empty;
     defer sorted_cursors.deinit(allocator);
     try sorted_cursors.appendSlice(allocator, cursors);
-    std.mem.sort(Position, sorted_cursors.items, {}, lessThanPosition);
+    std.mem.sortUnstable(Position, sorted_cursors.items, {}, lessThanPosition);
 
     // Reduce multiple cursors on the same line and only keep the last one on the
     // line.

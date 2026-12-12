@@ -164,7 +164,7 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
                 }
             }
 
-            std.mem.sort(*Entry, self.entries.items, {}, struct {
+            std.mem.sortUnstable(*Entry, self.entries.items, {}, struct {
                 fn lessThan(_: void, a: *Entry, b: *Entry) bool {
                     if (a.score != b.score) return a.score > b.score;
                     const a_builtin = selector_mod.isBuiltin(a.selector);

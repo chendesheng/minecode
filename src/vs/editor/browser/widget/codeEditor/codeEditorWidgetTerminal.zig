@@ -3891,7 +3891,7 @@ pub const Editor = struct {
         const ordered = try allocator.alloc(Selection, selections.len);
         defer allocator.free(ordered);
         @memcpy(ordered, selections);
-        std.mem.sort(Selection, ordered, {}, struct {
+        std.mem.sortUnstable(Selection, ordered, {}, struct {
             fn less(_: void, left: Selection, right: Selection) bool {
                 if (left.startLineNumber != right.startLineNumber) return left.startLineNumber < right.startLineNumber;
                 if (left.startColumn != right.startColumn) return left.startColumn < right.startColumn;

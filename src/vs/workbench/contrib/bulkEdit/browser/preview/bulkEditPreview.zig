@@ -461,7 +461,7 @@ pub const BulkEditPreviewProvider = struct {
         errdefer result.deinit(a);
         const sorted = try a.dupe(*BulkFileOperation, self.operations.file_operations.items);
         defer a.free(sorted);
-        std.mem.sort(*BulkFileOperation, sorted, {}, struct {
+        std.mem.sortUnstable(*BulkFileOperation, sorted, {}, struct {
             fn less(_: void, left: *BulkFileOperation, right: *BulkFileOperation) bool {
                 return std.mem.order(u8, left.key, right.key) == .lt;
             }

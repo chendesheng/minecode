@@ -270,7 +270,7 @@ const ComposedLanguageConfiguration = struct {
         if (self.resolved) |resolved| return resolved;
         if (self.entries.items.len == 0) return null;
 
-        std.mem.sort(LanguageConfigurationContribution, self.entries.items, {}, contributionLessThan);
+        std.mem.sortUnstable(LanguageConfigurationContribution, self.entries.items, {}, contributionLessThan);
 
         var configs = std.array_list.Managed(LanguageConfiguration).init(registry.allocator);
         defer configs.deinit();
