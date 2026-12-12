@@ -1,3 +1,6 @@
+// Port of src/vs/editor/common/languages/languageConfigurationRegistry.ts.
+// Catalog entries borrow compiled regexes owned by LanguageService. Replace
+// the borrowed contribution on the same change event that invalidates the cache.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const RegExp = @import("../../../../support/regexp.zig").RegExp;
@@ -244,6 +247,7 @@ const ComposedLanguageConfiguration = struct {
     entries: std.array_list.Managed(LanguageConfigurationContribution),
     order: i64 = 0,
     resolved: ?*ResolvedLanguageConfiguration = null,
+    catalog_order: ?i64 = null,
 
     fn init(allocator: Allocator, language_id: []const u8) ComposedLanguageConfiguration {
         return .{
@@ -422,6 +426,7 @@ pub const LanguageConfigurationService = struct {
     allocator: Allocator,
     language_service: *@import("../services/languageService.zig").LanguageService,
     registry: LanguageConfigurationRegistry,
+    catalog_listener: ?usize = null,
 
     pub fn init(allocator: Allocator, language_service: *@import("../services/languageService.zig").LanguageService) !LanguageConfigurationService {
         return .{
@@ -432,7 +437,27 @@ pub const LanguageConfigurationService = struct {
     }
 
     pub fn deinit(self: *LanguageConfigurationService) void {
+        if (self.catalog_listener) |id| self.language_service.onDidChangeLanguageConfiguration.unlisten(id);
         self.registry.deinit();
+    }
+
+    fn catalogChanged(event: LanguageConfigurationServiceChangeEvent, self: *LanguageConfigurationService) !void {
+        const id = event.languageId orelse return;
+        const composed = self.registry.entries.get(id) orelse return;
+        const order = composed.catalog_order orelse return;
+        // Retain other registrations, their priorities and original ordering.
+        const replacement = self.language_service.getLanguageConfiguration(id) orelse {
+            composed.catalog_order = null;
+            self.registry.unregister(id, order);
+            return;
+        };
+        for (composed.entries.items) |*entry| {
+            if (entry.order != order) continue;
+            entry.configuration = replacement;
+            composed.clearResolved();
+            try self.registry.on_did_change.fire(.{ .languageId = composed.languageId });
+            return;
+        }
     }
 
     pub fn interface(self: *LanguageConfigurationService) ILanguageConfigurationService {
@@ -453,9 +478,11 @@ pub const LanguageConfigurationService = struct {
         // Promote the editor language service's configuration into the
         // registry so priority merging and invalidation use the upstream path.
         if (self.language_service.getLanguageConfiguration(language_id)) |config| {
-            var registration = self.registry.register(language_id, config, 0) catch
-                return null;
-            registration.disposed = true;
+            if (self.catalog_listener == null) {
+                self.catalog_listener = self.language_service.onDidChangeLanguageConfiguration.listen(self, catalogChanged) catch return null;
+            }
+            const registration = self.registry.register(language_id, config, 0) catch return null;
+            self.registry.entries.get(language_id).?.catalog_order = registration.order;
             return self.registry.getLanguageConfiguration(language_id);
         }
         // Upstream resolves an empty configuration for a registered language

@@ -319,3 +319,25 @@ test "on enter: javascript jsdoc rules" {
     try check(&support, "", "\t */", "", .None, null, 1);
     try check(&support, "", "\t * */", "", .None, null, 1);
 }
+
+test "catalog replacement invalidates borrowed indentation rules" {
+    const TestModel = @import("../port/testSupport.zig").TestModel;
+    const Configuration = @import("../../../common/languages/languageConfiguration.zig").LanguageConfiguration;
+    var fixture = try TestModel.init(std.testing.allocator, "", "sample");
+    defer fixture.deinit();
+    const service = fixture.languageConfigurationService;
+    for ([_][]const u8{ "^a", "^b" }) |pattern| {
+        var config = std.mem.zeroes(Configuration);
+        config.indentationRules = .{
+            .decreaseIndentPattern = try RegExp.init(pattern, .{}),
+            .increaseIndentPattern = null,
+            .indentNextLinePattern = null,
+            .unIndentedLinePattern = null,
+        };
+        try fixture.languageService.registerLanguageConfiguration("sample", config);
+        const resolved = service.resolved("sample").?;
+        try std.testing.expect(resolved.indentRulesSupport.?.shouldDecrease(pattern[1..]));
+    }
+    fixture.languageService.unregisterLanguageConfiguration("sample");
+    try std.testing.expect(service.resolved("sample") == null);
+}
