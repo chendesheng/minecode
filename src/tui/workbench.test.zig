@@ -4919,7 +4919,13 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const background = wb.frame.next.bg[hovered_cell];
     try std.testing.expect(highlight != background);
     const selected = select.selectedIndex();
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = x, .y = y }));
+    // The host routes the popup above the pane, while the control itself
+    // still belongs to the pane.
+    var move = ui.MouseEvent{ .kind = .move, .x = 5, .y = 2 + ctrl };
+    try std.testing.expect(!try terminal_workbench.handleOverlayMouse(wb, &move));
+    move = .{ .kind = .move, .x = x, .y = y };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &move));
+    try std.testing.expectEqual(ui.Pointer.pointer, wb.pointer);
     try paintSettingsPane(wb, pane, 46, 36);
     try std.testing.expectEqual(@as(?usize, 2), select.active);
     try std.testing.expectEqual(selected, select.selectedIndex());
@@ -4944,7 +4950,9 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const option = reopened.popup_rows.items[2].boundingRect();
     const choice = try allocator.dupe(u8, reopened.items.items[2].value.?);
     defer allocator.free(choice);
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = option.x.snap() + 1, .y = option.y.snap() }));
+    var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = option.x.snap() + 1, .y = option.y.snap() };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &click));
+    try std.testing.expect(!reopened.isOpen());
     try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
 

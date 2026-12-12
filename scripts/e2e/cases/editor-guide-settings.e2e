@@ -25,6 +25,14 @@ expect screen(.editor,on-row="baz();") "│" --fg "#0000ab"
 click text="Settings"
 type Ctrl+F Ctrl+A "@id:editor.guides.bracketPairs" Enter
 expect screen(.editor) "Guides: Bracket Pairs"
+# Hover changes the popup description. Only a click commits the typed value.
+click .editor, text="true"
+hover .editor, text="false"
+expect screen(.editor) "Disables bracket pair guides."
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": true\n}\n"
+click .editor, text="false"
+expect file(".minecode/settings.json") equals "{\n    \"editor.guides.bracketPairs\": false\n}\n"
+expect-not screen(.editor) "active"
 type Enter
 expect screen(.editor) "active"
 type Home Down Enter
