@@ -645,7 +645,9 @@ input/focus events. Native Git and the Git extension discover repositories
 concurrently. When the provider ID and canonical root match, they share one
 native repository. If the extension registers first, the bridge transfers
 its input, focus and pin to the native repository and releases the temporary
-registration.
+registration. The Changes view subscribes to repository and resource group
+events from both sources and releases listeners as groups and repositories
+leave the view.
 The extension host retains its real Git API repository model. External
 provider history/quick diff/artifact UI, source-control input document and
 validation, timeline, and file decorations remain incomplete. The pinned `@vscode/fs-copyfile` addon is built on macOS and

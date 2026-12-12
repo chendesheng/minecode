@@ -185,6 +185,7 @@ pub const SCMContribution = struct {
         view.* = scm_view.SCMViewPane.init(allocator, api, options.changes_host);
         view.scm_view_service = scm_views.*;
         self.changes = view;
+        try view.attachRepositories();
 
         const history = try scm_history.SCMHistoryViewPane.init(allocator, options.history_host, self.storage);
         self.history = history;

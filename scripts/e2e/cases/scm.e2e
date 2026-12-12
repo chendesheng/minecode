@@ -29,3 +29,21 @@ expect-all
     expect screen(.sidebar) "Staged Changes"
     expect screen(.sidebar) "tracked.txt" --count 1
 end
+
+# Both Git providers have started. The gear popup must leave the same
+# staged change visible, and an external commit must clear it on its own.
+click text="⚙"
+expect screen() "Keyboard Shortcuts (JSON)"
+click text="Settings"
+expect screen() "Search settings"
+type Escape
+expect-all
+    expect-not screen() "Search settings"
+    expect screen(.sidebar) "Staged Changes"
+    expect screen(.sidebar) "tracked.txt" --count 1
+end
+sh "git commit -q -m external"
+expect git() status ""
+expect-not screen(.sidebar) "tracked.txt"
+file tracked.txt "AnotherExternalEdit\n"
+expect screen(.sidebar) "tracked.txt" --count 1

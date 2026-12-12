@@ -235,6 +235,7 @@ const RowIdentity = struct {
 
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 pub const SCMViewPane = struct {
     pub const ID = scm.VIEW_PANE_ID;
@@ -242,6 +243,9 @@ pub const SCMViewPane = struct {
     allocator: Allocator,
     service: *ISCMService,
     scm_view_service: ?scm.ISCMViewService = null,
+    added_listener: ?Subscription = null,
+    removed_listener: ?Subscription = null,
+    items: std.AutoHashMapUnmanaged(*ISCMRepository, *RepositoryItem) = .empty,
     host: Host,
     config: Config = .{},
     compact_folders_config: ?*platformObservable.ConfigurationObservable(bool) = null,
@@ -305,6 +309,11 @@ pub const SCMViewPane = struct {
     }
 
     pub fn deinit(self: *SCMViewPane) void {
+        if (self.added_listener) |listener| listener.dispose();
+        if (self.removed_listener) |listener| listener.dispose();
+        var items = self.items.valueIterator();
+        while (items.next()) |item| item.*.destroy();
+        self.items.deinit(self.allocator);
         self.detachConfiguration();
         self.list_focus.deinit();
         self.rows.deinit();
@@ -432,6 +441,78 @@ pub const SCMViewPane = struct {
     // ------------------------------------------------------------------
     // Row building
     // ------------------------------------------------------------------
+
+    // onDidChangeVisibleRepositories: all registered repositories are visible
+    // in the terminal. Groups can be added after extension activation.
+    const RepositoryItem = struct {
+        view: *SCMViewPane,
+        provider: *scm.ISCMProvider,
+        groups_listener: ?Subscription = null,
+        listeners: std.AutoArrayHashMapUnmanaged(*ISCMResourceGroup, [2]Subscription) = .empty,
+
+        fn destroy(self: *RepositoryItem) void {
+            if (self.groups_listener) |listener| listener.dispose();
+            for (self.listeners.values()) |pair| for (pair) |listener| listener.dispose();
+            self.listeners.deinit(self.view.allocator);
+            self.view.allocator.destroy(self);
+        }
+
+        fn listenToGroups(self: *RepositoryItem) !void {
+            const groups = self.provider.groups();
+            var index = self.listeners.count();
+            while (index > 0) {
+                index -= 1;
+                if (std.mem.indexOfScalar(*ISCMResourceGroup, groups, self.listeners.keys()[index]) != null) continue;
+                for (self.listeners.values()[index]) |listener| listener.dispose();
+                self.listeners.swapRemoveAt(index);
+            }
+            try self.listeners.ensureTotalCapacity(self.view.allocator, groups.len);
+            for (groups) |group| {
+                if (self.listeners.contains(group)) continue;
+                const changed = try group.on_did_change.listenSignal(self.view, updateChildren);
+                errdefer changed.dispose();
+                const resources = try group.on_did_change_resources.listenSignal(self.view, updateChildren);
+                self.listeners.putAssumeCapacity(group, .{ changed, resources });
+            }
+        }
+
+        fn groupsChanged(self: *RepositoryItem) !void {
+            defer self.view.refresh();
+            try self.listenToGroups();
+        }
+    };
+
+    fn updateChildren(self: *SCMViewPane) !void {
+        self.refresh();
+    }
+
+    fn addRepository(self: *SCMViewPane, repository: *ISCMRepository) !void {
+        const item = try self.allocator.create(RepositoryItem);
+        item.* = .{ .view = self, .provider = repository.provider };
+        errdefer item.destroy();
+        item.groups_listener = try repository.provider.on_did_change_resource_groups.listenSignal(item, RepositoryItem.groupsChanged);
+        try item.listenToGroups();
+        try self.items.put(self.allocator, repository, item);
+    }
+
+    fn repositoryAdded(repository: *ISCMRepository, self: *SCMViewPane) !void {
+        try self.addRepository(repository);
+        self.refresh();
+    }
+
+    fn repositoryRemoved(repository: *ISCMRepository, self: *SCMViewPane) !void {
+        if (self.items.fetchRemove(repository)) |entry| entry.value.destroy();
+        self.refresh();
+    }
+
+    pub fn attachRepositories(self: *SCMViewPane) !void {
+        self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
+        self.removed_listener = try self.service.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
+        for (self.service.repositories()) |entry| {
+            if (self.service.getRepository(entry.id)) |repository| try self.addRepository(repository);
+        }
+        self.refresh();
+    }
 
     /// Rebuilds the row list from the SCM service, preserving the selected row
     /// by identity.
@@ -2577,6 +2658,7 @@ const Fixture = struct {
             .commit = TestHost.commit,
             .status = TestHost.status,
         });
+        try self.view.attachRepositories();
         try self.view.mountInput(self.window.document().root.?);
         self.view.setConfig(config);
     }
@@ -2941,6 +3023,44 @@ test "scmView: tree mode groups folders, compacts chains and sorts folders first
     try testing.expectEqualStrings("core", view.rows.items[2].label);
     try testing.expectEqualStrings("deep", view.rows.items[3].label);
     try testing.expect(view.rows.items[3].collapsed);
+}
+
+test "scmView: follow extension repository changes without a configuration refresh" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{}, .{ .always_show_repositories = true });
+    defer fixture.deinit();
+    const view = &fixture.view;
+    var other: TestProvider = undefined;
+    try other.init(allocator, &.{.{ .id = "working", .label = "Changes", .resources = &.{
+        .{ .relative = "tracked.txt", .letter = 'M' },
+    } }});
+    defer other.deinit();
+    other.base.id = "extension";
+    other.base.root_path = "/other";
+    {
+        const repo = try fixture.service.registerSCMProvider(&other.base);
+        defer repo.dispose();
+        try testing.expectEqual(@as(usize, 4), view.rows.items.len);
+        const group = &other.groups[0];
+        const removed = group.resources.pop().?;
+        defer allocator.free(removed.source_path);
+        try group.resources_changed.fire({});
+        try testing.expectEqual(@as(usize, 3), view.rows.items.len);
+        try testing.expectEqual(@as(usize, 0), view.rows.items[2].count.?);
+        group.base.hide_when_empty = true;
+        try group.changed.fire({});
+        try testing.expectEqual(@as(usize, 2), view.rows.items.len);
+        other.group_count = 0;
+        try other.groups_changed.fire({});
+        try testing.expect(!group.resources_changed.hasListeners());
+        other.group_count = 1;
+        try other.groups_changed.fire({});
+        try testing.expectEqual(@as(usize, 1), group.resources_changed.listenerCount());
+    }
+    try testing.expect(!other.groups_changed.hasListeners());
+    try testing.expect(!other.groups[0].resources_changed.hasListeners());
+    try testing.expectEqual(@as(usize, 1), view.rows.items.len);
 }
 
 test "scmView: repository header and provider count badges" {
