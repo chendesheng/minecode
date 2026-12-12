@@ -9874,20 +9874,40 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{ extension, .{ .path = "vscode/extensions/lua", .is_builtin = true } }, ".cache-ext/test-" ++ name, "host/dist");
             defer extensions.deinit();
             const model = workbench.activeTab().?.editor.model;
-            const deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
-            while (time_compat.milliTimestamp(std.testing.io) < deadline) {
-                _ = extensions.pump();
+            const CompletionList = @import("../../../editor/common/languages/completion.zig").CompletionList;
+            const Probe = struct {
+                result: ?anyerror!CompletionList = null,
+
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.result = result;
+                }
+            };
+            // Follow SuggestModel's deferred path so a cold language server
+            // gets the test's deadline across activation and the first reply.
+            const deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 var arena = std.heap.ArenaAllocator.init(allocator);
                 defer arena.deinit();
                 const a = arena.allocator();
                 const providers = try workbench.language_features.?.completion_provider.ordered(a, model, false);
                 for (providers) |provider| {
-                    const items = provider.provide_completion_items(provider.context, a, model.interface(), Position.init(1, source.len + 1), .{}, .None) catch continue;
+                    const provide = provider.provide_completion_items_deferred orelse continue;
+                    var probe: Probe = .{};
+                    const request = (try provide(provider.context, a, model.interface(), Position.init(1, source.len + 1), .{}, .None)) orelse continue;
+                    defer request.cancel(request.context);
+                    request.on_complete(request.context, &probe, Probe.ready);
+                    while (probe.result == null and time_compat.milliTimestamp(io) < deadline) {
+                        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                        time_compat.sleepMillis(io, 10);
+                    }
+                    const items = try (probe.result orelse return error.BuiltinCompletionTimeout);
                     for (items.items) |item| {
                         if (std.mem.indexOf(u8, item.insert_text, expected) != null) return;
                     }
                 }
-                time_compat.sleepMillis(std.testing.io, 100);
+                time_compat.sleepMillis(io, 10);
             }
             return error.MissingBuiltinCompletion;
         }
