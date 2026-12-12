@@ -174,3 +174,31 @@ expect screen(.editor,on-row="Text Editor") "without obscuring the editor type"
 expect-not screen(.editor,on-row="Text Editor") "…"
 type Alt+Q
 expect app() stopped
+
+# Open just a filename from the fixture's working directory. The path must
+# include the enclosing folders, followed by the file and its Markdown symbol.
+file standalone.md "# Standalone heading\n"
+file neighbor.txt "Standalone neighbor\n"
+launch standalone.md --no-workspace --cols 240 --rows 25
+expect-all
+    expect screen(.editor,on-row="standalone.md") "workspace" --right-of "minecode-e2e-"
+    expect screen(.editor,on-row="workspace") "standalone.md" --right-of "workspace"
+    expect screen(.editor,on-row="workspace") "Standalone heading" --right-of "standalone.md"
+end
+# Each segment must point to the corresponding directory entry.
+click .editor,on-row="standalone.md",text="workspace"
+expect screen(.editor) "workspace" --bg "#234567"
+type Escape
+click .editor,on-row="workspace",text="standalone.md"
+expect screen(.editor) "standalone.md" --bg "#234567"
+click .editor,text="neighbor.txt"
+expect screen(.editor) "Standalone neighbor"
+expect screen(.editor,on-row="workspace") "neighbor.txt" --right-of "workspace"
+type Alt+Q
+expect app() stopped
+
+# A plain file has no later outline update to reveal the end of a long path.
+launch neighbor.txt --no-workspace --cols 65 --rows 25
+expect screen(.editor,on-row="workspace") "neighbor.txt" --right-of "workspace"
+type Alt+Q
+expect app() stopped

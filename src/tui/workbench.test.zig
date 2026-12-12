@@ -7072,7 +7072,7 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
         var file = try tmp.dir.createFile(io, relative, .{});
         file.close(io);
     }
-    const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/src", .{tmp.sub_path});
+    const base = try tmp.dir.realPathFileAlloc(io, "src", allocator);
     defer allocator.free(base);
     const path_a_expected = try std.fs.path.join(allocator, &.{ base, "a.ts" });
     defer allocator.free(path_a_expected);
@@ -7238,9 +7238,9 @@ test "Workbench: breadcrumb symbols come from a registered outline provider" {
         .disposeFn = Fake.dispose,
     };
 
-    // This test verifies the outline provider, not horizontal overflow. Use
-    // a viewport wide enough for both symbol breadcrumbs as well as the path.
-    const workbench_window = try TestWindow.init(allocator, io, &.{}, 120, 10);
+    // The initial reveal must keep the symbol chain visible even when the
+    // absolute file path overflows the breadcrumb row.
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const registration = try workbench.outline_service.registerOutlineCreator(.{
@@ -8825,7 +8825,11 @@ test "Workbench: inactive breadcrumbs reuse a persistent control" {
     const original = workbench.breadcrumbs.activeControl().?;
     try workbench.activateIndex(0);
     try std.testing.expectEqual(original, workbench.breadcrumbs.activeControl().?);
-    try std.testing.expectEqualStrings(workbench.activeTab().?.editor.path, original.model.?.resource);
+    // A relative launch argument still has an absolute file resource.
+    const absolute = try tmp.dir.realPathFileAlloc(io, "crumb_a.txt", allocator);
+    defer allocator.free(absolute);
+    try std.testing.expectEqualStrings(absolute, original.model.?.resource);
+    try std.testing.expect(!original.model.?.isRelative());
     try workbench.activateIndex(1);
     try workbench.splitActive(.horizontal);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());

@@ -308,6 +308,9 @@ The line-operation commands also include Trim Trailing Whitespace, Delete
 Duplicate Lines, Reverse Lines, Join Lines, Delete All Left/Right and
 Transpose Characters around the Cursor. View commands include Toggle
 Breadcrumbs, Toggle Tree Sticky Scroll and Toggle Editor Area Visibility.
+By default, opening a file by itself shows the full path in the breadcrumbs,
+even when you run `minecode notes.md`. Files inside an open folder show the
+path relative to that folder. Click a segment to browse its siblings.
 When the breadcrumb row overflows, use the mouse wheel over it to scroll
 horizontally, or run Focus Breadcrumbs and navigate with Left/Right.
 A truncated item label ends in an ellipsis; an outline-root ellipsis opens

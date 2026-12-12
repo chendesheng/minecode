@@ -1297,24 +1297,26 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Breadcrumbs
 
-- The breadcrumb row shows the workspace-relative file path (absolute segments
-  outside the workspace) with `>` separators and the Explorer's Nerd Font file
-  icon; `>` and the segments follow the upstream focus/selection rules. Each
-  editor group keeps one persistent breadcrumb control, so an inactive group
-  is not rebuilt every frame; disabled breadcrumbs ignore clicks, hover only
-  applies when the item is neither focused nor selected. The outline-root
-  ellipsis carries its outline just like upstream and opens its symbol tree;
-  the picker projects the shared tree into a ScrollView with viewport-relative
+- For a local file, the breadcrumb control uses the primary input's resolved
+  file URI even when the launch argument was just a filename. The model walks
+  up to the containing workspace folder or, outside a workspace, through all
+  parent folders including the user directory and Windows drive. VS Code's
+  `getUriHome` applies only to matching resource label formatters. The local
+  label service does not yet support these contributed formatters.
+- The row uses `>` separators and the Explorer's Nerd Font file icon. Each
+  editor group keeps one persistent breadcrumb control. The control forwards
+  focus changes only on transitions, so initial editor focus preserves the
+  pending scroll to the last breadcrumb. Disabled breadcrumbs ignore clicks.
+  Hover applies only when the item is neither focused nor selected.
+  The outline-root ellipsis carries its outline and opens its symbol tree.
+  The picker projects the shared tree into a ScrollView with viewport-relative
   sizing, themed icons, single-click opening, and twistie-only symbol expansion.
   Disclosure controls resolve the shared right/down icon pair through the
   platform icon presenter (including Sticky Scroll and contributed trees).
-  `focused.selected`
-  uses `breadcrumb.activeSelectionForeground`, and separators inherit
-  `breadcrumb.foreground`; files outside the workspace under `$HOME` get a
-  `~` root segment; the widget also exposes the upstream
+  `focused.selected` uses `breadcrumb.activeSelectionForeground`, and separators
+  inherit `breadcrumb.foreground`. The widget also exposes the upstream
   `onDidSelectItem`/`onDidFocusItem`/`onDidChangeFocus` events. Workspace roots
-  follow the upstream multi-root/single-folder rule and the out-of-workspace
-  `~` root segment is retained.
+  follow the upstream multi-root/single-folder rule.
   Clicking a folder or file opens an anchored terminal tree under the segment.
   It is the ported `BreadcrumbsFilePicker` over the shared `AsyncDataTree`:
   directories expand and collapse inline with the Explorer's twistie behavior,

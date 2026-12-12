@@ -7,9 +7,9 @@
 // relative/absolute decision.
 //
 // Terminal adaptations:
-// - `ILabelService` and `IUriIdentityService` are not ported. Home-relative
-//   paths use a single `~` root segment instead of upstream's per-component
-//   home labels; workspace-relative and absolute paths are otherwise used.
+// - The local label service has no contributed resource label formatters.
+//   Upstream getUriHome only returns a root for a matching formatter, so
+//   ordinary files outside the workspace retain every absolute segment.
 // - The terminal outline handle subscribes to asynchronous provider completions
 //   through `IOutline.onDidChange`. Disposing the handle cancels its subscription.
 // - The model emits `on_did_update` after the element list or workspace root
@@ -84,7 +84,6 @@ pub const BreadcrumbsModel = struct {
     settings: Settings,
     outline_service: ?*OutlineService,
     editor: ?OutlineEditor,
-    home: ?[]const u8,
     file_info: FileInfo,
     elements: std.array_list.Managed(Element),
     outline: ?*IOutline = null,
@@ -99,7 +98,6 @@ pub const BreadcrumbsModel = struct {
         settings: Settings,
         outline_service: ?*OutlineService,
         editor: ?OutlineEditor,
-        home: ?[]const u8,
     ) !*BreadcrumbsModel {
         const self = try allocator.create(BreadcrumbsModel);
         errdefer allocator.destroy(self);
@@ -110,7 +108,6 @@ pub const BreadcrumbsModel = struct {
             .settings = settings,
             .outline_service = outline_service,
             .editor = editor,
-            .home = home,
             .file_info = .{ .path = std.array_list.Managed(FileElement).init(allocator) },
             .elements = std.array_list.Managed(Element).init(allocator),
             .on_did_update = Emitter(void).init(allocator),
@@ -175,8 +172,7 @@ pub const BreadcrumbsModel = struct {
         if (resource.len == 0) return;
 
         const folder = self.workspace.getWorkspaceFolder(resource);
-        const under_home = self.home != null and isUnderRoot(resource, self.home.?);
-        self.file_info.is_relative = folder != null or under_home;
+        self.file_info.is_relative = folder != null;
 
         // Collect from the file upwards, then prepend so the list is ordered
         // from the workspace root (or the top-most outside folder) to the file.
@@ -186,7 +182,6 @@ pub const BreadcrumbsModel = struct {
             if (folder) |workspace_folder| {
                 if (samePath(current, workspace_folder.resource)) break;
             }
-            if (under_home and samePath(current, self.home.?)) break;
             const element = FileElement{
                 .path = try self.allocator.dupe(u8, current),
                 .kind = if (first) .FILE else .FOLDER,
@@ -212,16 +207,6 @@ pub const BreadcrumbsModel = struct {
                     .label = label,
                 });
             }
-        } else if (under_home) {
-            // Upstream prepends the home path labels; the terminal uses the
-            // conventional `~` root segment instead of every home component.
-            const label = try self.allocator.dupe(u8, "~");
-            errdefer self.allocator.free(label);
-            try self.file_info.path.insert(0, .{
-                .path = try self.allocator.dupe(u8, self.home.?),
-                .kind = .ROOT_FOLDER,
-                .label = label,
-            });
         }
     }
 
@@ -318,13 +303,6 @@ pub const BreadcrumbsModel = struct {
 /// multi-root workspace, or for the workspace folder that is the resource
 /// itself. A single-folder `.FOLDER` workspace keeps the folder out of the
 /// breadcrumb path.
-fn isUnderRoot(path: []const u8, root: []const u8) bool {
-    const trimmed = std.mem.trimEnd(u8, root, "/\\");
-    if (trimmed.len == 0 or path.len <= trimmed.len) return false;
-    if (!std.mem.startsWith(u8, path, trimmed)) return false;
-    return path[trimmed.len] == '/' or path[trimmed.len] == '\\';
-}
-
 pub fn includeWorkspaceRoot(
     state: WorkbenchState,
     folder_count: usize,
@@ -353,9 +331,9 @@ fn samePath(a: []const u8, b: []const u8) bool {
 }
 
 fn isRoot(path: []const u8) bool {
-    if (path.len == 1 and isSeparator(path[0])) return true;
-    if (path.len == 3 and path[1] == ':' and isSeparator(path[2])) return true;
-    return false;
+    // Only the URI path "/" is omitted. A drive root is a visible folder
+    // whose parent has the same path length, ending the walk after insertion.
+    return path.len == 1 and isSeparator(path[0]);
 }
 
 /// Platform-independent dirname for the path strings stored in the workspace

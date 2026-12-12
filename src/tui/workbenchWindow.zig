@@ -543,7 +543,6 @@ pub const TerminalWorkbench = struct {
     editor_resolver_api: editor_resolver_common.IEditorResolverService,
     default_editor_registration: IDisposable = .none,
     markdown_preview_registration: IDisposable = .none,
-    home_path: ?[]u8 = null,
     symbol_navigation: go_to_commands.SymbolNavigationActionHost,
     symbol_quick_access: goto_symbol_quick_access.GotoSymbolQuickAccessProvider,
     tunnel_view: ?@import("../vs/workbench/contrib/remote/browser/tunnelView.zig").TunnelView = null,
@@ -831,8 +830,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.deinitShellModels();
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
-        self.home_path = readHomePath(allocator);
-        errdefer if (self.home_path) |path| allocator.free(path);
         self.frame_scheduler = null;
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
@@ -1054,7 +1051,7 @@ pub const TerminalWorkbench = struct {
         self.context_view_service = .{ .host = self, .active_container = quickActiveContainer };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
-        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, self.home_path, .{
+        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, .{
             .context = self,
             .file_icon_theme = currentFileIconTheme,
             .open_file = struct {
@@ -2614,10 +2611,6 @@ pub const TerminalWorkbench = struct {
         self.action_widget_service.deinit();
         self.context_menu_service.deinit();
         self.clipboard_service.deinit();
-        if (self.home_path) |home| {
-            self.allocator.free(home);
-            self.home_path = null;
-        }
         if (self.references_view_registered) self.references_view.deinit();
         if (self.tunnel_view) |*view| view.deinit();
         self.builtin_host.deinit();
@@ -8211,16 +8204,6 @@ fn freeOwnedPaths(allocator: Allocator, paths: []const []const u8) void {
 /// in `search/node/*Worker.zig` and `extensionHostManager.zig`: the terminal's
 /// Io needs the environment for executable resolution/spawn and for HTTP proxy
 /// discovery, but the library must not assume libc is linked.
-fn readHomePath(allocator: Allocator) ?[]u8 {
-    if (builtin.os.tag == .windows) return null;
-    var map = std.process.Environ.Map.init(allocator);
-    defer map.deinit();
-    const environ = asyncEnviron();
-    map.putPosixBlock(.{ .slice = @ptrCast(environ.block.slice) }) catch return null;
-    const value = map.get("HOME") orelse return null;
-    return allocator.dupe(u8, value) catch null;
-}
-
 fn asyncEnviron() std.process.Environ {
     return switch (builtin.os.tag) {
         .windows => .{ .block = .global },

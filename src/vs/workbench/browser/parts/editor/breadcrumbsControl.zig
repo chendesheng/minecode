@@ -115,7 +115,6 @@ pub const BreadcrumbsControl = struct {
     workspace: *WorkspaceContextService,
     configuration: ?*ConfigurationService,
     outline_service: ?*OutlineService,
-    home: ?[]const u8,
     settings: Settings,
     model: ?*BreadcrumbsModel = null,
     model_listener: ?@import("../../../../base/common/event.zig").Emitter(void).ListenerId = null,
@@ -138,7 +137,6 @@ pub const BreadcrumbsControl = struct {
         workspace: *WorkspaceContextService,
         configuration: ?*ConfigurationService,
         outline_service: ?*OutlineService,
-        home: ?[]const u8,
     ) !*BreadcrumbsControl {
         const self = try allocator.create(BreadcrumbsControl);
         self.* = .{
@@ -147,7 +145,6 @@ pub const BreadcrumbsControl = struct {
             .workspace = workspace,
             .configuration = configuration,
             .outline_service = outline_service,
-            .home = home,
             .settings = Settings.load(configuration),
             .widget = BreadcrumbsWidget.init(allocator),
         };
@@ -227,6 +224,9 @@ pub const BreadcrumbsControl = struct {
     }
 
     pub fn setFocused(self: *BreadcrumbsControl, focused: bool) void {
+        // Match DOM FocusTracker transitions. Focusing the editor at startup
+        // must not blur an unfocused bar and cancel its pending revealLast.
+        if (self.focused == focused) return;
         self.focused = focused;
         if (!focused) {
             self.widget.setFocused(null);
@@ -269,7 +269,6 @@ pub const BreadcrumbsControl = struct {
                 self.settings,
                 self.outline_service,
                 self.host.outline_editor(self.host.context),
-                self.home,
             );
             self.model = model;
             self.model_listener = try model.on_did_update.listen(self, onModelUpdated);
@@ -561,10 +560,9 @@ pub const BreadcrumbsControl = struct {
     pub fn focusAndSelect(self: *BreadcrumbsControl) bool {
         const count = self.widget.itemCount();
         if (count == 0) return false;
-        self.focused = true;
+        self.setFocused(true);
         self.widget.setSelection(count - 1);
         self.widget.emitFocus(count - 1) catch {};
-        self.widget.emitFocusChanged(true) catch {};
         self.host.request_render(self.host.context);
         return true;
     }
@@ -604,9 +602,7 @@ pub const BreadcrumbsControl = struct {
 
     pub fn escapeFocus(self: *BreadcrumbsControl) bool {
         if (!self.focused) return false;
-        self.focused = false;
-        self.widget.setFocused(null);
-        self.widget.setSelection(null);
+        self.setFocused(false);
         self.host.focus_editor(self.host.context);
         return true;
     }
@@ -673,7 +669,6 @@ pub const BreadcrumbsControlCollection = struct {
     configuration: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
     outline_service: *OutlineService,
-    home: ?[]const u8,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     settings: Settings,
     service: breadcrumbs.BreadcrumbsService,
@@ -710,8 +705,8 @@ pub const BreadcrumbsControlCollection = struct {
         open_resource: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     };
 
-    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: *OutlineService, home: ?[]const u8, host: CollectionHost) !void {
-        self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .outline_service = outline_service, .home = home, .settings = Settings.load(null), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
+    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: *OutlineService, host: CollectionHost) !void {
+        self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .outline_service = outline_service, .settings = Settings.load(null), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
         self.add_listener = try part.on_did_add_group.listen(self, onAddGroup);
         self.remove_listener = try part.on_did_remove_group.listen(self, onRemoveGroup);
@@ -1147,7 +1142,7 @@ pub const BreadcrumbsControlFactory = struct {
             .focus_editor = focusEditor,
             .active_editor_info = activeEditorInfo,
             .open_editor_type_picker = openEditorTypePicker,
-        }, owner.workspace, owner.configuration, owner.outline_service, owner.home);
+        }, owner.workspace, owner.configuration, owner.outline_service);
         errdefer control.deinit();
         control.setGroup(self.pane.group.id);
         control.setThemeColors(owner.theme);
@@ -1211,7 +1206,17 @@ pub const BreadcrumbsControlFactory = struct {
     fn activeResource(context: *anyopaque) ?[]const u8 {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
         const tab = self.currentTab() orelse return null;
-        return tab.editor.path;
+        // EditorResourceAccessor uses the primary (modified) input. A file
+        // input can retain a relative CLI argument, whereas its text model
+        // owns the resolved native file URI for the lifetime of the input.
+        const file = if (tab.diff) |diff| diff.modified_input.fileInput() else tab.file_input;
+        const document = (file orelse return tab.editor.path).document;
+        const uri = document.model.uri();
+        if (!std.mem.eql(u8, uri.scheme, "file")) return document.path;
+
+        // A relative workspace and its inputs already share a path base.
+        if (!std.fs.path.isAbsolute(document.path) and self.owner.workspace.isInsideWorkspace(document.path)) return document.path;
+        return uri.path.raw;
     }
     fn activeLanguage(context: *anyopaque) []const u8 {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));

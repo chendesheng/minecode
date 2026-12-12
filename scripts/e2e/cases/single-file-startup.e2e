@@ -37,9 +37,11 @@ type Enter
 expect screen() "EXPLORER"
 type Alt+Q
 expect app() stopped
+# Restored file breadcrumbs still include the fixture's working directory.
 launch --no-workspace --session
 expect-all
     expect screen() "SingleFileStartupMarker"
+    expect screen(.editor,on-row="workspace") "startup-test.md" --right-of "workspace"
     expect screen() "EXPLORER"
     expect-not screen() "sibling.txt"
 end

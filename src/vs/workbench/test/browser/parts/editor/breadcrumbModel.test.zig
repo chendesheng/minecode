@@ -4,8 +4,8 @@
 // Upstream resolves `URI`s through the workspace, label and URI-identity
 // services. The terminal model works on canonical path strings, so the cases
 // cover the workspace-relative/absolute decision, the multi-root root label,
-// `filePath` modes and the breadcrumbs data source. Home/contributed-label
-// cases are not portable because `ILabelService` is not part of this port.
+// `filePath` modes and the breadcrumbs data source. The local label service
+// does not yet support contributed resource label formatters.
 
 const std = @import("std");
 const WorkspaceContextService = @import("../../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -23,7 +23,7 @@ test "BreadcrumbsModel: files inside a single-root workspace" {
     const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{"/repo"});
     defer workspace.deinit();
 
-    const model = try BreadcrumbsModel.init(allocator, "/repo/src/a.ts", workspace, .{}, null, null, null);
+    const model = try BreadcrumbsModel.init(allocator, "/repo/src/a.ts", workspace, .{}, null, null);
     defer model.deinit();
 
     const elements = model.getElements();
@@ -40,7 +40,7 @@ test "BreadcrumbsModel: files outside the workspace keep absolute segments" {
     const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{"/repo"});
     defer workspace.deinit();
 
-    const model = try BreadcrumbsModel.init(allocator, "/outside/file.ts", workspace, .{}, null, null, null);
+    const model = try BreadcrumbsModel.init(allocator, "/outside/file.ts", workspace, .{}, null, null);
     defer model.deinit();
 
     const elements = model.getElements();
@@ -57,7 +57,7 @@ test "BreadcrumbsModel: filePath off and last" {
     const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{"/repo"});
     defer workspace.deinit();
 
-    const model = try BreadcrumbsModel.init(allocator, "/repo/a/b.ts", workspace, .{ .file_path = .last }, null, null, null);
+    const model = try BreadcrumbsModel.init(allocator, "/repo/a/b.ts", workspace, .{ .file_path = .last }, null, null);
     defer model.deinit();
     try std.testing.expectEqual(@as(usize, 1), model.getElements().len);
     try std.testing.expectEqualStrings("/repo/a/b.ts", model.getElements()[0].file.path);
@@ -71,7 +71,7 @@ test "BreadcrumbsModel: multi-root workspace keeps the root label" {
     const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{ "/repo/a", "/repo/b" });
     defer workspace.deinit();
 
-    const model = try BreadcrumbsModel.init(allocator, "/repo/a/file.ts", workspace, .{}, null, null, null);
+    const model = try BreadcrumbsModel.init(allocator, "/repo/a/file.ts", workspace, .{}, null, null);
     defer model.deinit();
     const elements = model.getElements();
     try std.testing.expectEqual(@as(usize, 2), elements.len);
@@ -127,7 +127,7 @@ test "BreadcrumbsModel: symbols from an outline provider" {
     defer registration.dispose();
 
     const editor = OutlineEditor{ .context = @ptrCast(&fake_instance), .resource = "/repo/file.ts", .language_id = "javascript" };
-    const model = try BreadcrumbsModel.init(allocator, "/repo/file.ts", workspace, .{}, &service, editor, null);
+    const model = try BreadcrumbsModel.init(allocator, "/repo/file.ts", workspace, .{}, &service, editor);
     defer model.deinit();
 
     const elements = model.getElements();
@@ -140,28 +140,39 @@ test "BreadcrumbsModel: symbols from an outline provider" {
     try std.testing.expectEqualStrings("port", model.getElements()[1].outline.label);
 }
 
-test "BreadcrumbsModel: a file under the home directory gets a ~ root" {
+test "BreadcrumbsModel: keeps the full path without a contributed resource label home" {
     const allocator = std.testing.allocator;
     const workspace = try WorkspaceContextService.initEmpty(allocator, "w");
     defer workspace.deinit();
 
-    const model = try BreadcrumbsModel.init(
-        allocator,
-        "/home/user/src/a.ts",
-        workspace,
-        .{},
-        null,
-        null,
-        "/home/user",
-    );
+    const resource = "/Users/test/.copilot/session-state/5ec17bb7-5596-41c5-9d24-4787d8b0a698/file.md";
+    const model = try BreadcrumbsModel.init(allocator, resource, workspace, .{}, null, null);
+    defer model.deinit();
+
+    try std.testing.expect(!model.isRelative());
+    const elements = model.getElements();
+    const names = [_][]const u8{ "Users", "test", ".copilot", "session-state", "5ec17bb7-5596-41c5-9d24-4787d8b0a698", "file.md" };
+    try std.testing.expectEqual(names.len, elements.len);
+    for (elements, names, 0..) |element, name, i| {
+        try std.testing.expectEqualStrings(name, element.file.label orelse std.fs.path.basenamePosix(element.file.path));
+        try std.testing.expectEqual(if (i + 1 == names.len) FileKind.FILE else FileKind.FOLDER, element.file.kind);
+    }
+    try std.testing.expectEqualStrings(resource, elements[elements.len - 1].file.path);
+}
+
+test "BreadcrumbsModel: a standalone Windows file includes the drive" {
+    const allocator = std.testing.allocator;
+    const workspace = try WorkspaceContextService.initEmpty(allocator, "w");
+    defer workspace.deinit();
+
+    const model = try BreadcrumbsModel.init(allocator, "C:\\Users\\test\\file.md", workspace, .{}, null, null);
     defer model.deinit();
 
     const elements = model.getElements();
-    try std.testing.expectEqual(@as(usize, 3), elements.len);
-    try std.testing.expectEqual(FileKind.ROOT_FOLDER, elements[0].file.kind);
-    try std.testing.expectEqualStrings("~", elements[0].file.label.?);
-    try std.testing.expectEqualStrings("/home/user", elements[0].file.path);
-    try std.testing.expectEqualStrings("/home/user/src", elements[1].file.path);
-    try std.testing.expectEqualStrings("/home/user/src/a.ts", elements[2].file.path);
-    try std.testing.expect(model.isRelative());
+    try std.testing.expectEqual(4, elements.len);
+    try std.testing.expectEqual(FileKind.FOLDER, elements[0].file.kind);
+    try std.testing.expectEqualStrings("C:\\", elements[0].file.path);
+    try std.testing.expectEqualStrings("C:\\Users", elements[1].file.path);
+    try std.testing.expectEqualStrings("C:\\Users\\test", elements[2].file.path);
+    try std.testing.expectEqualStrings("C:\\Users\\test\\file.md", elements[3].file.path);
 }

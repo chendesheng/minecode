@@ -56,7 +56,7 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
         .request_render = HostImpl.render,
         .focus_editor = HostImpl.focus,
     };
-    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null, null);
+    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null);
     defer control.deinit();
 
     try std.testing.expect(control.isVisible());
@@ -86,10 +86,14 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
     var counter: Counter = .{};
     _ = try control.widget.on_did_select_item.listen(&counter, Counter.select);
     _ = try control.widget.on_did_change_focus.listen(&counter, Counter.focus);
+    control.setFocused(false);
+    try std.testing.expectEqual(@as(?bool, null), Counter.focus_changed);
     _ = try control.selectIndex(0);
     try std.testing.expectEqual(@as(?usize, 0), Counter.selected);
     control.setFocused(true);
     try std.testing.expectEqual(@as(?bool, true), Counter.focus_changed);
+    try std.testing.expect(control.escapeFocus());
+    try std.testing.expectEqual(@as(?bool, false), Counter.focus_changed);
 }
 
 test "BreadcrumbsControl: focus, selection and escape return focus to the editor" {
@@ -136,7 +140,7 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
         .request_render = State.render,
         .focus_editor = State.focusEditor,
     };
-    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null, null);
+    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null);
     defer control.deinit();
 
     try std.testing.expect(control.focusAndSelect());
@@ -240,7 +244,7 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
         .focus_editor = State.focus,
         .active_editor_info = State.activeEditorInfo,
         .open_editor_type_picker = State.openEditorTypePicker,
-    }, workspace, null, null, null);
+    }, workspace, null, null);
     defer control.deinit();
 
     control.editor_resolver = resolver.interface();
