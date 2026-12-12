@@ -1,5 +1,6 @@
-// Terminal adaptation for Git's pager protocol. Only a standalone, complete
-// unified patch can be represented by the workbench comparison editors.
+// Terminal adaptation for Git's pager protocol. Recognize standalone patches
+// and the default medium format of a single git show. For a commit the
+// original stream stays open alongside the text comparisons.
 // A patch names objects, not necessarily HEAD, the current index or disk.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -206,17 +207,75 @@ fn parseFile(a: Allocator, io: ?Io, section: []const u8) !Comparison {
     return .{ .original_path = left, .modified_path = right, .original = lhs.items, .modified = rhs.items };
 }
 
-/// All allocations belong to the caller's temporary arena. Reject the whole
-/// stream if any section would lose information, so text remains available.
-pub fn parse(a: Allocator, io: ?Io, patch: []const u8) ![]const Comparison {
+pub const Patch = struct {
+    files: []const Comparison,
+    commit_label: ?[]const u8,
+};
+
+fn commitId(line: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, line, "commit ")) return null;
+    const id = std.mem.sliceTo(line[7..], ' ');
+    if (id.len < 4 or id.len > 64) return null;
+    for (id) |c| if (!std.ascii.isHex(c)) return null;
+    const decoration = line[7 + id.len ..];
+    if (decoration.len != 0 and !(std.mem.startsWith(u8, decoration, " (") and decoration[decoration.len - 1] == ')')) return null;
+    return id;
+}
+
+pub fn isCandidate(first: []const u8) bool {
+    return std.mem.startsWith(u8, first, "diff --git ") or commitId(first) != null;
+}
+
+// Validate the preamble instead of searching arbitrary log output for a
+// patch. In particular a second commit must never be folded into the first.
+fn commitLabel(a: Allocator, header: []const u8) ![]const u8 {
+    var lines = std.mem.splitScalar(u8, header, '\n');
+    const id = commitId(lines.first()) orelse return error.InvalidPatch;
+    var author = lines.next() orelse return error.InvalidPatch;
+    if (std.mem.startsWith(u8, author, "Merge: ")) author = lines.next() orelse return error.InvalidPatch;
+    if (!std.mem.startsWith(u8, author, "Author: ") or
+        !std.mem.startsWith(u8, lines.next() orelse return error.InvalidPatch, "Date: ") or
+        (lines.next() orelse return error.InvalidPatch).len != 0) return error.InvalidPatch;
+    var subject: []const u8 = "";
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (!std.mem.startsWith(u8, line, "    ")) return error.InvalidPatch;
+        if (subject.len == 0) subject = line[4..];
+    }
+    // Match git.viewCommit's short hash and subject in the multi-diff tab.
+    const hash = id[0..@min(7, id.len)];
+    return if (subject.len == 0) hash else std.fmt.allocPrint(a, "{s} - {s}", .{ hash, subject });
+}
+
+fn pureRename(section: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, section, '\n');
+    _ = lines.first();
+    if (!std.mem.eql(u8, lines.next() orelse return false, "similarity index 100%")) return false;
+    for ([_][]const u8{ "rename from ", "rename to " }) |prefix| {
+        const line = lines.next() orelse return false;
+        if (!std.mem.startsWith(u8, line, prefix) or line.len == prefix.len) return false;
+    }
+    return lines.rest().len == 0;
+}
+
+/// All allocations belong to the caller's temporary arena. Pure renames
+/// have no text hunks and remain in the retained git show stream.
+pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
     var files: std.ArrayList(Comparison) = .empty;
     var rest = patch;
+    var label: ?[]const u8 = null;
+    if (std.mem.startsWith(u8, rest, "commit ")) {
+        const end = std.mem.indexOf(u8, rest, "\ndiff --git ") orelse return error.InvalidPatch;
+        label = try commitLabel(a, rest[0..end]);
+        rest = rest[end + 1 ..];
+    }
     while (rest.len > 0) {
         const end = if (std.mem.indexOf(u8, rest, "\ndiff --git ")) |i| i + 1 else rest.len;
-        try files.append(a, try parseFile(a, io, rest[0..end]));
+        const section = rest[0..end];
+        if (label == null or !pureRename(section)) try files.append(a, try parseFile(a, io, section));
         rest = rest[end..];
     }
-    return files.items;
+    return .{ .files = files.items, .commit_label = label };
 }
 
 test "app: pager applies zero-context hunks to the original object without guessing the working file" {
@@ -258,7 +317,9 @@ test "app: pager parses Git labels, context, additions, deletions and missing fi
         \\+new
         \\
     ;
-    const files = try parse(arena.allocator(), null, patch);
+    const result = try parse(arena.allocator(), null, patch);
+    try std.testing.expect(result.commit_label == null);
+    const files = result.files;
     try std.testing.expectEqual(3, files.len);
     try std.testing.expectEqualStrings("東.txt", files[0].modified_path);
     try std.testing.expectEqualStrings("", files[0].original);
@@ -268,6 +329,38 @@ test "app: pager parses Git labels, context, additions, deletions and missing fi
     try std.testing.expectEqualStrings("", files[1].modified);
     try std.testing.expectEqualStrings("@@ -2,2 +2,2 @@ title\nsame\nold\n", files[2].original);
     try std.testing.expectEqualStrings("@@ -2,2 +2,2 @@ title\nsame\nnew\n", files[2].modified);
+}
+
+test "app: pager recognizes a single git show with a decorated header and pure renames" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const header =
+        \\commit aeeaa5717f7ded56fde6641de802f9d1b1e70148 (HEAD -> main)
+        \\Author: Example <example@example.org>
+        \\Date:   Sat Dec 12 23:26:11 2026 +0800
+        \\
+        \\    extract packages
+        \\
+        \\    diff --git a/example b/example
+        \\
+        \\
+    ;
+    const file = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    const moved = "diff --git a/y b/z\nsimilarity index 100%\nrename from y\nrename to z\n";
+    const result = try parse(a, null, header ++ moved ++ file ++ moved);
+    try std.testing.expectEqualStrings("aeeaa57 - extract packages", result.commit_label.?);
+    const files = result.files;
+    try std.testing.expectEqual(1, files.len);
+    try std.testing.expectEqualStrings("x", files[0].modified_path);
+    for ([_][]const u8{
+        header ++ header ++ file,
+        header ++ file ++ header ++ file,
+        header ++ file ++ moved ++ "notes\n",
+        header ++ file ++ "diff --git a/y b/z\nsimilarity index 100%\nrename from y\n",
+        header ++ file ++ "diff --git a/y b/y\nBinary files a/y and b/y differ\n",
+        file ++ moved,
+    }) |patch| try std.testing.expectError(error.InvalidPatch, parse(a, null, patch));
 }
 
 test "app: pager leaves mixed, binary and incomplete output intact" {

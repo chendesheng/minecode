@@ -3648,7 +3648,7 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
     }
 }
 
-test "app: streamed Git patches replace stdin with the native read-only comparison and close with it" {
+test "app: pager opens streamed git diff and git show in the native read-only comparison and closes with it" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
@@ -3659,15 +3659,19 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
     defer a.free(settings);
     const first = "git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
     const second = "diff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+added\n";
-    for ([_]bool{ false, true }) |multiple| {
-        try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = if (multiple) first ++ second else first });
+    const show = "aeeaa5717f7ded56fde6641de802f9d1b1e70148\x1b[m\nAuthor: Example\nDate:   today\n\n    subject\n\ndiff --" ++ first ++
+        "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n";
+    for ([_][]const u8{ first, first ++ second, show, show ++ second }) |data| {
+        const commit = std.mem.startsWith(u8, data, "aeeaa57");
+        const multiple = std.mem.endsWith(u8, data, second);
+        try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = data });
         const stream = try tmp.dir.openFile(io, "patch", .{});
         defer stream.close(io);
         const window = try TestWindow.init(a, io, &.{}, 120, 25);
         defer window.deinit();
         const wb = window.workbench;
         try wb.setUserSettingsPaths(&.{settings});
-        var bytes = "diff --".*;
+        var bytes = if (commit) "commit ".* else "diff --".*;
         var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
         var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
         defer page.deinit();
@@ -3685,7 +3689,7 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
             _ = try wb.window_events.dispatchChecked(now);
             if (failure) |err| return err;
             if (wb.activeTab()) |tab| {
-                if (wb.tabCount() == 1) {
+                if (wb.tabCount() == @as(usize, if (commit) 2 else 1)) {
                     if (multiple) {
                         if (multi_diff.fromTab(tab)) |multi| {
                             if (multi.widget.getViewModel()) |vm| {
@@ -3736,6 +3740,16 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
             defer modified.deinit();
             try std.testing.expectEqualStrings("old", original.items);
             try std.testing.expectEqualStrings("new", modified.items);
+        }
+        if (commit) {
+            try wb.commands.execute("workbench.action.previousEditor");
+            try std.testing.expect(wb.editor_api.activeEditor() == page.input.interface());
+            const stream_text = try page.input.document.model.getValue(.LF, false);
+            defer stream_text.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "    subject") != null);
+            try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "rename to new") != null);
+            try wb.commands.execute("workbench.action.nextEditor");
+            try std.testing.expect(wb.editor_api.activeEditor() != page.input.interface());
         }
         try wb.commands.execute("workbench.action.closeActiveEditor");
         try std.testing.expect(!wb.isDialogOpen());

@@ -122,11 +122,12 @@ pub const Page = struct {
     failure: *?anyerror = undefined,
     models: ITextModelService,
     editors: IEditorService,
-    comparison: ?Io.Future(anyerror![]const patch.Comparison) = null,
+    comparison: ?Io.Future(anyerror!patch.Patch) = null,
     patch_text: ?strings.String = null,
     scratch: std.heap.ArenaAllocator,
     refs: std.ArrayList(ModelReference) = .empty,
     target: ?[]const u8 = null,
+    keep_stream: bool = false,
     activation: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     close_task: dispatch.Task = .{},
 
@@ -202,12 +203,12 @@ pub const Page = struct {
                 self.patch_text = null;
                 _ = self.scratch.reset(.free_all);
             }
-            const files = result catch |err| switch (err) {
+            const parsed = result catch |err| switch (err) {
                 error.OutOfMemory => return err,
                 else => return, // The original output remains available as text.
             };
-            if (files.len > 0 and self.editors.activeEditor() == self.input.interface())
-                try self.openComparison(files);
+            if (parsed.files.len > 0 and self.editors.activeEditor() == self.input.interface())
+                try self.openComparison(parsed);
             return;
         }
         const result = self.pending.?.await(self.io);
@@ -221,12 +222,12 @@ pub const Page = struct {
         const model = self.input.document.model;
         const first = try model.getLineContent(1);
         defer first.deinit();
-        if (!std.mem.startsWith(u8, first.items, "diff --git ")) return;
+        if (!patch.isCandidate(first.items)) return;
         self.patch_text = try model.getValue(.LF, false);
         self.comparison = try Io.concurrent(self.io, prepareComparison, .{self});
     }
 
-    fn prepareComparison(self: *Page) anyerror![]const patch.Comparison {
+    fn prepareComparison(self: *Page) anyerror!patch.Patch {
         defer self.task.post();
         return patch.parse(self.scratch.allocator(), self.io, self.patch_text.?.items);
     }
@@ -245,7 +246,9 @@ pub const Page = struct {
 
     // Keep the streamed text visible until the regular diff pane is mounted.
     // The single-diff service computes its comparison asynchronously.
-    fn openComparison(self: *Page, files: []const patch.Comparison) !void {
+    fn openComparison(self: *Page, parsed: patch.Patch) !void {
+        const files = parsed.files;
+        self.keep_stream = parsed.commit_label != null;
         const resources = try self.scratch.allocator().alloc(@import("../vs/workbench/common/editor.zig").IMultiDiffEditorResource, files.len);
         try self.refs.ensureUnusedCapacity(self.allocator, files.len * 2);
         for (files, resources) |file, *resource| {
@@ -265,7 +268,7 @@ pub const Page = struct {
         } else {
             try self.editors.openMultiDiffResources(.{
                 .multiDiffSource = try std.Uri.parse(multi_source),
-                .label = "Git Diff",
+                .label = parsed.commit_label orelse "Git Diff",
                 .resources = resources,
                 .isTransient = true,
             });
@@ -285,6 +288,9 @@ pub const Page = struct {
         const self: *Page = @ptrCast(@alignCast(context));
         self.activation.?.dispose();
         self.activation = null;
+        // git show keeps the message and rename metadata in the previous
+        // editor. Closing the comparison still returns control to Git.
+        if (self.keep_stream) return false;
         const entries = self.editors.getEditors(self.allocator) catch return false;
         defer self.allocator.free(entries);
         for (entries) |item| {

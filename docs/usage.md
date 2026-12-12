@@ -129,9 +129,13 @@ output fits on one screen. Your Zen Mode settings control the width and tabs.
   The pager reads the original Git object locally to fill in unchanged
   lines. If that object is unavailable, the comparison shows the excerpts
   supplied by Git.
+- `git show <commit>` with the default commit format opens the same diff
+  editors for text changes. Use **Open Previous Editor** to read the full
+  commit message, pure renames and original patch. Closing the comparison
+  returns to Git.
 - Output such as `git log`, `git blame` and `git diff --stat` stays in the
-  text editor. So do patches with binary changes, rename-only entries or
-  other content that the comparison would omit. The pager strips ANSI
+  text editor. So do binary or combined patches, standalone diffs with
+  pure renames, and commits without text changes. The pager strips ANSI
   sequences and highlights patch regions in the text using the Diff grammar.
   Your usual text editor bindings apply, including Helix or Vim if enabled.
 

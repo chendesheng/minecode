@@ -4053,7 +4053,8 @@ hand-written in the terminal shell:
   and escape sequences split across reads. `appendGeneratedContents`
   extends the shared document without dirtying it. The stream grammar
   includes `source.diff` inside patch regions.
-- At EOF, a worker checks standalone Git patches. It reads original blobs
+- At EOF, a worker checks standalone Git patches and single-commit
+  `git show` output in Git's default medium format. It reads original blobs
   by object ID with `git cat-file` and lazy fetching disabled, verifies
   the context and deletions, then applies the hunks in memory. This keeps
   staged and historical comparisons independent of the working tree.
@@ -4062,7 +4063,11 @@ hand-written in the terminal shell:
 - The pager registers read-only virtual snapshots with the model resolver
   and passes their URIs to `IEditorService.openDiff` or
   `openMultiDiffResources`. Once the comparison is active, the close
-  listener follows it and the window queue closes the stream tab. Diff
+  listener follows it and the window queue closes the stream tab for a
+  standalone patch. For a commit the original tab stays available with
+  the message and any 100% renames, which have no hunks to compare.
+  The multi-diff title follows `git.viewCommit` in `extensions/git/src/commands.ts`
+  using the short hash and subject. Diff
   rendering, focus and input stay with the existing editor panes. The
   pager creates no temporary patch files and never reruns `git diff`.
 - The extension-management CLI lives in
