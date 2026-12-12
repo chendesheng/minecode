@@ -15,8 +15,8 @@ pub const IMultiDiffEditorVariantConfiguration = struct {
 
 pub fn getMultiDiffEditorVariantConfiguration(variant: MultiDiffEditorVariant) IMultiDiffEditorVariantConfiguration {
     return switch (variant) {
-        .cards => .{ .diffEditorVariant = .compact, .classNames = &.{ "multiDiffEditor-compact", "multiDiffEditor-card" }, .horizontalInsets = .{ .left = 1, .right = 1 }, .headerHeight = 2, .contentBottomPadding = 0, .headerClickToCollapse = true, .hideOriginalLineNumbers = true },
-        .noCards => .{ .classNames = &.{"multiDiffEditor-compact"}, .horizontalInsets = .{ .left = 0, .right = 0 }, .headerHeight = 2, .contentBottomPadding = 1, .headerClickToCollapse = true, .hideOriginalLineNumbers = true },
-        .noCardsNonCompact => .{ .classNames = &.{"multiDiffEditor-standard"}, .horizontalInsets = .{ .left = 1, .right = 1 }, .headerHeight = 2, .contentBottomPadding = 0, .headerClickToCollapse = false },
+        .cards => .{ .diffEditorVariant = .compact, .classNames = &.{ "multiDiffEditor-compact", "multiDiffEditor-card" }, .horizontalInsets = .{ .left = 1, .right = 1 }, .headerHeight = 1, .contentBottomPadding = 0, .headerClickToCollapse = true, .hideOriginalLineNumbers = true },
+        .noCards => .{ .classNames = &.{"multiDiffEditor-compact"}, .horizontalInsets = .{ .left = 0, .right = 0 }, .headerHeight = 1, .contentBottomPadding = 1, .headerClickToCollapse = true, .hideOriginalLineNumbers = true },
+        .noCardsNonCompact => .{ .classNames = &.{"multiDiffEditor-standard"}, .horizontalInsets = .{ .left = 1, .right = 1 }, .headerHeight = 1, .contentBottomPadding = 0, .headerClickToCollapse = false },
     };
 }

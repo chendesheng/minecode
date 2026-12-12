@@ -427,7 +427,10 @@ fn syncCursor(workbench: *Workbench, out: *std.Io.Writer) !void {
                 if (pane.activeTab()) |tab| {
                     // The cursor style is null when the caret is hidden (blur,
                     // `cursorBlinking: hidden` or an off-screen caret).
-                    const style = tab.view.cursorStyle() orelse {
+                    // Multi-diff tabs keep an unmounted placeholder view.
+                    // Read the style from the same pane that owns the cell.
+                    const view = if (tab.activeDiffWidget()) |diff| diff.focusedView() else tab.view;
+                    const style = view.cursorStyle() orelse {
                         try ui.screen.hideCursor(out);
                         return;
                     };

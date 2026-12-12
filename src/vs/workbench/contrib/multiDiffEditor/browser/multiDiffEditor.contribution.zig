@@ -150,6 +150,7 @@ pub const MultiDiffEditorOpening = struct {
             .context = self,
             .parent = instance,
             .view_factory = self.opening.view_factory,
+            .resource_label = resourceLabel,
             .configure_diff = configureMultiDiffWidget,
             .dispose_diff = disposeMultiDiffWidget,
             .open_file = openMultiDiffFile,
@@ -168,6 +169,20 @@ pub const MultiDiffEditorOpening = struct {
         const tab = try Tab.initMultiDiff(self.opening.view_factory, self.opening.allocator, self.opening.io, input.interface(), multi_editor.control(multi));
         tab.element = instance;
         return tab;
+    }
+
+    // MultiDiffEditor's ResourceLabel.setFile uses the workbench file theme
+    // and the same workspace-relative directory as the changed-files list.
+    fn resourceLabel(context: *anyopaque, arena: std.mem.Allocator, path: []const u8) !multi_editor.MultiDiffEditor.Host.ResourceLabel {
+        const self = get(context);
+        const name = std.fs.path.basename(path);
+        const list = @import("multiDiffEditorFileList.zig").MultiDiffEditorFileList;
+        const description = try list.fileDescription(self.services.workspace, arena, path);
+        return .{
+            .name = name,
+            .description = if (std.mem.eql(u8, description, "/")) "" else description,
+            .icon = if (self.services.file_icons.forFile(name, null)) |icon| .{ .glyph = icon.glyph, .color = icon.color } else null,
+        };
     }
 
     fn configureMultiDiffWidget(context: *anyopaque, widget: *editor_pane.DiffWidget) !void {

@@ -15513,7 +15513,48 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(toolbar.context.getValue("test.itemScope").boolean);
     var rendered_frame: std.Io.Writer.Allocating = .init(allocator);
     defer rendered_frame.deinit();
+    try multi.widget.setRenderSideBySide(false);
     try renderFrame(wb, &rendered_frame.writer);
+    wb.focusEditor();
+    try renderFrame(wb, &rendered_frame.writer);
+    const start_cell = terminal_workbench.cursorCell(wb) orelse return error.TestExpectedMultiDiffCursor;
+    try std.testing.expectEqual(@as(u32, 'a'), wb.frame.prev.cluster[wb.frame.prev.index(start_cell.col, start_cell.row)]);
+    try std.testing.expectEqual(@as(u32, '1'), wb.frame.prev.cluster[wb.frame.prev.index(start_cell.col - 2, start_cell.row)]);
+    const added_sign = wb.frame.prev.index(start_cell.col - 1, start_cell.row);
+    const sign = wb.frame.prev.cluster[added_sign];
+    try std.testing.expect(sign == '+' or sign == 0xea60);
+    try std.testing.expect(wb.frame.prev.bg[added_sign] != wb.frame.prev.fg[added_sign]);
+    var arrow: ui.KeyEvent = .{ .key = .right };
+    try std.testing.expect(tab.handleDiffKey(&arrow));
+    try renderFrame(wb, &rendered_frame.writer);
+    try std.testing.expectEqual(start_cell.col + 1, (terminal_workbench.cursorCell(wb) orelse return error.TestLostMultiDiffCursor).col);
+    try std.testing.expectEqual(@as(usize, 1), binding.headerRange().length());
+    const header_text = try wb.frame.prev.rowText(allocator, binding.template.primary_path.boundingRect().y.snap());
+    defer allocator.free(header_text);
+    try std.testing.expect(std.mem.indexOf(u8, header_text, "a.txt") != null);
+    try std.testing.expect(std.mem.indexOf(u8, header_text, root) == null);
+    const open_file = for (binding.toolbar_buttons) |entry| {
+        if (std.mem.eql(u8, entry.node.getAttribute("aria-label") orelse "", "Open File")) break entry.node;
+    } else return error.TestExpectedOpenFileAction;
+    const open_rect = open_file.boundingRect();
+    const open_x = open_rect.x.snap() + 1;
+    const open_y = open_rect.y.snap();
+    const icon = wb.frame.prev.index(open_x, open_y);
+    const open_glyph = wb.frame.prev.cluster[icon];
+    try std.testing.expect(open_glyph == '↗' or open_glyph == 0xea94);
+    const idle = wb.frame.prev.bg[icon];
+    for ([_]usize{ open_x, open_rect.x.snap() - 1 }) |x| {
+        terminal_workbench.beginMousePointer(wb);
+        var target = terminal_workbench.editorMouseEvent(wb, .{ .kind = .move, .x = x, .y = open_y }) orelse return error.TestExpectedEditorMouseTarget;
+        _ = try target.tab.handleDiffMouse(&target.event);
+        try renderFrame(wb, &rendered_frame.writer);
+        if (x == open_x) {
+            try std.testing.expect(wb.frame.prev.bg[icon] != idle);
+            try std.testing.expectEqual(idle, wb.frame.prev.bg[wb.frame.prev.index(open_rect.x.snap() - 1, open_y)]);
+        } else {
+            try std.testing.expectEqual(idle, wb.frame.prev.bg[icon]);
+        }
+    }
     var button = binding.template.actions.first_child;
     const node = while (button) |child| : (button = child.next) {
         if (std.mem.eql(u8, child.getAttribute("aria-label") orelse "", "Scoped File Action")) break child;

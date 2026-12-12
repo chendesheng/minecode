@@ -216,15 +216,12 @@ pub const MultiDiffEditorFileList = struct {
         }
         return common_path;
     }
-    fn fileDescription(self: *Self, arena: Allocator, path: []const u8) ![]const u8 {
+    pub fn fileDescription(workspace: ?*Workspace, arena: Allocator, path: []const u8) ![]const u8 {
         const dirname = parentPath(path);
-        const root = try self.workspaceRoot(arena, dirname);
-        if (self.workspace != null and !std.mem.eql(u8, root, dirname)) return std.mem.trimStart(u8, dirname[root.len..], "/");
-        // For files directly in a workspace folder show no description.
-        if (self.workspace) |workspace| for (workspace.getWorkspace().folders.items) |folder| {
+        if (workspace) |service| for (service.getWorkspace().folders.items) |folder| {
             var uri = try @import("../../../../base/common/uri.zig").URI.file(arena, folder.resource);
             defer uri.deinit();
-            if (std.mem.eql(u8, uri.path, dirname)) return "";
+            if (isParent(uri.path, dirname)) return std.mem.trimStart(u8, dirname[uri.path.len..], "/");
         };
         return dirname;
     }
@@ -241,7 +238,7 @@ pub const MultiDiffEditorFileList = struct {
         for (sorted, files, paths) |item, *file, *path| {
             path.* = try a.dupe(u8, try std_uri.path(getItemUri(item), a));
             file.* = try a.create(FileRow);
-            file.*.* = .{ .item = item, .path = path.*, .name = basename(path.*), .description = try self.fileDescription(a, path.*), .status = try getFileStatus(item, a), .element = .{ .file = file.* } };
+            file.*.* = .{ .item = item, .path = path.*, .name = basename(path.*), .description = try fileDescription(self.workspace, a, path.*), .status = try getFileStatus(item, a), .element = .{ .file = file.* } };
         }
         var folders: std.ArrayList(*FolderRow) = .empty;
         var elements: std.ArrayList(Tree.Element) = .empty;

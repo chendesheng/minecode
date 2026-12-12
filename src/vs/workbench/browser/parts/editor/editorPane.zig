@@ -553,6 +553,10 @@ pub const Tab = struct {
     }
 
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, is_pasting: *bool, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
+        if (self.multi_diff != null) {
+            const widget = self.activeDiffWidget() orelse return false;
+            return editor_input_dispatch.handleViewKey(widget.focusedEditor(), widget.focusedView(), event, &widget.is_pasting, now_ms, fallback);
+        }
         try self.ensureControllers();
         if (self.controllers == null) return false;
         return editor_input_dispatch.handleViewKey(self.editor, self.view, event, is_pasting, now_ms, fallback);

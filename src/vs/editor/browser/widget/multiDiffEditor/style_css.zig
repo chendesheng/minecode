@@ -2,6 +2,7 @@
 // Descendant selectors, pseudo-elements, box shadows, radii, font sizes,
 // pixel dimensions, transitions and custom properties are omitted. The
 // template applies variant classes, cell geometry and resolved theme colors.
+// A full header background replaces the browser focus outline.
 const ui = @import("ui");
 pub const base: u16 = 0x0120;
 pub const Class = enum(u16) { multi_diff_editor = base, multi_diff_entry = base + 1, header = base + 2, header_content = base + 3, collapse_button = base + 4, file_path = base + 5, title = base + 6, status = base + 7, actions = base + 8, binary_file_placeholder = base + 9, active = base + 10, collapsed = base + 11, shadow = base + 12, header_focused = base + 13, focused_action = base + 14 };
@@ -19,7 +20,7 @@ const styles = [_]ui.Style{
     .{ .bold = true },
     .{},
     .{}, // Browser box-shadow: the sticky state is retained, not a pixel shadow.
-    .{ .underline = true }, // Cell substitute for the header focus outline.
+    .{}, // The template resolves the focused header background.
     .{ .reverse = true }, // A focused action has a distinct cell highlight.
 };
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

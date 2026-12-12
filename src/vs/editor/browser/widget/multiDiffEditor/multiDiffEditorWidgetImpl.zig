@@ -330,6 +330,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
             if (self.pending_state) |state| if (state.activeDiffItemKey) |key| {
                 if (self.findItem(key)) |item| {
                     try value.setActive(item);
+                    if (!self.preserve_focus_on_load) try self.focusItem(item);
                     self.initialized_active = true;
                 }
             };
@@ -345,6 +346,12 @@ pub const MultiDiffEditorWidgetImpl = struct {
             }
         }
         try self.applyPendingScroll();
+        // A focused pane can receive its first documents asynchronously or
+        // lose the active file when its SCM group refreshes.
+        if (self.focused and items.len != 0) {
+            const source = self.model.?;
+            if (source.focusedDiffItem() == null) try self.focusItem(source.activeDiffItem() orelse items[0]);
+        }
         self.finishRestoredDocs();
     }
     fn getItemId(_: *anyopaque, item: *model.DocumentDiffItemViewModel) []const u8 {
@@ -373,6 +380,12 @@ pub const MultiDiffEditorWidgetImpl = struct {
     }
     fn onWillUnbind(context: *anyopaque, binding: *Binding) void {
         const self: *Self = @ptrCast(@alignCast(context));
+        if (self.hovered_item == binding.item) self.hovered_item = null;
+        // A layout notification can synchronously query the focused editor
+        // while the SCM source is replacing its documents. Drop the borrowed
+        // control before the pooled template detaches the old model.
+        if (binding.editor != null and self.activeControl() == binding.editor)
+            self.active_control_observable.set(null, null, null);
         self.saveTemplateData(binding) catch |err| {
             self.last_error = err;
         };
@@ -384,6 +397,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
     fn onLayoutChanged(_: void, self: *Self) !void {
         for (self.manager.items) |managed| if (managed.binding()) |binding| binding.setScrollLeft(self.scroll_view.scroll_left);
         try self.applyPendingScroll();
+        self.refreshActiveControl();
         self.refreshVisibleItems();
         try self.on_did_change_layout.fire({});
     }
@@ -655,6 +669,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
             const modified = if (item.modified) |source| source.uri else null;
             if (try self.uriEquals(original, resource.original) and try self.uriEquals(modified, resource.modified)) {
                 try self.revealIndex(index);
+                if (self.focused) try self.focusItem(managed.item);
                 if (range) |r| if (managed.binding()) |binding| if (binding.editor) |editor| {
                     const target = if (resource.original != null) editor.original_editor else editor.modified_editor;
                     _ = target.revealRange(r, .Center);
@@ -718,6 +733,15 @@ pub const MultiDiffEditorWidgetImpl = struct {
             if (focus) try self.focusItem(item);
         }
     }
+    /// Modal editor commands can move the cursor without dispatching a
+    /// native key to the inner view. Propagate their scroll just like a key.
+    pub fn syncScrollAfterInput(self: *Self) !void {
+        const source = self.model orelse return;
+        const binding = self.bindingFor(source.focusedDiffItem() orelse return) orelse return;
+        const editor = binding.editor orelse return;
+        editor.syncScrollAfterInput();
+        try self.syncInnerScroll(binding, editor.focusedEditor().scrollTop());
+    }
     fn syncInnerScroll(self: *Self, binding: *Binding, actual_top: usize) !void {
         if (actual_top == binding.scroll_offset) return;
         const delta = @as(isize, @intCast(actual_top)) - @as(isize, @intCast(binding.scroll_offset));
@@ -741,7 +765,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 if (b.editor) |editor| editor.setEditorFocused(false);
             }
             try item.setFocused(false);
-            if (binding) |b| try b.context.notifyChanged();
+            if (binding) |b| {
+                try b.updateToolbarVisibility();
+                try b.context.notifyChanged();
+            }
         }
     }
     fn focusItem(self: *Self, item: *model.DocumentDiffItemViewModel) !void {
@@ -760,12 +787,16 @@ pub const MultiDiffEditorWidgetImpl = struct {
                     if (binding.editor) |editor| editor.setEditorFocused(false);
                 }
                 try old.setFocused(false);
-                if (old_binding) |binding| try binding.context.notifyChanged();
+                if (old_binding) |binding| {
+                    try binding.updateToolbarVisibility();
+                    try binding.context.notifyChanged();
+                }
             }
         }
         try item.setFocused(true);
         self.focused = true;
         if (self.bindingFor(item)) |binding| {
+            try binding.updateToolbarVisibility();
             if (header or item.collapsed()) {
                 if (!binding.hasHeaderFocus()) _ = binding.focusHeader(false);
                 if (binding.editor) |editor| editor.setEditorFocused(false);
@@ -899,8 +930,16 @@ pub const MultiDiffEditorWidgetImpl = struct {
 
     fn leaveEditorHoverExcept(self: *Self, next: ?*model.DocumentDiffItemViewModel) void {
         if (self.hovered_item == next) return;
-        if (self.hovered_item) |previous| if (self.bindingFor(previous)) |binding| if (binding.editor) |editor| editor.leaveEditorHover();
+        if (self.hovered_item) |previous| if (self.bindingFor(previous)) |binding| {
+            if (binding.editor) |editor| editor.leaveEditorHover();
+            binding.hovered = false;
+            binding.updateToolbarVisibility() catch {};
+        };
         self.hovered_item = next;
+        if (next) |item| if (self.bindingFor(item)) |binding| {
+            binding.hovered = true;
+            binding.updateToolbarVisibility() catch {};
+        };
     }
 
     pub fn dispatchMouse(self: *Self, event: *ui.MouseEvent) !bool {
@@ -936,7 +975,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
             if (binding.hidden) continue;
             const header = binding.headerRange();
             if (header.contains(row)) {
-                if (event.kind == .move) self.leaveEditorHover();
+                if (event.kind == .move or event.kind == .down) {
+                    self.leaveEditorHoverExcept(binding.item);
+                    if (binding.editor) |editor| editor.leaveEditorHover();
+                }
                 const item = binding.item;
                 if (event.kind == .down) try item.setActive();
                 const header_action = try binding.dispatchHeaderMouse(event, row - header.start);
@@ -947,7 +989,10 @@ pub const MultiDiffEditorWidgetImpl = struct {
                         absolute.x += self.origin_x;
                         absolute.y += self.origin_y;
                         try binding.runToolbarAction(@import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor.mouse(&absolute));
-                    } else try self.runItemAction(item, action);
+                    } else {
+                        try self.runItemAction(item, action);
+                        if (action == .collapse and !item.collapsed()) try self.focusItem(item);
+                    }
                     return true;
                 }
                 return event.default_prevented;
@@ -989,7 +1034,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const item = value.focusedDiffItem() orelse return null;
         const binding = self.bindingFor(item) orelse return null;
         const editor = binding.editor orelse return null;
-        if (item.collapsed() or binding.hidden) return null;
+        if (item.collapsed() or binding.hidden or binding.hasHeaderFocus()) return null;
         const cell = editor.cursorCell() orelse return null;
         const absolute = binding.bodyRange().start + cell.row;
         if (!binding.rendered_viewport.contains(absolute) or binding.headerRange().contains(absolute)) return null;

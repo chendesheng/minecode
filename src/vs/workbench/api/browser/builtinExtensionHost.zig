@@ -4,24 +4,30 @@ fn editorFrom(context: *anyopaque) *Editor {
     return @ptrCast(@alignCast(context));
 }
 
+fn textControl(tab: *Tab) ?*Editor {
+    if (tab.isMultiDiff()) return (tab.activeDiffWidget() orelse return null).focusedEditor();
+    return tab.codeEditorControl();
+}
+
 fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void {
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
+    const editor = textControl(tab) orelse return;
     var is_pasting = false;
-    _ = tab.handleEditorKey(&key, &is_pasting, time_compat.milliTimestamp(tab.editor.clockIo()), fallback) catch |err| {
-        tab.editor.setMessage("edit failed: {s}", .{@errorName(err)});
+    _ = tab.handleEditorKey(&key, &is_pasting, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
+        editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
 }
 
 fn tabSuggestionsOpen(context: *anyopaque) bool {
     const tab: *Tab = @ptrCast(@alignCast(context));
-    const suggest = tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return false;
+    const suggest = (textControl(tab) orelse return false).getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return false;
     return suggest.isOpen();
 }
 
 fn tabCancelEditorSuggestions(context: *anyopaque) void {
     const tab: *Tab = @ptrCast(@alignCast(context));
-    const suggest = tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return;
+    const suggest = (textControl(tab) orelse return).getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return;
     suggest.cancelSnippetSession();
     suggest.cancel();
 }
@@ -204,7 +210,7 @@ pub const BuiltinExtensionHost = struct {
     }
 
     fn setActiveMessage(self: *BuiltinExtensionHost, comptime fmt: []const u8, args: anytype) void {
-        if (self.services.editors.activeEditorPane()) |tab| if (tab.codeEditorControl()) |editor| editor.setMessage(fmt, args);
+        if (self.services.editors.activeEditorPane()) |tab| if (textControl(tab)) |editor| editor.setMessage(fmt, args);
     }
 
     fn clearCursorStyle(self: *BuiltinExtensionHost) void {
@@ -223,7 +229,7 @@ pub const BuiltinExtensionHost = struct {
 
     fn activeEditorInterface(self: *BuiltinExtensionHost) ?ITextEditor {
         const tab = self.services.editors.activeEditorPane() orelse return null;
-        var editor = editorInterface(tab.codeEditorControl() orelse return null);
+        var editor = editorInterface(textControl(tab) orelse return null);
         editor.keyboard_input = .{
             .context = tab,
             .dispatch = tabDispatchEditorKey,
@@ -242,7 +248,7 @@ fn activeTextEditor(context: *anyopaque) ?ITextEditor {
 fn setActiveCursorStyle(context: *anyopaque, style: ?extension_api.TextEditorCursorStyle) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     const active = if (style != null)
-        if (self.services.editors.activeEditorPane()) |tab| tab.codeEditorControl() else null
+        if (self.services.editors.activeEditorPane()) |tab| textControl(tab) else null
     else
         null;
     if (self.cursor_style_editor != active) {
@@ -599,7 +605,7 @@ fn updateUserConfiguration(context: *anyopaque, key: []const u8, value: ?std.jso
 fn setWindowMessage(context: *anyopaque, text: []const u8) void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     if (self.services.editors.activeEditorPane()) |tab| {
-        if (tab.codeEditorControl()) |editor| {
+        if (textControl(tab)) |editor| {
             editor.setMessage("{s}", .{text});
             return;
         }

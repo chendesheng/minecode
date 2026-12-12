@@ -123,9 +123,12 @@ output fits on one screen. Your Zen Mode settings control the width and tabs.
 
 - `git diff` and `git diff --cached` open text changes in the usual diff
   editor for one file or the Multi Diff Editor for several. These views use
-  Minecode's existing diff controls. The pager reads the original Git object
-  locally to fill in unchanged lines. If that object is unavailable, the
-  comparison shows the excerpts supplied by Git.
+  Minecode's existing diff controls. In the Multi Diff Editor, move through
+  the focused file with arrow keys or your enabled Helix or Vim motions.
+  Set `"zenMode.hideLineNumbers": false` to keep line numbers in Zen Mode.
+  The pager reads the original Git object locally to fill in unchanged
+  lines. If that object is unavailable, the comparison shows the excerpts
+  supplied by Git.
 - Output such as `git log`, `git blame` and `git diff --stat` stays in the
   text editor. So do patches with binary changes, rename-only entries or
   other content that the comparison would omit. The pager strips ANSI

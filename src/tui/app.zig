@@ -1457,7 +1457,7 @@ const InputDelivery = struct {
                 const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
                 if (modal_host) |host| {
                     const editor_focused = workbench.focus == .editor;
-                    const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
+                    const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
                     if (!workbench.is_pasting and editor_focused and normal_tab and
                         dispatchExtensionKey(workbench, host, event))
                     {
@@ -1536,6 +1536,10 @@ const InputDelivery = struct {
                 // Only motion re-resolves the whole workbench: a press or
                 // release keeps the shape the last move established, so a
                 // click on a row does not flicker back to the arrow.
+                var entered_editor = false;
+                defer if (event.kind == .move and !entered_editor) {
+                    if (workbench.activeTab()) |active| if (active.isMultiDiff()) active.hideEditorHovers();
+                };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
                 if (terminal_workbench.handleDialogMouse(workbench, event)) return;
                 if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
@@ -1571,6 +1575,7 @@ const InputDelivery = struct {
                 // the surface's style tree before the event is routed.
                 terminal_workbench.updateMousePointer(workbench, event.*);
                 var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse return;
+                entered_editor = true;
                 const current = target.tab;
                 const adjusted = &target.event;
                 if (current.registered_pane) |pane| {
@@ -1670,6 +1675,17 @@ fn handleQuickInputOrInlineCompletionKey(workbench: *Workbench, inline_completio
 ///
 /// Returns true when the extension consumed the key.
 fn dispatchExtensionKey(workbench: *Workbench, host: anytype, event: *ui.KeyEvent) bool {
+    if (workbench.activeTab()) |tab| if (tab.multi_diff != null) {
+        const diff = tab.activeDiffWidget() orelse return false;
+        const view = diff.focusedView();
+        if (diff.accessible_viewer.visible() or !view.isFocused() or !view.hasEditorFocus()) return false;
+        diff.focusedEditor().onBeforeInteractionEvent();
+        if (!host.dispatchKey(event)) return false;
+        if (workbench.activeTab() == tab) {
+            if (tab.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
+        }
+        return true;
+    };
     if (workbench.notifyEditorKeyDown(event)) return false;
     return host.dispatchKey(event);
 }
@@ -3637,6 +3653,9 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
     const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"zenMode.hideLineNumbers\":false}" });
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
     const first = "git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
     const second = "diff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+added\n";
     for ([_]bool{ false, true }) |multiple| {
@@ -3646,6 +3665,7 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
         const window = try TestWindow.init(a, io, &.{}, 120, 25);
         defer window.deinit();
         const wb = window.workbench;
+        try wb.setUserSettingsPaths(&.{settings});
         var bytes = "diff --".*;
         var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
         var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
@@ -3682,6 +3702,30 @@ test "app: streamed Git patches replace stdin with the native read-only comparis
             try std.testing.expectEqual(2, multi.widget.getViewModel().?.items().len);
             const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
             try std.testing.expect(control.original_editor.isReadOnly() and control.modified_editor.isReadOnly());
+            var out: Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            var loop = try terminal_workbench.TerminalHostLoop.init(wb, &out.writer, null, null);
+            defer loop.deinit();
+            try loop.render();
+            try std.testing.expect(std.mem.endsWith(u8, out.written(), "\x1b[?25h"));
+            const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+            var arrow = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(tab.handleDiffKey(&arrow));
+            try terminal_workbench.renderFrame(wb, &out.writer);
+            const moved = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+            try std.testing.expectEqual(start.col + 1, moved.col);
+            try std.testing.expect(control.modified_editor.gutterNumberWidth() > 0);
+            inline for (.{ HelixRuntime, VimRuntime }) |Runtime| {
+                const runtime = try Runtime.init(a, wb.builtin_host);
+                defer runtime.deinit();
+                try runtime.enable();
+                try control.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+                var motion = ui.KeyEvent{ .key = .{ .text = "l" } };
+                try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &motion));
+                try loop.render();
+                const after = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+                try std.testing.expectEqual(start.col + 1, after.col);
+            }
         } else {
             const widget = tab.diff.?.widget;
             try std.testing.expect(widget.original_editor.isReadOnly() and widget.modified_editor.isReadOnly());

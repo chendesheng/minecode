@@ -125,7 +125,7 @@ test "MultiDiffEditorWidget: uses closed variant configurations" {
     try testing.expectEqual(.compact, cards.diffEditorVariant.?);
     try testing.expectEqualStrings("multiDiffEditor-card", cards.classNames[1]);
     try testing.expectEqual(@as(usize, 1), cards.horizontalInsets.left);
-    try testing.expectEqual(@as(usize, 2), cards.headerHeight);
+    for (variant_mod.multiDiffEditorVariants) |variant| try testing.expectEqual(@as(usize, 1), variant_mod.getMultiDiffEditorVariantConfiguration(variant).headerHeight);
     try testing.expect(cards.headerClickToCollapse and cards.hideOriginalLineNumbers);
     try testing.expectEqualStrings("multiDiffEditor-compact", compact.classNames[0]);
     try testing.expectEqual(@as(usize, 0), compact.horizontalInsets.left);
@@ -221,6 +221,80 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 0), f.widget.activeControl().?.paneWidths().original);
             try f.widget.setVariant(.noCardsNonCompact);
             try testing.expect(f.widget.activeControl().?.paneWidths().original > 0);
+        }
+
+        test "View: MultiDiffEditorWidget shows file actions only on entry hover or focus" {
+            const a = try textItem("/first.txt", "old", "new");
+            defer a.release();
+            const b = try textItem("/second.txt", "before", "after");
+            defer b.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b }, .noCards, 80, 12);
+            defer f.deinit();
+            var frame = try ui.Frame.init(testing.allocator, 80, 12);
+            defer frame.deinit();
+            const first = f.widget.impl.bindingFor(f.vm.items()[0]).?;
+            const second = f.widget.impl.bindingFor(f.vm.items()[1]).?;
+            for (0..5) |step| {
+                switch (step) {
+                    1, 2 => {
+                        var move = ui.MouseEvent{ .kind = .move, .x = 6, .y = if (step == 1) first.bodyRange().start else second.headerRange().start };
+                        _ = try f.widget.dispatchMouse(&move);
+                    },
+                    3 => {
+                        f.widget.impl.leaveEditorHover();
+                        try f.widget.setFocused(true);
+                    },
+                    4 => try f.widget.setFocused(false),
+                    else => {},
+                }
+                frame.begin();
+                try f.widget.paint(&frame, 0, 0, 80, 12);
+                for ([_]*@TypeOf(first.*){ first, second }, 0..) |binding, index| {
+                    const text = try frame.next.rowText(testing.allocator, binding.headerRange().start);
+                    defer testing.allocator.free(text);
+                    try testing.expectEqual(if (index == 0) step == 1 or step == 3 else step == 2, std.mem.indexOf(u8, text, "↗") != null);
+                }
+            }
+        }
+
+        test "View: MultiDiffEditorWidget restores text navigation after expansion and file removal" {
+            const a = try textItem("/a.txt", "old\nnext", "new\nnext");
+            defer a.release();
+            const b = try textItem("/b.txt", "old\nnext", "new\nnext");
+            defer b.release();
+            var f: Fixture = .{};
+            try f.init(&.{}, .noCards, 80, 12);
+            defer f.deinit();
+            try f.widget.setFocused(true);
+            try f.documents.setDocuments(.{ .items = &.{ a, b } });
+            var frame = try ui.Frame.init(testing.allocator, 80, 12);
+            defer frame.deinit();
+            for ([_]bool{ true, false }) |side_by_side| {
+                try f.widget.setRenderSideBySide(side_by_side);
+                frame.begin();
+                try f.widget.paint(&frame, 0, 0, 80, 12);
+                const item = f.vm.items()[0];
+                try testing.expect(item.isFocused());
+                var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 0 };
+                try testing.expect(try f.widget.dispatchMouse(&click));
+                try testing.expect(item.collapsed() and f.widget.cursorCell() == null);
+                click = .{ .kind = .down, .button = .left, .x = 1, .y = 0 };
+                try testing.expect(try f.widget.dispatchMouse(&click));
+                frame.begin();
+                try f.widget.paint(&frame, 0, 0, 80, 12);
+                const start = f.widget.cursorCell() orelse return error.MissingCursor;
+                const grid = frame.next;
+                try testing.expectEqual(@as(u32, 'n'), grid.cluster[grid.index(start.col, start.row)]);
+                try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(start.col - 2, start.row)]);
+                const sign = grid.index(start.col - 1, start.row);
+                try testing.expectEqual(@as(u32, '+'), grid.cluster[sign]);
+                try testing.expect(grid.fg[sign] != grid.bg[sign]);
+                var arrow: ui.KeyEvent = .{ .key = .down };
+                try testing.expect(try f.widget.dispatchKey(&arrow));
+                try testing.expectEqual(start.row + 1, (f.widget.cursorCell() orelse return error.MissingCursor).row);
+                if (side_by_side) try f.documents.setDocuments(.{ .items = &.{b} });
+            }
         }
 
         test "View: MultiDiffEditorWidget paints and drags a scrollbar" {
@@ -331,6 +405,80 @@ pub fn Tests(comptime View: type) type {
                 try f.scroll(0);
                 try testing.expect(f.widget.impl.bindingFor(item) != null);
             }
+        }
+
+        test "View: MultiDiffEditorWidget highlights the focused header with a background" {
+            try checkHeaderFocus(true);
+            try checkHeaderFocus(false);
+        }
+
+        fn checkHeaderFocus(cell_borders: bool) !void {
+            const item = try textItem("/header.txt", "old", "new");
+            defer item.release();
+            var f: Fixture = .{};
+            try f.init(&.{item}, .noCards, 80, 12);
+            defer f.deinit();
+            f.window.setCellBorders(cell_borders);
+            var frame = try ui.Frame.init(testing.allocator, 80, 12);
+            defer frame.deinit();
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 12);
+            const normal = frame.next.bg[frame.next.index(5, 0)];
+            const label_y = binding.template.primary_path.boundingRect().y;
+            const focused = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 });
+            try testing.expect(normal != focused);
+            try testing.expect(try f.widget.focusTabEdge(.forward));
+            for ([_]*ui.Node{ binding.template.root, binding.template.collapse_button, binding.template.actions }) |stop| {
+                try testing.expectEqual(stop, f.window.document().focusedElement().?);
+                frame.begin();
+                try f.widget.paint(&frame, 0, 0, 80, 12);
+                try testing.expectEqual(label_y, binding.template.primary_path.boundingRect().y);
+                for (0..binding.headerRange().length()) |row| {
+                    for (0..binding.width) |col| {
+                        const i = frame.next.index(col, row);
+                        try testing.expectEqual(focused, frame.next.bg[i]);
+                        try testing.expectEqual(@as(u16, 0), frame.next.attrs[i] & ui.cell.Attr.underline);
+                        try testing.expectEqual(@as(u16, 0), frame.next.border[i]);
+                    }
+                }
+                var tab: ui.KeyEvent = .{ .key = .tab };
+                try testing.expect(try f.widget.dispatchKey(&tab));
+            }
+            try testing.expect(!binding.hasHeaderFocus());
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 12);
+            try testing.expectEqual(normal, frame.next.bg[frame.next.index(5, 0)]);
+        }
+
+        test "View: MultiDiffEditorWidget standalone Go to File hover stays within the button" {
+            const item = try textItem("/hover.txt", "old", "new");
+            defer item.release();
+            var f: Fixture = .{};
+            try f.init(&.{item}, .noCards, 80, 12);
+            defer f.deinit();
+            var frame = try ui.Frame.init(testing.allocator, 80, 12);
+            defer frame.deinit();
+            try testing.expect(try f.widget.focusTabEdge(.forward));
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 12);
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
+            const rect = binding.template.actions.boundingRect();
+            const x = rect.x.snap() + 1;
+            const y = rect.y.snap();
+            const icon = frame.next.index(x, y);
+            const idle = frame.next.bg[icon];
+            var move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+            _ = try f.widget.dispatchMouse(&move);
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 12);
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 64, .g = 64, .b = 64 }), frame.next.bg[icon]);
+            try testing.expectEqual(idle, frame.next.bg[frame.next.index(x - 2, y)]);
+            move.x -= 2;
+            _ = try f.widget.dispatchMouse(&move);
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 12);
+            try testing.expectEqual(idle, frame.next.bg[icon]);
         }
 
         test "View: MultiDiffEditorWidget header disclosure, action and body follow DOM keyboard focus" {
@@ -515,7 +663,7 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             try testing.expectEqual(@as(usize, 10), binding.measured_height);
-            try testing.expectEqual(@as(usize, 12), binding.getExpandedContentHeight());
+            try testing.expectEqual(@as(usize, 11), binding.getExpandedContentHeight());
         }
 
         test "View: MultiDiffEditorWidget switches variants while preserving state and focus" {
@@ -559,7 +707,7 @@ pub fn Tests(comptime View: type) type {
             const restore: widget_mod.IMultiDiffEditorViewState = .{ .allocator = testing.allocator, .scrollState = .{ .scrollTop = 1000, .scrollLeft = 0 }, .docStates = &.{}, .activeDiffItemKey = null };
             try f.widget.setViewState(restore);
             const restored = f.widget.impl.scroll_view.getScrollPosition().scrollTop;
-            try testing.expectEqual(@as(usize, 10), restored);
+            try testing.expectEqual(@as(usize, 8), restored);
             try f.widget.setPaddingBottom(2);
             try testing.expectEqual(restored + 2, f.widget.impl.scroll_view.getScrollPosition().scrollTop);
             try f.widget.reveal(.{ .original = first.original.?.uri, .modified = first.modified.?.uri }, null);
@@ -601,7 +749,7 @@ pub fn Tests(comptime View: type) type {
             const first = f.vm.items()[0];
             const expanded = f.widget.impl.bindingFor(first).?.getExpandedContentHeight();
             try first.setCollapsed(true);
-            try testing.expectEqual(@as(usize, 2), f.widget.impl.manager.items[0].size());
+            try testing.expectEqual(@as(usize, 1), f.widget.impl.manager.items[0].size());
             try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
             try testing.expect(f.widget.impl.bindingFor(first) == null);
             try testing.expectEqual(expanded, first.lastTemplateData().expandedContentHeight);

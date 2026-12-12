@@ -2,6 +2,7 @@
 // Each pooled template mounts a sticky header and a clipped editor body. The pooled template owns one reusable diff
 // widget and its two code editor widgets; only their model-bound Views and
 // feature registrations attach/detach with the item-owned models.
+// Header focus uses a themed cell background in place of the browser outline.
 const std = @import("std");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
@@ -87,6 +88,12 @@ pub const DiffEditorItemTemplate = struct {
         context_menu_service: ?context_menu.IContextMenuService = null,
     };
     pub const Host = struct {
+        pub const ResourceLabel = struct {
+            name: []const u8,
+            description: []const u8,
+            icon: ?struct { glyph: u21, color: ui.Color } = null,
+        };
+        resource_label: ?*const fn (*anyopaque, Allocator, []const u8) anyerror!ResourceLabel = null,
         parent: *ui.Node,
         context: *anyopaque,
         install_contributions: ?Editor.InstallContributions = null,
@@ -109,7 +116,9 @@ pub const DiffEditorItemTemplate = struct {
     root: *ui.Node = undefined,
     row: *ui.Node = undefined,
     collapse_button: *ui.Node = undefined,
+    file_icon: *ui.Node = undefined,
     primary_path: *ui.Node = undefined,
+    description: *ui.Node = undefined,
     secondary_path: *ui.Node = undefined,
     status: *ui.Node = undefined,
     actions: *ui.Node = undefined,
@@ -128,6 +137,7 @@ pub const DiffEditorItemTemplate = struct {
         rendered_viewport: OffsetRange = .init(0, 0),
         scroll_offset: usize = 0,
         hidden: bool = false,
+        hovered: bool = false,
         setting_data: bool = false,
         vertical_update: dispatch.Task = .{},
         highlight_timeout: dispatch.Task = .{},
@@ -177,11 +187,11 @@ pub const DiffEditorItemTemplate = struct {
             try self.template.header.mount(self.template.host.parent);
             const top = @as(f32, @floatFromInt(self.headerRange().start)) - @as(f32, @floatFromInt(viewport.start));
             try self.template.header.element.?.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = top }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = @floatFromInt(config.variant.headerHeight) }, .overflow = .hidden, .z_index = 1 });
-            try self.template.updateHeader(self.item);
             try self.template.root.setClasses([_]css.Class{.header});
             if (offset > 0 or self.headerRange().start > range.start) try self.template.root.addClass(css.Class.shadow);
             if (self.item.collapsed()) try self.template.root.addClass(css.Class.collapsed);
-            if (self.template.root.document.focusedElement() == self.template.root) try self.template.root.addClass(css.Class.header_focused);
+            if (self.hasHeaderFocus()) try self.template.root.addClass(css.Class.header_focused);
+            try self.template.updateHeader(self.item);
             if (self.editor) |editor| {
                 self.setting_data = true;
                 editor.layout(body_width, body_height);
@@ -286,7 +296,7 @@ pub const DiffEditorItemTemplate = struct {
             return if (self.template.host.file_toolbar) |host| host.parent_context.getContextKeyValue(key) else .undefined_value;
         }
         fn mountToolbar(self: *Binding) !void {
-            const host = self.template.host.file_toolbar orelse return;
+            const host = self.template.host.file_toolbar orelse return self.updateToolbarHover();
             const allocator = self.template.allocator;
             self.toolbar_menu = try host.menus.createMenuWithOptions(allocator, actions_mod.menu_ids.MultiDiffEditorFileToolbar, self.toolbarContext(), .{ .should_forward_args = true });
             self.toolbar_listener = try self.toolbar_menu.?.onDidChange.listenDisposable(self, onToolbarChanged);
@@ -311,10 +321,15 @@ pub const DiffEditorItemTemplate = struct {
         fn isPrimary(group: menu_mod.MenuGroup) bool {
             return std.mem.startsWith(u8, group.id, "navigation");
         }
-        fn actionGlyph(action: IAction) []const u8 {
+        fn actionGlyph(self: *Binding, action: IAction) []const u8 {
             const menu_item = menu_mod.MenuItemAction.from(action) orelse return "•";
             const icon = menu_item.item.icon orelse return "•";
+            const fallback = fallbackGlyph(icon);
+            return if (self.template.config.theme) |theme| theme.icon(icon_presentation.icon(icon, fallback)) else fallback;
+        }
+        fn fallbackGlyph(icon: []const u8) []const u8 {
             if (std.mem.eql(u8, icon, "go-to-file")) return "↗";
+            if (std.mem.eql(u8, icon, "remove")) return "−";
             if (std.mem.eql(u8, icon, "check")) return "✓";
             if (std.mem.eql(u8, icon, "plus") or std.mem.eql(u8, icon, "add")) return "+";
             if (std.mem.eql(u8, icon, "trash")) return "×";
@@ -348,14 +363,15 @@ pub const DiffEditorItemTemplate = struct {
                 defer raw_index += 1;
                 if (!isVisibleAction(action) or !isPrimary(group)) continue;
                 self.toolbar_buttons[index] = .{ .binding = self, .index = raw_index };
-                try self.addToolbarButton(&self.toolbar_buttons[index], actionGlyph(action), action.label(), action.enabled(), action.checked() orelse false);
+                try self.addToolbarButton(&self.toolbar_buttons[index], self.actionGlyph(action), action.label(), action.enabled(), action.checked() orelse false);
                 index += 1;
             };
             if (show_overflow) {
                 self.toolbar_buttons[index] = .{ .binding = self, .index = overflow_index };
                 try self.addToolbarButton(&self.toolbar_buttons[index], "…", "More Actions", true, false);
             }
-            try self.template.actions.setStyle(.{ .display = if (self.toolbar_buttons.len > 0) .flex else .none });
+            try self.template.actions.setStyleField(.display, if (self.toolbar_buttons.len > 0) .flex else .none);
+            try self.updateToolbarHover();
             var first: ?*ToolbarButton = null;
             var previous: ?*ToolbarButton = null;
             for (self.toolbar_buttons) |*button| {
@@ -368,6 +384,23 @@ pub const DiffEditorItemTemplate = struct {
                 if (previous_index != null) _ = button.node.focus();
             } else if (previous_index != null) {
                 _ = self.template.collapse_button.focus();
+            }
+        }
+        // The header and body live on separate surfaces. Mirror the entry's
+        // :hover and :focus-within without changing the action bar's width.
+        pub fn updateToolbarVisibility(self: *Binding) !void {
+            try self.template.actions.setStyleField(.visibility, if (self.hovered or self.item.isFocused() or self.hasHeaderFocus()) .visible else .hidden);
+        }
+        // Horizontal ActionBar labels in src/vs/workbench/browser/media/style.css.
+        fn updateToolbarHover(self: *Binding) !void {
+            const hover = self.template.color("toolbar.hoverBackground", .{ 64, 64, 64 });
+            if (self.template.host.file_toolbar == null and self.template.host.open_file != null) {
+                const open = icon_presentation.icon("go-to-file", "↗");
+                try self.template.actions.setTextContent(if (self.template.config.theme) |theme| theme.icon(open) else open.fallback);
+                try self.template.actions.setHoverStyle(.{ .background = hover });
+            }
+            for (self.toolbar_buttons) |button| {
+                if (button.enabled) try button.node.setHoverStyle(.{ .background = hover });
             }
         }
         fn addToolbarButton(self: *Binding, button: *ToolbarButton, glyph: []const u8, label: []const u8, enabled: bool, checked: bool) !void {
@@ -516,6 +549,7 @@ pub const DiffEditorItemTemplate = struct {
             }
         }
         pub fn updateOptions(self: *Binding) !void {
+            if (self.toolbar_menu != null) try self.rebuildToolbar() else try self.updateToolbarHover();
             if (self.editor) |editor| {
                 _ = try editor.updateOptions(self.template.config.editorOptions(self.item));
                 editor.setThemeColors(self.template.config.theme);
@@ -793,7 +827,7 @@ pub const DiffEditorItemTemplate = struct {
         try self.root.addClass(css.Class.header);
         self.root.asElement().focusable = self.config.variant.headerClickToCollapse;
         if (self.config.variant.headerClickToCollapse) try self.root.setAttribute("role", "button");
-        try self.root.addEventListener(.{ .context = self, .key_down = headerKey, .focus = headerFocused, .blur = headerBlurred });
+        try self.root.addEventListener(.{ .context = self, .key_down = headerKey, .focus_in = headerFocused, .focus_out = headerBlurred });
         self.row = try headerChild(self.root, .header_content, .div);
         self.collapse_button = try headerChild(self.row, .collapse_button, .span);
         try self.collapse_button.setAttribute("role", "button");
@@ -801,12 +835,13 @@ pub const DiffEditorItemTemplate = struct {
         self.collapse_button.asElement().focusable = true;
         try self.collapse_button.addEventListener(.{ .context = self, .mouse_down = collapseClick, .key_down = collapseKey, .focus = actionFocused, .blur = actionBlurred });
         const file_path = try headerChild(self.row, .file_path, .div);
+        self.file_icon = try headerChild(file_path, .title, .span);
         self.primary_path = try headerChild(file_path, .title, .span);
+        self.description = try headerChild(file_path, .title, .span);
         self.status = try headerChild(file_path, .status, .span);
         self.secondary_path = try headerChild(file_path, .title, .span);
         self.actions = try headerChild(self.row, .actions, .span);
         if (self.host.file_toolbar == null) {
-            try self.actions.setTextContent("↗");
             try self.actions.setAttribute("role", "button");
             try self.actions.setAttribute("aria-label", "Go to File");
             self.actions.asElement().focusable = self.host.open_file != null;
@@ -824,18 +859,25 @@ pub const DiffEditorItemTemplate = struct {
         const disclosure = icon_presentation.disclosureIcon(!item.collapsed());
         try self.collapse_button.setTextContent(if (self.config.theme) |theme| theme.icon(disclosure) else disclosure.fallback);
         try self.root.setAttribute("aria-expanded", if (item.collapsed()) "false" else "true");
-        try self.primary_path.setTextContent(if (value.modified != null) modified else original);
+        const path = if (value.modified != null) modified else original;
+        const label = if (self.host.resource_label) |resolve|
+            try resolve(self.host.context, arena.allocator(), path)
+        else
+            Host.ResourceLabel{ .name = path, .description = "" };
+        if (label.icon) |icon| {
+            var bytes: [4]u8 = undefined;
+            const len = try std.unicode.utf8Encode(icon.glyph, &bytes);
+            try self.file_icon.setTextContent(bytes[0..len]);
+            try self.file_icon.setStyle(.{ .color = icon.color, .width = .{ .cells = 2 }, .flex_shrink = 0 });
+        } else try self.file_icon.setStyle(.{ .display = .none });
+        try self.primary_path.setTextContent(label.name);
+        try self.description.setTextContent(label.description);
+        try self.description.setStyle(.{ .display = if (label.description.len != 0) .inline_block else .none, .color = self.color("descriptionForeground", .{ 145, 145, 145 }), .padding = .{ .left = 1 }, .bold = false });
         try self.status.setTextContent(if (value.original == null) "A" else if (value.modified == null) "D" else if (renamed) "R" else "");
         try self.secondary_path.setTextContent(if (renamed) original else "");
-        const separator = self.colorOr("multiDiffEditor.border", self.color("focusBorder", .{ 0, 127, 212 }));
-        try self.root.setStyle(.{
-            .background = self.color("multiDiffEditor.headerBackground", .{ 38, 38, 38 }),
-            .color = self.color("foreground", .{ 204, 204, 204 }),
-            .border = .{ .bottom = 1 },
-            .border_color = separator,
-        });
+        try self.updateHeaderStyle();
         try self.row.setStyle(.{ .bold = item.isActive(), .pointer = if (self.config.variant.headerClickToCollapse) .pointer else .default });
-        try self.primary_path.setStyle(.{ .strikethrough = value.modified == null });
+        try self.primary_path.setStyle(.{ .strikethrough = value.modified == null, .flex_shrink = 0 });
         try self.secondary_path.setStyle(.{ .strikethrough = true, .display = if (renamed) .inline_block else .none });
         const status_color = if (value.original == null)
             self.color("gitDecoration.addedResourceForeground", .{ 72, 126, 2 })
@@ -846,7 +888,17 @@ pub const DiffEditorItemTemplate = struct {
         else
             self.color("foreground", .{ 204, 204, 204 });
         try self.status.setStyle(.{ .display = if (renamed or value.original == null or value.modified == null) .inline_block else .none, .color = status_color });
-        if (self.host.file_toolbar == null) try self.actions.setStyle(.{ .display = if (self.host.open_file != null) .flex else .none });
+        if (self.host.file_toolbar == null) try self.actions.setStyleField(.display, if (self.host.open_file != null) .flex else .none);
+    }
+    fn updateHeaderStyle(self: *Self) !void {
+        const focused = self.root.hasClass(css.Class.header_focused);
+        try self.root.setStyle(.{
+            .background = if (focused)
+                self.colorOr("list.focusBackground", self.color("list.inactiveSelectionBackground", .{ 55, 55, 61 }))
+            else
+                self.color("multiDiffEditor.headerBackground", .{ 38, 38, 38 }),
+            .color = self.color("foreground", .{ 204, 204, 204 }),
+        });
     }
     fn collapseClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
@@ -908,11 +960,15 @@ pub const DiffEditorItemTemplate = struct {
     fn actionBlurred(_: ?*anyopaque, event: *ui.FocusEvent) void {
         if (event.target) |node| node.removeClass(css.Class.focused_action);
     }
-    fn headerFocused(_: ?*anyopaque, event: *ui.FocusEvent) void {
-        if (event.target) |node| node.addClass(css.Class.header_focused) catch {};
+    fn headerFocused(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        self.root.addClass(css.Class.header_focused) catch return;
+        self.updateHeaderStyle() catch {};
     }
-    fn headerBlurred(_: ?*anyopaque, event: *ui.FocusEvent) void {
-        if (event.target) |node| node.removeClass(css.Class.header_focused);
+    fn headerBlurred(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        self.root.removeClass(css.Class.header_focused);
+        self.updateHeaderStyle() catch {};
     }
     pub fn createBinding(self: *Self, item: *model.DocumentDiffItemViewModel, context: vm.IVirtualizedItemBindingContext) !*Binding {
         const height = if (item.isBinary()) binaryFilePlaceholderContentHeight else @max(1, @max(context.initialSize, item.lastTemplateData().expandedContentHeight) -| self.config.outerHeight());
@@ -957,6 +1013,7 @@ pub const DiffEditorItemTemplate = struct {
         binding.options_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, void, self.allocator, item.on_did_change_options.observable(), binding, Binding.onOptionsChangedSignal);
         try self.updateHeader(item);
         try binding.mountToolbar();
+        try binding.updateToolbarVisibility();
         return binding;
     }
 };

@@ -3387,7 +3387,19 @@ a palette item.
   previews receive the window completion queue for asynchronous opens and use
   synchronous loading on restore. The multi-diff contribution binds its
   restored source after mounting and owns the file-list, control and document
-  subscriptions. When a multi-diff pane scrolls out of view, the projected
+  subscriptions. Each sticky file header occupies one terminal row. The
+  workbench supplies the file icon, basename and workspace-relative directory.
+  When the file header or one of its controls has focus, the
+  terminal fills the header with `list.focusBackground` (falling back to
+  `list.inactiveSelectionBackground`) in place of the outline and separator.
+  Hovering or focusing the header or editor reveals the file actions.
+  Enabled actions use `toolbar.hoverBackground` on the hovered button.
+  The active control is cleared before its virtualized binding detaches.
+  The focused inner view supplies the terminal cursor style and receives
+  modal input. Inline deletions leave the modified line number blank. Diff
+  signs use the normal gutter background unless the theme supplies a
+  `diffEditorGutter` color, keeping the sign distinct from its background.
+  When a multi-diff pane scrolls out of view, the projected
   lines remove their hidden-area decorations from the shared text model
   before the pane can be reused. Other views retain their own folded ranges.
   Preferences retains its singleton input across pane lifetimes.
