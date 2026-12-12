@@ -136,6 +136,8 @@ pub const Glyph = struct {
     codepoint: u21,
     color: ui.Color,
     class_name: []const u8,
+    /// A decoration can have pointer styling without being a glyph widget.
+    css_class: ?u16 = null,
     /// Upstream joins every same-line/lane/z class name into one element; the
     /// terminal keeps the joined list while still painting one glyph cell.
     /// Owned by the glyph render result.
@@ -359,6 +361,7 @@ pub const GlyphMarginWidgets = struct {
                     .glyph = .{
                         .codepoint = glyph.codepoint,
                         .color = glyph.color,
+                        .css_class = glyph.css_class,
                         .class_name = class_name,
                         .tooltip = if (decoration.options.glyphMarginHoverMessage) |messages| if (messages.len != 0) messages[0] else null else null,
                     },
@@ -436,6 +439,7 @@ const GlyphSlot = struct {
 const GlyphColor = struct {
     codepoint: u21,
     color: ui.Color,
+    css_class: ?u16 = null,
 };
 
 /// Terminal mapping for the upstream glyph CSS classes. The upstream classes
@@ -445,7 +449,8 @@ pub fn glyphForClass(class_name: []const u8) ?GlyphColor {
         return .{ .codepoint = 0x2699, .color = .{ .r = 110, .g = 164, .b = 118 } };
     }
     if (std.mem.indexOf(u8, class_name, "fold-unchanged") != null) {
-        return .{ .codepoint = 0x25BE, .color = .{ .r = 160, .g = 160, .b = 160 } };
+        const diff_css = @import("../../widget/diffEditor/style_css.zig");
+        return .{ .codepoint = 0x25BE, .color = .{ .r = 160, .g = 160, .b = 160 }, .css_class = @backingInt(diff_css.Class.fold_unchanged) };
     }
     if (std.mem.indexOf(u8, class_name, "error") != null) {
         return .{ .codepoint = 0x25CF, .color = .{ .r = 241, .g = 76, .b = 76 } };

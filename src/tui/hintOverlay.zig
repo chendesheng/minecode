@@ -64,8 +64,11 @@ fn hasMouseListener(node: *const ui.Node) bool {
 fn isCandidate(doc: *ui.Document, node: *ui.Node) bool {
     if (!node.isElement()) return false;
     const element = node.asElementConst();
+    // Only the element declaring the pointer is a target. Descendants
+    // inheriting its cursor should not get duplicate hints.
+    const pointer = node.style().pointer orelse doc.mergedClassStyle(node.classList()).pointer;
     if (!element.focusable and
-        node.style().pointer != .pointer and
+        pointer != .pointer and
         !node.hasClass(tree_css.Class.monaco_tl_row) and
         !hasMouseListener(node))
     {

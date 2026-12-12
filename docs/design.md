@@ -392,8 +392,10 @@ family; those keys report an explicit unavailable status where they are
 mapped. `g.` reads the last change position from the editor undo stack, and
 `gw` is an editor-only word-hint overlay. `F4` adds a TUI-specific flat
 focus-hint overlay over visible DOM focusable/interactive elements and the
-workbench's hit-tested tabs, tree rows and status entries; it is not a Helix or
-VS Code upstream feature.
+workbench's hit-tested tabs, tree rows and status entries. F4 recognizes
+pointer declarations from both class and inline styles, so a fold glyph in
+a diff has its own target. Descendants that only inherit the pointer do
+not get extra labels. The overlay is specific to the terminal workbench.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit

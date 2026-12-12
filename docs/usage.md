@@ -1114,7 +1114,9 @@ and skip brackets inside comments and strings; `< >` text objects require a
 language configuration that declares them.
 Press `F4` for TUI-specific focus hints across the whole workbench: every
 visible focusable/interactive control is labelled at once with a two-character
-label; typing it focuses or activates the control; Escape/Tab/scroll exits.
+label. Typing it focuses or activates the control. In a diff, use the label
+on the gutter triangle to fold an expanded unchanged region. Escape, Tab
+or scrolling exits hint mode.
 See [helix.md](helix.md) for the supported surface and deliberate gaps.
 
 ## JSON, JSONC, TypeScript, and JavaScript

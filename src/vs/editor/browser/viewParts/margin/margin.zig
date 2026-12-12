@@ -660,19 +660,23 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         const next = paint.glyphs[lane];
         const glyph_changed = blk: {
             if (current == null or next == null) break :blk (current == null) != (next == null);
-            break :blk current.?.codepoint != next.?.codepoint or !current.?.color.eql(next.?.color) or current.?.interactive != next.?.interactive;
+            break :blk current.?.codepoint != next.?.codepoint or !current.?.color.eql(next.?.color) or
+                current.?.interactive != next.?.interactive or current.?.css_class != next.?.css_class;
         };
         if (!glyph_changed) continue;
         row.glyphs[lane] = next;
+        const cell = row.glyph_cells[lane];
+        if (current) |old| if (old.css_class) |id| cell.removeClass(id);
         if (next) |glyph| {
             var bytes: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(glyph.codepoint, &bytes) catch 0;
             try row.glyph_texts[lane].setTextContent(bytes[0..len]);
             try row.glyph_texts[lane].setStyle(.{ .color = glyph.color });
-            try row.glyph_cells[lane].setStyleField(.pointer, if (glyph.interactive) .pointer else .default);
-            setDisplay(row.glyph_cells[lane], true);
+            if (glyph.css_class) |id| try cell.addClass(id);
+            try cell.setStyleField(.pointer, if (glyph.interactive) .pointer else null);
+            setDisplay(cell, true);
         } else {
-            setDisplay(row.glyph_cells[lane], false);
+            setDisplay(cell, false);
         }
         changed = true;
     }

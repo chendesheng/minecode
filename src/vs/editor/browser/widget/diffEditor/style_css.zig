@@ -13,6 +13,7 @@ pub const Class = enum(u16) {
     diff_hidden_lines_compact = base + 4,
     breadcrumb_item = base + 5,
     breadcrumb_label = base + 6,
+    fold_unchanged = base + 7,
 };
 
 const drag_handle: ui.Style = .{ .display = .block, .flex_shrink = 0, .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .pointer = .pointer };
@@ -24,6 +25,7 @@ const styles = [_]ui.Style{
     .{ .pointer = .default },
     .{ .pointer = .pointer },
     .{ .white_space = .nowrap, .overflow = .hidden },
+    .{ .pointer = .pointer }, // .fold-unchanged
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

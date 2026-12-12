@@ -74,6 +74,7 @@ test "editor css: sheets register into disjoint class ranges" {
     const disclosure = doc.classStyle(@backingInt(diff_editor.Class.diff_hidden_lines)).?;
     try std.testing.expectEqual(ui.Display.flex, disclosure.display.?);
     try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(diff_editor.Class.bottom)).?.pointer.?);
+    try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(diff_editor.Class.fold_unchanged)).?.pointer.?);
 
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(multi_diff_editor.Class.header_content)).?.display.?);
 
