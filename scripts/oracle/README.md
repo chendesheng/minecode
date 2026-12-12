@@ -38,7 +38,7 @@ gh workflow run record-cassettes.yml -f mode=record -f target=helix
 `src/vs/editor/contrib/helix/test/data/oracle/`, then run:
 
 ```sh
-python3 scripts/oracle/generate_cassette_index.py
+zig run scripts/oracle/generate_cassette_index.zig
 zig build test-oracle
 ```
 
@@ -65,15 +65,19 @@ case-sensitive `case` ID (`append_A`) and key tokens (`A`) unchanged.
 The Neovim recorder accepts the original ID or the portable filename stem;
 both recorders preserve the input filename in their output.
 
-Adding or removing a cassette requires regenerating the embedded index:
+After adding or removing a cassette, regenerate the embedded indexes from
+the checkout root. The generator and its tests require only Zig and Git.
 
 ```sh
-python3 scripts/oracle/generate_cassette_index.py
-python3 scripts/oracle/generate_cassette_index.py --check
+zig run scripts/oracle/generate_cassette_index.zig
+zig run scripts/oracle/generate_cassette_index.zig -- --check
+zig test scripts/oracle/generate_cassette_index.zig
 ```
 
-The index check validates the Git index as well as the directory, so it rejects
-case aliases even if a case-insensitive checkout hides one of them.
+The read-only `--check` command validates both directories and the Git index,
+so it rejects case aliases even if a case-insensitive checkout hides one of
+them. CI runs this check before either reference recorder starts. Only the
+Neovim recorder needs Python.
 
 The corpus is a curated set plus generated coverage variants (348 Vim and 313
 Helix cassettes, including 28 local-release candidate Helix recordings; the 15

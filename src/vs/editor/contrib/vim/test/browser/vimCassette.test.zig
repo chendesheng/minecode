@@ -14,7 +14,7 @@ test "Vim cassette: reference corpus" {
     defer arena.deinit();
 
     if (cassettes.files.len == 0) {
-        std.debug.print("\nno embedded cassettes; run scripts/oracle/generate_cassette_index.py\n", .{});
+        std.debug.print("\nno embedded cassettes; regenerate with 'zig run scripts/oracle/generate_cassette_index.zig'\n", .{});
         return error.SkipZigTest;
     }
 

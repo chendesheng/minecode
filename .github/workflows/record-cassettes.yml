@@ -29,16 +29,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check-indexes:
+    name: Check portable cassette filenames and indexes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          use-cache: false
+      - run: zig run scripts/oracle/generate_cassette_index.zig -- --check
+
   vim:
     name: Neovim cassettes
+    needs: check-indexes
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'vim'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - name: Check portable cassette filenames and indexes
-        run: python3 scripts/oracle/generate_cassette_index.py --check
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -74,14 +84,13 @@ jobs:
 
   helix:
     name: Helix cassettes
+    needs: check-indexes
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'helix'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - name: Check portable cassette filenames and indexes
-        run: python3 scripts/oracle/generate_cassette_index.py --check
       - name: Initialize the pinned Helix submodule
         run: git submodule update --init --depth 1 helix
       - name: Verify the pin and apply the recorder patch
