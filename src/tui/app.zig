@@ -42,6 +42,7 @@ const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const logger = @import("../vs/platform/log/common/fileLog.zig");
 const log_module = @import("../vs/platform/log/common/log.zig");
+const native_window = @import("../vs/workbench/electron-browser/window.zig");
 const cli_mod = @import("../vs/code/node/cli.zig");
 const env_argv = @import("../vs/platform/environment/node/argv.zig");
 const env_argv_helper = @import("../vs/platform/environment/node/argvHelper.zig");
@@ -463,13 +464,24 @@ pub fn main(init: std.process.Init) !u8 {
         paths.items.len,
     });
 
+    // Keep requested file identities and the exit outcome across Reload Window.
+    if (args.editor) {
+        const files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+        for (paths.items) |*path| path.* = try files.absolutePath(args.arena.allocator(), io, path.*);
+    }
+    var invocation = if (args.editor) try native_window.EditorInvocation.init(allocator, paths.items) else null;
+    defer if (invocation) |*value| value.deinit(allocator);
     var reload_state = ReloadState{};
     defer reload_state.deinit(allocator);
     while (true) {
         var next_reload_state: ReloadState = .{};
         errdefer next_reload_state.deinit(allocator);
-        const status = try runWindow(init, allocator, &args, &profile, paths.items, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state);
-        if (status != reload_status) return status;
+        const status = runWindow(init, allocator, &args, &profile, paths.items, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state, if (invocation) |*value| value else null) catch |err| {
+            if (!args.editor) return err;
+            try streams.stderr.print("minecode --editor: {s}\n", .{@errorName(err)});
+            return 1;
+        };
+        if (status != reload_status) return if (status == 0 and invocation != null) invocation.?.exitStatus() else status;
         // Old startup options and layout strings remain live until the old
         // window has disposed all its listeners, parts and services.
         reload_state.deinit(allocator);
@@ -567,7 +579,7 @@ fn suspendToBackground(context: *anyopaque) !void {
     try host.out.flush();
 }
 
-fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState) !u8 {
+fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     const reloading = reload_state.part != null;
@@ -587,6 +599,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     if (reloading) {
         for (reload_state.folders) |folder| try folders.append(allocator, try allocator.dupe(u8, folder));
     } else try classifyPaths(allocator, io, cwd_path, paths, &folders, &files);
+
+    if (args.editor and folders.items.len != 0) return error.ExpectedFile;
 
     const merge_request: ?struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 } =
         if (files.items.len == 4 and folders.items.len == 0)
@@ -769,7 +783,10 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         empty_identity = try std.fmt.allocPrint(allocator, ".minecode-window-{x}", .{hash.final()});
     }
     const identity = args.session orelse empty_identity;
-    const workspace_storage_path = if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, identity) else null;
+    // External editors have no workspace memento, disk backups or saved
+    // layout. Without a backup tracker the normal shutdown veto asks to save.
+    const workspace_profile = if (args.editor) null else profile.user_data_dir;
+    const workspace_storage_path = if (workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, identity) else null;
     defer if (workspace_storage_path) |path| allocator.free(path);
     // Explicit session files have an independent backup identity even in the
     // same folder workspace. Layout storage remains workspace scoped.
@@ -932,7 +949,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
 
     try workbench.prepareSidebarFromWorkspace();
     const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;
-    var layout_storage: ?LayoutStorage = if (profile.user_data_dir) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, identity) else null;
+    var layout_storage: ?LayoutStorage = if (workspace_profile) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, identity) else null;
     defer if (layout_storage) |*storage| storage.deinit();
     var saved_layout: ?@import("../vs/workbench/browser/layout.zig").Layout.WorkspaceState = null;
     if (layout_storage) |*storage| {
@@ -987,7 +1004,9 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
             try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
         } else {
             for (files.items) |path| {
-                if (args.goto) {
+                if (args.editor) {
+                    try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
+                } else if (args.goto) {
                     try openGotoPath(allocator, workbench, path);
                 } else {
                     try workbench.openPath(path);
@@ -1172,6 +1191,11 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         }.now },
     };
     workbench.core.provideRestoreState(&restore_timer, saved_layout) catch |err| report(log_service, "workbench restore failed: {s}", .{@errorName(err)});
+    // Apply the launch request once, after restoration and before first paint.
+    if (args.zen and !reloading and !workbench.layout.isZenModeActive()) try workbench.layout_api.toggleZenMode();
+    var wait_window: native_window.WaitWindow = undefined;
+    if (invocation) |value| try wait_window.trackClosedWaitFiles(value, allocator, io, &workbench.window_events, &workbench.editor_api, &workbench.working_copy_service, workbench.dialog_api, workbench.host_api);
+    defer if (invocation != null) wait_window.deinit();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
     if (workbench.activeTab()) |active| try active.view.refresh();
@@ -3397,4 +3421,113 @@ test "app: decoded mouse reports carry UI click counts" {
     try std.testing.expectEqual(@as(usize, 1), details[1]);
     try std.testing.expectEqual(@as(usize, 2), details[2]);
     try std.testing.expectEqual(@as(usize, 2), details[3]);
+}
+
+test "app: external editor flags preserve literal filenames and reject incompatible launches" {
+    const a = std.testing.allocator;
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    const streams = cli_mod.Streams{ .stdout = &writer, .stderr = &writer };
+    const result = try cli_mod.dispatch(a, std.testing.io, &.{ "--editor", "--zen", "--", "a b", "--diff" }, .{}, streams, true);
+    var args = result.launch;
+    defer args.deinit();
+    try std.testing.expect(args.editor and args.zen and !args.diff);
+    try std.testing.expectEqual(@as(usize, 2), args.positionals.len);
+    try std.testing.expectEqualStrings("a b", args.positionals[0]);
+    try std.testing.expectEqualStrings("--diff", args.positionals[1]);
+    var zen = (try cli_mod.dispatch(a, std.testing.io, &.{"--zen"}, .{}, streams, true)).launch;
+    defer zen.deinit();
+    try std.testing.expect(zen.zen and !zen.editor);
+    for ([_][]const []const u8{
+        &.{"--editor"},
+        &.{ "--editor", "--preview", "file" },
+        &.{ "--editor", "--session", "state", "file" },
+        &.{ "--editor", "--diff", "a", "b" },
+        &.{ "--editor", "--merge", "a", "b", "c", "d" },
+        &.{ "--zen", "--preview", "file" },
+    }) |invalid| {
+        const rejected = try cli_mod.dispatch(a, std.testing.io, invalid, .{}, streams, true);
+        try std.testing.expectEqual(@as(u8, 1), rejected.handled);
+    }
+}
+
+fn expectExternalEditorShutdown(wb: *Workbench) !void {
+    var exit = ShutdownExit{};
+    const listener = try wb.core.on_did_shutdown.listenDisposable(&exit, ShutdownExit.onDidShutdown);
+    defer listener.dispose();
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (!exit.requested) {
+        const now = time_compat.milliTimestamp(std.testing.io);
+        if (now >= deadline) return error.QuitTimeout;
+        _ = try wb.window_events.dispatchChecked(now);
+        if (!exit.requested) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
+test "app: external editor waits for all requested files and remembers discard after cancel" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "one" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "two" });
+    const first = try tmp.dir.realPathFileAlloc(io, "first.txt", a);
+    defer a.free(first);
+    const second = try tmp.dir.realPathFileAlloc(io, "second.txt", a);
+    defer a.free(second);
+    const paths = &[_][]const u8{ first, second };
+    const window = try TestWindow.init(a, io, paths, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    var invocation = try native_window.EditorInvocation.init(a, paths);
+    defer invocation.deinit(a);
+    var wait: native_window.WaitWindow = undefined;
+    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+    defer wait.deinit();
+    try wb.activeTab().?.editor.insertText("extra");
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wb.isDialogOpen());
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    try std.testing.expect(!invocation.discarded and wb.tabCount() == 2);
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    var down = ui.KeyEvent{ .key = .down };
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+    try std.testing.expect(invocation.discarded and !wb.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wait.shutdown.at != null);
+    try expectExternalEditorShutdown(wb);
+    try std.testing.expectEqual(@as(u8, 1), invocation.exitStatus());
+}
+
+test "app: external editor waits for a dirty working copy after its tab closes" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "pending.txt", .data = "old" });
+    const path = try tmp.dir.realPathFileAlloc(io, "pending.txt", a);
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.insertText("new");
+    var invocation = try native_window.EditorInvocation.init(a, &.{path});
+    defer invocation.deinit(a);
+    // Model the interval after the last close but before auto-save completes.
+    invocation.resources[0].closed = true;
+    var wait: native_window.WaitWindow = undefined;
+    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+    defer wait.deinit();
+    try std.testing.expect(wait.shutdown.at == null);
+    try editor.save();
+    try std.testing.expect(wait.shutdown.at != null);
+    try expectExternalEditorShutdown(wb);
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expectEqual(@as(u8, 0), invocation.exitStatus());
 }

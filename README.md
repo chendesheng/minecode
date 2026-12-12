@@ -71,6 +71,10 @@ scripts/install.sh --local                     # build ReleaseFast and install t
 scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 ```
 
+Use `minecode --zen` to start in Zen Mode. For programs that launch
+[`$EDITOR`](docs/usage.md#use-minecode-as-editor), `minecode --editor --zen -- file`
+waits for the requested files to close and reports discarded edits to the caller.
+
 Run package targets from the repository root to share its Zig cache, e.g.
 `zig build ui-examples`, `zig build textmate-test`, or `zig build minimist-test`.
 

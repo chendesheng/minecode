@@ -3937,6 +3937,18 @@ hand-written in the terminal shell:
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping
   original/modified order. `--merge` opens the result operand and attaches the
   ported `MergeEditorModel` through `mergeEditorSession.zig`.
+- Two terminal-only switches reuse workbench services. `--zen` enters Zen
+  Mode through the layout service after restoration and before first paint,
+  unless already active. Reload respects the current layout.
+- `--editor` omits workspace storage, automatic sessions and disk backups
+  for the invocation. Its normal shutdown veto therefore asks about unsaved
+  work. `browser/editor.zig` ports `whenEditorClosed` with file identity,
+  both diff sides and working-copy dirty events. A split keeps the caller
+  waiting until its final view closes. `electron-browser/window.zig` schedules
+  host shutdown after the close event instead of deleting a desktop wait
+  marker. The process retains explicit Don't Save decisions across reloads
+  and exits with failure after shutdown completes. This is independent of
+  the desktop CLI's `--wait` marker protocol.
 - The extension-management CLI lives in
   `src/vs/platform/extensionManagement/common/extensionManagementCLI.zig` and
   uses `extensionsScannerService`, the transactional installer and the Open VSX

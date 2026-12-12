@@ -87,6 +87,8 @@ pub const IDialogService = struct {
     confirm_fn: *const fn (*anyopaque, IConfirmation, ConfirmationHandler) anyerror!IDialogHandle,
     on_will_show_dialog: *Emitter(void),
     on_did_show_dialog: *Emitter(void),
+    /// Terminal callers can distinguish an explicit discard from a clean close.
+    on_did_confirm_save: ?*Emitter(ConfirmResult) = null,
 
     pub fn hasDialog(self: IDialogService) bool {
         return self.has_dialog(self.context);

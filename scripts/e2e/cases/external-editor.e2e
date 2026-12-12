@@ -1,0 +1,70 @@
+# Pass literal CLI switches without adding a workspace folder.
+file "editor request.txt" "ExternalEditorMarker\n"
+launch --no-workspace "--editor" "--zen" "--" "editor request.txt"
+expect-all
+    expect screen(text="ExternalEditorMarker") has-cursor
+    expect-not screen() "Ln 1, Col"
+end
+type "Saved "
+expect screen() "Saved ExternalEditorMarker"
+type Ctrl+W
+expect screen() "Don't Save"
+type Escape
+expect-not screen() "Don't Save"
+type Ctrl+W
+expect screen() "Don't Save"
+type Enter
+expect app() stopped
+expect file("editor request.txt") equals "Saved ExternalEditorMarker\n"
+
+# External Zen Mode did not persist in the normal file window.
+launch --no-workspace "editor request.txt"
+expect screen(.status) "Ln 1, Col 1"
+type Alt+Q
+expect app() stopped
+
+# Restoring an already active Zen layout must not toggle it off.
+launch --no-workspace "--zen" "editor request.txt"
+expect screen() "Saved ExternalEditorMarker"
+expect-not screen() "Ln 1, Col"
+type Alt+Q
+expect app() stopped
+launch --no-workspace "--zen" "editor request.txt"
+expect screen() "Saved ExternalEditorMarker"
+expect-not screen() "Ln 1, Col"
+type Ctrl+K "z"
+expect screen(.status) "Ln 1, Col 1"
+type Alt+Q
+expect app() stopped
+
+# A normal Hot Exit backup is neither read nor replaced by an invocation
+# for the same file. Quit while the external editor's save is in flight.
+file backup.txt "DiskMarker\n"
+launch --no-workspace backup.txt
+expect screen(text="DiskMarker") has-cursor
+type "Unsaved "
+expect screen() "Unsaved DiskMarker"
+type Alt+Q
+expect app() stopped
+expect file("backup.txt") equals "DiskMarker\n"
+launch --no-workspace "--editor" backup.txt
+expect screen(text="DiskMarker") has-cursor
+expect-not screen() "Unsaved DiskMarker"
+type Ctrl+W
+expect app() stopped
+launch --no-workspace backup.txt
+expect screen() "Unsaved DiskMarker"
+type Ctrl+W
+expect screen() "Don't Save"
+type Down Enter
+expect-not screen() "Don't Save"
+type Alt+Q
+expect app() stopped
+
+launch --no-workspace "--editor" backup.txt
+expect screen(text="DiskMarker") has-cursor
+type "Write "
+expect screen() "Write DiskMarker"
+type Ctrl+S Alt+Q
+expect app() stopped
+expect file("backup.txt") equals "Write DiskMarker\n"

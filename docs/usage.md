@@ -36,6 +36,8 @@ minecode                              # open the current directory
 minecode [<folder>] [<file>...]
 minecode --session <file> [<folder>] [<file>...]
 minecode --preview <file>
+minecode --zen [<folder>] [<file>...]
+minecode --editor [--zen] [--] <file>...
 minecode -g <file:line[:character]> [<file>...]
 minecode -d <original> <modified>
 minecode -m <input1> <input2> <base> <result>
@@ -62,6 +64,37 @@ and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and
 does not add the current directory. Without `--session`, the workspace profile
 keeps the editor group state automatically. `--preview` opens a single file read-only.
+
+`--zen` enters Zen Mode before the first frame, using your `zenMode.*` settings.
+Use `Ctrl+K Z` to toggle it or press Escape twice to leave it.
+
+### Use Minecode as $EDITOR
+
+`minecode --editor` opens the requested files as editable tabs in a fresh
+window. It returns to the calling program when you close those files or
+quit with `Alt+Q`. Saving alone keeps the window open. The window uses your
+normal settings and extensions and skips session restore, layout storage
+and Hot Exit backups. A new file is created on save.
+
+To start in Zen Mode, put an executable script named `minecode-editor`
+on your `PATH` with these contents.
+
+```sh
+#!/bin/sh
+exec minecode --editor --zen -- "$@"
+```
+
+Set `export EDITOR=minecode-editor` in your shell configuration. Omit
+`--zen` from the script for the normal layout. Git uses this setting when
+`GIT_EDITOR`, `core.editor` and `VISUAL` are unset.
+
+Closing a clean file or saving successfully returns status 0 once the
+window exits. Choosing **Don't Save** returns status 1 when the window
+exits, even if other files were saved. Previously saved changes remain on
+disk. **Cancel** or a failed save keeps the editor open. Startup and file
+open errors return a nonzero status.
+
+### Window and session behavior
 
 **Developer: Restart Extension Host** restarts the Node host and replays
 activation events without closing editors or integrated terminals.

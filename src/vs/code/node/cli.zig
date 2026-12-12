@@ -57,6 +57,8 @@ const supported_help_options = [_][]const u8{
     "update-extensions",
     "enable-proposed-api",
     "version",
+    "editor",
+    "zen",
     "preview",
     "session",
 };
@@ -132,6 +134,17 @@ pub fn dispatch(
         try streams.stdout.print("{s}\n", .{message});
         args.deinit();
         return .{ .handled = 0 };
+    }
+
+    if (args.editor and (args.positionals.len == 0 or args.preview or args.session != null or args.diff or args.merge or args.goto or args.isExtensionManagementCommand())) {
+        try streams.stderr.print("Usage: minecode --editor [--zen] [--] <file>...\n", .{});
+        args.deinit();
+        return .{ .handled = 1 };
+    }
+    if (args.zen and args.preview) {
+        try streams.stderr.print("--zen requires a workbench window.\n", .{});
+        args.deinit();
+        return .{ .handled = 1 };
     }
 
     if (args.isExtensionManagementCommand()) {

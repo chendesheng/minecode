@@ -301,8 +301,9 @@ pub const OPTIONS = [_]Entry{
     string("trace-startup-duration", .{}),
     string("xdg-portal-required-version", .{}),
 
-    // Minecode additions: the terminal reads `--preview` and `--session`
-    // itself; upstream `code` has no counterpart for either switch.
+    // Minecode additions for terminal launches.
+    flag("editor", .{ .cat = .options, .description = "Edit files for a calling program and return when they close. Discarding changes returns failure." }),
+    flag("zen", .{ .cat = .options, .description = "Start the workbench in Zen Mode." }),
     flag("preview", .{ .cat = .options, .description = "Open a single file in the read-only terminal preview." }),
     string("session", .{ .cat = .options, .args = &.{"file"}, .description = "Restore the saved editor group from a session file." }),
 };
@@ -936,6 +937,8 @@ pub fn parseNativeArgs(allocator: Allocator, args: []const []const u8, reporter:
     result.folder_uri = parsed.getStrings("folder-uri");
     result.file_uri = parsed.getStrings("file-uri");
 
+    result.editor = parsed.getBool("editor");
+    result.zen = parsed.getBool("zen");
     result.preview = parsed.getBool("preview");
     result.session = parsed.getString("session");
     return result;

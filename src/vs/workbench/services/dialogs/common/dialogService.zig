@@ -7,13 +7,15 @@ const DialogsModel = @import("../../../common/dialogs.zig").DialogsModel;
 
 pub const DialogService = struct {
     model: DialogsModel,
+    on_did_confirm_save: @import("../../../../base/common/event.zig").Emitter(dialogs.ConfirmResult),
 
     pub fn init(allocator: std.mem.Allocator) DialogService {
-        return .{ .model = DialogsModel.init(allocator) };
+        return .{ .model = DialogsModel.init(allocator), .on_did_confirm_save = .init(allocator) };
     }
 
     pub fn deinit(self: *DialogService) void {
         self.model.deinit();
+        self.on_did_confirm_save.deinit();
     }
 
     pub fn hasDialog(self: *const DialogService) bool {
@@ -40,6 +42,7 @@ pub const DialogService = struct {
             .prompt_fn = promptContext,
             .confirm_fn = confirmContext,
             .on_will_show_dialog = &self.model.on_will_show_dialog,
+            .on_did_confirm_save = &self.on_did_confirm_save,
             .on_did_show_dialog = &self.model.on_did_show_dialog,
         };
     }

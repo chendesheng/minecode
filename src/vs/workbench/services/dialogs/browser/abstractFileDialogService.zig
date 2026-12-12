@@ -21,7 +21,7 @@ pub fn showSaveConfirm(allocator: std.mem.Allocator, dialog_service: dialogs.IDi
     defer prompt.deinit();
     const callback = try allocator.create(Callback);
     errdefer allocator.destroy(callback);
-    callback.* = .{ .allocator = allocator, .handler = handler };
+    callback.* = .{ .allocator = allocator, .handler = handler, .dialogs = dialog_service };
     return try dialog_service.prompt(.{
         .message = prompt.message,
         .detail = prompt.detail,
@@ -32,14 +32,17 @@ pub fn showSaveConfirm(allocator: std.mem.Allocator, dialog_service: dialogs.IDi
 const Callback = struct {
     allocator: std.mem.Allocator,
     handler: SaveConfirmHandler,
+    dialogs: dialogs.IDialogService,
 
     fn complete(context: *anyopaque, selected: ?usize) void {
         const self: *Callback = @ptrCast(@alignCast(context));
-        self.handler.complete(self.handler.context, switch (selected orelse 2) {
+        const result: dialogs.ConfirmResult = switch (selected orelse 2) {
             0 => .SAVE,
             1 => .DONT_SAVE,
             else => .CANCEL,
-        });
+        };
+        if (self.dialogs.on_did_confirm_save) |event| event.fire(result) catch {};
+        self.handler.complete(self.handler.context, result);
     }
 
     fn dispose(context: *anyopaque) void {
