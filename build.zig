@@ -510,18 +510,13 @@ fn isDeferredOrTestExtension(name: []const u8) bool {
 
 /// The Node extension host is a runtime asset, not a Zig artifact: bundling it
 /// needs Node and the `host/` npm dependencies. Keep it behind an explicit step
-/// so `zig build` stays hermetic. The bundle always reads the pinned `vscode/`
-/// submodule, which is the source the generated RPC table comes from.
+/// so `zig build` stays hermetic. CI supplies bundles built from the same
+/// pinned checkout and still stages the target-specific runtime below.
 fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build.ResolvedTarget) *std.Build.Step {
     const host_step = b.step("host", "Bundle the Node extension host (host/dist/extensionHost.mjs)");
-    const host_build = b.addSystemCommand(&.{ "node", "build.js" });
-    host_build.setCwd(b.path("host"));
+    const prebuilt = b.option(bool, "prebuilt-host", "Install existing host/dist bundles without rebuilding them") orelse false;
     const runtime_dir = "lib/minecode";
-    const extensions_build = b.addSystemCommand(&.{ "node", "build-builtin-extensions.js" });
-    extensions_build.setCwd(b.path("host"));
-    if (gallery_extensions) extensions_build.addArg("--gallery-extensions");
     const install_host = b.addInstallFile(b.path("host/dist/extensionHost.mjs"), runtime_dir ++ "/extensionHost.mjs");
-    install_host.step.dependOn(&host_build.step);
     host_step.dependOn(&install_host.step);
     const math_renderer = b.addInstallFile(b.path("host/render-math.mjs"), runtime_dir ++ "/render-math.mjs");
     host_step.dependOn(&math_renderer.step);
@@ -532,7 +527,15 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build
         .install_dir = .prefix,
         .install_subdir = runtime_dir ++ "/extensions",
     });
-    install_extensions.step.dependOn(&extensions_build.step);
+    if (!prebuilt) {
+        const host_build = b.addSystemCommand(&.{ "node", "build.js" });
+        host_build.setCwd(b.path("host"));
+        install_host.step.dependOn(&host_build.step);
+        const extensions_build = b.addSystemCommand(&.{ "node", "build-builtin-extensions.js" });
+        extensions_build.setCwd(b.path("host"));
+        if (gallery_extensions) extensions_build.addArg("--gallery-extensions");
+        install_extensions.step.dependOn(&extensions_build.step);
+    }
     host_step.dependOn(&install_extensions.step);
     const runtime = b.addSystemCommand(&.{"node"});
     runtime.addFileArg(b.path("host/runtime/stage.mjs"));

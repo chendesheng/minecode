@@ -5,6 +5,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stageMsal } from './native.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const upstream = path.resolve(here, '../vscode/extensions');
@@ -107,21 +108,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     await bundleExtension('microsoft-authentication', 'dist/extension.js', [], {
         keytar: path.join(upstream, 'microsoft-authentication/packageMocks/keytar/index.js')
     }, ['electron', './msal-node-runtime']);
-    // Native MSAL binaries must match the release target, not the runner that
-    // happens to build a cross-compiled binary (for example aarch64 musl on an
-    // x86_64 Linux runner).
-    const targetPlatform = process.env.MINECODE_TARGET_PLATFORM || process.platform;
-    const targetArch = process.env.MINECODE_TARGET_ARCH || process.arch;
-    const platformFolder = { darwin: 'macos', win32: 'windows', linux: 'linux' }[targetPlatform];
-    if (platformFolder) {
-        const source = path.join(modules, '@azure/msal-node-runtime/dist', platformFolder, targetArch);
-        const binaries = await readdir(source).catch(error => {
-            if (error.code === 'ENOENT') return [];
-            throw error;
-        });
-        for (const binary of binaries.filter(name => /^(lib)?msal.*\.(node|dll|dylib|so)$/.test(name))) {
-            await cp(path.join(source, binary), path.join(destination, 'microsoft-authentication/dist', binary));
-        }
+    if (!process.argv.includes('--portable')) {
+        await stageMsal(path.join(modules, '@azure/msal-node-runtime/dist'), destination);
     }
     await bundleExtension('terminal-suggest', 'dist/terminalSuggestMain.js');
     await bundleExtension('simple-browser', 'dist/extension.js');
