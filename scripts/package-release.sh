@@ -132,7 +132,7 @@ copy_license() {
     fi
 }
 copy_license "$root/vscode/LICENSE.txt" "vscode-LICENSE.txt"
-copy_license "$root/vscode-textmate/LICENSE.md" "vscode-textmate-LICENSE.md"
+cp "$root/textmate/LICENSE.md" "$stage/licenses/vscode-textmate-LICENSE.md"
 copy_license "$root/third_party/pcre2/LICENCE.md" "pcre2-LICENCE.md"
 copy_license "$root/third_party/zlob/LICENSE" "zlob-LICENSE"
 copy_license "$root/third_party/oniguruma/COPYING" "oniguruma-COPYING"

@@ -302,3 +302,5 @@ too large for syncing, or the tokenizer has no TextMate grammar.
 
 `vscode-textmate` is MIT-licensed. Ported files retain the upstream copyright
 notice and the port is distributed under the repository's license.
+Release packaging uses [the pinned upstream license](LICENSE.md). Check this
+copy when updating the upstream pin.
