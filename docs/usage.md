@@ -389,37 +389,36 @@ Run the actual installed ReleaseFast application (not `zig-out/bin/minecode`)
 in a disposable POSIX terminal:
 
 ```sh
-python3 -m venv /tmp/minecode-e2e-venv
-/tmp/minecode-e2e-venv/bin/python -m pip install -r scripts/e2e/requirements.txt
 zig build host
 scripts/install.sh --local --output-dir /tmp/minecode-e2e
-/tmp/minecode-e2e-venv/bin/python scripts/e2e/run.py --install-dir /tmp/minecode-e2e
+zig build test-e2e -- --install-dir /tmp/minecode-e2e
 ```
 
 `--output-dir` works in both installer modes and defaults to `~/.local`.
 The launcher is at `<output-dir>/bin/minecode`; runtime assets remain beside
 the installed executable under `<output-dir>/opt/minecode/`.
-The test runner requires the installed Node host. The TypeScript gallery case installs its own server.
-It creates a fresh workspace, HOME, profile, and extensions directory for
-each workflow; it never edits the normal installation or user configuration.
+The test runner requires the installed Node host. The TypeScript gallery case
+installs its own server. The runner uses the same process pool as the unit
+tests. It creates a fresh workspace, HOME, profile and extensions directory
+for each script. Steps and relaunches in the same script run in order.
+Use `zig build test-e2e -Dtest-workers=4 -- --install-dir /tmp/minecode-e2e`
+to limit concurrency to four scripts, or `-Dtest-workers=1` to run serially.
 
 Each installed TUI workflow is a plain-text `.e2e` script under
-`scripts/e2e/cases/`. See the [DSL command reference](../scripts/e2e/README.md)
+`scripts/e2e/`. See the [DSL command reference](../scripts/e2e/README.md)
 for writing new tests, selecting screen content, and running custom scripts.
 Use `--check` to validate syntax without launching the application.
 
 Use `--list` to enumerate workflows and `--test editor --test terminal`
 to select tests (glob patterns are also accepted). Use `--artifacts-dir DIR`
 to retain the last screen, raw terminal output, input sequence, and application
-logs for failures. The six standalone `host/test-*.py` smoke scripts also take
-`--install-dir /tmp/minecode-e2e`. Use the same Python virtual environment
-when running them; some have additional prerequisites (for example Lynx for
-the Simple Browser test).
+logs for failures. The optional `--suite languages` and `--suite smoke` runs
+cover the installed catalog, themes, external CLI commands, Copilot, and
+Simple Browser. The browser test requires Lynx. The default suite includes
+terminal suggestions and the platform-specific task workflow.
 
-CI runs the installed TUI suite on Linux and macOS. Its PTY driver currently
-uses the POSIX terminal API, so Windows installed TUI coverage is not yet
-available; the complete native and extension-host suites continue to run on
-all three platforms.
+CI stages the installed TUI suite on Linux, macOS and Windows. The runner
+uses a POSIX PTY on Linux and macOS and ConPTY on Windows.
 
 ## Key reference
 
@@ -635,9 +634,9 @@ and grammar fallbacks.
 
 ```sh
 cd host && npm ci                          # esbuild, @vscode/ripgrep, @vscode/spdlog
-cd .. && zig build host                    # bundles from the pinned vscode/ submodule
+cd .. && zig build host -Dgallery-extensions=false  # include pinned language servers and TypeScript SDK
 zig build run -- [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
-zig build test-e2e                        # boots the Node host and runs TypeScript extension interop
+zig build test-extension-host             # boots the Node host and runs TypeScript extension interop
 ```
 
 The native binary resolves executable extensions from its install prefix.
@@ -694,7 +693,7 @@ Windows CI includes a pinned Node-host startup and extension activation/RPC
 interop test. The integrated terminal's PTY support remains a separate
 Windows gap. Host stderr is written to `<data dir>/extension-host.log`, normally
 `<user-data-dir>/logs/extension-host.log`, so it cannot corrupt the TUI frame.
-`zig build test-e2e` is skipped unless `host/dist/extensionHost.mjs` and the
+`zig build test-extension-host` is skipped unless `host/dist/extensionHost.mjs` and the
 TypeScript extension fixture are present.
 
 See [design.md](design.md#node-extension-host-experimental) for the transport,

@@ -100,7 +100,7 @@ user extension. All four are npm/Node-based user extensions, not native ports.
 
   ```sh
   MINECODE_E2E_GALLERY_EXTENSIONS=/path/to/unpacked/extensions \
-    zig build test-e2e -De2e-progress=true --summary all
+    zig build test-extension-host -Dinterop-progress=true --summary all
   ```
 
   The selected four packages are activated as user extensions; other tests

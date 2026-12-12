@@ -1,0 +1,24 @@
+# platforms: linux, macos
+file sample.txt "ExternalCliFixture\n"
+sh <<SETUP
+    set -e
+    cat > "../bin/gh" <<'CLI'
+    #!/bin/sh
+    pwd > cwd
+    printf '%s\n' "$@" > args
+    trap 'echo stopped > stopped; exit 0' INT
+    echo cli-fixture-ready
+    while :; do sleep 1; done
+    CLI
+    chmod 700 "../bin/gh"
+SETUP
+launch sample.txt
+expect screen() "ExternalCliFixture"
+type Ctrl+P ">Publish to GitHub"
+expect screen(.picker) "Publish to GitHub"
+type Enter
+expect screen() "cli-fixture-ready"
+expect file("args") equals "repo\ncreate\n"
+sh "test \"$(cat cwd)\" = \"$PWD\""
+type Ctrl+C
+expect file("stopped") equals "stopped\n" --timeout 10

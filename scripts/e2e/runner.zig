@@ -1,0 +1,232 @@
+//! Execute a validated script, with one fixture spanning every launch.
+const std = @import("std");
+const dsl = @import("dsl.zig");
+const smoke = @import("smoke.zig");
+const fixture = @import("fixture.zig");
+const screen = @import("screen.zig");
+const Session = @import("session.zig");
+const Str = dsl.Str;
+const eq = dsl.eq;
+const Step = dsl.Step;
+const Io = std.Io;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const join = std.fs.path.join;
+const cwd = Io.Dir.cwd;
+const now = fixture.now;
+const Watch = opaque {};
+extern fn e2e_watch_start(root: [*:0]const u8, log: [*:0]const u8) ?*Watch;
+extern fn e2e_watch_drain(w: *Watch) c_int;
+extern fn e2e_watch_stop(w: *Watch) void;
+const Runner = @This();
+f: *fixture.Fixture,
+app: ?*Session = null,
+watch: ?*Watch = null,
+watch_log: Str = "",
+remembered: std.StringHashMapUnmanaged(Str) = .empty,
+launches: usize = 0,
+track: bool = false,
+at: *dsl.Location,
+
+pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, steps: []const Step, at: *dsl.Location) !void {
+    var f = try fixture.Fixture.init(a, io, env, root, launcher, artifacts);
+    try smoke.setup(&f, smoke_name, dependencies);
+    var site: smoke.Site = undefined;
+    const browser = eq(smoke_name, "simple-browser");
+    if (browser) try site.start(&f, steps);
+    defer if (browser) site.stop(io);
+    var r = Runner{ .f = &f, .at = at };
+    defer if (r.app) |app| app.deinit();
+    defer r.stopWatch() catch |err| std.debug.print("Error closing fswatch: {s}\n", .{@errorName(err)});
+    errdefer if (r.app) |app| app.dump() catch |err| std.debug.print("Error writing terminal dump: {s}\n", .{@errorName(err)});
+    for (steps) |s| {
+        if (s.cmd == .process or s.cmd == .children) r.track = true;
+        if (s.cmd == .@"install-extension" and dsl.starts(s.args[0], "devsense.composer-php-vscode")) {
+            if (env.get("MINECODE_GALLERY_COMPOSER_PHAR")) |p| try f.env.put("MINECODE_GALLERY_COMPOSER_PHAR", try cwd().realPathFileAlloc(io, p, a));
+        }
+    }
+    var i: usize = 0;
+    while (i < steps.len) {
+        const s = steps[i];
+        at.* = .{ .line = s.line, .source = s.source };
+        const end = if (s.cmd == .@"expect-all") s.group_end else i + 1;
+        try r.execute(s, steps[i + 1 .. end]);
+        i = end;
+    }
+    if (r.app) |app| {
+        if (app.active) {
+            at.source = "implicit Alt+Q";
+            if (!try app.pump()) try app.send("\x1bq");
+            try app.stop(false, now(io) + 15000);
+        }
+    }
+}
+fn stopWatch(r: *Runner) !void {
+    const w = r.watch orelse return;
+    r.watch = null;
+    const drained = e2e_watch_drain(w);
+    e2e_watch_stop(w);
+    const f = r.f;
+    const file = try f.log(f.a, r.watch_log);
+    try cwd().copyFile(file, .cwd(), try join(f.a, &.{ f.artifacts, "logs", r.watch_log }), f.io, .{ .make_path = true });
+    if (drained == 0) return error.WatcherFailed;
+}
+fn execute(r: *Runner, s: Step, children: []const Step) !void {
+    const f = r.f;
+    const a = f.a;
+    const io = f.io;
+    const v = s.args;
+    const deadline = now(io) + @as(i64, @intFromFloat(1000 * (s.timeout orelse @as(f64, switch (s.cmd) {
+        .@"extension-host" => 45,
+        .children, .app => 15,
+        .process => if (!s.running() and r.app.?.active) @as(f64, 1) else 20,
+        else => 20,
+    }))));
+    switch (s.cmd) {
+        .launch => {
+            if (r.app) |app| {
+                app.deinit();
+                r.app = null;
+            }
+            r.launches += 1;
+            r.app = try Session.launch(f, s, r.launches, r.track);
+        },
+        .file => try fixture.write(io, try f.file(a, v[0]), v[1]),
+        .settings => try f.settings(v[0]),
+        .sh => _ = try f.command(a, &.{ f.shell, "-c", v[0] }, 300),
+        .@"package-fixture" => try f.package(v[0], try f.file(a, try std.fmt.allocPrint(a, "fixtures/{s}.vsix", .{v[0]})), 120),
+        .@"install-extension" => try f.install(s),
+        .fswatch => {
+            const root = try checkedRoot(f, v[0]);
+            const log = try f.log(a, v[1]);
+            if (dsl.starts(log, root) and (log.len == root.len or std.fs.path.isSep(log[root.len]))) return error.LogInsideWatchedDirectory;
+            try cwd().createDirPath(io, std.fs.path.dirname(log).?);
+            r.watch_log = v[1];
+            r.watch = e2e_watch_start(root.ptr, (try mem.concatWithSentinel(a, u8, &.{log}, 0)).ptr) orelse return error.WatchFailed;
+        },
+        .end => try r.stopWatch(),
+        .type => try r.app.?.send(try mem.concat(a, u8, v)),
+        .resize => {
+            const app = r.app.?;
+            const start = app.transcript.items.len;
+            try app.terminal.emulator.resize(s.cols, s.rows);
+            try app.process.resize(s.cols, s.rows);
+            while (now(io) < deadline) {
+                if (try app.pump()) return error.UnexpectedExit;
+                if (mem.find(u8, app.transcript.items[start..], "\x1b[?2026l") != null or (@import("builtin").os.tag == .windows and app.transcript.items.len > start)) return;
+            }
+            return error.RepaintTimeout;
+        },
+        .crash => try r.app.?.stop(true, deadline),
+        .app => if (eq(v[0], "stopped")) try r.app.?.stop(false, deadline) else try r.app.?.state(v[0], deadline),
+        .process, .children => {
+            const app = r.app.?;
+            const observe_absence = app.active and !s.running();
+            while (now(io) < deadline) {
+                if (app.active and try app.pump()) return error.UnexpectedExit;
+                try app.tree.observe(io, app.active);
+                const alive = app.tree.running(if (s.cmd == .process) v[0] else null);
+                if (observe_absence) {
+                    if (alive) return error.UnexpectedProcess;
+                } else if (alive == if (s.cmd == .process) s.running() else s.negated) return;
+                try Io.sleep(io, .fromMilliseconds(40), .awake);
+            }
+            if (!observe_absence) return error.ProcessTimeout;
+        },
+        else => try r.wait(s, children, deadline),
+    }
+}
+fn checkedRoot(f: *fixture.Fixture, name: Str) ![:0]const u8 {
+    return cwd().realPathFileAlloc(f.io, try fixture.checked(f.a, f.io, f.root, name), f.a);
+}
+fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
+    const f = r.f;
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    while (now(f.io) < deadline) {
+        _ = scratch.reset(.retain_capacity);
+        var frame: ?screen.Screen = null;
+        if (r.app) |app| {
+            if (app.active) {
+                if (try app.pump()) return error.UnexpectedExit;
+                frame = try app.terminal.frame(a);
+                if (frame.?.held) continue;
+            }
+        }
+        if (r.watch) |w| if (e2e_watch_drain(w) == 0) return error.WatcherFailed;
+        switch (s.cmd) {
+            .click, .hover, .scroll, .drag => {
+                if (frame.?.search(s, s.loc.text.?).first) |hit| {
+                    try r.app.?.send(try screen.mouse(a, s, hit));
+                    return;
+                }
+            },
+            .@"remember-row" => if (frame.?.row(s.loc)) |line| {
+                try r.remembered.put(f.a, s.args[0], try f.a.dupe(u8, line));
+                return;
+            },
+            .@"expect-all" => {
+                for (children) |child| {
+                    if (try r.matches(a, frame, child) == child.negated) {
+                        r.at.* = .{ .line = child.line, .source = child.source };
+                        break;
+                    }
+                } else return;
+            },
+            else => if (try r.matches(a, frame, s) != s.negated) return,
+        }
+        if (frame == null) try Io.sleep(f.io, .fromMilliseconds(30), .awake);
+    }
+    if (s.cmd == .file_check) {
+        const data = (try fixture.read(a, f.io, try f.file(a, s.args[0]))) orelse "<missing>";
+        const observed = try std.fmt.allocPrint(a, "{s} = {f}\n", .{ s.args[0], std.zig.fmtString(data[0..@min(512, data.len)]) });
+        std.debug.print("{s}", .{observed});
+        try fixture.write(f.io, try join(a, &.{ f.artifacts, "observed.txt" }), observed);
+    }
+    return error.AssertionTimeout;
+}
+fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
+    const f = r.f;
+    const v = s.args;
+    switch (s.cmd) {
+        .screen, .cursor => return frame.?.matches(s),
+        .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),
+        .file_check => {
+            const file = try f.file(a, v[0]);
+            if (v.len == 2) {
+                const info = cwd().statFile(f.io, file, .{}) catch |err| switch (err) {
+                    error.FileNotFound => return false,
+                    else => return err,
+                };
+                return info.kind == .file;
+            }
+            return eq((try fixture.read(a, f.io, file)) orelse return false, v[2]);
+        },
+        .log, .@"extension-host" => {
+            const host = s.cmd == .@"extension-host";
+            const file = try f.log(a, if (host) "main.log" else v[0]);
+            const data = (try fixture.read(a, f.io, file)) orelse return false;
+            if (host) return mem.find(u8, data, "startup: extension-host-ready=") != null;
+            for (v[2..]) |needle| {
+                if (eq(v[1], "matches")) {
+                    if (!try dsl.matches(needle, data)) return false;
+                } else if (mem.find(u8, data, needle) == null) return false;
+            }
+            return true;
+        },
+        .staged, .status => {
+            const marker = try f.file(a, ".git");
+            if ((try cwd().statFile(f.io, marker, .{})).kind != .directory) return error.NonlocalGitRepository;
+            if (s.cmd == .status) return eq(try f.command(a, &.{ "git", "--no-optional-locks", "status", "--porcelain" }, 20), v[0]);
+            const output = try f.command(a, &.{ "git", "diff", "--cached", "--name-only" }, 20);
+            return eq(mem.trimEnd(u8, output, "\n"), try mem.join(a, "\n", v));
+        },
+        .process => {
+            const app = r.app.?;
+            try app.tree.observe(f.io, true);
+            return app.tree.running(v[0]) == eq(v[1], "running");
+        },
+        else => return error.InvalidAssertion,
+    }
+}

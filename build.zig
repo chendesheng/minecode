@@ -182,6 +182,7 @@ pub fn build(b: *std.Build) void {
         .url = b.option([]const u8, "url", "Image URL for the UI examples") orelse "",
     });
     const ui = ui_dep.module("ui");
+    const host = setupExtensionHost(b, gallery_extensions, target);
     const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen, ui, magickwand);
 
     if (!watcher_only) {
@@ -301,28 +302,89 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
+        const pool = TestPoolOptions{
+            .workers = b.option(u16, "test-workers", "Shared unit and E2E worker limit (default: logical CPUs minus one)"),
+            .timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds"),
+        };
+        if (pool.workers == 0) @panic("-Dtest-workers must be at least 1");
+        const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
+        tests.dependOn(setupInstalledTests(b, pool, target, optimize, codegen, terminal_vt, workspace_search.pcre2, host, gallery_test_step));
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
     setupWatcherTests(b, target, optimize, codegen, ui);
-    const host = setupExtensionHost(b, gallery_extensions, target);
-    const native_pty = (target.result.os.tag == .linux or target.result.os.tag == .macos) and
-        target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch;
-    if (!watcher_only and native_pty) {
-        const gallery_pty = b.addSystemCommand(&.{ "python3", "scripts/e2e/run.py", "--package-dir" });
-        gallery_pty.addDirectoryArg(b.graph.path(.install_prefix, ""));
-        gallery_pty.addArg("scripts/e2e/gallery/typescript-server.e2e");
-        gallery_pty.addArg("scripts/e2e/gallery/typescript-sidebar-install.e2e");
-        gallery_pty.stdio = .inherit;
-        gallery_pty.step.dependOn(b.getInstallStep());
-        gallery_pty.step.dependOn(host);
-        const typescript_step = b.step("test-gallery-typescript", "Exercise the installed TypeScript language server through the terminal");
-        typescript_step.dependOn(&gallery_pty.step);
-        gallery_test_step.dependOn(typescript_step);
-    }
 }
 
+const TestPoolOptions = struct {
+    workers: ?u16,
+    timeout_ms: ?u32,
+
+    fn addArgs(self: TestPoolOptions, b: *std.Build, run: *std.Build.Step.Run) void {
+        run.addArg(if (self.workers) |n| b.fmt("--minecode-test-workers={d}", .{n}) else "--minecode-test-workers=auto");
+        if (self.timeout_ms) |ms| run.addArg(b.fmt("--minecode-test-timeout-ms={d}", .{ms}));
+    }
+};
+
+fn setupInstalledTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, codegen: CodegenOptions, vt: *std.Build.Module, pcre2: *std.Build.Module, host: *std.Build.Step, gallery: *std.Build.Step) *std.Build.Step {
+    const support = b.createModule(.{ .root_source_file = b.path("src/e2e_support.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    support.addImport("terminal-vt", vt);
+    linkPtyLibraries(b, support, target);
+    const module = b.createModule(.{ .root_source_file = b.path("scripts/e2e/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    module.addImport("support", support);
+    module.addImport("parallel-tests", b.createModule(.{ .root_source_file = b.path("scripts/parallel-tests.zig"), .target = target, .optimize = optimize }));
+    module.addCSourceFile(.{ .file = b.path("scripts/e2e/watch.c") });
+    linkMacFrameworks(module, target, target.result.os.tag == .macos);
+    applyCodegenDeep(b, module, codegen);
+    module.addImport("pcre2", pcre2);
+    const runner = b.addExecutable(.{ .name = "minecode-e2e", .root_module = module });
+    applyCompileOptions(runner, codegen);
+    b.step("e2e-runner", "Build the standalone installed test driver").dependOn(&b.addInstallArtifact(runner, .{}).step);
+    const unit = b.addTest(.{ .name = "e2e_runner_tests", .root_module = module });
+    applyCompileOptions(unit, codegen);
+    const test_step = b.step("test-e2e-runner", "Check the installed test driver and script syntax");
+    test_step.dependOn(&b.addRunArtifact(unit).step);
+    const fixture = b.addExecutable(.{
+        .name = "parallel_case_fixture",
+        .root_module = b.createModule(.{ .root_source_file = b.path("scripts/parallel-tests-fixture.zig"), .target = target, .optimize = optimize }),
+    });
+    applyCompileOptions(fixture, codegen);
+    const overlap = b.addRunArtifact(fixture);
+    overlap.addArgs(&.{ "--minecode-test-workers=2", "--minecode-test-slot-dir=." });
+    overlap.setCwd(b.addTempFiles().getDirectory());
+    test_step.dependOn(&overlap.step);
+    const check = b.addRunArtifact(runner);
+    check.addArgs(&.{ "--suite", "all", "--check" });
+    test_step.dependOn(&check.step);
+    const run = b.addRunArtifact(runner);
+    pool.addArgs(b, run);
+    run.stdio = .inherit;
+    const local = b.addRunArtifact(runner);
+    pool.addArgs(b, local);
+    stageInstalledTests(b, local, host);
+    local.addPassthruArgs();
+    b.step("test-e2e-local", "Stage Minecode and run the installed workflows").dependOn(&local.step);
+    run.addPassthruArgs();
+    b.step("test-e2e", "Drive installed Minecode through a PTY or ConPTY").dependOn(&run.step);
+    const typescript = b.addRunArtifact(runner);
+    pool.addArgs(b, typescript);
+    stageInstalledTests(b, typescript, host);
+    typescript.addArgs(&.{ "--suite", "gallery", "--test", "typescript-*" });
+    b.step("test-gallery-typescript", "Exercise installed TypeScript through the terminal").dependOn(&typescript.step);
+    const downloaded = b.addRunArtifact(runner);
+    pool.addArgs(b, downloaded);
+    stageInstalledTests(b, downloaded, host);
+    downloaded.addArgs(&.{ "--suite", "gallery" });
+    gallery.dependOn(&downloaded.step);
+    return test_step;
+}
+
+fn stageInstalledTests(b: *std.Build, run: *std.Build.Step.Run, host: *std.Build.Step) void {
+    run.stdio = .inherit;
+    run.step.dependOn(b.getInstallStep());
+    run.step.dependOn(host);
+    run.addArg("--package-dir");
+    run.addDirectoryArg(b.graph.path(.install_prefix, ""));
+}
 // Keep public-registry downloads out of the deterministic local suites.
 fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, ui: *std.Build.Module, magickwand: bool) *std.Build.Step {
     const capture = b.addExecutable(.{
@@ -1239,7 +1301,7 @@ fn addFocusedTestRuns(
 }
 
 /// Generate the layer runner from this SDK so Zig still owns test discovery,
-/// reporting and allocator setup. Only the six main layer suites use the pool.
+/// reporting and allocator setup. The E2E executable imports the pool directly.
 fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_traces: bool) std.Build.Step.Compile.TestRunner {
     const run = b.addRunArtifact(generator);
     run.addFileArg(std.Build.LazyPath.zig_lib.path(b, "compiler/test_runner.zig"));
@@ -1249,7 +1311,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1269,9 +1331,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     // One test binary per architectural layer. They compile independently and
     // in parallel, so editing vs/workbench or src/tui leaves the other roots
     // cached. `src/tests.zig` re-exports every root for benchmarks.
-    const workers = b.option(u16, "test-workers", "Shared case worker limit for the main test layers (local default: logical CPUs minus one)");
-    if (workers != null and workers.? == 0) @panic("-Dtest-workers must be at least 1");
-    const case_timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds");
     const traces = b.option(bool, "tui-alloc-traces", "Record allocation stack traces in the macOS Debug TUI test suite") orelse false;
     const simple_backend = codegen.use_llvm == false and switch (target.result.cpu.arch) {
         .aarch64, .aarch64_be, .powerpc, .powerpcle, .powerpc64, .powerpc64le, .riscv64 => true,
@@ -1296,7 +1355,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         if (simple_backend) configured.mode = .simple;
         break :blk configured;
     } else runner;
-    if (runner != null and (workers orelse 2) > 1 and test_filter == null) {
+    if (runner != null and (pool.workers orelse 2) > 1 and test_filter == null) {
         const fixture = b.addTest(.{
             .name = "parallel_runner_fixture",
             .root_module = b.createModule(.{ .root_source_file = b.path("scripts/parallel-tests-fixture.zig"), .target = target, .optimize = optimize }),
@@ -1349,10 +1408,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         if (artifact.test_runner) |configured| {
             switch (configured.mode) {
                 .simple => run.expectExitCode(0),
-                .server => {
-                    if (workers) |n| run.addArg(b.fmt("--minecode-test-workers={d}", .{n})) else run.addArg("--minecode-test-workers=auto");
-                    if (case_timeout_ms) |ms| run.addArg(b.fmt("--minecode-test-timeout-ms={d}", .{ms}));
-                },
+                .server => pool.addArgs(b, run),
             }
         }
         if (std.mem.eql(u8, layer.step_name, "workbench") or std.mem.eql(u8, layer.step_name, "tui")) {

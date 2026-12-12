@@ -1,0 +1,26 @@
+# platforms: linux, macos
+file sample.txt "ExternalCliFixture\n"
+sh <<SETUP
+    set -e
+    cat > "../bin/devtunnel" <<'CLI'
+    #!/bin/sh
+    pwd > cwd
+    printf '%s\n' "$@" > args
+    trap 'echo stopped > stopped; exit 0' INT
+    echo cli-fixture-ready
+    while :; do sleep 1; done
+    CLI
+    chmod 700 "../bin/devtunnel"
+SETUP
+launch sample.txt
+expect screen() "ExternalCliFixture"
+type Ctrl+P ">Forward a Port"
+expect screen(.picker) "Forward a Port"
+type Enter
+expect screen() "Port number or address"
+type "43127" Enter
+expect screen() "cli-fixture-ready"
+expect file("args") equals "host\n-p\n43127\n"
+sh "test \"$(cat cwd)\" = \"$PWD\""
+type Ctrl+C
+expect file("stopped") equals "stopped\n" --timeout 10

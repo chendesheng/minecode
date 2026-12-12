@@ -38,8 +38,8 @@ actually removed the instance. The rejected retry workaround is reverted.
 ## 2. Why the CI error is misleading
 
 `scripts/e2e/cases/tasks.e2e` runs a workspace task and then expects the task to
-create `task-output` containing `done`. The test steps run inside an
-`ExitStack` in `scripts/e2e/dsl.py`. If a step fails, that step's error is
+create `task-output` containing `done`. At the time of the incident the Python
+driver ran the steps inside an `ExitStack`. If a step fails, that step's error is
 raised directly. Only after every step succeeds does the stack close; an error
 while closing is wrapped as:
 
@@ -247,7 +247,7 @@ References:
 - Task finalization:
   `src/vs/workbench/contrib/tasks/browser/abstractTaskService.zig`
   (`ActiveTask.finish`)
-- E2E harness: `scripts/e2e/terminal.py`, `scripts/e2e/dsl.py`,
+- Current E2E harness: `scripts/e2e/session.zig`, `scripts/e2e/runner.zig`,
   `scripts/e2e/cases/tasks.e2e`
 
 ## 10. Glossary
@@ -262,6 +262,6 @@ References:
   disabled, so input arrives as bytes immediately.
 - **Reusable task terminal**: a task terminal kept mounted after exit so the
   next run of the same task can reuse it.
-- **Installed-TUI E2E**: the Python harness that launches the real installed
+- **Installed-TUI E2E**: the Zig harness that launches the real installed
   binary in a PTY, types scripted keys, parses the rendered screen and quits
   the app with `Alt+Q`.

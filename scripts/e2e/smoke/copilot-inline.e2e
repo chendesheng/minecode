@@ -1,0 +1,50 @@
+# The deterministic LSP fixture records public protocol notifications.
+file example.py ""
+launch example.py --no-workspace
+expect log("copilot-events") contains "initialize"
+type "val"
+expect log("copilot-events") contains "shown val = 42"
+type "ue"
+expect log("copilot-events") contains "focused" "changed value" "shown value = 42"
+type Tab
+expect log("copilot-events") contains "github.copilot.didAcceptCompletionItem fixture"
+type Ctrl+S
+expect file("example.py") equals "value = 42"
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter Ctrl+S
+expect file("example.py") equals "value"
+type Left Right
+expect log("copilot-events") contains "shownEdit const value = 1"
+type Tab Ctrl+S
+expect file("example.py") equals "const value = 1"
+expect log("copilot-events") contains "github.copilot.didAcceptNextEditSuggestionItem fixture-nes"
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter Ctrl+S
+expect file("example.py") equals "value"
+type Left Right
+expect log("copilot-events") matches "(?s)fixture-nes.*shownEdit const value = 1"
+type Escape
+expect log("copilot-events") contains "github.copilot.didIgnoreNextEditSuggestionItem"
+type Left Right
+expect log("copilot-events") matches "(?s)didIgnoreNextEditSuggestionItem.*shownEdit const "
+type Tab
+expect screen(.status) "Col 1"
+expect file("example.py") equals "value"
+type Tab Ctrl+S
+expect file("example.py") equals "const value"
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter Ctrl+S
+expect file("example.py") equals "value"
+type Home "+"
+expect log("copilot-events") contains "shown + 2 + value"
+type Tab Ctrl+S
+expect file("example.py") equals "+ 2 + value"
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter Ctrl+S
+expect file("example.py") equals "+value"
+type Alt+Q
+expect app() stopped

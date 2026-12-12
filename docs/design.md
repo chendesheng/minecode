@@ -885,7 +885,7 @@ resolve-node behavior remain incomplete.
 Host stderr is written to `<data dir>/extension-host.log` (normally
 `<user-data-dir>/logs/extension-host.log`) so it cannot
 corrupt the TUI frame. Startup failures that disable the host are logged to
-the main log (`<user-data-dir>/logs/main.log`). `test-e2e` is skipped unless
+the main log (`<user-data-dir>/logs/main.log`). `test-extension-host` is skipped unless
 `host/dist/extensionHost.mjs` and the TypeScript extension fixture are present.
 Caret and selection changes the TUI makes itself (click, drag, TUI-handled
 keys, find) are pushed to the host with upstream's `source` string so Node
@@ -986,7 +986,7 @@ selection are not yet ported.
 ## Build, packaging, and CI
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same native build,
-`zig build test` and full `zig build test-e2e` on Linux (inotify), macOS
+`zig build test`, `zig build test-extension-host` and `zig build test-e2e` on Linux (inotify), macOS
 (kqueue) and Windows (`ReadDirectoryChangesW`) using a shared matrix. Every
 platform initializes the pinned `vscode/`, `vscode-textmate/` and
 `third_party/oniguruma` submodules,
@@ -1000,17 +1000,15 @@ console output; the host converts ANSI/UTF-8 frames to UTF-16 for real console
 handles and leaves redirected output in UTF-8. Specialized UI
 stress and strict reference-conformance reports run separately.
 
-The installed-workflow suite (`scripts/e2e`) runs in the native CI matrix. It
-drives the staged launcher through a native PTY on Linux/macOS and through a
-directly created ConPTY (`scripts/e2e/conpty.py`) on Windows, so the editor
-keeps the runner's token and integrity level; pywinpty's Low-integrity
-children cannot use the Windows certificate store. Cases declare
-`# platforms:`; the Windows job runs the 22 portable cases plus the driver
-unit tests, while the platform-specific cases cover POSIX shell command
-lines, editor undo/close chords, task-picker semantics (Linux), external URL
-opener capture, workspace-settings EOL formatting, the SCM hunk workflow, and
-the quarantined Windows external-change/save race. The POSIX-native job keeps
-the full case set and the pinned TypeScript gallery case.
+The standalone Zig runner in `scripts/e2e/` launches the staged or
+installed binary through the native PTY or Windows ConPTY. It reads the VT
+cell grid and synchronized frames, sends terminal input, and checks effects
+in isolated workspaces. Raw filesystem notifications retain both sides of
+short-lived atomic saves. The script's leading `# platforms:` annotation
+selects applicable workflows. CI runs the offline and pinned suites in
+separate prefixes. The extension workflows install local VSIX fixtures through
+the CLI. Open VSX workflows remain opt-in. Direct extension-host and workbench
+state checks live in separate integration binaries.
 
 `.github/workflows/release.yml` builds the release archives for Linux x86_64,
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using

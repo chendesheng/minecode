@@ -101,7 +101,7 @@ Implemented in the terminal tree:
 - `host/copilot-inline/extension.cjs` requests `textDocument/copilotInlineEdit`
   for explicit (next-edit) triggers, sends `didShowInlineEdit`, maps edits to
   `InlineCompletionItem.isInlineEdit`, and forwards the rejection command.
-  `host/test-fixtures/copilot-server.cjs` and `host/test-copilot-inline.py`
+  `host/test-fixtures/copilot-server.cjs` and `scripts/e2e/smoke/copilot-inline.e2e`
   cover accept, jump, reject, telemetry commands and undo without a live
   subscription.
 - `docs/usage.md`, `docs/design.md`, `docs/terminal-ui.md`,
@@ -246,7 +246,7 @@ the upstream extension:
 - The upstream extension is not bundled. `host/build-builtin-extensions.js`
   replaces the `copilot` output directory with the adapter bundle.
 
-The current end-to-end test (`host/test-copilot-inline.py`) covers insert,
+The current end-to-end test (`scripts/e2e/smoke/copilot-inline.e2e`) covers insert,
 mid-line replace, multi-line first-line rendering, acceptance notification and
 undo. It does not cover NES.
 
@@ -549,7 +549,7 @@ Replace `ghostText.zig` with the upstream-shaped view:
   provider merging/failure isolation, Tab/Escape/partial accept, undo,
   suggestion suppression while Suggest is open, and disposal of pending
   requests.
-- Keep `host/test-copilot-inline.py` green as an integration test.
+- Keep `scripts/e2e/smoke/copilot-inline.e2e` green as an integration test.
 - Exit: the current Copilot behavior is preserved through the new pipeline;
   provider events drive requests without polling; no bridge-owned feature
   policy remains.
@@ -709,7 +709,7 @@ Extend `host/copilot-inline/extension.cjs`:
 - Extend `host/test-fixtures/copilot-server.cjs` with deterministic NES
   responses, assertion of the request version/position, `didShowInlineEdit`,
   acceptance command, rejection command and cancellation.
-- Extend `host/test-copilot-inline.py`: cursor move produces an inline edit,
+- Extend `scripts/e2e/smoke/copilot-inline.e2e`: cursor move produces an inline edit,
   Tab jumps/accepts, Escape rejects, undo restores the original text, and the
   server receives the expected notifications. Keep the existing completion
   scenario.
@@ -775,9 +775,9 @@ Extension-host and installed-editor gates:
 
 ```sh
 zig build host
-zig build test-e2e
+zig build test-extension-host
 scripts/install.sh --local --output-dir /tmp/minecode-e2e
-python3 host/test-copilot-inline.py --install-dir /tmp/minecode-e2e
+zig build test-e2e -- --suite smoke --test copilot-inline --install-dir /tmp/minecode-e2e
 ```
 
 Manual verification matrix:

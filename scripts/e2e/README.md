@@ -2,8 +2,9 @@
 
 Add a `.e2e` file to [cases/](cases/) to add a test. Each line is one
 operation against the actual installed application, its current terminal
-screen, or a disposable workspace. There is no application-specific Python
-code needed for ordinary tests.
+screen, or a disposable workspace. The Zig driver observes terminal cells, CLI output,
+files, logs and child processes. Checks that need access to Minecode objects
+belong in the owning Zig tests or `zig build test-extension-host`.
 
 ```text
 # edit-example.e2e
@@ -20,64 +21,90 @@ expect screen() "New Hello"
 
 ## Run
 
-Prepare the slim local install once (the normal installation is untouched):
+From the repository root, use Zig 0.17 and run `npm ci --prefix host` to
+prepare the Node extension host and the fixture packager. The runner uses
+the repository's PTY, ConPTY, Ghostty VT and PCRE2 implementations.
 
 ```sh
-python3 -m venv /tmp/minecode-e2e-venv
-. /tmp/minecode-e2e-venv/bin/activate
-python -m pip install -r scripts/e2e/requirements.txt
+zig build test-e2e-runner
+zig build test-e2e -- --list
+zig build test-e2e -- --check --suite all
+
+# Stage a fresh slim package, or use the installer in a separate prefix.
+zig build test-e2e-local --prefix /tmp/minecode-slim
 zig build host
 scripts/install.sh --local --output-dir /tmp/minecode-e2e
+zig build test-e2e -- --install-dir /tmp/minecode-e2e
+zig build test-e2e -Dtest-workers=4 -- --install-dir /tmp/minecode-e2e
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --test editor --test 'terminal*'
+zig build test-e2e -- --install-dir /tmp/minecode-e2e ./my-test.e2e
+
+# Test pinned language servers and SDK separately from the slim install.
+zig build test-e2e-local -Dgallery-extensions=false --prefix /tmp/minecode-pinned -- --suite pinned
+
+# Network-dependent qualification against Open VSX.
+zig build test-gallery-typescript --prefix /tmp/minecode-slim
+zig build test-e2e -- --package-dir /tmp/minecode-slim --suite gallery --test prettier
 ```
+
+`--suite offline` is the default. It combines `cases` and `extensions`.
+Use either name to run just that directory. The `pinned`, `gallery`,
+`languages` and `smoke` suites are separate. Use `--suite all --check`
+for syntax validation. A single installation cannot satisfy every suite's
+runtime prerequisites.
+
+**Parallel execution** uses the [unit-test worker pool](../parallel-tests.zig).
+Each worker runs one entire script at a time, including its relaunches.
+Available workers take the next script from the queue. The coordinator
+prints results in selection order and groups diagnostics by script.
+The default limit is the number of logical CPUs minus one, with at least
+one worker and at most one per selected script. Use `-Dtest-workers=1`
+to run serially. The same option applies to `test-e2e-local` and the
+installed gallery workflows. Set `-Dtest-case-timeout-ms` to impose a
+whole-script deadline in addition to individual step timeouts.
+
+**Extension workflows** use the installed CLI. For example,
+`install-extension fixtures/tree-view.vsix` packages the checked-in extension
+using [package-fixture.mjs](../../host/package-fixture.mjs), calls
+`minecode --install-extension` and verifies the ID and version with
+`--list-extensions --show-versions` in the same isolated profile. For live
+installs use `package-fixture tree-view` before launch and the editor's
+Install from VSIX action. The command-client fixture runs public VS Code
+commands from the palette and writes the result to the workspace. Keep RPC
+ordering, registry contents, disposal and other internal assertions in
+`test-extension-host` or `test-gallery-integration`.
+
+**Optional smoke tests** use the same driver. Pass the installed or staged
+prefix to each invocation.
 
 ```sh
-# List or validate scripts without launching the app.
-python scripts/e2e/run.py --list
-python scripts/e2e/run.py --check
-
-# Discover and run the built-in cases; filter by name or glob if desired.
-python scripts/e2e/run.py --install-dir /tmp/minecode-e2e
-python scripts/e2e/run.py --install-dir /tmp/minecode-e2e --test editor --test 'terminal*'
-
-# Open VSX qualification: TypeScript language workflows and live sidebar install.
-python scripts/e2e/run.py --install-dir /tmp/minecode-e2e scripts/e2e/gallery/typescript-server.e2e
-python scripts/e2e/run.py --install-dir /tmp/minecode-e2e scripts/e2e/gallery/typescript-sidebar-install.e2e
-# Or build the staged slim package and run both cases in one step.
-zig build test-gallery-typescript --prefix /tmp/minecode-slim
-
-# The offline diagnostics regression uses the pinned full fixture.
-zig build install host -Dgallery-extensions=false --prefix /tmp/minecode-pinned
-python scripts/e2e/run.py --package-dir /tmp/minecode-pinned scripts/e2e/pinned/typescript.e2e
-
-# Run a script from any path.
-python scripts/e2e/run.py --install-dir /tmp/minecode-e2e ./my-test.e2e
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --suite languages
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --suite smoke
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --suite smoke --dependencies /path/to/task-project --test grunt
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --test terminal-suggest
 ```
+
+`languages` generates a separate workflow per [sample](smoke/languages.json)
+and installed theme. Theme discovery requires a prefix. `smoke` runs the
+local Copilot protocol fixture, external CLI fixtures and a loopback website
+for Simple Browser (requires Lynx). Supplying `--dependencies` adds the
+Grunt, Gulp and Jake workflows using that directory's existing `node_modules`.
+The npm workflow lives in [cases/tasks.e2e](cases/tasks.e2e).
 
 ### Windows
 
-Stage the runtime outside the checkout and run with a normal-integrity Python.
-The driver creates the ConPTY directly, so no extra package is required:
-
 ```powershell
-python -m venv "$env:TEMP\minecode-e2e-venv"
-& "$env:TEMP\minecode-e2e-venv\Scripts\python.exe" -m pip install -r scripts\e2e\requirements.txt
-zig build exe -Dcpu=baseline -Dstrip=true
-$package = "$env:TEMP\minecode-e2e-package"
-zig build builtin-extensions host -Dcpu=baseline -Dstrip=true --prefix $package -Dgallery-extensions=true
-New-Item -ItemType Directory -Force "$package\bin" | Out-Null
-Copy-Item zig-out\bin\minecode.exe "$package\bin" -Force
-& "$env:TEMP\minecode-e2e-venv\Scripts\python.exe" scripts\e2e\run.py --package-dir $package
+$package = Join-Path $env:TEMP 'minecode-slim'
+zig build test-e2e-local --prefix $package
+zig build test-e2e -- --package-dir $package --test installation
 ```
 
-Keep the staged package and the Python environment outside a checkout that a
-sandbox marks Low integrity: Windows lowers a process to the integrity of its
-image. CI stages into `$RUNNER_TEMP` for the same reason. ConPTY requires
-Windows 10 1809 or newer.
+Use a normal-integrity checkout and a staging directory outside the checkout.
+ConPTY requires Windows 10 1809 or newer. Git Bash supplies the POSIX shell
+for setup scripts.
 
-The runner validates all selected scripts before starting anything. The
-`zig build test-gallery-extensions` target (POSIX) includes both TypeScript gallery
-cases and requires the Python dependencies above. Each script gets a fresh
-workspace, HOME, profile, and extensions directory.
+The runner validates all selected scripts before launching Minecode. Each
+script gets a fresh workspace, HOME, profile and extensions directory.
 The fixture records desktop URL opens in `external-opens.log`. A case can
 assert the complete argument with `expect log("external-opens.log") contains "<https://example.org/>"`.
 The sidebar-install case downloads the compatible TypeScript extension through
@@ -89,18 +116,15 @@ reports include the script filename and line, the last screen, terminal
 transcript, sent input, and application logs; use `--artifacts-dir DIR` to
 choose the destination.
 
-On Linux and macOS, CI copies the Debug executable from the native build into
-two package directories outside the checkout; Windows stages the Debug
-executable and slim runtime into `$RUNNER_TEMP`. The default cases use the
-slim runtime. The offline TypeScript case uses the same executable with the
-pinned language server and SDK. CI runs the driver unit tests and the portable
-workflow cases on Windows as well.
+CI stages the native Debug executable with separate slim and pinned runtimes
+on all three platforms. Downloaded packages and external toolchains are
+opt-in via `zig build test-gallery-extensions`.
 
 ## Platform selection
 
 A leading comment such as `# platforms: linux, macos` limits a case to the
-listed platforms; without it every platform runs the case. `run.py --list`
-shows the cases for the current platform. Windows runs the 22 portable cases.
+listed platforms; without it every platform runs the case. `zig build test-e2e -- --list`
+shows the cases for the current platform.
 The platform-specific cases cover integrated-terminal POSIX shell commands
 (`terminal`, `terminal-suggest`, `extension-host-restart`), editor
 undo and close control chords (`basic-editing`, `editor`, `dirty-buffer-close`),
@@ -141,7 +165,8 @@ expect screen() "Python"
 | `file path "content"` | Create or overwrite a fixture file. During a session this writes to disk from outside the editor. |
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace] [--shell]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. `--shell` (POSIX only) starts an interactive fixture shell first and runs Minecode as its foreground job, so a case can send Ctrl+Z and type `fg` to test real suspend/resume job control. |
-| `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
+| `install-extension spec [--proposed-api] [--timeout seconds]` | Install a workspace VSIX or Open VSX `publisher.name[@version]` while closed. Default timeout is 120 seconds. The optional flag enables proposed APIs only for that extension on subsequent launches. |
+| `package-fixture name` | Create `fixtures/name.vsix` in the workspace from `host/test-fixtures/name` while closed. |
 | `fswatch "fixture/path" "changes.log"` / `end` | Monitor an existing directory recursively using native filesystem events. Paths are relative to the fixture root (e.g. `profile/User/workspaceStorage` or `workspace`); the log lives in profile logs and is also retained in artifacts. Records file creation and deletion, including removal/creation of names during rename. Wait for expected events before ending the region. An inner `expect-all` has its own `end`. |
 | `crash` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
@@ -219,10 +244,11 @@ there is no active application session.
 | `expect screen(locator) "text" [screen options]` | Wait for a case-sensitive substring on screen. |
 | `expect-not screen(locator) "text"` | Wait for zero occurrences in the selected region. |
 | `expect screen(.editor, text="needle") has-cursor .steady-underline` | Wait for the visible terminal cursor. With `text=`, it must be on the first cell of a match. Omit the style to accept any shape. |
+| `expect file("path") exists` | Wait for a regular workspace file. |
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
 | `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
 | `expect log("path") contains "text" ["more"...]` | Wait for all substrings in a profile log. |
-| `expect log("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match a profile log (Python regex syntax, JSON-escaped strings). |
+| `expect log("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match a profile log (PCRE2 syntax, JSON-escaped strings). |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
 | `expect git() staged [paths...]` | Verify the exact list of staged paths (empty list means none). |

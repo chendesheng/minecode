@@ -395,7 +395,9 @@ zig build test-gallery-extensions
 # Local iteration: installation baseline without editor/Node tests
 zig build test-gallery-extensions -Dwatcher-only=true -Dgallery-install-filter=MagicPython
 # One actual workbench workflow, using the same E2E harness
-zig build test-e2e -De2e-filter='Gallery workflow: Prettier' -De2e-progress=true
+zig build test-e2e-local --prefix /tmp/minecode-slim -- --suite gallery --test prettier
+# Direct workbench assertions, including provider state and event order
+zig build test-gallery-integration -Dgallery-workflow-filter='Gallery integration: Prettier'
 ```
 
 Refresh the lock only intentionally after reviewing the dependency and

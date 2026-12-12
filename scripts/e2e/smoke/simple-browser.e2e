@@ -1,0 +1,13 @@
+file example.txt ""
+launch example.txt --rows 45
+expect screen() "example.txt"
+type Ctrl+P ">Simple Browser"
+expect screen(.picker) "Simple Browser"
+type Enter
+expect screen() "Enter an HTTP"
+type "$SITE" Enter
+expect screen() "BrowserFirstPage"
+type Enter
+expect screen() "BrowserSecondPage"
+type Left
+expect screen() "BrowserFirstPage"

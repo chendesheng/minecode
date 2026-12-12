@@ -114,12 +114,17 @@ remaining gaps, and [docs/terminal-ui.md](docs/terminal-ui.md) for UI design.
 zig build                     # Debug build
 zig build test --summary all  # Editor + UI tests
 zig build test-oracle         # Neovim/Helix conformance cassettes
-zig build test-e2e            # Node extension host interop
+zig build host -Dgallery-extensions=false # Prepare pinned fixtures after npm ci --prefix host
+zig build test-extension-host # Node extension host integration
+zig build test-e2e-runner     # Zig driver tests and script validation
+zig build test-e2e-local --prefix /tmp/minecode-slim # Stage and exercise the app
 zig build check-workbench     # Composition and import boundaries
 ```
 
-The installed TUI E2E suite exercises the actual ReleaseFast installer and
-launcher in a disposable directory on Linux and macOS. See
+The [Zig E2E runner](scripts/e2e/README.md) drives the installed or staged
+launcher through a PTY on Linux and macOS or ConPTY on Windows. It runs
+scripts in parallel using the unit-test pool. Set `-Dtest-workers=1` for
+serial execution. See
 [installed TUI tests](docs/usage.md#installed-tui-end-to-end-tests).
 
 See [docs/usage.md](docs/usage.md#building-and-testing) for full build,

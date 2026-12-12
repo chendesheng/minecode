@@ -1,0 +1,23 @@
+# platforms: linux, macos
+settings {"jake.autoDetect": "on", "npm.packageManager": "npm", "npm.scriptRunner": "npm"}
+file task.txt "TaskFixtureText\n"
+file package.json <<JSON
+{"scripts": {"e2e-check": "node -e \"require('node:fs').writeFileSync('task-output','done')\""}}
+JSON
+sh "ln -s \"$MINECODE_E2E_TASK_DEPENDENCIES/node_modules\" node_modules"
+file Jakefile "desc('Check'); task('e2e-check', () => {require('node:fs').writeFileSync('task-output','done')})"
+launch task.txt
+expect screen() "TaskFixtureText"
+expect extension-host() ready
+type Ctrl+P ">workbench.action.tasks.runTask"
+expect screen(.picker) "Tasks: Run Task"
+type Enter
+expect screen() "Select a task type"
+type "jake"
+expect screen(.picker) "jake"
+type Enter
+expect screen(.picker) "e2e-check" --timeout 40
+type "e2e-check"
+expect screen(.picker) "e2e-check"
+type Enter
+expect file("task-output") equals "done" --timeout 40

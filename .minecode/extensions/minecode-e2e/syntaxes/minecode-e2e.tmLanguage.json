@@ -82,11 +82,11 @@
     },
     {
       "name": "keyword.control.minecode-e2e",
-      "match": "^\\s*\\K(?:file|launch|install-extension|click|hover|drag|resize|remember-row|expect-all|fswatch|sh|crash|end)(?=\\s|$)"
+      "match": "^\\s*\\K(?:file|launch|install-extension|package-fixture|click|hover|drag|resize|remember-row|expect-all|fswatch|sh|crash|end)(?=\\s|$)"
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",
-      "match": "(?<=\\))\\s+\\K(?:has-cursor|contains|matches|equals|ready|stopped|running|absent|staged|status)(?=\\s|$)"
+      "match": "(?<=\\))\\s+\\K(?:has-cursor|contains|matches|equals|exists|ready|stopped|running|absent|staged|status)(?=\\s|$)"
     },
     {
       "name": "constant.language.cursor-style.minecode-e2e",
@@ -96,7 +96,7 @@
     { "include": "#locator" },
     {
       "name": "variable.parameter.option.minecode-e2e",
-      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right|right-of|count|bg)(?=\\s|$)"
+      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|shell|proposed-api|timeout|right|right-of|count|bg|fg)(?=\\s|$)"
     },
     {
       "name": "constant.numeric.minecode-e2e",

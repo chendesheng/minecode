@@ -2,7 +2,7 @@
 
 The native TUI installs and scans 87 desktop extension manifests. Its built-in catalog supplies language associations, TextMate grammars and injections, editing rules, snippets, color themes and language-specific settings. The extension host runs upstream language services over local IPC on macOS and Linux. The inventory records implementation and verification for each package. [Built-in extension status](vscode-builtin-extension-status.md)
 
-`zig build host` builds the pinned TypeScript, HTML, CSS, Emmet, PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict, Simple Browser, npm, Grunt, Gulp and Jake packages. An optional adapter connects GitHub's Copilot Language Server to the terminal editor. `zig build test-e2e` exercises the provider bridge. Configuration writes, extension keybindings and several main-thread APIs remain incomplete. The local extension-host IPC uses Unix sockets or Windows named pipes.
+`zig build host` builds the pinned TypeScript, HTML, CSS, Emmet, PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict, Simple Browser, npm, Grunt, Gulp and Jake packages. An optional adapter connects GitHub's Copilot Language Server to the terminal editor. `zig build test-extension-host` exercises the provider bridge. Configuration writes, extension keybindings and several main-thread APIs remain incomplete. The local extension-host IPC uses Unix sockets or Windows named pipes.
 
 The [Open VSX compatibility plan](open-vsx-compatibility.md) tracks 25
 additional gallery extensions, the shared port backlog and per-extension
@@ -1835,7 +1835,7 @@ working-copy/text-file/editor-group services from §3.3.
 
 **S7 — end to end and docs.** `src/vs/workbench/api/browser/extensionHostAdapter.zig` wiring, `app.zig`
 pump, README scope and limitations, this document's status, and the
-`zig build test-e2e` target.
+`zig build test-extension-host` target.
 
 ## 15. Testing
 
@@ -1848,7 +1848,7 @@ pump, README scope and limitations, this document's status, and the
   not a test to loosen.
 - **Interop smoke test**: a Zig test that spawns the real host (when
   `--vscode-host-path` is available) and asserts the S2 call sequence.
-  `zig build test` stays hermetic; `zig build test-e2e` needs Node and the
+  `zig build test` stays hermetic; `zig build test-extension-host` needs Node and the
   built host.
 - **Integration**: fixture extensions for activate-once, dependency
   ordering, command round-trip, status bar, diagnostics, configuration
@@ -1963,7 +1963,7 @@ Constraints:
   extension through `--extension-development-path` also flips it out of the
   builtin path, so its old `0.10.x` engine may be rejected.
 - **Keep the default test suite hermetic.** Gate `vscode/extensions` scans
-  on the checkout existing, or put them under `zig build test-e2e`, like the
+  on the checkout existing, or put them under `zig build test-extension-host`, like the
   existing grammar/theme fallback in `build.zig`. A missing checkout must skip
   the fixture, not fail the unit suite.
 - **Do not use `vscode-colorize-tests` yet.** It registers a semantic-tokens
@@ -2132,7 +2132,7 @@ The mandatory `lsp-language-features` fixture starts the real pinned
 It verifies the advertised Zig-capability provider paths, optional semantic
 updates and inlay resolve, diagnostic publication, workspace/configuration,
 file events, progress, nested workspace edits, and save edits reaching disk.
-It runs in `zig build test-e2e` without installed Zig extension/ZLS assets.
+It runs in `zig build test-extension-host` without installed Zig extension/ZLS assets.
 
 ## 16. Deferred / explicit limitations
 

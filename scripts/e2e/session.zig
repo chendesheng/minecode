@@ -1,0 +1,173 @@
+//! One installed Minecode process per launch, with a real interactive shell
+//! for the suspend/resume workflow. The emulator only receives PTY output.
+const std = @import("std");
+const windows = @import("builtin").os.tag == .windows;
+const pty = @import("support").pty;
+const dsl = @import("dsl.zig");
+const screen = @import("screen.zig");
+const fixture = @import("fixture.zig");
+const Tree = @import("processes.zig").Tree;
+const Str = dsl.Str;
+const mem = std.mem;
+const Io = std.Io;
+const join = std.fs.path.join;
+const fmt = std.fmt.allocPrint;
+const now = fixture.now;
+const Session = @This();
+f: *fixture.Fixture,
+process: pty.PtyProcess,
+terminal: screen.Terminal = .{},
+tree: Tree,
+shell: bool,
+dir: Str,
+transcript: std.ArrayList(u8) = .empty,
+inputs: std.ArrayList(u8) = .empty,
+active: bool = true,
+exited: bool = false,
+track: bool,
+
+pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Session {
+    const a = f.a;
+    const self = try a.create(Session);
+    const dir = try join(a, &.{ f.artifacts, try fmt(a, "session-{d}", .{number}) });
+    var args = try f.cli();
+    if (s.session) try args.appendSlice(a, &.{ "--session", try join(a, &.{ f.root, "session.json" }) });
+    if (!s.no_workspace) try args.append(a, f.workspace);
+    for (s.args) |file| {
+        const abs = try f.file(a, file);
+        try args.append(a, if (s.no_workspace) file else abs);
+    }
+    var env: std.ArrayList(pty.EnvVar) = .empty;
+    var it = f.env.iterator();
+    while (it.next()) |entry| try env.append(a, .{ .key = entry.key_ptr.*, .value = entry.value_ptr.* });
+    if (s.shell) {
+        if (windows) return error.RequiresPosixShell;
+        try env.appendSlice(a, &.{ .{ .key = "PS1", .value = "MCE2E> " }, .{ .key = "ENV", .value = "/dev/null" }, .{ .key = "BASH_ENV", .value = "/dev/null" } });
+    }
+    const proc = try pty.PtyProcess.spawn(std.heap.c_allocator, .{
+        .executable = if (s.shell) f.shell else f.launcher,
+        .args = if (s.shell) &.{ "--noprofile", "--norc", "-i" } else args.items[1..],
+        .cwd = f.workspace,
+        .env = env.items,
+        .inherit_env = false,
+        .cols = s.cols,
+        .rows = s.rows,
+    });
+    self.* = .{ .f = f, .process = proc, .tree = .{ .root = @intCast(proc.pid), .arena = a }, .dir = dir, .shell = s.shell, .track = track };
+    errdefer self.process.deinit();
+    try self.terminal.init(std.heap.c_allocator, f.io, s.cols, s.rows);
+    errdefer self.terminal.deinit();
+    if (s.shell) {
+        const deadline = now(f.io) + 15000;
+        while (mem.find(u8, self.transcript.items, "MCE2E> ") == null) {
+            if (now(f.io) > deadline or try self.pump()) return error.ShellStartupFailed;
+        }
+        var cmd: std.ArrayList(u8) = .empty;
+        for (args.items) |arg| {
+            try cmd.appendSlice(a, " '");
+            try cmd.appendSlice(a, try mem.replaceOwned(u8, a, arg, "'", "'\\''"));
+            try cmd.append(a, '\'');
+        }
+        try cmd.append(a, '\n');
+        try self.send(cmd.items);
+        while (self.tree.job == null) {
+            if (now(f.io) > deadline or try self.pump()) return error.ShellJobMissing;
+            try self.tree.observe(f.io, true);
+        }
+    }
+    return self;
+}
+pub fn send(self: *Session, bytes: Str) !void {
+    if (self.exited) return error.AlreadyExited;
+    if (self.track and mem.find(u8, bytes, "\x1bq") != null) try self.tree.observe(self.f.io, true);
+    try self.inputs.print(self.f.a, "{f}\n", .{std.zig.fmtString(bytes)});
+    try self.process.write(bytes);
+}
+pub fn pump(self: *Session) !bool {
+    if (self.exited) return true;
+    if (self.process.hasPendingWrite()) try self.process.flush();
+    var buf: [65536]u8 = undefined;
+    for (0..64) |i| {
+        const n = try self.process.read(&buf);
+        if (n == 0) {
+            // A previous frame may still match the next assertion. Give
+            // pending input a chance to produce a frame, then read it.
+            if (i == 0 and !self.process.waitForExit(0)) {
+                try Io.sleep(self.f.io, .fromMilliseconds(50), .awake);
+                continue;
+            }
+            break;
+        }
+        try self.transcript.appendSlice(self.f.a, buf[0..n]);
+        self.terminal.feed(buf[0..n]);
+    }
+    if (self.process.waitForExit(0)) {
+        _ = self.process.reap();
+        self.exited = true;
+    }
+    return self.exited;
+}
+pub fn state(self: *Session, desired: Str, deadline: i64) !void {
+    if (!self.shell) return error.RequiresShellLaunch;
+    while (now(self.f.io) < deadline) {
+        if (try self.pump()) return error.UnexpectedExit;
+        try self.tree.observe(self.f.io, true);
+        const stopped = self.tree.jobState() orelse return error.JobExited;
+        if (stopped == dsl.eq(desired, "suspended")) return;
+    }
+    return error.JobStateTimeout;
+}
+pub fn stop(self: *Session, crash: bool, deadline: i64) !void {
+    if (crash) {
+        if (try self.pump()) return error.AlreadyExited;
+        try self.tree.observe(self.f.io, true);
+        if (windows) self.process.terminate() else if (self.shell) {
+            _ = std.c.kill(@intCast(self.tree.job.?), .KILL);
+        } else self.process.signal(.KILL);
+    }
+    if (self.shell) {
+        while (now(self.f.io) < deadline) {
+            if (try self.pump()) return error.UnexpectedShellExit;
+            try self.tree.observe(self.f.io, true);
+            if (self.tree.jobState() == null) break;
+        } else return error.ExitTimeout;
+        try self.send("exit $?\n");
+    }
+    while (!try self.pump()) if (now(self.f.io) > deadline) return error.ExitTimeout;
+    const exit = self.process.reap();
+    if (crash) {
+        if (!windows and !self.shell and exit.signal != 9) return error.ExpectedKill;
+        self.tree.cleanup(self.f.io);
+    } else if (exit.code != 0) return error.NonzeroExit;
+    self.active = false;
+}
+pub fn deinit(self: *Session) void {
+    if (!self.exited) {
+        if (!self.shell) {
+            self.send("\x1bq") catch {};
+            self.stop(false, now(self.f.io) + 3000) catch {};
+        }
+        if (!self.exited) self.tree.observe(self.f.io, true) catch {};
+    }
+    self.process.deinit();
+    self.tree.cleanup(self.f.io);
+    self.terminal.deinit();
+}
+pub fn dump(self: *Session) !void {
+    const a = self.f.a;
+    const io = self.f.io;
+    try fixture.write(io, try join(a, &.{ self.dir, "terminal.ansi" }), self.transcript.items);
+    try fixture.write(io, try join(a, &.{ self.dir, "input.txt" }), self.inputs.items);
+    const frame = try self.terminal.frame(a);
+    try fixture.write(io, try join(a, &.{ self.dir, "screen.txt" }), try frame.dump(a));
+    try fixture.write(io, try join(a, &.{ self.dir, "cursor.txt" }), try fmt(a, "row {d}, column {d}, {s}, visible={}\n", .{ frame.cy + 1, frame.cx + 1, frame.style, frame.visible }));
+    var logs = try Io.Dir.cwd().openDir(io, try fixture.checked(a, io, self.f.profile, "logs"), .{ .iterate = true });
+    defer logs.close(io);
+    var walker = try logs.walk(a);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const target = try join(a, &.{ self.dir, "logs", entry.path });
+        try entry.dir.copyFile(entry.basename, .cwd(), target, io, .{ .make_path = true });
+    }
+}

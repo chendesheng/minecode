@@ -232,10 +232,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/minecode-e2e-venv"
-          py="$RUNNER_TEMP/minecode-e2e-venv/bin/python"
-          "$py" -m pip install -r scripts/e2e/requirements.txt
-          "$py" -m unittest discover -s scripts/e2e -p 'test_*.py'
+          zig build test-e2e-runner -Dcpu=baseline -Dstrip=true
           # Stage each runtime outside the checkout with the executable from Build.
           stage_debug_package() {
             local package="$1"
@@ -245,10 +242,10 @@ jobs:
           }
           slim="$RUNNER_TEMP/minecode-e2e"
           stage_debug_package "$slim" true
-          "$py" scripts/e2e/run.py --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
           pinned="$RUNNER_TEMP/minecode-pinned-fixture"
           stage_debug_package "$pinned" false
-          "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$pinned" --suite pinned --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
       - name: Preserve installed TUI failure artifacts
         if: ${{ failure() }}
         uses: actions/upload-artifact@v6
@@ -430,32 +427,29 @@ jobs:
             }
             exit $code
           }
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
       - name: Test installed TUI workflows (Windows)
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         timeout-minutes: 60
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m venv "$env:RUNNER_TEMP\minecode-e2e-venv"
-          $py = "$env:RUNNER_TEMP\minecode-e2e-venv\Scripts\python.exe"
-          & $py -m pip install -r scripts\e2e\requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $py -m unittest discover -s scripts\e2e -p 'test_*.py'
+          zig build test-e2e-runner -Dcpu=baseline -Dstrip=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The e2e runner launches the installed binary, so build and stage it
           # outside the checkout just like the POSIX native job does.
           zig build exe -Dcpu=baseline -Dstrip=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $package = (Join-Path $env:RUNNER_TEMP 'minecode-e2e').Replace('\', '/')
-          zig build builtin-extensions host -Dcpu=baseline -Dstrip=true --prefix $package -Dgallery-extensions=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force (Join-Path $package 'bin') | Out-Null
-          Copy-Item zig-out\bin\minecode.exe (Join-Path $package 'bin') -Force
-          & $py scripts\e2e\run.py --package-dir $package --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
-          $code = $LASTEXITCODE
+          foreach ($suite in @('offline', 'pinned')) {
+            $package = (Join-Path $env:RUNNER_TEMP "minecode-$suite").Replace('\', '/')
+            $slim = ($suite -eq 'offline').ToString().ToLowerInvariant()
+            zig build builtin-extensions host -Dcpu=baseline -Dstrip=true --prefix $package "-Dgallery-extensions=$slim"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            New-Item -ItemType Directory -Force (Join-Path $package 'bin') | Out-Null
+            Copy-Item zig-out\bin\minecode.exe (Join-Path $package 'bin') -Force
+            zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir $package --suite $suite --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { break }
+          }
           if ($code -ne 0 -and (Test-Path "$env:RUNNER_TEMP\minecode-e2e-artifacts")) {
             Get-ChildItem "$env:RUNNER_TEMP\minecode-e2e-artifacts" -Recurse -Filter failure.txt -ErrorAction SilentlyContinue |
               ForEach-Object { Write-Output ("::error::" + $_.FullName); Get-Content $_.FullName | Select-Object -First 30 }
