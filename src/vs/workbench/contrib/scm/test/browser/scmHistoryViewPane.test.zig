@@ -568,26 +568,13 @@ test "SCM history view pane: native centerline connectors share the commit cell 
 
 test "SCM history reference picker owns provider values through acceptance and disposal" {
     const allocator = testing.allocator;
-    const QuickInputService = @import("../../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
-    const QuickPick = @import("../../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
-    const Presenter = struct {
-        fn show(_: *anyopaque, _: *QuickPick) !void {}
-        fn hide(_: *anyopaque) void {}
-        fn refs(context: *anyopaque, alloc: Allocator, _: ?[]const []const u8) ![]history.ISCMHistoryItemRef {
-            const provider: *TestHistoryProvider = @ptrCast(@alignCast(context));
-            const values = try alloc.alloc(history.ISCMHistoryItemRef, 1);
-            errdefer alloc.free(values);
-            values[0] = try provider.current.clone(alloc);
-            return values;
-        }
-    };
     var host = TestHost{};
     var provider: TestHistoryProvider = undefined;
     try provider.init(allocator, 2);
     defer provider.deinit();
-    provider.base.provide_history_item_refs_fn = Presenter.refs;
+    provider.base.provide_history_item_refs_fn = RefPickerFixture.refs;
 
-    const input = try QuickInputService.init(allocator, std.testing.io, .{ .context = &host, .show = Presenter.show, .hide = Presenter.hide });
+    const input = try RefPickerFixture.QuickInputService.init(allocator, std.testing.io, .{ .context = &host, .show = RefPickerFixture.show, .hide = RefPickerFixture.hide });
     defer input.deinit();
     {
         const view = try createView(allocator, &host, &provider);
@@ -599,17 +586,11 @@ test "SCM history reference picker owns provider values through acceptance and d
         try view.pickHistoryItemRef();
         try testing.expect(input.isVisible());
         const picker = input.pickerRef();
-        var index: ?usize = null;
-        for (picker.items.items, 0..) |entry, i| {
-            switch (entry) {
-                .item => |item| if (std.mem.eql(u8, item.id, "main")) {
-                    index = i;
-                    break;
-                },
-                else => {},
-            }
-        }
-        picker.setActiveIndex(index orelse return error.TestExpectedReference);
+        try testing.expect(picker.can_select_many);
+        try testing.expect(picker.isChecked("auto"));
+        try testing.expect(picker.activeItem() == null);
+        try RefPickerFixture.toggle(picker, "main");
+        try testing.expect(!picker.isChecked("auto"));
         picker.accept();
         try testing.expect(!input.isVisible());
         try testing.expect(view.filterKind() == .selected);
@@ -621,4 +602,187 @@ test "SCM history reference picker owns provider values through acceptance and d
         try testing.expect(input.isVisible());
     }
     try testing.expect(!input.isVisible());
+}
+
+const RefPickerFixture = struct {
+    const QuickPick = @import("../../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
+    const QuickInputService = @import("../../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
+
+    fn show(_: *anyopaque, _: *QuickPick) !void {}
+    fn hide(_: *anyopaque) void {}
+
+    fn refs(_: *anyopaque, allocator: Allocator, ids: ?[]const []const u8) ![]history.ISCMHistoryItemRef {
+        const available = [_]history.ISCMHistoryItemRef{
+            .{ .id = "tag", .name = "v1", .category = "tags", .icon = .tag },
+            .{ .id = "remote", .name = "origin/main", .category = "remote branches", .icon = .remote, .description = "Remote branch at 0123456" },
+            .{ .id = "topic", .name = "topic", .category = "branches", .icon = .branch },
+            .{ .id = "main", .name = "main", .category = "branches", .icon = .branch },
+        };
+        var result: std.ArrayList(history.ISCMHistoryItemRef) = .empty;
+        try result.ensureTotalCapacity(allocator, available.len);
+        for (available) |ref| {
+            if (ids) |filter| {
+                for (filter) |id| {
+                    if (std.mem.eql(u8, ref.id, id)) break;
+                } else continue;
+            }
+            result.appendAssumeCapacity(try ref.clone(allocator));
+        }
+        return result.toOwnedSlice(allocator);
+    }
+
+    fn capture(_: *anyopaque, allocator: Allocator) !history.HistoryItemRefsRequest {
+        const owner = try allocator.create(std.Thread.Id);
+        owner.* = std.Thread.getCurrentId();
+        return .{ .context = owner, .read = read };
+    }
+
+    fn read(context: *anyopaque, allocator: Allocator, _: std.Io) ![]history.ISCMHistoryItemRef {
+        const owner: *std.Thread.Id = @ptrCast(@alignCast(context));
+        try testing.expect(owner.* != std.Thread.getCurrentId());
+        return refs(context, allocator, null);
+    }
+
+    fn toggle(picker: *QuickPick, id: []const u8) !void {
+        for (picker.items.items, 0..) |entry, index| {
+            if (entry == .item and std.mem.eql(u8, entry.item.id, id)) {
+                picker.setActiveIndex(index);
+                return picker.toggleActiveChecked();
+            }
+        }
+        return error.TestExpectedReference;
+    }
+};
+
+test "SCM history reference picker groups and pins checks, with exclusive modes and empty acceptance" {
+    const a = testing.allocator;
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(a, 2);
+    defer provider.deinit();
+    provider.base.provide_history_item_refs_fn = RefPickerFixture.refs;
+    const input = try RefPickerFixture.QuickInputService.init(a, testing.io, .{
+        .context = &host,
+        .show = RefPickerFixture.show,
+        .hide = RefPickerFixture.hide,
+    });
+    defer input.deinit();
+    const view = try createView(a, &host, &provider);
+    defer {
+        view.deinit();
+        a.destroy(view);
+    }
+    view.quick_input = input;
+    try view.pickHistoryItemRef();
+    const picker = input.pickerRef();
+    const items = picker.items.items;
+    try testing.expectEqualStrings("branches", items[2].separator.label);
+    try testing.expectEqualStrings("topic", items[3].item.id);
+    try testing.expectEqualStrings("git-branch", items[3].item.icon.?.theme_icon.id);
+    try testing.expectEqualStrings("remote branches", items[5].separator.label);
+    try testing.expectEqualStrings("cloud", items[6].item.icon.?.theme_icon.id);
+    try testing.expectEqualStrings("Remote branch at 0123456", items[6].item.description);
+    try testing.expectEqualStrings("tags", items[7].separator.label);
+    try testing.expectEqualStrings("tag", items[8].item.icon.?.theme_icon.id);
+
+    try RefPickerFixture.toggle(picker, "all");
+    try testing.expect(picker.isChecked("all") and !picker.isChecked("auto"));
+    try RefPickerFixture.toggle(picker, "remote");
+    try testing.expect(!picker.isChecked("all"));
+    try picker.setValue("MA*N");
+    try testing.expectEqual(2, picker.rows.items.len);
+    try testing.expectEqualStrings("main", picker.items.items[0].item.id);
+    try testing.expectEqual(4, picker.items.items[0].item.highlights.label[0].end);
+    try RefPickerFixture.toggle(picker, "main");
+    try picker.setValue("no match");
+    try testing.expectEqual(0, picker.rows.items.len);
+    try testing.expectEqual(2, picker.checked_ids.items.len);
+    picker.accept();
+    try testing.expectEqualStrings("2 Items", view.filterLabel());
+    try testing.expectEqual(2, view.filterRefs().len);
+
+    try view.pickHistoryItemRef();
+    try testing.expectEqualStrings("", picker.items.items[2].separator.label);
+    try testing.expectEqualStrings("main", picker.items.items[3].item.id);
+    try testing.expectEqualStrings("remote", picker.items.items[4].item.id);
+    try testing.expectEqualStrings("branches", picker.items.items[5].separator.label);
+    try testing.expect(picker.isChecked("main") and picker.isChecked("remote"));
+    try RefPickerFixture.toggle(picker, "auto");
+    try testing.expectEqual(1, picker.checked_ids.items.len);
+    try RefPickerFixture.toggle(picker, "auto");
+    try testing.expectEqual(0, picker.checked_ids.items.len);
+    picker.accept();
+    try testing.expect(!input.isVisible());
+    try testing.expectEqualStrings("2 Items", view.filterLabel());
+
+    try view.pickHistoryItemRef();
+    try RefPickerFixture.toggle(picker, "all");
+    picker.accept();
+    try testing.expect(view.filterKind() == .all);
+    try view.pickHistoryItemRef();
+    try testing.expect(picker.isChecked("all"));
+    try RefPickerFixture.toggle(picker, "tag");
+    picker.hide();
+    try testing.expect(view.filterKind() == .all);
+
+    // A provider may return prefix matches for a deleted branch. Only
+    // references with the original IDs may be part of the next query.
+    provider.base.provide_history_item_refs_fn = struct {
+        fn provide(context: *anyopaque, allocator: Allocator, _: ?[]const []const u8) ![]history.ISCMHistoryItemRef {
+            return RefPickerFixture.refs(context, allocator, null);
+        }
+    }.provide;
+    try view.setFilterRefs(&.{ "removed", "main", "tag" });
+    try testing.expectEqual(2, view.filterRefs().len);
+    try testing.expectEqualStrings("2 Items", view.filterLabel());
+    try view.setFilterRefs(&.{"removed"});
+    try testing.expect(view.filterKind() == .auto);
+}
+
+test "SCM history reference picker keeps typed input while loading and detaches pending reads" {
+    const dispatch = @import("../../../../../base/common/windowDispatch.zig");
+    const time = @import("../../../../../base/common/timeCompat.zig");
+    const a = testing.allocator;
+    var scheduler = try ui.WorkerIo.init(a, testing.io, .{});
+    defer scheduler.deinit();
+    var window = dispatch.Queue.initWithWorkerIo(&scheduler);
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(a, 1);
+    defer provider.deinit();
+    provider.base.capture_history_item_refs_fn = RefPickerFixture.capture;
+    const input = try RefPickerFixture.QuickInputService.init(a, testing.io, .{
+        .context = &host,
+        .show = RefPickerFixture.show,
+        .hide = RefPickerFixture.hide,
+    });
+    defer input.deinit();
+    const view = try createView(a, &host, &provider);
+    defer {
+        view.deinit();
+        a.destroy(view);
+    }
+    view.host.window = &window;
+    view.quick_input = input;
+    try view.pickHistoryItemRef();
+    const picker = input.pickerRef();
+    try testing.expect(picker.busy and picker.isVisible());
+    try picker.setValue("origin/");
+    const deadline = time.milliTimestamp(testing.io) + 5000;
+    while (picker.busy and time.milliTimestamp(testing.io) < deadline) {
+        _ = window.dispatch(time.milliTimestamp(testing.io));
+        if (picker.busy) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try testing.expect(!picker.busy and picker.isChecked("auto"));
+    try testing.expectEqual(1, picker.rows.items.len);
+    try testing.expectEqualStrings("origin/main", picker.items.items[0].item.label);
+    try view.pickHistoryItemRef();
+    try testing.expect(picker.busy);
+    picker.hide();
+    _ = window.dispatch(time.milliTimestamp(testing.io));
+    try testing.expect(!picker.isVisible() and view.ref_picker == null);
+    try view.pickHistoryItemRef();
+    view.setProvider(null);
+    _ = window.dispatch(time.milliTimestamp(testing.io));
+    try testing.expect(!picker.isVisible() and view.ref_picker == null);
 }

@@ -2504,7 +2504,14 @@ synchronous startup paths retain their original host Io. Workflows include:
   page of Git history in a detached reader. The existing WorkerIo executor
   returns the page to the owning view through the dispatcher; reload and
   disposal cancel the pending request. Initial graph pages use the same
-  executor; ref resolution and cursor reveal remain synchronous.
+  executor. The history reference picker also loads on that executor while
+  its filter stays editable. Resolving the applied filter and revealing a
+  commit remain synchronous. Multi-select quick picks reserve cells for a
+  themed count and OK button. Narrow terminals lose the count first, then
+  the button, and Enter always confirms. The terminal uses a single row for
+  each description tooltip and a timed window callback for the hover delay.
+  Product icons fall back to B, R and T for branches, remote branches and tags
+  in plain font mode.
 - `platform/request/node/requestService.zig` is a synchronous `std.http`
   request layer; callers schedule a window fiber and use the detached worker boundary when
   they need the TUI thread free.
