@@ -5,7 +5,11 @@
 // handle. The upstream `ConvenientObservable` methods (`read`, `map`,
 // `flatten`, `keepObserved`, `recomputeInitiallyAndOnChange`) are provided on
 // the typed handle in `base.zig` and `utils/utils.zig`.
+// Adaptation of consoleObservableLogger.ts's formatValue: summarize complex
+// Zig types before erasing them. Recursive `{any}` formatting would generate
+// printers for entire editor object graphs even when logging is disabled.
 const std = @import("std");
+const utf16 = @import("../../utf16Position.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
@@ -237,5 +241,49 @@ pub fn debugFormatValue(
     comptime T: type,
     value: T,
 ) ?[]const u8 {
-    return std.fmt.allocPrint(allocator, "{any}", .{value}) catch null;
+    switch (@typeInfo(T)) {
+        .optional => |opt| return if (value) |payload|
+            debugFormatValue(allocator, opt.child, payload)
+        else
+            allocator.dupe(u8, "null") catch null,
+        .error_union => |eu| return if (value) |payload|
+            debugFormatValue(allocator, eu.payload, payload)
+        else |err|
+            debugFormatValue(allocator, anyerror, err),
+        .pointer => |ptr| {
+            if (ptr.size == .slice) {
+                if (ptr.child == u8) return debugString(allocator, value);
+                return debugCount(allocator, value.len);
+            }
+            if (ptr.size == .one and @typeInfo(ptr.child) == .array)
+                return debugCount(allocator, @typeInfo(ptr.child).array.len);
+            return allocator.dupe(u8, comptime debugObjectName(ptr.child)) catch null;
+        },
+        .array => |array| return debugCount(allocator, array.len),
+        .vector => |vector| return debugCount(allocator, vector.len),
+        .@"struct", .@"union" => return allocator.dupe(u8, comptime debugObjectName(T)) catch null,
+        else => return std.fmt.allocPrint(allocator, "{any}", .{value}) catch null,
+    }
+}
+
+fn debugObjectName(comptime T: type) []const u8 {
+    const name = @typeName(T);
+    const base_name = name[0 .. std.mem.indexOfScalar(u8, name, '(') orelse name.len];
+    const start = if (std.mem.lastIndexOfScalar(u8, base_name, '.')) |dot| dot + 1 else 0;
+    return base_name[start..] ++ "(...)";
+}
+
+fn debugCount(allocator: Allocator, len: usize) ?[]const u8 {
+    return std.fmt.allocPrint(allocator, "[{d} items]", .{len}) catch null;
+}
+
+fn debugString(allocator: Allocator, text: []const u8) ?[]const u8 {
+    // debugGetDependencyGraph.ts passes 50 UTF-16 units to formatValue.
+    const limit = 50;
+    const max_units = limit - 2;
+    // One UTF-16 unit occupies at most three UTF-8 bytes. Avoid scanning long strings.
+    if (text.len <= max_units * 3 and utf16.utf16OffsetForColumn(text, text.len + 1) - 1 <= max_units)
+        return std.fmt.allocPrint(allocator, "{q}", .{text}) catch null;
+    const end = utf16.columnForUtf16Offset(text, (limit - 7) + 1) - 1;
+    return std.fmt.allocPrint(allocator, "{q}+...", .{text[0..end]}) catch null;
 }

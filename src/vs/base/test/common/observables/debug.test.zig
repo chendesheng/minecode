@@ -8,7 +8,52 @@
 // graph.
 const std = @import("std");
 const observable = @import("../../../common/observable.zig");
+const debugFormatValue = @import("../../../common/observableInternal/observables/baseObservable.zig").debugFormatValue;
 const debugGetDependencyGraph = @import("../../../common/observableInternal/logging/debugGetDependencyGraph.zig");
+
+fn expectDebugValue(comptime T: type, value: T, expected: []const u8) !void {
+    const text = debugFormatValue(std.testing.allocator, T, value) orelse return error.MissingDebugValue;
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
+}
+
+test "debug values preserve scalars and unwrap optional and error payloads" {
+    try expectDebugValue(?i32, -42, "-42");
+    try expectDebugValue(?bool, null, "null");
+    try expectDebugValue(bool, true, "true");
+    try expectDebugValue(enum { ready }, .ready, ".ready");
+    try expectDebugValue(error{Failed}!u32, error.Failed, "error.Failed");
+    try expectDebugValue(error{Failed}!u32, 7, "7");
+}
+
+test "debug values summarize objects without following cycles" {
+    const Node = struct {
+        next: ?*const @This() = null,
+        data: struct { id: u32 } = .{ .id = 123 },
+    };
+    var node = Node{};
+    node.next = &node;
+    try expectDebugValue(Node, node, "Node(...)");
+    try expectDebugValue(?*const Node, null, "null");
+    try std.testing.expect(debugFormatValue(std.testing.failing_allocator, Node, node) == null);
+
+    const allocator = std.testing.allocator;
+    const source = try observable.observableValue(?*const Node, void, allocator, "node", &node, null);
+    defer source.destroy();
+    const graph = try debugGetDependencyGraph.debugGetObservableGraph(allocator, source.erased(), .{});
+    defer allocator.free(graph);
+    try std.testing.expectEqualStrings("* observableValue node:\n  value: Node(...)\n  state: upToDate", graph);
+}
+
+test "debug values summarize collections and bound string previews" {
+    try expectDebugValue([]const i32, &.{}, "[0 items]");
+    try expectDebugValue([2]i32, .{ 1, 2 }, "[2 items]");
+    try expectDebugValue(?[]const u8, "hello\n", "\"hello\\n\"");
+    const text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    try expectDebugValue([]const u8, text[0..48], "\"" ++ text[0..48] ++ "\"");
+    try expectDebugValue([]const u8, text, "\"" ++ text[0..43] ++ "\"+...");
+    try expectDebugValue([]const u8, text[0..47] ++ "🌱", "\"" ++ text[0..43] ++ "\"+...");
+}
 
 /// Upstream `debugNamePostProcessor: name => \`name${++idx}\``. The buffer is
 /// reused because the graph builder copies each processed name immediately.

@@ -1,9 +1,9 @@
 // Port of `src/vs/base/common/observableInternal/logging/debugGetDependencyGraph.ts`.
 //
 // The graph is built from the type-erased debug introspection vtable, so it
-// works without knowing the concrete observable generic parameters. Values are
-// formatted with `{any}` because Zig has no per-type `formatValue` hook at the
-// erased boundary.
+// works without knowing the concrete observable generic parameters. The
+// observable's debugValue callback supplies the same compact value summary
+// used by the console logger.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("../base.zig");

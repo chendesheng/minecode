@@ -4079,6 +4079,15 @@ and fall back to explicit names/`(unknown)`. The Debug Value Editor's
 `globalThis` channel hook has no Zig equivalent; the debugger integration uses
 an explicit `DebugChannelRegistry` instead.
 
+The dependency graph and console logger share `debugFormatValue`. It keeps
+scalar values, unwraps optionals and error unions, and shows a quoted preview
+of byte slices using the graph's 50 UTF-16 unit budget before escaping.
+Other slices and arrays show their item count. Objects and pointers show
+short type names such as `Editor(...)`. This Zig adaptation of VS Code's
+`formatValue` avoids generating recursive formatters for every reachable
+field of an editor even when logging is disabled. It leaves compiler debug
+information and the observable graph traversal unchanged.
+
 Promise and async integration use the existing Zig runtime rather than a
 JavaScript microtask interpreter. `promise.zig` is a shared, exactly-once
 result with multiple disposable subscribers; callbacks are always deferred
