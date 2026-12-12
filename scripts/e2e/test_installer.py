@@ -45,8 +45,8 @@ class InstallerTests(unittest.TestCase):
         self.script("zig", """[ "$1 $2" = "build install" ]
         shift 2
         if [ "${1:-}" = host ]; then with_host=yes; shift; else with_host=no; fi
-        [ "$1 $2" = "-Doptimize=ReleaseFast --prefix" ]
-        prefix=$3
+        [ "$1 $2 $3" = "-Doptimize=ReleaseFast -Dstrip=${FIXTURE_STRIP:-true} --prefix" ]
+        prefix=$4
         mkdir -p "$prefix/bin" "$prefix/share/minecode/extensions"
         if [ "$with_host" = yes ]; then
             mkdir -p "$prefix/lib/minecode"
@@ -103,6 +103,17 @@ class InstallerTests(unittest.TestCase):
         self.env["FIXTURE_VERSION"] = "second"
         self.install("--output-dir", str(prefix), "--local")
         self.assertEqual(self.launch(prefix), "second")
+
+    def test_local_debug_info(self):
+        self.env["FIXTURE_STRIP"] = "false"
+        self.install("--local", "--debug-info")
+        self.assertEqual(self.launch(self.home / ".local"), "first")
+
+    def test_debug_info_requires_local(self):
+        for args in (("--debug-info",), ("--prerelease", "--debug-info")):
+            with self.subTest(args=args):
+                result = self.install(*args, success=False)
+                self.assertIn("--debug-info requires --local", result.stderr)
 
     def test_default_and_foreign_launcher(self):
         self.install("--local")

@@ -67,7 +67,8 @@ cd minecode
 git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
 zig build -Doptimize=ReleaseSmall
 zig build run -- ~/code/project
-scripts/install.sh --local                     # build ReleaseFast and install to ~/.local
+scripts/install.sh --local                     # install ReleaseFast without debug info to ~/.local
+scripts/install.sh --local --debug-info        # keep debug info for source-level debugging
 scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 ```
 

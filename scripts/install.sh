@@ -4,8 +4,8 @@
 # Usage:
 #   scripts/install.sh             install the latest stable release
 #   scripts/install.sh --prerelease install the latest published main build
-#   scripts/install.sh --local     build this checkout with ReleaseFast and
-#                                  install that build instead
+#   scripts/install.sh --local     build and install ReleaseFast without debug info
+#   scripts/install.sh --local --debug-info  keep debug info for local debugging
 #
 # --local must run from the repository root. All modes install the launcher at
 # <output-dir>/bin/minecode and the package under <output-dir>/opt/minecode.
@@ -45,16 +45,17 @@ extract_zip() {
 
 usage() {
     cat <<'EOF'
-Usage: scripts/install.sh [--local | --prerelease] [--output-dir DIR]
+Usage: scripts/install.sh [--local [--debug-info] | --prerelease] [--output-dir DIR]
 
 Install Minecode for the current user.
 
   (no option)  Download and install the latest stable release.
   --prerelease Install the newest published main-branch build (uses jq when
                available, otherwise a POSIX awk, to read the release metadata).
-  --local      Build the current checkout with -Doptimize=ReleaseFast and
+  --local      Build the current checkout with ReleaseFast without debug info and
                install it to <output-dir>/opt/minecode/minecode-local-<target>.
                Run this from the repository root.
+  --debug-info Keep debug information in the ReleaseFast build (requires --local).
   --output-dir DIR
                Install under DIR instead of ~/.local.
 
@@ -63,12 +64,15 @@ EOF
 }
 
 mode=download
+strip=true
 output_dir=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --local)
             [ "$mode" = download ] || fail "--local and --prerelease cannot be combined or repeated"
             mode=local ;;
+        --debug-info)
+            strip=false ;;
         --prerelease)
             [ "$mode" = download ] || fail "--local and --prerelease cannot be combined or repeated"
             mode=prerelease ;;
@@ -83,6 +87,10 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+if [ "$strip" = false ] && [ "$mode" != local ]; then
+    fail "--debug-info requires --local"
+fi
 
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=macos-arm64 ;;
@@ -403,7 +411,7 @@ if [ "$mode" = local ]; then
         set -- "$@" host
     fi
     printf 'Building Minecode with ReleaseFast in %s...\n' "$repo_root"
-    (cd "$repo_root" && zig build "$@" -Doptimize=ReleaseFast --prefix "$work/$package")
+    (cd "$repo_root" && zig build "$@" -Doptimize=ReleaseFast -Dstrip="$strip" --prefix "$work/$package")
     [ -x "$work/$package/bin/$executable" ] || fail "Build did not stage the Minecode executable"
     [ -d "$work/$package/share/minecode/extensions" ] || fail "Build did not stage the built-in extension catalog"
     cd "$work"

@@ -443,7 +443,8 @@ checkout cache path. CI's Zig setup supplies that variable.
 zig build                                      # Debug build with vendored Oniguruma
 zig build -Donig-static=false                  # opt into a system Oniguruma library
 zig build -Doptimize=ReleaseSmall -Donig-static=true
-scripts/install.sh --local                     # build ReleaseFast and install to ~/.local
+scripts/install.sh --local                     # install ReleaseFast without debug info to ~/.local
+scripts/install.sh --local --debug-info        # keep debug info for source-level debugging
 scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 zig build run -- <folder> [<file>...]          # open a workspace folder and files
 zig build run -- <file>...                     # open files in an empty workspace
