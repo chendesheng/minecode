@@ -3394,6 +3394,8 @@ a palette item.
   `list.inactiveSelectionBackground`) in place of the outline and separator.
   Hovering or focusing the header or editor reveals the file actions.
   Enabled actions use `toolbar.hoverBackground` on the hovered button.
+  Git contributes Stage Changes or Unstage Changes to the file toolbar and
+  resolves the forwarded URI against both sides of each live group resource.
   The active control is cleared before its virtualized binding detaches.
   The focused inner view supplies the terminal cursor style and receives
   modal input. Inline deletions leave the modified line number blank. Diff

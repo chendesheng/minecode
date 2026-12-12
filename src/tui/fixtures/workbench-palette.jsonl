@@ -301,6 +301,8 @@
 ["git.unstageChange","Unstage Change","Git","",false,false,true,false,false]
 ["git.viewChanges","View Changes","Git","",false,false,true,false,true]
 ["git.viewStagedChanges","View Staged Changes","Git","",false,false,true,false,true]
+["git.stageFile","Stage Changes","Git","",false,false,true,false,false]
+["git.unstageFile","Unstage Changes","Git","",false,false,true,false,false]
 ["editor.action.dirtydiff.previous","Show Previous Change","","",true,true,true,false,true]
 ["editor.action.dirtydiff.next","Show Next Change","","",true,true,true,false,true]
 ["workbench.action.editor.previousChange","Go to Previous Change","","",true,true,true,false,false]

@@ -15540,6 +15540,8 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const open_x = open_rect.x.snap() + 1;
     const open_y = open_rect.y.snap();
     const icon = wb.frame.prev.index(open_x, open_y);
+    try std.testing.expectEqualStrings("Stage Changes", binding.toolbar_buttons[0].node.getAttribute("aria-label").?);
+    try std.testing.expectEqual(open_file, binding.toolbar_buttons[1].node);
     const open_glyph = wb.frame.prev.cluster[icon];
     try std.testing.expect(open_glyph == '↗' or open_glyph == 0xea94);
     const idle = wb.frame.prev.bg[icon];
@@ -15647,8 +15649,10 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expectEqualStrings("b.txt", std.fs.path.basename(b_document.path));
     try expectLine(b_document.model, 1, "b new");
     try expectLine(surviving.original.?.textModel.?.model, 1, "b old");
-    try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
-    wb.refreshGitStatus();
+    try renderFrame(wb, &rendered_frame.writer);
+    const stage_rect = binding.toolbar_buttons[0].node.boundingRect();
+    mouse = .{ .kind = .down, .button = .left, .x = stage_rect.x.snap() - multi.widget.impl.origin_x + 1, .y = stage_rect.y.snap() - multi.widget.impl.origin_y };
+    try std.testing.expect(try multi.widget.dispatchMouse(&mouse));
     for (0..6000) |_| {
         if (multi.input.entries.len == 1 and !multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -15674,6 +15678,21 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try expectLine(staged.input.entries[0].item.original.?.textModel.?.model, 1, "a old");
     try expectLine(staged.input.entries[0].item.modified.?.textModel.?.model, 1, "a new");
     try std.testing.expect(staged.input.entries[0].item.options.read_only);
+    try renderFrame(wb, &rendered_frame.writer);
+    const staged_binding = staged.widget.impl.bindingFor(staged.widget.getViewModel().?.items()[0]).?;
+    try std.testing.expectEqual(@as(usize, 2), staged_binding.toolbar_buttons.len);
+    const unstage = staged_binding.toolbar_buttons[0].node;
+    try std.testing.expectEqualStrings("Unstage Changes", unstage.getAttribute("aria-label").?);
+    const unstage_rect = unstage.boundingRect();
+    mouse = .{ .kind = .down, .button = .left, .x = unstage_rect.x.snap() - staged.widget.impl.origin_x + 1, .y = unstage_rect.y.snap() - staged.widget.impl.origin_y };
+    try std.testing.expect(try staged.widget.dispatchMouse(&mouse));
+    for (0..6000) |_| {
+        if (staged.input.entries.len == 0 and multi.input.entries.len == 2) break;
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expectEqual(@as(usize, 0), staged.input.entries.len);
+    try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
 }
 
 test "Workbench: serialize and restore multiple diff resources after the SCM provider activates" {

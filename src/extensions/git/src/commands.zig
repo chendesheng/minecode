@@ -91,7 +91,7 @@ pub const Commands = struct {
 
     /// Native Git commands own the resource-group and rename-path decisions.
     /// This is the single-resource subset of stage, unstage, open and clean.
-    pub fn runResourceAction(self: Commands, action: scm.ResourceAction, resource: *scm.ISCMResource) !void {
+    pub fn runResourceAction(self: Commands, action: scm.ResourceAction, resource: *const scm.ISCMResource) !void {
         const host = self.host.resources orelse return error.ResourceActionsUnavailable;
         const git_resource: *repository_mod.GitScmResource = @ptrCast(@alignCast(resource.context));
         const provider = git_resource.provider;
@@ -1773,7 +1773,46 @@ pub const CommandContribution = struct {
     const working_group_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &working_group }) };
     const staged_group_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &staged_group }) };
 
-    pub fn multiDiffActions(self: *CommandContribution) [2]platform_actions.Action2 {
+    // The multi-diff toolbar forwards a URI, unlike the SCM tree's resource
+    // argument. Match either side, including the original of a deleted file.
+    fn FileAction(comptime action: scm.ResourceAction) type {
+        return struct {
+            const group_id = if (action == .stage) "working" else "index";
+
+            fn run(context: *anyopaque, accessor: ServicesAccessor) !void {
+                const service = @import("../../../vs/editor/browser/services/codeEditorService.zig");
+                const editors = try accessor.get(service.code_editor_service_id);
+                const active = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
+                try runForUri(@ptrCast(@alignCast(context)), (active.getModel() orelse return).uri());
+            }
+
+            fn runWithArgument(context: *anyopaque, _: ServicesAccessor, argument: CommandArgument) !void {
+                const uri = argument.as(std.Uri) orelse return error.InvalidArgument;
+                try runForUri(@ptrCast(@alignCast(context)), uri.*);
+            }
+
+            fn runForUri(self: *CommandContribution, uri: std.Uri) !void {
+                const std_uri = @import("../../../vs/base/common/stdUri.zig");
+                const key = try std_uri.resourceKey(self.allocator, uri);
+                defer self.allocator.free(key);
+                for (self.model.repositories()) |repository| {
+                    for (repository.interface().groups()) |group| {
+                        if (!std.mem.eql(u8, group.id, group_id)) continue;
+                        for (group.resources()) |*resource| {
+                            for ([_]?[]const u8{ resource.multi_diff_modified_uri, resource.multi_diff_original_uri }) |candidate| {
+                                const parsed = try std.Uri.parse(candidate orelse continue);
+                                const other = try std_uri.resourceKey(self.allocator, parsed);
+                                defer self.allocator.free(other);
+                                if (std.mem.eql(u8, key, other)) return self.commandsFor(repository).runResourceAction(action, resource);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    pub fn multiDiffActions(self: *CommandContribution) [4]platform_actions.Action2 {
         return .{
             .{
                 .command = .{ .id = "git.viewChanges", .title = "View Changes", .category = "Git", .icon = "diff-multiple", .precondition = &not_operation },
@@ -1794,6 +1833,20 @@ pub const CommandContribution = struct {
                 .context = self,
                 .run_fn = viewStagedChanges,
                 .run_with_argument_fn = viewStagedChangesForGroup,
+            },
+            .{
+                .command = .{ .id = "git.stageFile", .title = "Stage Changes", .category = "Git", .icon = "add", .precondition = &not_operation },
+                .menus = &.{.{ .id = platform_actions.menu_ids.MultiDiffEditorFileToolbar, .group = "navigation", .when = &working_group_visible }},
+                .context = self,
+                .run_fn = FileAction(.stage).run,
+                .run_with_argument_fn = FileAction(.stage).runWithArgument,
+            },
+            .{
+                .command = .{ .id = "git.unstageFile", .title = "Unstage Changes", .category = "Git", .icon = "remove", .precondition = &not_operation },
+                .menus = &.{.{ .id = platform_actions.menu_ids.MultiDiffEditorFileToolbar, .group = "navigation", .when = &staged_group_visible }},
+                .context = self,
+                .run_fn = FileAction(.unstage).run,
+                .run_with_argument_fn = FileAction(.unstage).runWithArgument,
             },
         };
     }
