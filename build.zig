@@ -1785,6 +1785,8 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             .root_source_file = b.path(b.fmt("{s}/bench.zig", .{directory})),
             .target = target,
             .optimize = optimize,
+            // Both benchmark suites count allocations over std.heap.c_allocator.
+            .link_libc = true,
         });
         // Benchmarks exercise the same sources with a different test root.
         var imports = suite.module.import_table.iterator();
