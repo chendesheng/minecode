@@ -1675,7 +1675,11 @@ in [terminal-ui.md](terminal-ui.md).
   list bindings as always-on defaults
   (`src/vs/workbench/contrib/vim/browser/vimListKeybindings.zig`) gated on
   `listFocus && !inputFocus` and the Explorer/Search/SCM/multi-diff view focus
-  keys. `list.triggerTypeNavigation` is a terminal adaptation: the host paints
+  keys. In Search, the query field keeps text input. The results tree
+  passes unhandled keys to the resolver and uses visible row depths to
+  find the parent for `list.collapse`. `list.toggleExpand` toggles groups
+  without opening a match.
+  `list.triggerTypeNavigation` is a terminal adaptation: the host paints
   a one-row input over the side bar title and the focused list exposes its
   visible labels and selection through `ListTypeNavigation` (Explorer and
   Outline today). Prefix matching mirrors upstream's invisible type-ahead, and

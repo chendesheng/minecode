@@ -1,18 +1,41 @@
+settings {"workbench.colorCustomizations":{"list.activeSelectionBackground":"#234567"}}
 file first.txt "StartingFileText\n"
 file target.txt <<EOF_FILE
 Before
-SearchUniqueNeedle
+First: jkey1
+Second: jkey2
 After
 EOF_FILE
 launch first.txt
 expect screen() "StartingFileText"
 type Alt+F
-expect screen() "SEARCH"
-type "SearchUniqueNeedle"
-type Enter
-expect screen() "target.txt"
-expect screen() "1 result in 1 file"
-# Click the matching result below the search input, inside the sidebar.
-click ltrb=[,6,30,], text="SearchUniqueNeedle"
-expect screen() "Before"
-expect screen() "After"
+expect screen(.sidebar) "SEARCH"
+type "jkey1" Enter
+expect screen(.sidebar) "target.txt"
+expect screen(.sidebar) "1 result in 1 file"
+type Backspace Enter
+expect screen(.sidebar) "2 results in 1 file"
+
+# Move focus from the query to the results, then use the shared list bindings.
+type Down
+expect screen(.sidebar) "First:" --bg "#234567"
+type "j"
+expect screen(.sidebar) "Second:" --bg "#234567"
+type "k"
+expect screen(.sidebar) "First:" --bg "#234567"
+type "gg"
+expect screen(.sidebar) "target.txt" --bg "#234567"
+type "G"
+expect screen(.sidebar) "Second:" --bg "#234567"
+type "h"
+expect screen(.sidebar) "target.txt" --bg "#234567"
+type "h"
+expect-not screen(.sidebar) "First:"
+type "o"
+expect screen(.sidebar) "First:"
+type "j" "l"
+expect screen(.editor) "Before"
+expect screen(.status) "Ln 2, Col 12 (4 selected)"
+click .sidebar, text="Second:"
+expect screen(.editor) "After"
+expect screen(.status) "Ln 3, Col 13 (4 selected)"

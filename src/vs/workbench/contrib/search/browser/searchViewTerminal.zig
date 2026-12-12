@@ -390,6 +390,11 @@ pub const SearchView = struct {
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *SearchView = @ptrCast(@alignCast(context));
         self.focusResults();
+        if (operation == .toggle_expand) {
+            const row = self.selectedRow() orelse return;
+            if (row != .match) self.toggleRow(row);
+            return;
+        }
         var event = ui.KeyEvent{ .key = operation.key() };
         _ = self.handleKey(&event);
     }
@@ -1001,9 +1006,11 @@ pub const SearchView = struct {
                 },
                 .left => {
                     const row = self.selectedRow() orelse return .handled;
-                    switch (row) {
-                        .folder, .file, .heading => self.toggleRow(row),
-                        .match => {},
+                    // list.collapse moves to the parent when the row cannot collapse.
+                    if (row != .match and self.rowExpanded(row)) {
+                        self.toggleRow(row);
+                    } else if (self.parentIndex(self.selected)) |parent| {
+                        self.selectRow(parent);
                     }
                     return .handled;
                 },
@@ -1039,7 +1046,8 @@ pub const SearchView = struct {
                     if (self.rows.items.len > 0) self.selectRow(self.rows.items.len - 1);
                     return .handled;
                 },
-                else => return .handled,
+                // Let the workbench resolve list bindings for keys the tree doesn't own.
+                else => return .unhandled,
             }
         }
 
@@ -1399,15 +1407,24 @@ pub const SearchView = struct {
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };
 
+    fn parentIndex(self: *const SearchView, index: usize) ?usize {
+        const depth = self.depths.items[index];
+        if (depth == 0) return null;
+        var parent = index;
+        while (parent > 0) {
+            parent -= 1;
+            if (self.depths.items[parent] < depth) return parent;
+        }
+        return null;
+    }
+
     fn activeGuide(self: *const SearchView) ?ActiveGuide {
         const row = self.selectedRow() orelse return null;
         var parent = self.selected;
         if (row == .match or !self.rowExpanded(row) or
             parent + 1 >= self.depths.items.len or self.depths.items[parent + 1] <= self.depths.items[parent])
         {
-            const depth = self.depths.items[parent];
-            if (depth == 0) return null;
-            while (parent > 0 and self.depths.items[parent] >= depth) parent -= 1;
+            parent = self.parentIndex(parent) orelse return null;
         }
 
         const depth = self.depths.items[parent];
