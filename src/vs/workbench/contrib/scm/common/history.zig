@@ -6,8 +6,8 @@
 // - `IObservable` ref fields are observable handles owned by the provider;
 //   `historyItemRefChanges` is an observable carrying an owned ref delta.
 // - Standalone promises become synchronous `!T` methods; the live pagination
-//   path captures a detached worker request. Results are owned by the caller
-//   and freed with the helpers below. Event payloads stay borrowed from the
+//   and reference picker paths capture detached worker requests. The caller
+//   owns results and frees them with the helpers below. Events borrow from the
 //   provider until the next refresh.
 // - Chat context methods, markdown tooltips and avatar URIs are not part of the
 //   read-only terminal scope; the history item keeps the fields needed by the
@@ -265,6 +265,11 @@ pub const HistoryItemsRequest = struct {
     read: *const fn (*anyopaque, Allocator, std.Io) anyerror![]ISCMHistoryItem,
 };
 
+pub const HistoryItemRefsRequest = struct {
+    context: *anyopaque,
+    read: *const fn (*anyopaque, Allocator, std.Io) anyerror![]ISCMHistoryItemRef,
+};
+
 pub const ISCMHistoryProvider = struct {
     context: *anyopaque,
     /// Current history item reference (HEAD/branch/tag/detached commit).
@@ -278,6 +283,7 @@ pub const ISCMHistoryProvider = struct {
         allocator: Allocator,
         history_item_refs: ?[]const []const u8,
     ) anyerror![]ISCMHistoryItemRef,
+    capture_history_item_refs_fn: ?*const fn (*anyopaque, Allocator) anyerror!HistoryItemRefsRequest = null,
     capture_history_items_fn: ?*const fn (*anyopaque, Allocator, ISCMHistoryOptions) anyerror!HistoryItemsRequest = null,
     provide_history_items_fn: *const fn (
         context: *anyopaque,

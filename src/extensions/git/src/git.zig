@@ -1383,7 +1383,8 @@ pub const Git = struct {
             }
         }
 
-        if (query.pattern) |pattern| {
+        const patterns: []const []const u8 = if (query.pattern) |pattern| &.{pattern} else query.patterns;
+        for (patterns) |pattern| {
             if (pattern.len > 0 and !std.mem.startsWith(u8, pattern, "refs/")) {
                 try owned_args.ensureUnusedCapacity(self.allocator, 1);
                 const argument = try std.fmt.allocPrint(self.allocator, "refs/{s}", .{pattern});
@@ -3685,6 +3686,27 @@ test "integration: openRepository reuses a repository and refresh updates state"
     try std.testing.expectEqual(@as(usize, 1), delegated.repositories().len);
     const reopened = (try delegated.openRepository(root)) orelse return error.SkipZigTest;
     try std.testing.expectEqual(first_repo, @as(*git_browser.GitRepository, @ptrCast(@alignCast(reopened.context))));
+}
+
+test "integration: Git getRefs limits history to the requested reference patterns" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(io, &buf)];
+    if (!try gitOk(a, root, &.{"init"})) return error.SkipZigTest;
+    try std.testing.expect(try gitOk(a, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" }));
+    try std.testing.expect(try gitOk(a, root, &.{ "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "base" }));
+    try std.testing.expect(try gitOk(a, root, &.{ "branch", "feature" }));
+    try std.testing.expect(try gitOk(a, root, &.{ "update-ref", "refs/tags/release", "HEAD" }));
+    const cli = try Git.init(a, .{ .io = io });
+    defer cli.deinit();
+    const refs = try cli.getRefs(a, root, .{ .patterns = &.{ "refs/heads/feature", "tags/release" } }, CancellationToken.None);
+    defer git_common.freeGitRefs(a, refs);
+    try std.testing.expectEqual(2, refs.len);
+    try std.testing.expectEqualStrings("feature", refs[0].name.?);
+    try std.testing.expectEqualStrings("release", refs[1].name.?);
 }
 
 test "integration: Git buffer distinguishes binary bytes, missing refs, and conflict stages" {
