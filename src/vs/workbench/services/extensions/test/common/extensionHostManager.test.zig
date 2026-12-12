@@ -3,9 +3,8 @@
 // configuration and start the extension host.
 //
 // It needs Node, the bundled launcher (host/dist/extensionHost.mjs) and the
-// TypeScript fixture, so it only runs in the e2e build (build option
-// `e2e`), which the `test-e2e` step enables
-// and both paths exist. `zig build test` therefore stays hermetic.
+// TypeScript fixture. Only `test-extension-host` enables the host_integration
+// option for this suite. `zig build test` stays hermetic.
 const std = @import("std");
 const ext_host_proxy = @import("../../../../api/common/extHostProxy.zig");
 const build_options = @import("build_options");
@@ -219,8 +218,8 @@ fn emptyConfig(arena: std.mem.Allocator) !std.json.Value {
     return .{ .object = root };
 }
 
-test "Extensions: transport connects a legacy socket-argument launcher" {
-    if (!build_options.e2e) return error.SkipZigTest;
+test "Host integration: transport connects a legacy socket-argument launcher" {
+    if (!build_options.host_integration) return error.SkipZigTest;
     const a = std.testing.allocator;
     const io = std.testing.io;
     var temp = std.testing.tmpDir(.{});
@@ -250,8 +249,8 @@ test "Extensions: transport connects a legacy socket-argument launcher" {
     try host.expectControl(2, 1_000);
 }
 
-test "Extensions: transport connects the pinned Node host and initializes" {
-    if (!build_options.e2e) return error.SkipZigTest;
+test "Host integration: transport connects the pinned Node host and initializes" {
+    if (!build_options.host_integration) return error.SkipZigTest;
     const a = std.testing.allocator;
     const io = std.testing.io;
     std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;

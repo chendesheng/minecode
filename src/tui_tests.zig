@@ -2,7 +2,7 @@
 //!
 //! Registered by `zig build test`, `zig build test-tui` and
 //! `zig build check-tests`. `src/tests.zig` re-exports every layer root for the
-//! tools that still need one monolithic test binary (E2E and benchmarks).
+//! benchmarks that still need one monolithic test binary.
 
 comptime {
     _ = @import("./extensions/git/src/git.zig");
@@ -23,6 +23,7 @@ comptime {
     _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./tui/hintOverlay.zig");
+    _ = @import("./tui/hints.test.zig");
     _ = @import("./tui/extensionHostRuntime.test.zig");
     _ = @import("./tui/pasteDropHost.test.zig");
     _ = @import("./tui/tasks.test.zig");

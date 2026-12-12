@@ -2,7 +2,7 @@
 //!
 //! Registered by `zig build test`, `zig build test-editor` and
 //! `zig build check-tests`. `src/tests.zig` re-exports every layer root for the
-//! tools that still need one monolithic test binary (E2E and benchmarks).
+//! benchmarks that still need one monolithic test binary.
 
 comptime {
     _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");

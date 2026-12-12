@@ -223,6 +223,6 @@ test "default_configuration_overrides: matches upstream" {
     try std.testing.expectEqualStrings("\n", shellscript_eol.value.string);
 }
 
-test "Extensions: modes registry id" {
+test "modes registry id" {
     try std.testing.expectEqualStrings("editor.modesRegistry", Extensions.ModesRegistry);
 }

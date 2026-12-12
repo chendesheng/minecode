@@ -5,16 +5,16 @@ const extensions_enablement = @import("../vs/workbench/services/extensionManagem
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 
-test "Extensions: host restart applies active removal without closing editors" {
+test "Host integration: host restart applies active removal without closing editors" {
     try verifyRestart(false);
 }
 
-test "Extensions: host restart can be requested by an extension" {
+test "Host integration: host restart can be requested by an extension" {
     try verifyRestart(true);
 }
 
 fn verifyRestart(from_extension: bool) !void {
-    if (!@import("build_options").e2e) return error.SkipZigTest;
+    if (!@import("build_options").host_integration) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -99,20 +99,20 @@ fn verifyRestart(from_extension: bool) !void {
     }
 }
 
-test "Extensions: live language install during eager activation provides hover" {
+test "Host integration: live language install during eager activation provides hover" {
     try verifyLiveInstall(.missing);
 }
 
-test "Extensions: live workspaceContains install activates before a file is opened" {
+test "Host integration: live workspaceContains install activates before a file is opened" {
     try verifyLiveInstall(.literal);
 }
 
-test "Extensions: live workspaceContains glob install activates before a file is opened" {
+test "Host integration: live workspaceContains glob install activates before a file is opened" {
     try verifyLiveInstall(.glob);
 }
 
 fn verifyLiveInstall(workspace_marker: enum { missing, literal, glob }) !void {
-    if (!@import("build_options").e2e) return error.SkipZigTest;
+    if (!@import("build_options").host_integration) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});

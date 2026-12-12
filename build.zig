@@ -237,7 +237,7 @@ pub fn build(b: *std.Build) void {
         applyCompileOptions(exe, codegen);
 
         const app_build_options = b.addOptions();
-        app_build_options.addOption(bool, "e2e", false);
+        app_build_options.addOption(bool, "host_integration", false);
         app_build_options.addOption(bool, "fsevents", enable_fsevents);
         app_build_options.addOption([]const u8, "version", b.option([]const u8, "version", "Product version printed by --version") orelse "0.7.0");
         app_build_options.addOption([]const u8, "commit", b.option([]const u8, "commit", "Revision printed by --version") orelse "Unknown commit");
@@ -301,7 +301,7 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
@@ -1161,7 +1161,7 @@ fn createTestRootModule(
     onig_paths: OnigPaths,
     onig_static: bool,
     bench: bool,
-    e2e: bool,
+    host_integration: bool,
     bench_file: []const u8,
     root_source_file: []const u8,
 ) *std.Build.Module {
@@ -1189,7 +1189,7 @@ fn createTestRootModule(
 
     const build_options = b.addOptions();
     build_options.addOption(bool, "bench", bench);
-    build_options.addOption(bool, "e2e", e2e);
+    build_options.addOption(bool, "host_integration", host_integration);
     build_options.addOption([]const u8, "bench_file", bench_file);
     const enable_fsevents = fseventsEnabled(b, target);
     build_options.addOption(bool, "fsevents", enable_fsevents);
@@ -1249,7 +1249,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1268,7 +1268,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
     // One test binary per architectural layer. They compile independently and
     // in parallel, so editing vs/workbench or src/tui leaves the other roots
-    // cached. `src/tests.zig` re-exports every root for E2E and benchmarks.
+    // cached. `src/tests.zig` re-exports every root for benchmarks.
     const workers = b.option(u16, "test-workers", "Shared case worker limit for the main test layers (local default: logical CPUs minus one)");
     if (workers != null and workers.? == 0) @panic("-Dtest-workers must be at least 1");
     const case_timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds");
@@ -1549,17 +1549,17 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
     // The Node extension-host interop test needs Node and the esbuild bundle
     // in host/dist. Keep it out of the hermetic `test` step;
-    // docs/extensions.md defines this target. The build option `e2e` replaces
+    // docs/extensions.md defines this target. The build option `host_integration` replaces
     // the old environment gate.
-    const e2e_progress = b.option(bool, "e2e-progress", "Stream E2E test names and results directly") orelse false;
-    const e2e_runner: ?std.Build.Step.Compile.TestRunner = if (no_traces) blk: {
+    const interop_progress = b.option(bool, "interop-progress", "Stream integration test names and results directly") orelse false;
+    const interop_runner: ?std.Build.Step.Compile.TestRunner = if (no_traces) blk: {
         var configured = layerTestRunner(b, generator, true);
-        if (e2e_progress or simple_backend) configured.mode = .simple;
+        if (interop_progress or simple_backend) configured.mode = .simple;
         break :blk configured;
     } else null;
-    const e2e_tests = b.addTest(.{
-        .name = "e2e_tests",
-        .test_runner = e2e_runner,
+    const extension_host_tests = b.addTest(.{
+        .name = "extension_host_tests",
+        .test_runner = interop_runner,
         .root_module = createTestRootModule(
             b,
             target,
@@ -1580,28 +1580,28 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             false,
             true,
             bench_file,
-            "src/e2e_tests.zig",
+            "src/extension_host_tests.zig",
         ),
-        .filters = &.{b.option([]const u8, "e2e-filter", "Filter extension-host integration tests") orelse "Extensions:"},
+        .filters = &.{b.option([]const u8, "interop-filter", "Filter extension-host integration tests") orelse "Host integration:"},
     });
-    applyCompileOptions(e2e_tests, codegen);
+    applyCompileOptions(extension_host_tests, codegen);
     // The server-mode test runner reports after each test returns. In CI a
     // stuck interoperability test must also identify itself before it runs.
-    const run_e2e_tests = if (e2e_progress) blk: {
-        const run = std.Build.Step.Run.create(b, "run E2E tests with progress");
-        run.addArtifactArg(e2e_tests);
+    const run_extension_host_tests = if (interop_progress) blk: {
+        const run = std.Build.Step.Run.create(b, "run integration tests with progress");
+        run.addArtifactArg(extension_host_tests);
         run.stdio = .inherit;
         break :blk run;
-    } else b.addRunArtifact(e2e_tests);
-    const e2e_test_step = b.step("test-e2e", "Run the extension-host interop tests");
-    e2e_test_step.dependOn(&run_e2e_tests.step);
+    } else b.addRunArtifact(extension_host_tests);
+    const interop_step = b.step("test-extension-host", "Run the extension-host interop tests");
+    interop_step.dependOn(&run_extension_host_tests.step);
 
     // Reuse the same workbench and pinned extension-host integration harness
-    // without adding network-dependent tests to the ordinary E2E suite.
+    // without adding network-dependent tests to the ordinary integration suite.
     const gallery_workflows = b.addTest(.{
         .name = "gallery_workflow_tests",
-        .root_module = e2e_tests.root_module,
-        .filters = &.{b.option([]const u8, "gallery-workflow-filter", "Filter downloaded gallery workflow tests") orelse "Gallery workflow:"},
+        .root_module = extension_host_tests.root_module,
+        .filters = &.{b.option([]const u8, "gallery-workflow-filter", "Filter downloaded gallery workflow tests") orelse "Gallery integration:"},
     });
     applyCompileOptions(gallery_workflows, codegen);
     const run_gallery_workflows = std.Build.Step.Run.create(b, "run gallery workflow tests");
@@ -1612,7 +1612,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     run_gallery_workflows.setEnvironmentVariable("ELM_HOME", b.root.joinString(b.allocator, ".zig-cache/gallery-elm-home") catch @panic("OOM"));
     // The declarative tests need the normal built-in catalog.
     run_gallery_workflows.step.dependOn(b.getInstallStep());
-    gallery_test_step.dependOn(&run_gallery_workflows.step);
+    b.step("test-gallery-integration", "Exercise gallery extension internals").dependOn(&run_gallery_workflows.step);
 
     const markdown_test_step = b.step("test-markdown", "Run markdown/TextMate syntax tests");
     addFocusedTestRuns(b, markdown_test_step, "markdown_tests", &.{"markdown"}, &.{ editor_tests_module, workbench_tests_module }, codegen);

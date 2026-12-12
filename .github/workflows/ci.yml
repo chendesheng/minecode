@@ -179,14 +179,14 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          Remove-Item e2e.out, e2e.err -ErrorAction SilentlyContinue
-          & zig build test-e2e -Dcpu=baseline -Dstrip=true -De2e-progress=true --summary all > e2e.out 2> e2e.err
+          Remove-Item interop.out, interop.err -ErrorAction SilentlyContinue
+          & zig build test-extension-host -Dcpu=baseline -Dstrip=true -Dinterop-progress=true --summary all > interop.out 2> interop.err
           $code = $LASTEXITCODE
-          if (Test-Path e2e.out) { Get-Content e2e.out | Write-Output }
-          if (Test-Path e2e.err) { Get-Content e2e.err | Write-Output }
+          if (Test-Path interop.out) { Get-Content interop.out | Write-Output }
+          if (Test-Path interop.err) { Get-Content interop.err | Write-Output }
           if ($code -ne 0) {
             $annotated = 0
-            foreach ($file in @('e2e.out', 'e2e.err')) {
+            foreach ($file in @('interop.out', 'interop.err')) {
               if (-not (Test-Path $file)) { continue }
               foreach ($line in Get-Content $file) {
                 if ($annotated -ge 10) { break }
@@ -202,7 +202,7 @@ jobs:
               # Some failures (for example a killed or timed-out child process)
               # print a summary without an `error:` line. Annotate the tail so
               # the failure is still visible on the check run.
-              foreach ($file in @('e2e.err', 'e2e.out')) {
+              foreach ($file in @('interop.err', 'interop.out')) {
                 if (-not (Test-Path $file)) { continue }
                 $lines = @(Get-Content $file | Where-Object { $_.Trim().Length -gt 0 })
                 $take = [Math]::Min(10, $lines.Count)
@@ -397,14 +397,14 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          Remove-Item e2e.out, e2e.err -ErrorAction SilentlyContinue
-          & zig build test-e2e -Dcpu=baseline -Dstrip=true -De2e-progress=true --summary all > e2e.out 2> e2e.err
+          Remove-Item interop.out, interop.err -ErrorAction SilentlyContinue
+          & zig build test-extension-host -Dcpu=baseline -Dstrip=true -Dinterop-progress=true --summary all > interop.out 2> interop.err
           $code = $LASTEXITCODE
-          if (Test-Path e2e.out) { Get-Content e2e.out | Write-Output }
-          if (Test-Path e2e.err) { Get-Content e2e.err | Write-Output }
+          if (Test-Path interop.out) { Get-Content interop.out | Write-Output }
+          if (Test-Path interop.err) { Get-Content interop.err | Write-Output }
           if ($code -ne 0) {
             $annotated = 0
-            foreach ($file in @('e2e.out', 'e2e.err')) {
+            foreach ($file in @('interop.out', 'interop.err')) {
               if (-not (Test-Path $file)) { continue }
               foreach ($line in Get-Content $file) {
                 if ($annotated -ge 10) { break }
@@ -417,7 +417,7 @@ jobs:
               }
             }
             if ($annotated -eq 0) {
-              foreach ($file in @('e2e.err', 'e2e.out')) {
+              foreach ($file in @('interop.err', 'interop.out')) {
                 if (-not (Test-Path $file)) { continue }
                 $lines = @(Get-Content $file | Where-Object { $_.Trim().Length -gt 0 })
                 $take = [Math]::Min(10, $lines.Count)

@@ -1,4 +1,4 @@
-// End-to-end coverage for the Helix gw overlay and the TUI F4 focus hints.
+// Terminal workbench integration coverage for the Helix gw overlay and the TUI F4 focus hints.
 // This exercises the real built-in Helix host, the terminal workbench test
 // window and the DOM overlay, without mocking the key path.
 const std = @import("std");
@@ -21,7 +21,7 @@ fn finishSettings(workbench: anytype) !void {
     return error.ConfigurationUpdateTimedOut;
 }
 
-test "Extensions: Helix gw and F4 hint end-to-end" {
+test "Helix gw and F4 hint keyboard dispatch" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -34,10 +34,10 @@ test "Extensions: Helix gw and F4 hint end-to-end" {
         const text = try std.fmt.bufPrint(&line_buffer, "line {d} alpha beta\n", .{line});
         try content.appendSlice(allocator, text);
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "hints-e2e.txt", .data = content.items });
+    try tmp.dir.writeFile(io, .{ .sub_path = "hints.txt", .data = content.items });
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path_len = try tmp.dir.realPathFile(io, "hints-e2e.txt", &path_buffer);
+    const path_len = try tmp.dir.realPathFile(io, "hints.txt", &path_buffer);
     const path = path_buffer[0..path_len];
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_len = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);

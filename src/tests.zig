@@ -3,8 +3,7 @@
 //! `zig build test` compiles and runs the layer roots (`base_tests`,
 //! `platform_tests`, `editor_core_tests`, `editor_tests`, `workbench_tests`,
 //! `tui_tests`) as separate, parallel, independently cached binaries. This
-//! file re-exports them as one compilation unit for the tools that still need
-//! a single test binary: the extension-host E2E suite and the benchmarks.
+//! file re-exports them as one compilation unit for benchmarks.
 //!
 //! Register new tests in the layer root that owns the upstream path, not here:
 //!

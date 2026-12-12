@@ -3537,8 +3537,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try gallery_qualification.install(allocator, io, platform, location, "zig-out/share/minecode/extensions", id);
         }
 
-        test "Gallery workflow: MagicPython grammar wins and tokenizes decorated Python" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: MagicPython grammar wins and tokenizes decorated Python" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const tokenizer = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
@@ -3584,8 +3584,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("python", tab.editor.languageId());
         }
 
-        test "Gallery workflow: PythonSnippets completion edits mirrored placeholders" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: PythonSnippets completion edits mirrored placeholders" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
@@ -3631,8 +3631,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!controller.hasSnippetSession());
         }
 
-        test "Gallery workflow: Prettier formats JavaScript through the real Node extension host" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Prettier formats JavaScript through the real Node extension host" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -3877,13 +3877,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             if (additional_check) |check| try check(host, workbench);
         }
 
-        test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: YAML extension publishes a real syntax diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{}, null);
         }
 
-        test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Pyrefly bundled server publishes a real Python type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             // The actual package requests an experimental hover API.
             // Explicitly grant the declared known proposal for this fixture,
             // but this test qualifies type diagnostics, not verbose hovers.
@@ -4024,8 +4024,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while (iterator.next()) |item| std.log.info("Python environment manager: {s}", .{item.*.data.label});
         }
 
-        test "Gallery workflow: Python discovers and executes real unittest tests" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Python discovers and executes real unittest tests" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("ms-python.python", "test_probe.py", "import unittest\n\nclass Probe(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(1, 1)\n    def test_fail(self):\n        self.assertEqual(1, 2)\n", null, "{\"python.defaultInterpreterPath\":\"python\",\"python.testing.unittestEnabled\":true,\"python.testing.pytestEnabled\":false,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonTests);
         }
 
@@ -4123,8 +4123,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyPythonTestRun(host, wb, true);
         }
 
-        test "Gallery workflow: Python selects a real venv, runs a file and executes pytest" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Python selects a real venv, runs a file and executes pytest" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("ms-python.python", "test_probe.py", "import pathlib\nimport sys\n\ndef test_pass():\n    assert 1 == 1\n\ndef test_fail():\n    assert 1 == 2\n\nif __name__ == '__main__':\n    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)\n", null, "{\"python.defaultInterpreterPath\":\"${workspaceFolder}/.venv\",\"python.testing.unittestEnabled\":false,\"python.testing.pytestEnabled\":true,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{
                 // Interpreter selection persists workspace settings. Creating
                 // the settings file during pytest caused the extension to
@@ -4135,8 +4135,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
         }
 
-        test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Gleam language server publishes a real type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
                 .{ .path = "gleam.toml", .contents = "name = \"gallery_probe\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n" },
             }, null);
@@ -4160,13 +4160,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         test "Gleam local workspace: completion and cross-module navigation" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_GLEAM_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("gleam.gleam", "src/visitor_client.gleam", "", null, "{}", .{}, &.{}, verifyGleamLocalWorkspace, &.{}, null, std.mem.span(path));
         }
 
-        test "Gallery workflow: Elm language server checks an actual Elm project" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Elm language server checks an actual Elm project" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
                 .{ .path = "elm.json", .contents = "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}" },
             }, null);
@@ -4190,7 +4190,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         test "Elm local workspace: completion and cross-module navigation" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_ELM_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("Elmtooling.elm-ls-vscode", "src/DropFile.elm", "", null, "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{}, verifyElmLocalWorkspace, &.{}, null, std.mem.span(path));
         }
@@ -4233,8 +4233,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(memory.tree.count() > 0);
         }
 
-        test "Gallery workflow: Clangd language server publishes a real C++ diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Clangd language server publishes a real C++ diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
                 .{ .path = "compile_flags.txt", .contents = "-std=c++17\n" },
             }, verifyClangdViews);
@@ -4387,8 +4387,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
-        test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Go extension publishes a real gopls type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nimport \"example.com/galleryprobe/tools\"\nfunc answer() int { return \"bad\" }\nfunc use() int { return tools.Double(21) }\nfunc completion() { _ = tools.Doub }\nfunc main() { _ = strings.ToUpper(\"hello\") }\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"gopls\":{\"semanticTokens\":true},\"go.inlayHints.parameterNames\":true,\"editor.semanticHighlighting.enabled\":true}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
                 .{ .path = "tools/math.go", .contents = "package tools\nfunc Double(n int) int { return n * 2 }\nfunc Example() int { return Double(21) }\n" },
@@ -4608,8 +4608,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings(id, view.tree.view.selectedElement().?.id);
         }
 
-        test "Gallery workflow: Go extension discovers and runs real tests and benchmarks" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Go extension discovers and runs real tests and benchmarks" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("golang.Go", "probe_test.go", "package probe\nimport \"testing\"\nfunc TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect answer\") } }\nfunc TestFailing(t *testing.T) { t.Fatal(\"intentional gallery failure\") }\nfunc BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true,\"go.testExplorer.alwaysRunBenchmarks\":true,\"go.enableCodeLens\":{\"runtest\":true}}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
                 .{ .path = "probe.go", .contents = "package probe\nfunc Double(n int) int { return n * 2 }\n" },
@@ -4691,7 +4691,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         test "Go local workspace: mygo navigation and Testing Explorer" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_MYGO_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("golang.Go", "active_test.go", "", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true}", .{}, &.{}, verifyGoLocalWorkspace, &.{}, null, std.mem.span(path));
         }
@@ -4815,8 +4815,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(navigated);
         }
 
-        test "Gallery workflow: Go extension runs coverage, builds and reloads a changed module" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Go extension runs coverage, builds and reloads a changed module" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("golang.Go", "probe.go", "package probe\nfunc Double(n int) int {\n if n < 0 { return -n }\n return n * 2\n}\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.buildOnSave\":\"off\",\"go.lintOnSave\":\"off\"}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
                 .{ .path = "probe_test.go", .contents = "package probe\nimport \"testing\"\nfunc TestDouble(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect\") } }\n" },
@@ -4906,15 +4906,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("ok", output);
         }
 
-        test "Gallery workflow: Composer installs a local dependency and runs a script" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Composer installs a local dependency and runs a script" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("devsense.composer-php-vscode", "composer.json", "{\"name\":\"minecode/gallery-probe\",\"version\":\"1.0.0\",\"repositories\":[{\"type\":\"path\",\"url\":\"packages/local\",\"options\":{\"symlink\":false}},{\"packagist.org\":false}],\"require\":{\"minecode/local-probe\":\"1.0.0\"},\"scripts\":{\"gallery-probe\":\"@php -r \\\"file_put_contents('gallery-script.txt', 'ok');\\\"\"}}", null, "{}", .{}, &.{
                 .{ .path = "packages/local/composer.json", .contents = "{\"name\":\"minecode/local-probe\",\"version\":\"1.0.0\"}" },
             }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
         }
 
-        test "Gallery workflow: PHP Tools publishes a real PHP syntax diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: PHP Tools publishes a real PHP syntax diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("devsense.phptools-vscode", "index.php", "<?php\nfunction probe( { }\n", "Syntax error: unexpected token", "{\"php.version\":\"8.4\",\"php.problems.scope\":\"opened\"}", .{}, &.{
                 .{ .path = "composer.json", .contents = "{\"name\":\"minecode/php-probe\",\"require\":{\"php\":\"^8.4\"}}" },
             }, null, &.{}, prepareComposerWorkspace);
@@ -4964,8 +4964,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return error.MavenCompileDidNotProduceClass;
         }
 
-        test "Gallery workflow: Maven extension discovers a project and runs its compile goal" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Maven extension discovers a project and runs its compile goal" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("vscjava.vscode-maven", "pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-probe</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>\n", null, "{\"maven.executable.preferMavenWrapper\":false,\"maven.executable.options\":\"-B -ntp\"}", .{}, &.{
                 .{ .path = "src/main/java/Probe.java", .contents = "public class Probe { public static int answer() { return 42; } }\n" },
             }, verifyMavenProject);
@@ -4996,8 +4996,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(view.provider != null and view.body_visible and view.tree.count() > 0);
         }
 
-        test "Gallery workflow: Java Pack activates JDT and the Java Projects companion" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Java Pack activates JDT and the Java Projects companion" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("vscjava.vscode-java-pack", "src/Probe.java", "public class Probe { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, verifyJavaProjectsPack);
         }
 
@@ -5080,8 +5080,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("ok", contents);
         }
 
-        test "Gallery workflow: Gradle extension loads wrapper tasks and runs a real task" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Gradle extension loads wrapper tasks and runs a real task" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("vscjava.vscode-gradle", "build.gradle", "tasks.register('galleryProbe') { doLast { file('gallery-gradle.txt').text = 'ok' } }\n", null, "{}", .{}, &.{
                 .{ .path = "settings.gradle", .contents = "rootProject.name = 'gallery-probe'\n" },
             }, verifyGradleTasks, &.{}, prepareGradleWorkspace);
@@ -5162,8 +5162,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyTestResultsPanel(wb, fail_id.?);
         }
 
-        test "Gallery workflow: Java Test discovers and runs real JUnit tests" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Java Test discovers and runs real JUnit tests" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("vscjava.vscode-java-test", "src/test/java/ProbeTest.java", "import org.junit.Test;\nimport static org.junit.Assert.assertEquals;\npublic class ProbeTest {\n @Test public void testPass() { assertEquals(1,1); }\n @Test public void testFail() { assertEquals(1,2); }\n}\n", null, "{\"java.server.launchMode\":\"Standard\",\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":true}", .{}, &.{
                 .{ .path = "pom.xml", .contents = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-junit</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>" },
             }, verifyJavaTests, &.{}, prepareJavaTestWorkspace);
@@ -5212,8 +5212,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(provider.groups.count() > 0);
         }
 
-        test "Gallery workflow: Ruby LSP diagnoses real Ruby syntax in a Bundler project" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Ruby LSP diagnoses real Ruby syntax in a Bundler project" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const git = try testLanguageExtension(std.testing.allocator, std.testing.io, "git");
             defer std.testing.allocator.free(git.path);
             const git_base = try testLanguageExtension(std.testing.allocator, std.testing.io, "git-base");
@@ -5224,8 +5224,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyRubyGitApi, &.{ git, git_base, .{ .path = "host/test-fixtures/git-api", .is_under_development = true } }, prepareRubyWorkspace);
         }
 
-        test "Gallery workflow: Vue extension diagnoses malformed single-file components" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Vue extension diagnoses malformed single-file components" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const typescript = try testLanguageExtension(std.testing.allocator, std.testing.io, "typescript-language-features");
             defer std.testing.allocator.free(typescript.path);
             try verifyGalleryWorkflowWithPaths("Vue.volar", "App.vue", "<template><div><span></div></template>\n<script setup lang=\"ts\">const answer = 42;</script>\n", "Element is missing end tag", "{}", .{}, &.{
@@ -5541,8 +5541,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(try lineContains(model, 1, "using System.Collections.Generic;"));
         }
 
-        test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: C# extension publishes a real Roslyn type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Probe.cs", "public class Probe\n{\npublic static int Answer() => \"bad\";\npublic static int Use() => MathTools.Twice(21);\npublic static int Completion() => MathTools.Twi;\npublic static string Metadata() => string.Concat(\"a\", \"b\");\npublic static List<int> MissingImport() => new();\n}\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.defaultSolution\":\"Probe.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true,\"dotnet.inlayHints.enableInlayHintsForParameters\":true,\"dotnet.inlayHints.enableInlayHintsForLiteralParameters\":true,\"editor.semanticHighlighting.enabled\":true,\"workbench.colorTheme\":\"Visual Studio 2019 Dark\"}", .{}, &.{
                 .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
                 .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
@@ -5742,8 +5742,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return exit_code;
         }
 
-        test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: C# extension generates source, switches contexts and restarts Roslyn" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Program.cs", "using System.Text.Json;\nusing GalleryGenerated;\nConsole.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));\nConsole.WriteLine(SharedMarker.Context);\n", null, "{\"dotnet.defaultSolution\":\"Probe.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
                 .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
                 .{ .path = "App/GeneratedContext.cs", .contents = "using System.Text.Json.Serialization;\nnamespace GalleryGenerated;\n[JsonSerializable(typeof(int))]\ninternal partial class ProbeJsonContext : JsonSerializerContext { }\n" },
@@ -5849,8 +5849,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
-        test "Gallery workflow: C# extension runs real xUnit tests at the editor cursor" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: C# extension runs real xUnit tests at the editor cursor" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "ProbeTests.cs", "using Xunit;\n\npublic class ProbeTests\n{\n    [Fact]\n    public void Passing() => Assert.Equal(2, 1 + 1);\n    [Fact]\n    public void Failing() => Assert.Equal(2, 1 + 2);\n}\n", null, "{\"dotnet.defaultSolution\":\"ProbeTests.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
                 .{ .path = "Helper.cs", .contents = "public static class Helper { }\n" },
                 .{ .path = "ProbeTests.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n" },
@@ -5895,18 +5895,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         // Explicitly opt in to opening an existing TestCaller checkout; no
         // fixture files are written into it and the extension profile is temporary.
         test "C# local workspace: TestCaller Roslyn cross-file navigation" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_TESTCALLER_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("muhammad-sammy.csharp", "Program.cs", "", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{}, verifyCSharpTestCaller, &.{}, null, std.mem.span(path));
         }
 
-        test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Java extension publishes a real JDT type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("redhat.java", "src/Main.java", "public class Main { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, null);
         }
 
-        test "Gallery workflow: Haskell extension publishes a real GHC type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Haskell extension publishes a real GHC type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("haskell.haskell", "Main.hs", "module Main where\nanswer :: Int\nanswer = \"bad\"\nmain :: IO ()\nmain = print answer\n", "Couldn't match", "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{
                 .{ .path = "hie.yaml", .contents = "cradle:\n  direct:\n    arguments: [Main.hs]\n" },
             }, null);
@@ -5945,13 +5945,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         test "Haskell local workspace: gb completion, navigation and server restart" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_GB_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("haskell.haskell", "src/CPU.hs", "", null, "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{}, verifyHaskellGb, &.{}, null, std.mem.span(path));
         }
 
-        test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Rust Analyzer reports a real Cargo type diagnostic" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
                 .{ .path = "Cargo.toml", .contents = "[package]\nname = \"gallery_probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n" },
             }, null);
@@ -5982,8 +5982,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(host.views_extension_point.?.getTreeView("projectPanel") != null);
         }
 
-        test "Gallery workflow: Swift extension diagnoses a SwiftPM project through SourceKit-LSP" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Gallery integration: Swift extension diagnoses a SwiftPM project through SourceKit-LSP" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifyGalleryWorkflow("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
                 .{ .path = "Package.swift", .contents = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"GalleryProbe\", targets: [.target(name: \"GalleryProbe\")])\n" },
             }, verifySwiftPackageTasks);
@@ -6096,13 +6096,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         test "Swift local workspace: AgentConsoleMobile completion and cross-file navigation" {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const path = std.c.getenv("MINECODE_AGENTCONSOLEMOBILE_WORKSPACE") orelse return error.SkipZigTest;
             try verifyGalleryWorkflowInWorkspace("swiftlang.swift-vscode", "Sources/Models/AgentPreference.swift", "", null, "{}", .{}, &.{}, verifyAgentConsoleMobile, &.{}, null, std.mem.span(path));
         }
 
-        test "Extensions: manifest commands activate lazily and preserve cross-extension arguments" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: manifest commands activate lazily and preserve cross-extension arguments" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -6142,8 +6142,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("original-ok", keys.getValue("fixture.lazy.result").string);
         }
 
-        test "Extensions: acknowledged live delta activates added extension and protects active removal" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: acknowledged live delta activates added extension and protects active removal" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -6353,7 +6353,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(Extensions.DeltaResult.restart_required, try host.applyDescriptionDelta(&.{}, completion));
         }
 
-        test "Extensions: editor-pane disposal detaches listeners before the editor is destroyed" {
+        test "editor-pane disposal detaches listeners before the editor is destroyed" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -6424,7 +6424,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), detach.count);
         }
 
-        test "Extensions: insert-mode Backspace and Delete run the core editor commands" {
+        test "insert-mode Backspace and Delete run the core editor commands" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
@@ -6494,8 +6494,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.references_view.pending_search == null);
         }
 
-        test "Extensions: public reference commands and workspace saveAll reach shared editor services" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: public reference commands and workspace saveAll reach shared editor services" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             const a = std.testing.allocator;
             var tmp = std.testing.tmpDir(.{});
@@ -6590,10 +6590,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
-        test "Extensions: language feature registration reaches the workbench registries" {
+        test "Host integration: language feature registration reaches the workbench registries" {
             // The fixture registers definition/declaration/implementation/type
             // definition/reference providers so the bridge actions run without tsserver.
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             std.Io.Dir.cwd().access(std.testing.io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             std.Io.Dir.cwd().access(std.testing.io, "host/test-fixtures/language-features/package.json", .{}) catch return error.SkipZigTest;
 
@@ -7258,8 +7258,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!model.hasCompleteSemanticTokens());
         }
 
-        test "Extensions: file events cannot precede the initialization payload" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: file events cannot precede the initialization payload" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -7283,18 +7283,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try services.file_service.on_did_files_change.fire(event);
         }
 
-        test "Extensions: eager activation does not block workbench startup" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: eager activation does not block workbench startup" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifySlowStartup(false);
         }
 
-        test "Extensions: disposing a partially started host unregisters providers and cancels editor work" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: disposing a partially started host unregisters providers and cancels editor work" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             try verifySlowStartup(true);
         }
 
-        test "Extensions: canceling asynchronous startup unlinks deferred completion" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: canceling asynchronous startup unlinks deferred completion" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             const window = try TestWindow.init(a, io, &.{}, 100, 30);
@@ -7396,8 +7396,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(lens.pending_fetch == null);
         }
 
-        test "Extensions: real vscode-languageclient negotiates mock LSP and applies nested save and workspace edits" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: real vscode-languageclient negotiates mock LSP and applies nested save and workspace edits" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -7841,12 +7841,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
-        test "Extensions: relative paths mirror the model URI language features use" {
+        test "Host integration: relative paths mirror the model URI language features use" {
             // Regression: a relative command-line path used to be mirrored with its
             // raw spelling while language-feature requests carried the model's
             // absolute URI. The host never found the document, so `gd`/F12 and the
             // other navigation actions returned no result for relative paths.
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             std.Io.Dir.cwd().access(io, "host/test-fixtures/language-features/package.json", .{}) catch return error.SkipZigTest;
@@ -7942,8 +7942,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(extension_host.active.?.tab == tab);
         }
 
-        test "Extensions: CodeLens providers receive both distinct diff side documents before focus" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: CodeLens providers receive both distinct diff side documents before focus" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const a = std.testing.allocator;
@@ -8004,8 +8004,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(diff.modified_editor, extensions.active.?.editor);
         }
 
-        test "Extensions: semantic document and multi-document highlights render both registered diff editors" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: semantic document and multi-document highlights render both registered diff editors" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const a = std.testing.allocator;
@@ -8171,8 +8171,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!original.saveViewState() and !modified.saveViewState());
         }
 
-        test "Extensions: async content hovers stream through real diff panes and cancel on pointer leave" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: async content hovers stream through real diff panes and cancel on pointer leave" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const a = std.testing.allocator;
@@ -8343,8 +8343,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!modified.isVisible());
         }
 
-        test "Extensions: Quick Diff providers resolve virtual originals and publish source-control information asynchronously" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: Quick Diff providers resolve virtual originals and publish source-control information asynchronously" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const a = std.testing.allocator;
@@ -8462,8 +8462,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 2), navigated.modelCursorPosition().lineNumber);
         }
 
-        test "Extensions: multi-diff tabs expose declared pairs and offscreen documents through virtualization" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: multi-diff tabs expose declared pairs and offscreen documents through virtualization" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const a = std.testing.allocator;
@@ -8685,8 +8685,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(wb.activeTab() == null);
         }
 
-        test "Extensions: real Zig extension starts ZLS and provides hover" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: real Zig extension starts ZLS and provides hover" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             // Explicit opt-in keeps ordinary CI independent of a developer's
             // installed Zig/ZLS binaries and avoids installer network access.
             const extension_path = std.mem.span(std.c.getenv("VSCODE_T_ZIG_EXTENSION") orelse return error.SkipZigTest);
@@ -8698,8 +8698,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         // This is deliberately separate from the synthetic LSP matrix: it
         // opens the actual checkout, build.zig and real editor implementation.
-        test "Extensions: real Zig extension works on this repository" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: real Zig extension works on this repository" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const extension_path = std.mem.span(std.c.getenv("VSCODE_T_ZIG_EXTENSION") orelse return error.SkipZigTest);
             const zig_path = std.mem.span(std.c.getenv("VSCODE_T_ZIG_PATH") orelse return error.SkipZigTest);
             const zls_path = std.mem.span(std.c.getenv("VSCODE_T_ZLS_PATH") orelse return error.SkipZigTest);
@@ -9481,8 +9481,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return .{ .path = path, .is_builtin = gallery_root == null };
         }
 
-        test "Extensions: real TypeScript extension drives the language features" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: real TypeScript extension drives the language features" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -9682,8 +9682,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(formatted);
         }
 
-        test "Extensions: real TypeScript extension reports JavaScript syntax errors" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: real TypeScript extension reports JavaScript syntax errors" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -9771,7 +9771,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, content, "Error:") != null);
         }
 
-        test "Extensions: showDocument applies a line selection" {
+        test "showDocument applies a line selection" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var editor = try Editor.createFromText(allocator, io, "alpha\nbeta\n", "selection.txt", 40, 8);
@@ -9787,7 +9787,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().column);
         }
 
-        test "Extensions: editorScroll, revealLine and cursorMove command arguments" {
+        test "editorScroll, revealLine and cursorMove command arguments" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
@@ -9851,7 +9851,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         /// Use one extension per host so an identically labelled native or Emmet
         /// suggestion cannot mask a client/server or activation failure.
         fn checkBuiltinCompletion(comptime name: []const u8, filename: []const u8, source: []const u8, expected: []const u8) !void {
-            if (!build_options.e2e) return error.SkipZigTest;
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -9892,28 +9892,28 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return error.MissingBuiltinCompletion;
         }
 
-        test "Extensions: CSS server suggests background-color" {
+        test "Host integration: CSS server suggests background-color" {
             try checkBuiltinCompletion("css-language-features", "style.css", "a { background-col", "background-color");
         }
 
-        test "Extensions: HTML server suggests textarea" {
+        test "Host integration: HTML server suggests textarea" {
             try checkBuiltinCompletion("html-language-features", "index.html", "<textar", "textarea");
         }
 
-        test "Extensions: Emmet expands a nested abbreviation" {
+        test "Host integration: Emmet expands a nested abbreviation" {
             try checkBuiltinCompletion("emmet", "index.html", "ul>li", "<li>");
         }
 
-        test "Extensions: settings authoring suggests languages from declarative extensions" {
+        test "Host integration: settings authoring suggests languages from declarative extensions" {
             try checkBuiltinCompletion("configuration-editing", "settings.json", "{\"files.defaultLanguage\": ", "lua");
         }
 
-        test "Extensions: manifest authoring suggests a language override snippet" {
+        test "Host integration: manifest authoring suggests a language override snippet" {
             try checkBuiltinCompletion("extension-editing", "package.json", "{\"contributes\": {\"configurationDefaults\": ", "language");
         }
 
-        test "Extensions: accept incoming merge conflict in the workbench" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: accept incoming merge conflict in the workbench" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -9946,8 +9946,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             return error.MissingMergeEdit;
         }
 
-        test "Extensions: on-type formatting yields, minimizes edits, and cancels on newer typing" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: on-type formatting yields, minimizes edits, and cancels on newer typing" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
@@ -10004,8 +10004,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try expectLine(editor.model, 1, "{;;x}");
         }
 
-        test "Extensions: transport activates an extension and exchanges a large RPC" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: transport activates an extension and exchanges a large RPC" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
@@ -10185,8 +10185,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.statusbar.model().findEntry("status.progress") == null);
         }
 
-        test "Extensions: task activation and provider results resume on the window" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: task activation and provider results resume on the window" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
@@ -10214,8 +10214,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
         }
 
-        test "Extensions: testing controller publishes diffs, profiles and live run results" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: testing controller publishes diffs, profiles and live run results" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -10373,9 +10373,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(states.skipped, testing_service.results.stateById(slow_id));
         }
 
-        test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
-            if (!build_options.e2e) return error.SkipZigTest;
-            // The e2e harness drives a real PTY, which is covered by the TUI
+        test "Host integration: task API fetches providers and executes a real native process with lifecycle events" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            // This integration test drives a real PTY, also covered by the TUI
             // task suite; on GitHub the child stays attached to the test
             // runner's output pipes and keeps the step alive.
             if (std.process.Environ.contains(std.testing.environ, std.testing.allocator, "GITHUB_ACTIONS") catch false) return error.SkipZigTest;
@@ -10421,6 +10421,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
                             try wb.disposeExitedTerminal(instance);
+                            // Reusable task terminals can stay mounted after exit.
+                            if (service.instanceAt(index) == instance) index += 1;
                             continue;
                         }
                         index += 1;
@@ -10439,6 +10441,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
                             try wb.disposeExitedTerminal(instance);
+                            // Reusable task terminals can stay mounted after exit.
+                            if (service.instanceAt(index) == instance) index += 1;
                             continue;
                         }
                         index += 1;
@@ -10469,6 +10473,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
                             try wb.disposeExitedTerminal(instance);
+                            // Reusable task terminals can stay mounted after exit.
+                            if (service.instanceAt(index) == instance) index += 1;
                             continue;
                         }
                         index += 1;
@@ -10482,8 +10488,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
         }
 
-        test "Extensions: terminal API observes native shell output, environment, PID and exit" {
-            if (!build_options.e2e or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
+        test "Host integration: terminal API observes native shell output, environment, PID and exit" {
+            if (!build_options.host_integration or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
             if (std.process.Environ.contains(std.testing.environ, std.testing.allocator, "GITHUB_ACTIONS") catch false) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
@@ -10531,6 +10537,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
                             try wb.disposeExitedTerminal(instance);
+                            // Reusable task terminals can stay mounted after exit.
+                            if (service.instanceAt(index) == instance) index += 1;
                             continue;
                         }
                         index += 1;
@@ -10549,6 +10557,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
                             try wb.disposeExitedTerminal(instance);
+                            // Reusable task terminals can stay mounted after exit.
+                            if (service.instanceAt(index) == instance) index += 1;
                             continue;
                         }
                         index += 1;
@@ -10585,8 +10595,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.disposeExtensionTerminal(profile_instance.id);
         }
 
-        test "Extensions: terminal collections restore into a replacement Node host" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: terminal collections restore into a replacement Node host" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -10635,8 +10645,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
-        test "Extensions: contributed custom tree loads lazily and sends selection, command and refresh events" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: contributed custom tree loads lazily and sends selection, command and refresh events" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -10735,8 +10745,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!tree.body_visible);
         }
 
-        test "Extensions: contributed panel tree mounts and follows panel visibility" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: contributed panel tree mounts and follows panel visibility" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -10773,8 +10783,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(tree.body_visible);
         }
 
-        test "Extensions: quick input accepts, validates, persists and cancels through the Node host" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: quick input accepts, validates, persists and cancels through the Node host" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const a = std.testing.allocator;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
@@ -10860,8 +10870,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!picker.isVisible());
         }
 
-        test "Extensions: account sessions need a grant for the requesting extension and scopes" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        test "Host integration: account sessions need a grant for the requesting extension and scopes" {
+            if (!build_options.host_integration) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;

@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       build_only:
-        description: Build the Windows executable instead of running an E2E fixture
+        description: Build only the Windows executable
         type: boolean
         default: false
       test_filter:
-        description: 'Zig E2E test name substring (Extensions: runs the entire Windows E2E suite)'
+        description: 'Zig integration test name substring (Host integration: runs the Windows interop suite)'
         type: string
         default: 'language feature registration reaches the workbench registries'
 
@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      E2E_FILTER: ${{ inputs.test_filter || 'language feature registration reaches the workbench registries' }}
+      INTEROP_FILTER: ${{ inputs.test_filter || 'language feature registration reaches the workbench registries' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -67,10 +67,10 @@ jobs:
         timeout-minutes: 12
         shell: pwsh
         run: |
-          $arguments = @('build', 'test-e2e', '-De2e-progress=true', "-De2e-filter=$env:E2E_FILTER", '--summary', 'all')
+          $arguments = @('build', 'test-extension-host', '-Dinterop-progress=true', "-Dinterop-filter=$env:INTEROP_FILTER", '--summary', 'all')
           $build = Start-Process -FilePath (Get-Command zig).Source -ArgumentList ($arguments | ForEach-Object { '"' + $_ + '"' }) -NoNewWindow -PassThru
           while (!$build.WaitForExit(1000)) {
-            $test = Get-Process -Name e2e_tests -ErrorAction SilentlyContinue | Select-Object -First 1
+            $test = Get-Process -Name extension_host_tests -ErrorAction SilentlyContinue | Select-Object -First 1
             if (!$test) { continue }
             try { $age = ((Get-Date) - $test.StartTime).TotalSeconds } catch { continue }
             if ($test.HasExited -or $age -lt 180) { continue }
@@ -89,7 +89,7 @@ jobs:
               $symbolizer = Get-Command llvm-symbolizer.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
               if (!$symbolizer) { $symbolizer = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe' }
               if ((Test-Path -LiteralPath $symbolizer) -and (Test-Path -LiteralPath $stackLog)) {
-                $addresses = [regex]::Matches((Get-Content -LiteralPath $stackLog -Raw), 'e2e_tests\+(0x[0-9a-fA-F]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+                $addresses = [regex]::Matches((Get-Content -LiteralPath $stackLog -Raw), 'extension_host_tests\+(0x[0-9a-fA-F]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
                 if ($addresses) {
                   Write-Host 'Symbolized Zig frames:'
                   & $symbolizer "--obj=$testExe" --relative-address --addresses @addresses
@@ -117,8 +117,8 @@ jobs:
         with:
           name: windows-debug-symbols
           path: |
-            .zig-cache/o/**/e2e_tests.exe
-            .zig-cache/o/**/e2e_tests.pdb
+            .zig-cache/o/**/extension_host_tests.exe
+            .zig-cache/o/**/extension_host_tests.pdb
             ${{ runner.temp }}/windows-debug-stacks.txt
           include-hidden-files: true
           if-no-files-found: ignore
