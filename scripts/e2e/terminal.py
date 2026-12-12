@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import signal
 import struct
@@ -299,7 +300,8 @@ class Fixture:
                    for entry in entries):
             raise AssertionError(f"{spec} missing from fixture extensions\n{result.stdout}")
 
-    def launch(self, *files, cols=140, rows=40, session=False, no_workspace=False):
+    def launch(self, *files, cols=140, rows=40, session=False, no_workspace=False,
+               shell=False):
         self.session_count += 1
         args = ["--session", self.root / "session.json"] if session else []
         # The process still runs in the fixture directory, but file-only CLI
@@ -307,7 +309,7 @@ class Fixture:
         targets = ([path.relative_to(self.workspace) for path in files]
                    if no_workspace else [self.workspace, *files])
         return Session(self, [*args, *targets], cols, rows,
-                       self.artifacts / f"session-{self.session_count}")
+                       self.artifacts / f"session-{self.session_count}", shell=shell)
 
 
 class ProcessTree:
@@ -371,8 +373,48 @@ class ProcessTree:
                 pass
 
 
+class ShellAppProcess:
+    """Minecode running as a job of the fixture's interactive shell.
+
+    The shell owns the exit status, so a vanished process reports ``-1`` until
+    ``Session.wait_for_exit`` asks the shell for ``$?`` and records it.
+    """
+
+    def __init__(self, session, pid):
+        self.session = session
+        self.pid = pid
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        status = self.session.read_exit_status()
+        if status is not None:
+            self.returncode = status
+            return status
+        if not psutil.pid_exists(self.pid):
+            return -1
+        return None
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            code = self.poll()
+            if code is not None:
+                return code
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired("minecode", timeout)
+            time.sleep(0.02)
+
+    def kill(self):
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 class Session:
-    def __init__(self, fixture, files, cols, rows, artifacts):
+    def __init__(self, fixture, files, cols, rows, artifacts, shell=False):
         self.fixture = fixture
         self.artifacts = artifacts
         self.terminal = TerminalScreen(cols, rows)
@@ -380,11 +422,22 @@ class Session:
         self.transcript = bytearray()
         self.inputs = []
         self.expected_crash = False
+        self.shell_mode = shell
+        self.shell_pid = None
+        self.shell_process = None
+        self._app_status_path = fixture.root / "minecode-exit-status"
         if WINDOWS:
+            if shell:
+                raise ValueError("--shell requires a POSIX host with job control")
             self.pty = ConPtyProcess(fixture.cli(*files), cwd=str(fixture.workspace),
                                      env=fixture.env, cols=cols, rows=rows)
             self.master = None
             self.process = self.pty
+        elif shell:
+            self.pty = None
+            self.master = None
+            self.process = None
+            self._launch_shell(fixture, files, cols, rows)
         else:
             self.pty = None
             self.master, slave = pty.openpty()
@@ -401,6 +454,52 @@ class Session:
                 os.close(slave)
 
         self.process_tree = ProcessTree(self.process.pid)
+        self.app_psutil = psutil.Process(self.process.pid)
+
+    def _pump_until(self, predicate, description, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.pump()
+            if predicate():
+                return
+            if self.shell_process is not None and not self.shell_process.is_running():
+                raise AssertionError(f"Fixture shell exited: {description}\n{self.text}")
+        raise AssertionError(f"Timed out: {description}\n{self.text}")
+
+    def _launch_shell(self, fixture, files, cols, rows):
+        shell = shutil.which("bash") or _find_posix_shell()
+        if shell is None:
+            raise AssertionError("No POSIX shell is available for the fixture")
+        self._app_status_path.unlink(missing_ok=True)
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                os.chdir(fixture.workspace)
+                env = dict(fixture.env)
+                env.update({"PS1": "MCE2E> ", "PS2": "MCE2E... ",
+                            "ENV": os.devnull, "BASH_ENV": os.devnull})
+                argv = [shell, "--noprofile", "--norc", "-i"] if Path(shell).name == "bash" else [shell, "-i"]
+                os.execvpe(shell, argv, env)
+            finally:
+                os._exit(127)
+        self.master = master
+        self.shell_pid = pid
+        self.shell_process = psutil.Process(pid)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        try:
+            self._pump_until(lambda: "MCE2E> " in self.text, "fixture shell prompt", timeout=15)
+            self.send(" ".join(shlex.quote(str(arg)) for arg in fixture.cli(*files)) + "\n")
+            self._pump_until(lambda: bool(self.shell_process.children()),
+                             "Minecode to start in the fixture shell", timeout=30)
+        except BaseException:
+            self._close_shell()
+            os.close(master)
+            self.master = None
+            raise
+        children = self.shell_process.children()
+        if not children:
+            raise AssertionError("Minecode exited before the fixture shell started it")
+        self.process = ShellAppProcess(self, children[0].pid)
 
     @property
     def text(self):
@@ -442,8 +541,9 @@ class Session:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self.pump()
-            if self.process.poll() is not None:
-                raise AssertionError(f"Minecode exited {self.process.returncode}: {description}")
+            code = self.process.poll()
+            if code is not None:
+                raise AssertionError(f"Minecode exited {code}: {description}")
             if not self.terminal.pending and predicate():
                 return
         raise AssertionError(f"Timed out: {description}\n{self.text}")
@@ -588,6 +688,11 @@ class Session:
         self.process_tree.observe()
         if self.process.poll() is not None:
             raise AssertionError("Fixture already stopped before crash")
+        if self.shell_mode:
+            self.process.kill()
+            self.expected_crash = True
+            self.process_tree.cleanup()
+            return
         if WINDOWS:
             try:
                 for child in psutil.Process(self.process.pid).children(recursive=True):
@@ -608,12 +713,64 @@ class Session:
         self.expected_crash = True
         self.process_tree.cleanup()
 
+    def read_exit_status(self):
+        if not self.shell_mode:
+            return None
+        try:
+            return int(self._app_status_path.read_text(encoding="utf-8").strip())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def _capture_exit_status(self, timeout):
+        if self.read_exit_status() is not None:
+            return
+        self.send(f"printf '%s\\n' \"$?\" > {shlex.quote(str(self._app_status_path))}\n")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.read_exit_status() is not None:
+                return
+        raise AssertionError("Could not read Minecode's exit status from the fixture shell")
+
+    def wait_suspended(self, timeout=10):
+        deadline = time.monotonic() + timeout
+        status = None
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.process.poll() is not None:
+                raise AssertionError("Minecode exited before it was suspended")
+            try:
+                status = self.app_psutil.status()
+            except psutil.NoSuchProcess:
+                raise AssertionError("Minecode exited before it was suspended") from None
+            if status == psutil.STATUS_STOPPED:
+                return
+        raise AssertionError(f"Minecode was not suspended (state {status})")
+
+    def wait_running(self, timeout=10):
+        deadline = time.monotonic() + timeout
+        status = None
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.process.poll() is not None:
+                raise AssertionError("Minecode exited instead of resuming")
+            try:
+                status = self.app_psutil.status()
+            except psutil.NoSuchProcess:
+                raise AssertionError("Minecode exited instead of resuming") from None
+            if status != psutil.STATUS_STOPPED:
+                return
+        raise AssertionError("Minecode is still suspended")
+
     def wait_for_exit(self, timeout):
         deadline = time.monotonic() + timeout
         while self.process.poll() is None and time.monotonic() < deadline:
             self.pump()
-        if self.process.poll() != 0:
-            raise AssertionError(f"Minecode did not quit cleanly: {self.process.poll()}")
+        if self.shell_mode and self.process.poll() is not None:
+            self._capture_exit_status(max(1.0, deadline - time.monotonic()))
+        code = self.process.poll()
+        if code != 0:
+            raise AssertionError(f"Minecode did not quit cleanly: {code}")
 
     def dump(self):
         self.artifacts.mkdir(parents=True, exist_ok=True)
@@ -628,7 +785,7 @@ class Session:
         # The app normally owns and cleans up its Node and terminal children.
         # A bounded forced shutdown also cleans its process group on failures.
         try:
-            if self.process.poll() is None:
+            if self.process is not None and self.process.poll() is None:
                 try:
                     self.quit(timeout=3)
                 except (AssertionError, OSError):
@@ -639,15 +796,53 @@ class Session:
                         self.terminate_group(signal.SIGKILL)
                         self.process.wait()
         finally:
+            if getattr(self, "shell_mode", False):
+                self._close_shell()
             if WINDOWS:
                 self.pty.close()
             else:
                 os.close(self.master)
 
+    def _close_shell(self):
+        if self.shell_process is None:
+            return
+        try:
+            if self.process is not None and self.process.poll() is None:
+                self.process.kill()
+        except OSError:
+            pass
+        try:
+            if self.shell_process.is_running():
+                self.shell_process.terminate()
+                try:
+                    self.shell_process.wait(timeout=5)
+                except psutil.TimeoutExpired:
+                    self.shell_process.kill()
+                    try:
+                        self.shell_process.wait(timeout=5)
+                    except psutil.TimeoutExpired:
+                        pass
+        except psutil.Error:
+            pass
+
     def terminate_group(self, sig):
         # Never signal a PGID after the leader has been reaped: the OS can
         # reuse that identifier for an unrelated process group.
-        if self.process.poll() is not None:
+        if self.process is None or self.process.poll() is not None:
+            return
+        if self.shell_mode:
+            # A stopped job ignores SIGTERM until it is continued.
+            try:
+                os.killpg(self.process.pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+            try:
+                os.killpg(self.process.pid, sig)
+            except ProcessLookupError:
+                try:
+                    os.kill(self.process.pid, sig)
+                except ProcessLookupError:
+                    pass
             return
         if WINDOWS:
             try:

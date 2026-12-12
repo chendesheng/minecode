@@ -104,10 +104,11 @@ shows the cases for the current platform. Windows runs the 22 portable cases.
 The platform-specific cases cover integrated-terminal POSIX shell commands
 (`terminal`, `terminal-suggest`, `extension-host-restart`), editor
 undo and close control chords (`basic-editing`, `editor`, `dirty-buffer-close`),
-the task picker on Linux (`tasks`), external URL opener capture (`markdown`),
-workspace-settings EOL formatting (`editor-guide-settings`), the SCM hunk
-workflow (`scm-workflow`), and the quarantined Windows external-change/save
-race (`external-file-changes`).
+POSIX job control through the invoking shell (`suspend`), the task picker on
+Linux (`tasks`), external URL opener capture (`markdown`), workspace-settings
+EOL formatting (`editor-guide-settings`), the SCM hunk workflow
+(`scm-workflow`), and the quarantined Windows external-change/save race
+(`external-file-changes`).
 
 ## Syntax
 
@@ -139,11 +140,13 @@ expect screen() "Python"
 |---|---|
 | `file path "content"` | Create or overwrite a fixture file. During a session this writes to disk from outside the editor. |
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
-| `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
+| `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace] [--shell]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. `--shell` (POSIX only) starts an interactive fixture shell first and runs Minecode as its foreground job, so a case can send Ctrl+Z and type `fg` to test real suspend/resume job control. |
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
 | `fswatch "fixture/path" "changes.log"` / `end` | Monitor an existing directory recursively using native filesystem events. Paths are relative to the fixture root (e.g. `profile/User/workspaceStorage` or `workspace`); the log lives in profile logs and is also retained in artifacts. Records file creation and deletion, including removal/creation of names during rename. Wait for expected events before ending the region. An inner `expect-all` has its own `end`. |
 | `crash` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
+| `expect app() suspended [--timeout seconds]` | Wait until the operating system reports the Minecode job as suspended (for example after Ctrl+Z). Defaults to 10 seconds. |
+| `expect app() running [--timeout seconds]` | Wait until a suspended Minecode job resumes (for example after `fg`). Defaults to 10 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
 | `click [locator,] text="text" [--right] [--count N] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. `--count N` sends N press/release pairs at that cell as one multi-click gesture (2 = word, 3 = paragraph). |
 | `hover [locator,] text="text" [--timeout N]` | Move the mouse to the first matching cell without pressing a button. |

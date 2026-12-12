@@ -1,0 +1,22 @@
+# platforms: linux, macos
+# Ctrl+Z must stop the whole editor job and return the invoking shell, and fg
+# must resume it with the unsaved buffer and terminal modes intact.
+file suspend.txt "SuspendFixtureText\n"
+launch suspend.txt --shell
+expect screen() "SuspendFixtureText"
+type Home "Changed "
+expect screen() "Changed SuspendFixtureText"
+
+# The fixture shell owns the job. Ctrl+Z stops Minecode and restores the
+# shell's terminal, so the next input is read by the shell.
+type Ctrl+Z
+expect app() suspended
+type "fg" Enter
+expect app() running
+expect screen() "Changed SuspendFixtureText"
+
+# The resumed process still accepts input and can save.
+type Ctrl+S
+expect file("suspend.txt") equals "Changed SuspendFixtureText\n"
+type Alt+Q
+expect app() stopped

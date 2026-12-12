@@ -41,6 +41,12 @@ class FakeSession:
     def wait_for_exit(self, timeout):
         self.events.append(("exit", timeout))
 
+    def wait_suspended(self, timeout):
+        self.events.append(("suspended", timeout))
+
+    def wait_running(self, timeout):
+        self.events.append(("running", timeout))
+
     def click(self, row, col, *, right=False, count=1):
         self.events.append(("right-click" if right else "click", row, col, count))
 
@@ -104,7 +110,7 @@ class DSLTests(unittest.TestCase):
         files, options = self.fixture.launches[0]
         self.assertEqual(files, (self.fixture.workspace / "folder/my file.txt",))
         self.assertEqual(options, {"cols": 100, "rows": 30, "session": True,
-                                   "no_workspace": False})
+                                   "no_workspace": False, "shell": False})
         self.assertTrue(self.fixture.sessions[0].closed)
         self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text(encoding="utf-8"))
 
@@ -197,6 +203,16 @@ class DSLTests(unittest.TestCase):
         files, options = self.fixture.launches[0]
         self.assertEqual(files, (self.fixture.workspace / "README.md",))
         self.assertTrue(options["no_workspace"])
+
+    def test_shell_launch_and_job_control_assertions(self):
+        self.run_script('launch --shell\n'
+                        'expect app() suspended\n'
+                        'type "fg" Enter\n'
+                        'expect app() running\n')
+        files, options = self.fixture.launches[0]
+        self.assertTrue(options["shell"])
+        self.assertEqual(self.fixture.sessions[0].events,
+                         [("suspended", 10), ("send", ("fg", b"\r")), ("running", 10)])
 
     def test_keys_quoted_option_like_text_and_screen_region(self):
         interpreter = self.run_script(
@@ -493,6 +509,8 @@ class DSLTests(unittest.TestCase):
             ('install-extension ../evil.vsix\nlaunch\n', "expected publisher.name"),
             ('install-extension pub.name@\nlaunch\n', "expected publisher.name"),
             ('launch\nexpect children() stopped\n', "confirmed app exit"),
+            ('launch\nexpect-not app() suspended\n', "opposite app state"),
+            ('expect app() suspended\nlaunch\n', "no active session"),
             ('launch\nexpect all()\n', "unknown assertion subject"),
             ('expect-not process("tsserver.js") running\nlaunch\n', "confirmed app exit"),
             ('launch\nunknown-command\n', "unknown command"),

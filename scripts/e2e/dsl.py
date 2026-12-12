@@ -241,9 +241,10 @@ SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}), "crash": (0, 0, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
-                        "no-workspace": None}),
+                        "no-workspace": None, "shell": None}),
     "install-extension": (1, 1, TIMEOUT),
-    "expect app stopped": (0, 0, TIMEOUT), "expect children stopped": (0, 0, TIMEOUT),
+    "expect app stopped": (0, 0, TIMEOUT), "expect app suspended": (0, 0, TIMEOUT),
+    "expect app running": (0, 0, TIMEOUT), "expect children stopped": (0, 0, TIMEOUT),
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
     "click": (1, 1, {**TIMEOUT, "right": None, "count": integer}),
@@ -258,7 +259,8 @@ SPECS = {
     "expect git staged": (0, None, TIMEOUT), "expect git status": (1, 1, TIMEOUT),
 }
 ASSERTIONS = {name for name in SPECS if name.startswith("expect ")} | {"expect"}
-ASSERTIONS -= {"expect app stopped", "expect children stopped", "expect process"}
+ASSERTIONS -= {"expect app stopped", "expect app suspended", "expect app running",
+               "expect children stopped", "expect process"}
 FIXTURE_ASSERTIONS = {"expect file", "expect log", "expect git staged", "expect git status"}
 # Fixture mutations that may also run while the app is open. `file` and `sh`
 # change the workspace from outside the editor, which is exactly how the tests
@@ -569,6 +571,11 @@ def parse_script(path):
                 raise step.error("no active session")
             active = False
             closed = True
+        elif cmd in {"expect app suspended", "expect app running"}:
+            if step.negated:
+                raise step.error("use the opposite app state assertion")
+            if not active:
+                raise step.error("no active session")
         elif cmd == "expect children stopped" or (cmd == "expect process" and not active and not step.expects_running_process()):
             if active or not closed:
                 raise step.error("command requires a confirmed app exit")
@@ -858,7 +865,8 @@ class Interpreter:
                 *(self.workspace_path(name) for name in args),
                 cols=options.get("cols", 140), rows=options.get("rows", 40),
                 session=options.get("session", False),
-                no_workspace=options.get("no-workspace", False)))
+                no_workspace=options.get("no-workspace", False),
+                shell=options.get("shell", False)))
         elif cmd in {"expect app stopped", "crash"}:
             if cmd == "crash":
                 self.app.crash()
@@ -869,6 +877,10 @@ class Interpreter:
                 stack.close()
             finally:
                 self.app = None
+        elif cmd == "expect app suspended":
+            self.app.wait_suspended(options.get("timeout", 10))
+        elif cmd == "expect app running":
+            self.app.wait_running(options.get("timeout", 10))
         elif cmd == "expect process" and self.app is not None:
             present = step.expects_running_process()
             self.app.expect_process(args[0], present, options.get("timeout", 20 if present else 1))

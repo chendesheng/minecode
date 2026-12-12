@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from terminal import Fixture, ProcessTree, Session, TerminalScreen
+from terminal import Fixture, ProcessTree, Session, ShellAppProcess, TerminalScreen
 
 
 class TerminalScreenTests(unittest.TestCase):
@@ -67,6 +67,21 @@ class TerminalScreenTests(unittest.TestCase):
             session.close()
             kill_group.assert_not_called()
             close.assert_called_once_with(123)
+
+
+class ShellAppProcessTests(unittest.TestCase):
+    def test_status_file_drives_poll_and_a_vanished_job_reports_gone(self):
+        with TemporaryDirectory() as root:
+            session = Session.__new__(Session)
+            session.shell_mode = True
+            session._app_status_path = Path(root) / "status"
+            process = ShellAppProcess(session, 999_999)
+            self.assertEqual(process.poll(), -1)
+            self.assertEqual(process.wait(timeout=0.2), -1)
+            process.returncode = None
+            session._app_status_path.write_text("0\n", encoding="utf-8")
+            self.assertEqual(process.poll(), 0)
+            self.assertEqual(process.wait(timeout=0), 0)
 
 
 class ProcessTreeTests(unittest.TestCase):
