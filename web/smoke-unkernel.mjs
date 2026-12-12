@@ -185,10 +185,13 @@ try {
     }, 90000);
     output = "";
     await pty.write("\x10"); // Ctrl+P: Quick Open
-    await delay(300);
+    await waitFor("Quick Open history", () => /README\.md +recently opened/.test(screen()));
     await pty.write("probe.zig");
-    await waitFor("Zig file in Quick Open", () => /probe\.zig/.test(screen()));
+    // The input echoes the query while README.md can still be selected.
+    // Wait for the async file result before accepting it.
+    await waitFor("probe.zig in Quick Open results", () => /probe\.zig +file results\b/.test(screen()));
     await pty.write("\r");
+    await waitFor("probe.zig editor contents", () => screen().includes("startLineNumber"));
     await waitFor("ZLS process after live installation", async () => /^\/usr\/bin\/zls(?: |$)/m.test(await processes()), 120000);
     await waitFor("ZLS semantic type highlighting", () => /\x1b\[38;2;78;201;176m(?:\x1b\[[0-9;]*m)*usize/.test(output), 120000);
     await pty.write("\x1bq"); // Alt+Q: verify input and a clean shutdown.
