@@ -18,7 +18,7 @@ jobs:
         # entries so a pin change invalidates the cache before any checkout.
         shell: bash
         run: |
-          digest=$(git ls-tree -r HEAD -- vscode vscode-textmate \
+          digest=$(git ls-tree -r HEAD -- vscode \
             host/build.js host/build-builtin-extensions.js host/native.mjs \
             host/extensionHost.ts host/copilot-inline host/package{,-lock}.json \
             src/vs/platform/product/common/galleryExtensions.txt \
@@ -31,7 +31,7 @@ jobs:
           key: ${{ steps.inputs.outputs.key }}
       - name: Initialize pinned host sources
         if: steps.bundles.outputs.cache-hit != 'true'
-        run: git submodule update --init --depth 1 --jobs 2 vscode vscode-textmate
+        run: git submodule update --init --depth 1 vscode
       - uses: actions/setup-node@v5
         if: steps.bundles.outputs.cache-hit != 'true'
         with:

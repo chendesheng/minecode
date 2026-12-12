@@ -331,8 +331,11 @@ tip at depth 1; that tip is not checked out.
 git clone <repo-url>
 cd minecode
 # Run in a new or existing checkout (normal development):
-git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
 ```
+
+Initialize `vscode-textmate/` only for upstream comparisons. The Zig port,
+test fixtures and upstream license are checked in under `textmate/`.
 
 `helix/` is a third, shallow submodule pinned to Helix **25.07.1** at commit
 `a05c151bb6e8e9c65ec390b0ae2afe7a5efd619b`. It is the source of the Helix
@@ -987,11 +990,10 @@ selection are not yet ported.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same native build,
 `zig build test`, `zig build test-extension-host` and `zig build test-e2e` on Linux (inotify), macOS
-(kqueue) and Windows (`ReadDirectoryChangesW`) using a shared matrix. Every
-platform initializes the pinned `vscode/`, `vscode-textmate/` and
-`third_party/oniguruma` submodules,
-bundles the Node extension host, built-in extensions and
-TypeScript SDK, and checks that the required assets exist before testing.
+(kqueue) and Windows (`ReadDirectoryChangesW`). On a cache miss, the shared
+extension host job initializes `vscode/` and bundles the Node host, built-in
+extensions and TypeScript SDK. Native jobs initialize their native dependencies
+and restore the editor data and host bundles they need from workflow artifacts.
 This covers real TypeScript/JavaScript tsserver behavior, native JSON and other
 language services, and native extension-host IPC on every platform. Only
 system dependency installation (ripgrep) differs. The terminal layer uses the

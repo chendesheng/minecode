@@ -28,7 +28,7 @@ const vscodeRoot = path.resolve(repoRoot, 'vscode');
 const vscodeManifestPath = path.join(vscodeRoot, 'package.json');
 if (!fs.existsSync(vscodeManifestPath)) {
 	console.error(`VS Code sources not found at ${vscodeRoot}`);
-	console.error('initialize the pinned vscode/ submodule: git submodule update --init --depth 1');
+	console.error('Run git submodule update --init --depth 1 vscode to initialize the pinned host sources.');
 	process.exit(1);
 }
 const vscodeVersion = JSON.parse(fs.readFileSync(vscodeManifestPath, 'utf8')).version;

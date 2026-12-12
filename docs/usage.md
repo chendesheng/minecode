@@ -673,9 +673,9 @@ zig build test-extension-host             # boots the Node host and runs TypeScr
 ```
 
 CI uses the reusable `extension-host.yml` workflow to build the launcher and
-both extension sets once per cache miss. The key tracks the upstream gitlinks,
+both extension sets once per cache miss. The key tracks the pinned VS Code commit,
 host sources, bundling scripts, npm manifest and lockfile, and gallery list.
-Editor builds and tests download only the extension data, licenses and search
+Editor builds and tests download only the extension data, VS Code license and search
 fixtures they need. Host consumers also restore the portable bundles, select
 the target's MSAL binaries and run `zig build host -Dprebuilt-host=true` to
 install them with target-specific runtime dependencies. Local builds still

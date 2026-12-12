@@ -9,7 +9,7 @@ mkdir -p "$out"
 # tests scan directly. npm also resolves its file: keytar mock from this tree.
 shopt -s nullglob
 tar -czf "$out/editor-assets.tar.gz" \
-    vscode/LICENSE.txt vscode-textmate/LICENSE.md vscode/product.json \
+    vscode/LICENSE.txt vscode/product.json \
     vscode/extensions/*/{package.json,package.nls.json,*configuration.json} \
     vscode/extensions/*/{languages,syntaxes,snippets,themes,icons,fileicons} \
     vscode/extensions/microsoft-authentication/packageMocks/keytar \
