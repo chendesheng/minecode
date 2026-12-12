@@ -27,11 +27,16 @@ pub fn stickyDemo() void {
 }
 ZIG
 launch src/folding.zig --cols 120 --rows 16
+# Auto-reveal expands src before its children load. A collapse during that
+# first listing can be undone when the pending reveal resumes.
+expect screen(.sidebar) "folding.zig" --timeout 45
 expect screen(.sidebar,on-row="src") "" --timeout 45
 click .sidebar, on-row="src", text=""
 expect screen(.sidebar,on-row="src") "" --timeout 45
+expect-not screen(.sidebar) "folding.zig"
 click .sidebar, on-row="src", text=""
 expect screen(.sidebar,on-row="src") "" --timeout 45
+expect screen(.sidebar) "folding.zig" --timeout 45
 expect screen(.editor,on-row="stickyDemo") ""
 scroll .editor, text="stickyDemo" down 3
 expect-not screen(.editor) "marker00"
