@@ -2121,6 +2121,16 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   of which diff has focus; legacy margin revert buttons are available when
   the gutter menu is disabled. Inline deleted-code controls copy original text,
   reveal original line numbers, support selection, and apply undoable revert.
+  The editor configuration node contributes all 20 public `diffEditor.*`
+  properties to **Text Editor → Diff Editor** with language overrides.
+  The registry excludes `experimental.verifyDiffSampleRate` as upstream
+  does. Settings uses its normal checkbox, numeric and enum controls.
+  The nullable original line number preference uses **Edit in settings.json**
+  to preserve inheritance. The diff pane applies the shared `clampedInt`
+  conversion to numeric values before converting the breakpoint to cells.
+  Both package algorithm choices retain their configured names and fall
+  back to the built-in advanced provider without the JS or Wasm runtimes.
+  Dropdown details render Markdown as wrapped text in the terminal.
   `diffEditor.codeLens` enables CodeLens rows in both panes (off by default);
   the normal editor contribution owns their model, viewport resolution,
   command picker and clickable commands. Both real side documents are kept

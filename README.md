@@ -81,6 +81,11 @@ Editor. [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. Close the editor or press `Alt+Q` to quit.
 
+Open [**Text Editor → Diff Editor**](docs/usage.md#diff-editor-settings)
+in Settings (`Ctrl+,`) to configure layout, wrapping, whitespace, folding
+and the comparison algorithm. The external and Wasm choices fall back to
+the built-in advanced algorithm.
+
 Run package targets from the repository root to share its Zig cache, e.g.
 `zig build ui-examples`, `zig build textmate-test`, or `zig build minimist-test`.
 

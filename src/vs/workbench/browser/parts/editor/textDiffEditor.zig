@@ -42,6 +42,11 @@ fn boolSetting(configuration: configuration_mod.IConfigurationService, overrides
     return if (value.* == .bool) value.bool else default;
 }
 
+fn intSetting(configuration: configuration_mod.IConfigurationService, overrides: configuration_mod.Overrides, key: []const u8, default: u32) usize {
+    const clampedInt = @import("../../../../editor/common/config/editorOptions.zig").clampedInt;
+    return @intCast(clampedInt(configuration.getValueWithOverrides(key, overrides), @intCast(default), 0, diff_options.max_safe_small_integer));
+}
+
 pub fn computeConfigurationForResource(configuration_service: ?configuration_mod.IConfigurationService, overrides: configuration_mod.Overrides) Options {
     var options = snapshotOptions(.{});
     if (configuration_service) |configuration| {
@@ -52,12 +57,9 @@ pub fn computeConfigurationForResource(configuration_service: ?configuration_mod
         options.ignore_trim_whitespace = boolSetting(configuration, overrides, "diffEditor.ignoreTrimWhitespace", true);
         options.render_side_by_side = boolSetting(configuration, overrides, "diffEditor.renderSideBySide", true);
         options.use_inline_view_when_space_is_limited = boolSetting(configuration, overrides, "diffEditor.useInlineViewWhenSpaceIsLimited", true);
-        if (configuration.getValueWithOverrides("diffEditor.renderSideBySideInlineBreakpoint", overrides)) |value| {
-            switch (value.*) {
-                .integer => |number| options.minimum_side_by_side_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(@intCast(std.math.clamp(number, 0, @as(i64, diff_options.max_safe_small_integer)))),
-                else => {},
-            }
-        }
+        const defaults = @import("../../../../editor/common/config/diffEditor.zig").diffEditorDefaultOptions;
+        const breakpoint = intSetting(configuration, overrides, "diffEditor.renderSideBySideInlineBreakpoint", defaults.renderSideBySideInlineBreakpoint);
+        options.minimum_side_by_side_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(breakpoint);
         if (configuration.getValueWithOverrides("diffEditor.wordWrap", overrides)) |value| {
             if (value.* == .string) options.diff_word_wrap = std.meta.stringToEnum(@TypeOf(options.diff_word_wrap), value.string) orelse .inherit;
         }
@@ -74,33 +76,11 @@ pub fn computeConfigurationForResource(configuration_service: ?configuration_mod
                 options.hide_original_line_numbers = value.bool;
             }
         }
-        if (configuration.getValueWithOverrides("diffEditor.hideUnchangedRegions.revealLineCount", overrides)) |value| {
-            switch (value.*) {
-                .integer => |number| options.hide_unchanged_regions_reveal_line_count = @intCast(@max(number, 0)),
-                else => {},
-            }
-        }
-        if (configuration.getValueWithOverrides("diffEditor.hideUnchangedRegions.contextLineCount", overrides)) |value| {
-            switch (value.*) {
-                .integer => |number| options.hide_unchanged_regions_context_line_count = @intCast(@max(number, 0)),
-                else => {},
-            }
-        }
-        if (configuration.getValueWithOverrides("diffEditor.hideUnchangedRegions.minimumLineCount", overrides)) |value| {
-            switch (value.*) {
-                .integer => |number| options.hide_unchanged_regions_minimum_line_count = @intCast(@max(number, 0)),
-                else => {},
-            }
-        }
-        if (configuration.getValueWithOverrides("diffEditor.maxComputationTime", overrides)) |value| {
-            switch (value.*) {
-                .integer => |number| options.max_computation_time_ms = number,
-                else => {},
-            }
-        }
-        if (configuration.getValueWithOverrides("diffEditor.maxFileSize", overrides)) |value| {
-            if (value.* == .integer) options.max_file_size_mb = @intCast(@max(value.integer, 0));
-        }
+        options.hide_unchanged_regions_reveal_line_count = intSetting(configuration, overrides, "diffEditor.hideUnchangedRegions.revealLineCount", defaults.hideUnchangedRegions.revealLineCount);
+        options.hide_unchanged_regions_context_line_count = intSetting(configuration, overrides, "diffEditor.hideUnchangedRegions.contextLineCount", defaults.hideUnchangedRegions.contextLineCount);
+        options.hide_unchanged_regions_minimum_line_count = intSetting(configuration, overrides, "diffEditor.hideUnchangedRegions.minimumLineCount", defaults.hideUnchangedRegions.minimumLineCount);
+        options.max_computation_time_ms = @intCast(intSetting(configuration, overrides, "diffEditor.maxComputationTime", defaults.maxComputationTime));
+        options.max_file_size_mb = intSetting(configuration, overrides, "diffEditor.maxFileSize", defaults.maxFileSize);
         if (configuration.getValueWithOverrides("diffEditor.splitViewDefaultRatio", overrides)) |value| {
             switch (value.*) {
                 .float => |number| options.split_view_default_ratio = number,

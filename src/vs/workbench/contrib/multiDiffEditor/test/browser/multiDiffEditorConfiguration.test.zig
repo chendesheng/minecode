@@ -13,7 +13,7 @@ fn createRegistry() !*registry_mod.ConfigurationRegistry {
     const registry = try registry_mod.ConfigurationRegistry.init(testing.allocator);
     errdefer registry.deinit();
     try registry.registerConfiguration("multiDiffEditor", &common.properties);
-    try registry.registerConfiguration("diffEditor", &editor_schema.diff_editor_properties);
+    try editor_schema.registerEditorConfiguration(registry);
     return registry;
 }
 

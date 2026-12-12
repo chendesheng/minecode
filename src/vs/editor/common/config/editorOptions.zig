@@ -17,6 +17,27 @@ pub const TextEditorCursorBlinkingStyle = standaloneEnums.TextEditorCursorBlinki
 pub const TextEditorCursorStyle = standaloneEnums.TextEditorCursorStyle;
 const ScrollbarVisibility = scrollable.ScrollbarVisibility;
 
+pub fn clampedInt(input: ?*const std.json.Value, default: i32, minimum: i32, maximum: i32) i32 {
+    const value = input orelse return default;
+    const number: f64 = switch (value.*) {
+        .integer => |v| @floatFromInt(v),
+        .float => |v| v,
+        .number_string => |v| std.fmt.parseFloat(f64, v) catch return default,
+        .string => |v| blk: {
+            const trimmed = std.mem.trimStart(u8, v, " \t\r\n");
+            if (trimmed.len == 0) return default;
+            var end: usize = if (trimmed[0] == '-' or trimmed[0] == '+') 1 else 0;
+            const start = end;
+            while (end < trimmed.len and std.ascii.isDigit(trimmed[end])) end += 1;
+            if (end == start) return default;
+            break :blk std.fmt.parseFloat(f64, trimmed[0..end]) catch return default;
+        },
+        else => return default,
+    };
+    if (std.math.isNan(number)) return default;
+    return @intFromFloat(@max(@as(f64, @floatFromInt(minimum)), @min(@as(f64, @floatFromInt(maximum)), number)));
+}
+
 // Configuration options for auto indentation in the editor
 pub const EditorAutoIndentStrategy = enum(u8) { None = 0, Keep = 1, Brackets = 2, Advanced = 3, Full = 4 };
 

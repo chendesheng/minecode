@@ -199,7 +199,6 @@ pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/bro
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try registry.registerConfiguration("editor", &@import("contrib/codeAction/browser/codeActionContributions.zig").properties);
     try @import("common/config/editorConfigurationSchema.zig").registerEditorConfiguration(registry);
-    try registry.registerConfiguration("diffEditor", &@import("common/config/editorConfigurationSchema.zig").diff_editor_properties);
 }
 
 pub fn registerDiffEditorActions(registrar: ActionRegistrar) !void {

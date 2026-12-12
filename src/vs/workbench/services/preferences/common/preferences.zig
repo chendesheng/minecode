@@ -39,6 +39,8 @@ pub const SettingValueType = enum {
 
     pub fn fromSchema(schema_type: []const u8, has_enum: bool, multiline: bool, nullable: bool) SettingValueType {
         if (has_enum) return .enum_value;
+        // SettingsTreeSettingElement uses an inline nullable control only for numbers.
+        if (nullable and !std.mem.eql(u8, schema_type, "integer") and !std.mem.eql(u8, schema_type, "number")) return .complex;
         if (std.mem.eql(u8, schema_type, "null")) return .null_value;
         if (std.mem.eql(u8, schema_type, "string")) return if (multiline) .multiline_string else .string;
         if (std.mem.eql(u8, schema_type, "integer")) return if (nullable) .nullable_integer else .integer;

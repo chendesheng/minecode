@@ -4450,6 +4450,100 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
+test "Workbench: Diff Editor settings category and controls update a mounted comparison" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "file.txt", "two\n");
+    defer a.free(path);
+    const settings = try seedFile(a, io, &tmp, "settings.json", "{\n// preserve\n}");
+    defer a.free(settings);
+    const window = try TestWindow.init(a, io, &.{}, 140, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    wb.ensureConfigurationReady();
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\n", "two\n", "left", "right");
+    const widget = wb.activeTab().?.diff.?.widget;
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    try paintSettingsPane(wb, pane, 115, 36);
+    const editor = for (pane.toc.rows.items, 0..) |row, i| {
+        if (std.mem.eql(u8, row.group.id, "editor")) break i;
+    } else return error.MissingEditorCategory;
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 0, .y = 2 + editor }));
+    const category = for (pane.toc.rows.items, 0..) |row, i| {
+        if (std.mem.eql(u8, row.group.id, "editor/diffEditor")) break i;
+    } else return error.MissingDiffEditorCategory;
+    try std.testing.expectEqual(@as(usize, 20), pane.toc.rows.items[category].group.count);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 6, .y = 2 + category }));
+    try paintSettingsPane(wb, pane, 115, 36);
+    try std.testing.expectEqualStrings("editor/diffEditor", pane.toc.selected.?);
+    try std.testing.expectEqualStrings("editor", pane.rows.items[0].element.id);
+    try std.testing.expectEqualStrings("editor/diffEditor", pane.rows.items[1].element.id);
+    try std.testing.expectEqual(@as(usize, 22), pane.rows.items.len);
+    for (pane.rows.items[2..]) |row| try std.testing.expect(std.mem.startsWith(u8, row.element.id, "diffEditor."));
+    try std.testing.expect(pane.catalog.getSetting("diffEditor.experimental.verifyDiffSampleRate") == null);
+    try std.testing.expectEqual(.complex, pane.catalog.getSetting("diffEditor.hideOriginalLineNumbers").?.value_type);
+
+    pane.focusPane();
+    pane.setOptions("@id:diffEditor.renderSideBySide", .user);
+    try paintSettingsPane(wb, pane, 115, 36);
+    try std.testing.expect(pane.checkboxes.contains(0));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .tab }));
+    try std.testing.expect(widget.currentOptions().render_side_by_side);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expect(!widget.currentOptions().render_side_by_side);
+
+    pane.setOptions("@id:diffEditor.wordWrap", .user);
+    try paintSettingsPane(wb, pane, 115, 36);
+    const wrap = pane.enum_controls.get(0).?;
+    try std.testing.expectEqual(@as(usize, 3), wrap.optionCount());
+    try std.testing.expectEqualStrings("default", wrap.items.items[2].decorator_right);
+    try std.testing.expect(std.mem.indexOf(u8, wrap.items.items[2].description, "Word Wrap") != null);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .home }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .down }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expectEqual(.on, widget.currentOptions().diff_word_wrap);
+
+    pane.setOptions("@id:diffEditor.diffAlgorithm", .user);
+    try paintSettingsPane(wb, pane, 115, 36);
+    const algorithm = pane.enum_controls.get(0).?;
+    try std.testing.expectEqual(@as(usize, 4), algorithm.optionCount());
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .home }));
+    try paintSettingsPane(wb, pane, 115, 36);
+    const details = algorithm.popup.?.lastChild().?.boundingRect();
+    const detail_text = try wb.frame.next.rowText(a, details.y.snap());
+    defer a.free(detail_text);
+    try std.testing.expect(std.mem.indexOf(u8, detail_text, "Uses the legacy diffing algorithm.") != null);
+    try std.testing.expectEqual(.advanced, widget.currentOptions().diff_algorithm);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expectEqual(.legacy, widget.currentOptions().diff_algorithm);
+
+    pane.setOptions("@id:diffEditor.maxComputationTime", .user);
+    try paintSettingsPane(wb, pane, 115, 36);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try pane.edit_box.setValue("1234.5");
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expectEqual(@as(i64, 1234), widget.currentOptions().max_computation_time_ms);
+
+    const count_key = "diffEditor.hideUnchangedRegions.contextLineCount";
+    pane.setOptions("@id:" ++ count_key, .user);
+    try pane.updateValue(count_key, .{ .integer = 0 });
+    try std.testing.expect(pane.status_message != null);
+    try std.testing.expectEqual(@as(usize, 3), widget.currentOptions().hide_unchanged_regions_context_line_count);
+    try pane.updateValue(count_key, .{ .integer = 5 });
+    try std.testing.expectEqual(@as(usize, 5), widget.currentOptions().hide_unchanged_regions_context_line_count);
+    const written = try wb.text_file_service.read(settings, a);
+    defer a.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "// preserve") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"diffEditor.renderSideBySide\": false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"diffEditor.wordWrap\": \"on\"") != null);
+}
+
 test "Workbench: Settings paints section headings and hovers the entire setting row" {
     const allocator = std.testing.allocator;
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 100, 36);

@@ -3,6 +3,7 @@
 const std = @import("std");
 const registry = @import("../../../platform/configuration/common/configurationRegistry.zig");
 const defaults = @import("../core/misc/textModelDefaults.zig").EDITOR_MODEL_DEFAULTS;
+const diff = @import("diffEditor.zig").diffEditorDefaultOptions;
 
 // These are the public configuration defaults, not a snapshot of the current
 // model's detected indentation. Language overrides are resolved by the
@@ -20,11 +21,177 @@ pub const editor_model_properties = [_]registry.PropertySchema{
 
 pub const diff_editor_properties = [_]registry.PropertySchema{
     .{
+        .key = "diffEditor.maxComputationTime",
+        .value_type = "number",
+        .default = .{ .integer = diff.maxComputationTime },
+        .description = "Timeout in milliseconds after which diff computation is cancelled. Use 0 for no timeout.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.maxFileSize",
+        .value_type = "number",
+        .default = .{ .integer = diff.maxFileSize },
+        .description = "Maximum file size in MB for which to compute diffs. Use 0 for no limit.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.renderSideBySide",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.renderSideBySide },
+        .description = "Controls whether the diff editor shows the diff side by side or inline.",
+        .agents_window_default = .{ .bool = true },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.renderSideBySideInlineBreakpoint",
+        .value_type = "number",
+        .default = .{ .integer = diff.renderSideBySideInlineBreakpoint },
+        .description = "If the diff editor width is smaller than this value, the inline view is used.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.useInlineViewWhenSpaceIsLimited",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.useInlineViewWhenSpaceIsLimited },
+        .description = "If enabled and the editor width is too small, the inline view is used.",
+        .agents_window_default = .{ .bool = true },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
         .key = "diffEditor.hideOriginalLineNumbers",
         .description = "Controls whether original line numbers are hidden in inline diffs. When set to null, uses the editor's default: hidden in compact multi diff editors and visible in other diff editors.",
         .value_type = "boolean",
         .value_types = &.{ "boolean", "null" },
         .default = .null,
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.renderMarginRevertIcon",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.renderMarginRevertIcon },
+        .description = "When enabled, the diff editor shows arrows in its glyph margin to revert changes.",
+        .agents_window_default = .{ .bool = false },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.renderGutterMenu",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.renderGutterMenu },
+        .description = "When enabled, the diff editor shows a special gutter for revert and stage actions.",
+        .agents_window_default = .{ .bool = false },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.ignoreTrimWhitespace",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.ignoreTrimWhitespace },
+        .description = "When enabled, the diff editor ignores changes in leading or trailing whitespace.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.renderIndicators",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.renderIndicators },
+        .description = "Controls whether the diff editor shows +/- indicators for added/removed changes.",
+        .agents_window_default = .{ .bool = false },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.codeLens",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.diffCodeLens },
+        .description = "Controls whether the editor shows CodeLens.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.wordWrap",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "off" }, .{ .string = "on" }, .{ .string = "inherit" } },
+        .default = .{ .string = @tagName(diff.diffWordWrap) },
+        .markdown_enum_descriptions = &.{
+            "Lines will never wrap.",
+            "Lines will wrap at the viewport width.",
+            "Lines will wrap according to the `#editor.wordWrap#` setting.",
+        },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.diffAlgorithm",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "legacy" }, .{ .string = "advanced" }, .{ .string = "advanced-external" }, .{ .string = "advanced-wasm" } },
+        .default = .{ .string = @tagName(diff.diffAlgorithm) },
+        .markdown_enum_descriptions = &.{
+            "Uses the legacy diffing algorithm.",
+            "Uses the advanced diffing algorithm.",
+            "Uses the advanced diffing algorithm from the external `@vscode/diff` package (pure JavaScript).",
+            "Uses the advanced diffing algorithm from the external `@vscode/diff` package (WebAssembly).",
+        },
+        .experiment_mode = "startup",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.experimental.verifyDiffSampleRate",
+        .value_type = "number",
+        .default = .{ .integer = 0 },
+        .minimum = 0,
+        .maximum = 1,
+        .description = "The probability (from 0 to 1) that a computed diff is checked for correctness and the result is reported in telemetry.",
+        .included = false,
+        .tags = &.{"experimental"},
+        .experiment_mode = "auto",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.hideUnchangedRegions.enabled",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.hideUnchangedRegions.enabled },
+        .markdown_description = "Controls whether the diff editor shows unchanged regions.",
+        .agents_window_default = .{ .bool = true },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.hideUnchangedRegions.revealLineCount",
+        .value_type = "integer",
+        .default = .{ .integer = diff.hideUnchangedRegions.revealLineCount },
+        .markdown_description = "Controls how many lines are used for unchanged regions.",
+        .minimum = 1,
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.hideUnchangedRegions.minimumLineCount",
+        .value_type = "integer",
+        .default = .{ .integer = diff.hideUnchangedRegions.minimumLineCount },
+        .markdown_description = "Controls how many lines are used as a minimum for unchanged regions.",
+        .minimum = 1,
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.hideUnchangedRegions.contextLineCount",
+        .value_type = "integer",
+        .default = .{ .integer = diff.hideUnchangedRegions.contextLineCount },
+        .markdown_description = "Controls how many lines are used as context when comparing unchanged regions.",
+        .minimum = 1,
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.experimental.showMoves",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.experimental.showMoves },
+        .markdown_description = "Controls whether the diff editor should show detected code moves.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.experimental.showEmptyDecorations",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.experimental.showEmptyDecorations },
+        .description = "Controls whether the diff editor shows empty decorations to see where characters got inserted or deleted.",
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{
+        .key = "diffEditor.experimental.useTrueInlineView",
+        .value_type = "boolean",
+        .default = .{ .bool = diff.experimental.useTrueInlineView },
+        .description = "If enabled and the editor uses the inline view, word changes are rendered inline.",
         .scope = .LANGUAGE_OVERRIDABLE,
     },
 };
@@ -36,6 +203,7 @@ pub fn registerEditorConfiguration(configuration: *registry.ConfigurationRegistr
     var properties: std.ArrayList(registry.PropertySchema) = .empty;
     defer properties.deinit(configuration.allocator);
     try properties.appendSlice(configuration.allocator, &editor_model_properties);
+    try properties.appendSlice(configuration.allocator, &diff_editor_properties);
     for (options) |schemas| try properties.appendSlice(configuration.allocator, schemas);
     try configuration.registerConfigurationNode(.{ .id = "editor", .title = "Text Editor", .order = 1, .properties = properties.items });
 }
@@ -63,6 +231,9 @@ test "editor option registry contributes every public schema once" {
     var names = std.StringHashMap(void).init(a);
     defer names.deinit();
     for (editor_model_properties) |property| try names.putNoClobber(property.key, {});
+    for (diff_editor_properties) |property| {
+        if (property.included) try names.putNoClobber(property.key, {});
+    }
     for (options) |schemas| {
         for (schemas) |schema| {
             try names.putNoClobber(schema.key, {});

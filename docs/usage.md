@@ -699,6 +699,26 @@ ported.
 The full configuration, theming and keybinding implementation record is in
 [design.md](design.md#settings-themes-and-keybindings).
 
+### Diff Editor settings
+
+Press `Ctrl+,` and expand **Text Editor → Diff Editor**. You can also search
+for a specific setting, such as `@id:diffEditor.wordWrap`. Changes apply to
+open comparisons. The separate **Multi-File Diff Editor** category controls
+cards and the file list.
+
+- Enable **Render Side By Side** and **Use Inline View When Space Is Limited**
+  for automatic layout. The default breakpoint of 900 pixels maps to 53
+  terminal columns. Disable the second option to keep side-by-side layout.
+- Enable **Hide Unchanged Regions** to fold unchanged lines. The context,
+  minimum and reveal counts each accept whole numbers of at least one.
+- **Hide Original Line Numbers** opens `settings.json` so you can specify
+  `true`, `false` or `null`. With `null`, compact multi-file comparisons hide
+  the original numbers and other inline comparisons show them.
+- Highlight a **Word Wrap** or **Diff Algorithm** choice to read its
+  description. Press Enter to save or Escape to cancel. The external and
+  WebAssembly algorithm choices use the built-in advanced algorithm in
+  Minecode because the external `@vscode/diff` runtimes are unavailable.
+
 ## Node extension host
 
 The workbench half of VS Code's extension system is ported under

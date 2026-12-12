@@ -251,26 +251,7 @@ fn occurrencesDelay(reader: Reader, language_id: ?[]const u8, resource: ?[]const
     return clampedInt(reader.get_value(reader.context, "editor.occurrencesHighlightDelay", language_id, resource), 0, 0, 2000);
 }
 
-fn clampedInt(input: ?*const Value, default: i32, minimum: i32, maximum: i32) i32 {
-    const value = input orelse return default;
-    const number: f64 = switch (value.*) {
-        .integer => |v| @floatFromInt(v),
-        .float => |v| v,
-        .number_string => |v| std.fmt.parseFloat(f64, v) catch return default,
-        .string => |v| blk: {
-            const trimmed = std.mem.trimStart(u8, v, " \t\r\n");
-            if (trimmed.len == 0) return default;
-            var end: usize = if (trimmed[0] == '-' or trimmed[0] == '+') 1 else 0;
-            const start = end;
-            while (end < trimmed.len and std.ascii.isDigit(trimmed[end])) end += 1;
-            if (end == start) return default;
-            break :blk std.fmt.parseFloat(f64, trimmed[0..end]) catch return default;
-        },
-        else => return default,
-    };
-    if (std.math.isNan(number)) return default;
-    return @intFromFloat(@max(@as(f64, @floatFromInt(minimum)), @min(@as(f64, @floatFromInt(maximum)), number)));
-}
+const clampedInt = editorOptions.clampedInt;
 
 fn readHoverOptions(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) editorOptions.EditorHoverOptions {
     const defaults: editorOptions.EditorHoverOptions = .{};
