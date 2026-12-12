@@ -93,8 +93,8 @@ caret**: the editor's view cursor and the selection it paints must match the
 reference cursor, so a caret placed on the selection head instead of the block
 cell fails the cassette rather than only the raw range comparison. The Neovim recorder sizes its window from `height`/`width` and captures
 `winsaveview()` after a redraw; the Helix recorder sizes its inner viewport
-from `height`. Both lanes gate CI in their own jobs. Cases are not removed
-or weakened to make either lane green.
+from `height`. Both suites gate CI in the `Linux (tests)` job. Cases are
+not removed or weakened to make either lane green.
 
 Three cases per engine have `kind: "workbench"`: they seed named buffers plus
 an active index, then record the active buffer/text/cursor, all buffer texts,

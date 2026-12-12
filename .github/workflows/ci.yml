@@ -30,57 +30,17 @@ jobs:
             name: Linux
           - os: macos-latest
             name: macOS
+          - os: windows-latest
+            name: Windows
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
       - uses: actions/setup-python@v6
+        if: runner.os == 'macOS'
         with:
           python-version: '3.13'
-      - name: Check portable cassette filenames and indexes
-        if: runner.os == 'Linux'
-        shell: pwsh
-        run: |
-          python -m unittest discover -s scripts/oracle -p test_cassette_files.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/oracle/generate_cassette_index.py --check
-      - uses: ./.github/actions/setup-editor
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-          # The native cache step below owns .zig-cache on all three platforms.
-          use-cache: false
-      - name: Pin Zig toolchain path
-        shell: pwsh
-        run: |
-          $zigExe = (Get-Command zig).Source
-          $zigDir = Split-Path -Parent $zigExe
-          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
-          if ($zigDir -ne $fixed) {
-            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
-            Move-Item -LiteralPath $zigDir -Destination $fixed
-          }
-          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Identify Zig and runner image
-        id: toolchain
-        shell: bash
-        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-      # Save a successful cold build once. Warm runs reuse that archive without
-      # uploading accumulated outputs or an empty cache after a size-limit reset.
-      - name: Cache native Zig build
-        uses: actions/cache@v5
-        with:
-          path: .zig-cache
-          key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-      # Zig 0.17 keeps downloaded source packages outside .zig-cache.
-      # Share the small, hash-pinned package cache with the Linux oracle
-      # and musl jobs so a Codeberg outage need not break a warm build.
-      - name: Cache Zig source packages
-        if: runner.os == 'Linux'
-        uses: actions/cache@v5
-        with:
-          path: zig-pkg
-          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
+      - uses: ./.github/actions/setup-native
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -91,29 +51,6 @@ jobs:
           path: host/node_modules
           key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
 
-      # Only system dependency installation varies across the native matrix.
-      - name: Install ripgrep (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          command -v rg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ripgrep)
-      - name: Install ripgrep (macOS)
-        if: runner.os == 'macOS'
-        run: command -v rg >/dev/null 2>&1 || brew install ripgrep
-
-      - name: Check workbench boundaries
-        if: runner.os == 'Linux'
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $out = & zig build check-workbench -Dcpu=baseline --summary all 2>&1
-          $code = $LASTEXITCODE
-          $out | Write-Output
-          if ($code -ne 0) {
-            "### check-workbench failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
-            exit $code
-          }
       - name: Build
         shell: pwsh
         run: |
@@ -127,11 +64,6 @@ jobs:
             $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
             exit $code
           }
-      - name: Test optimized WorkerIo fibers on POSIX
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          (cd ui && zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseFast && zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseSmall)
       - name: Install Node host dependencies
         if: steps.host_node_cache.outputs.cache-hit != 'true'
         working-directory: host
@@ -212,24 +144,13 @@ jobs:
             }
             exit $code
           }
-      - name: Preserve extension-host logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: extension-host-logs-${{ matrix.name }}
-          path: .cache-ext/**/logs/extension-host*.log
-          include-hidden-files: true
-          if-no-files-found: ignore
 
-      # The installed application driver runs on native PTYs here and on
-      # ConPTY in the Windows (e2e) job; keep the full native suite on POSIX.
       - name: Test installed TUI workflows (POSIX)
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os != 'Windows' && steps.integration_assets.outcome == 'success' }}
         timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
-          zig build test-e2e-runner -Dcpu=baseline -Dstrip=true
           # Stage each runtime outside the checkout with the executable from Build.
           stage_debug_package() {
             local package="$1"
@@ -243,192 +164,12 @@ jobs:
           pinned="$RUNNER_TEMP/minecode-pinned-fixture"
           stage_debug_package "$pinned" false
           zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$pinned" --suite pinned --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
-      - name: Preserve installed TUI failure artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: installed-tui-e2e-${{ matrix.name }}
-          path: ${{ runner.temp }}/minecode-e2e-artifacts/
-          if-no-files-found: ignore
-
-  windows-build:
-    needs: extension-host
-    name: Windows (build)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - uses: ./.github/actions/setup-editor
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-          use-cache: false
-      - name: Pin Zig toolchain path
-        shell: pwsh
-        run: |
-          $zigExe = (Get-Command zig).Source
-          $zigDir = Split-Path -Parent $zigExe
-          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
-          if ($zigDir -ne $fixed) {
-            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
-            Move-Item -LiteralPath $zigDir -Destination $fixed
-          }
-          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Identify Zig and runner image
-        id: toolchain
-        shell: bash
-        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-      - name: Cache native Zig build
-        uses: actions/cache@v5
-        with:
-          path: .zig-cache
-          key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-      - name: Build
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $out = & zig build -Dcpu=baseline -Dstrip=true 2>&1
-          $code = $LASTEXITCODE
-          $out | Write-Output
-          if ($code -ne 0) {
-            "### Build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
-            exit $code
-          }
-
-  windows-e2e:
-    needs: extension-host
-    name: Windows (e2e)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - uses: ./.github/actions/setup-editor
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-          use-cache: false
-      - name: Pin Zig toolchain path
-        shell: pwsh
-        run: |
-          $zigExe = (Get-Command zig).Source
-          $zigDir = Split-Path -Parent $zigExe
-          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
-          if ($zigDir -ne $fixed) {
-            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
-            Move-Item -LiteralPath $zigDir -Destination $fixed
-          }
-          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Identify Zig and runner image
-        id: toolchain
-        shell: bash
-        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-      - name: Cache native Zig build
-        uses: actions/cache@v5
-        with:
-          path: .zig-cache
-          key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Cache Node host dependencies
-        id: host_node_cache
-        uses: actions/cache@v5
-        with:
-          path: host/node_modules
-          key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
-      - name: Install ripgrep (Windows)
-        shell: pwsh
-        run: if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep -y --no-progress }
-      - name: Stage builtin extensions
-        shell: pwsh
-        run: zig build builtin-extensions -Dcpu=baseline
-      - name: Install Node host dependencies
-        if: steps.host_node_cache.outputs.cache-hit != 'true'
-        working-directory: host
-        run: npm ci --ignore-scripts
-      - uses: ./.github/actions/setup-host
-      - name: Verify required integration test assets
-        id: integration_assets
-        working-directory: host
-        shell: pwsh
-        run: |
-          $requiredAssets = @(
-            'dist/extensionHost.mjs',
-            'dist/extensions/typescript-language-features/dist/extension.js',
-            'dist/extensions/typescript-language-features/package.json',
-            'dist/extensions/node_modules/typescript/lib/tsserver.js',
-            'dist/extensions/css-language-features/server/dist/node/cssServerMain.js',
-            'dist/extensions/html-language-features/server/dist/node/htmlServerMain.js',
-            'dist/extensions/emmet/dist/node/emmetNodeMain.js',
-            'dist/extensions/configuration-editing/dist/configurationEditingMain.js',
-            'dist/extensions/extension-editing/dist/extensionEditingMain.js',
-            'dist/extensions/merge-conflict/dist/mergeConflictMain.js',
-            'dist/extensions/git/dist/main.js',
-            'dist/extensions/git/dist/askpass-main.js',
-            'dist/extensions/git/dist/git-editor-main.js',
-            'dist/extensions/git-base/dist/extension.js'
-          )
-          foreach ($asset in $requiredAssets) {
-            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
-          }
-          node -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
-          if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
-          node -e "import('@vscode/fs-copyfile').then(m => { if (typeof m.cp !== 'function') process.exit(1) })"
-          if ($LASTEXITCODE -ne 0) { throw "Pinned Git native file-copy dependency failed to load" }
-      - name: Test extension-host and language-server interoperability
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          Remove-Item interop.out, interop.err -ErrorAction SilentlyContinue
-          & zig build test-extension-host -Dcpu=baseline -Dstrip=true -Dinterop-progress=true --summary all > interop.out 2> interop.err
-          $code = $LASTEXITCODE
-          if (Test-Path interop.out) { Get-Content interop.out | Write-Output }
-          if (Test-Path interop.err) { Get-Content interop.err | Write-Output }
-          if ($code -ne 0) {
-            $annotated = 0
-            foreach ($file in @('interop.out', 'interop.err')) {
-              if (-not (Test-Path $file)) { continue }
-              foreach ($line in Get-Content $file) {
-                if ($annotated -ge 10) { break }
-                if ($line -match '\.\.\.FAIL|panic:|Segmentation|terminated with signal|failed command:|Build Summary:.*failed|error:') {
-                  $msg = $line -replace "`r", '' -replace '%', '%25'
-                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
-                  Write-Output ("::error::" + $msg)
-                  $annotated++
-                }
-              }
-            }
-            if ($annotated -eq 0) {
-              foreach ($file in @('interop.err', 'interop.out')) {
-                if (-not (Test-Path $file)) { continue }
-                $lines = @(Get-Content $file | Where-Object { $_.Trim().Length -gt 0 })
-                $take = [Math]::Min(10, $lines.Count)
-                for ($i = $lines.Count - $take; $i -lt $lines.Count; $i++) {
-                  $msg = $lines[$i] -replace "`r", '' -replace '%', '%25'
-                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
-                  Write-Output ("::error::" + $msg)
-                }
-              }
-            }
-            exit $code
-          }
       - name: Test installed TUI workflows (Windows)
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.integration_assets.outcome == 'success' }}
         timeout-minutes: 60
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          zig build test-e2e-runner -Dcpu=baseline -Dstrip=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The e2e runner launches the installed binary, so build and stage it
-          # outside the checkout just like the POSIX native job does.
-          zig build exe -Dcpu=baseline -Dstrip=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($suite in @('offline', 'pinned')) {
             $package = (Join-Path $env:RUNNER_TEMP "minecode-$suite").Replace('\', '/')
             $slim = ($suite -eq 'offline').ToString().ToLowerInvariant()
@@ -449,108 +190,51 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v6
         with:
-          name: installed-tui-e2e-Windows
+          name: installed-tui-e2e-${{ matrix.name }}
           path: ${{ runner.temp }}/minecode-e2e-artifacts/
           if-no-files-found: ignore
       - name: Preserve extension-host logs on failure
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: extension-host-logs-Windows
+          name: extension-host-logs-${{ matrix.name }}
           path: .cache-ext/**/logs/extension-host*.log
           include-hidden-files: true
           if-no-files-found: ignore
 
   native-tests:
     needs: extension-host
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }} (tests)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
-            name: Linux (tests)
-            slug: Linux
-            step: test
-            extra_args: -Dskip-boundaries=true
+            name: Linux
           - os: macos-latest
-            name: 'macOS (tests: core & editor)'
-            slug: macOS-core
-            step: test-shard-core
-            extra_args: ''
-          - os: macos-latest
-            name: 'macOS (tests: workbench & tui)'
-            slug: macOS-workbench
-            step: test-shard-workbench
-            extra_args: ''
+            name: macOS
           - os: windows-latest
-            name: 'Windows (tests: core & editor)'
-            slug: Windows-core
-            step: test-shard-core
-            extra_args: ''
-          - os: windows-latest
-            name: 'Windows (tests: workbench & tui)'
-            slug: Windows-workbench
-            step: test-shard-workbench
-            extra_args: ''
+            name: Windows
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 1
-      - uses: ./.github/actions/setup-editor
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-          # The native cache step below owns .zig-cache on all three platforms.
-          use-cache: false
-      - name: Pin Zig toolchain path
-        shell: pwsh
-        run: |
-          $zigExe = (Get-Command zig).Source
-          $zigDir = Split-Path -Parent $zigExe
-          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
-          if ($zigDir -ne $fixed) {
-            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
-            Move-Item -LiteralPath $zigDir -Destination $fixed
-          }
-          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Identify Zig and runner image
-        id: toolchain
-        shell: bash
-        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-      - name: Cache native Zig build
-        uses: actions/cache@v5
-        with:
-          path: .zig-cache
-          key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-
-      - name: Install ripgrep (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          command -v rg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ripgrep)
-      - name: Install ripgrep (macOS)
-        if: runner.os == 'macOS'
-        run: command -v rg >/dev/null 2>&1 || brew install ripgrep
-      - name: Install ripgrep (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep -y --no-progress }
-
+          # Only the benchmark comparisons need the baseline revisions.
+          fetch-depth: ${{ runner.os == 'Linux' && '0' || '1' }}
+      - uses: ./.github/actions/setup-native
+        id: native
       - name: Test
-        # The full suite takes 2-8 minutes per platform/shard. A bound turns a hung
-        # runner into a failed job instead of a six-hour occupation.
+        # Includes both unit test shards and the E2E driver's own tests.
         timeout-minutes: 30
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           Remove-Item test.out, test.err -ErrorAction SilentlyContinue
           $workers = [Environment]::ProcessorCount
-          Write-Output "Running ${{ matrix.step }} with $workers shared case workers"
-          $testArgs = @('build', '${{ matrix.step }}', '-Dcpu=baseline', '-Dstrip=true', '--summary', 'all', "-Dtest-workers=$workers")
-          if ('${{ matrix.extra_args }}' -ne '') {
-            $testArgs += '${{ matrix.extra_args }}'.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
-          }
+          Write-Output "Running test with $workers shared case workers"
+          $testArgs = @('build', 'test', '-Dcpu=baseline', '-Dstrip=true', '--summary', 'all', "-Dtest-workers=$workers")
+          # The workbench boundary check reads platform-independent source files.
+          if ($env:RUNNER_OS -ne 'Linux') { $testArgs += '-Dskip-boundaries=true' }
           if ($env:RUNNER_OS -eq 'Windows') {
             # Bound each concurrently executing case as well as Zig's serial runners.
             $testArgs += @('--test-timeout', '2m', '-Dtest-case-timeout-ms=120000')
@@ -596,53 +280,56 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: native-test-logs-${{ matrix.slug }}
+          name: native-test-logs-${{ matrix.name }}
           path: |
             test.out
             test.err
           if-no-files-found: ignore
 
-  ui-stress:
-    name: UI stress + report
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - name: Initialize libwcwidth submodule
+      # Run independent checks even if an earlier test failed.
+      - name: Test optimized WorkerIo fibers on POSIX
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os != 'Windows' }}
         shell: bash
-        run: git submodule update --init --depth 1 --jobs 4 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
-      - uses: mlugg/setup-zig@v2
+        working-directory: ui
+        env:
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+        run: |
+          zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseFast
+          zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseSmall
+
+      - uses: actions/setup-python@v6
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        id: python
         with:
-          version: 0.17.1
-      - name: Stress tests and report
-        run: scripts/ui-stress-report.sh "$RUNNER_TEMP/ui-stress-report"
-      - name: Publish report to job summary
-        run: cat "$RUNNER_TEMP/ui-stress-report/report.md" >> "$GITHUB_STEP_SUMMARY"
+          python-version: '3.13'
+      - name: Check portable cassette filenames and indexes
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m unittest discover -s scripts/oracle -p test_cassette_files.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/oracle/generate_cassette_index.py --check
+      - name: Strict Helix and Vim cassette suites
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        run: zig build test-oracle -Dcpu=baseline -Dstrip=true --summary all
+
+      - name: UI stress and report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        run: |
+          scripts/ui-stress-report.sh "$RUNNER_TEMP/ui-stress-report"
+          cat "$RUNNER_TEMP/ui-stress-report/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         with:
           name: ui-stress-report
           path: ${{ runner.temp }}/ui-stress-report/
           if-no-files-found: error
           retention-days: 14
 
-  benchmark-regression:
-    name: UI benchmark regression
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # The recorded baseline's commit identifies the reference code.
-          fetch-depth: 0
-      - name: Initialize libwcwidth submodule
-        shell: bash
-        run: git submodule update --init --depth 1 --jobs 4 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Measure the committed baseline revision on this runner
+      - name: UI benchmark regression
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
         shell: bash
         run: |
           # Hosted runners with the same image can use different CPUs and
@@ -665,41 +352,28 @@ jobs:
           done
           echo "$revision" | tee "$out/reference-revision.txt"
           "$reference/scripts/bench-baseline.sh" "$out/reference-baseline.jsonl"
-      - name: Check the UI benchmarks against the same-runner baseline
-        run: scripts/bench-regression.sh "$RUNNER_TEMP/bench-regression/reference-baseline.jsonl" "$RUNNER_TEMP/bench-regression"
-      - name: Publish report to job summary
-        if: always()
+          scripts/bench-regression.sh "$out/reference-baseline.jsonl" "$out"
+      - name: Publish UI benchmark report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         run: |
           if [ -f "$RUNNER_TEMP/bench-regression/report.md" ]; then
             cat "$RUNNER_TEMP/bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         with:
           name: benchmark-regression
           path: ${{ runner.temp }}/bench-regression/
           if-no-files-found: warn
           retention-days: 14
 
-  textmate-benchmark-regression:
-    name: TextMate benchmark regression
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # The recorded baseline's commit identifies the reference code.
-          fetch-depth: 0
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Install Oniguruma development headers
+      - name: TextMate benchmark regression
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y libonig-dev
-      - name: Measure the committed baseline revision on this runner
-        shell: bash
-        run: |
           # Hosted runners with the same image can use different CPUs and
           # clouds. Compare the recorded code to the candidate on the same machine.
           test -s textmate/benchmark/baseline.jsonl
@@ -711,66 +385,17 @@ jobs:
           git archive "$revision" textmate scripts/textmate-bench-baseline.sh | tar -x -C "$reference"
           echo "$revision" | tee "$out/reference-revision.txt"
           "$reference/scripts/textmate-bench-baseline.sh" "$out/reference-baseline.jsonl"
-      - name: Check the TextMate benchmarks against the same-runner baseline
-        run: scripts/textmate-bench-regression.sh "$RUNNER_TEMP/textmate-bench-regression/reference-baseline.jsonl" "$RUNNER_TEMP/textmate-bench-regression"
-      - name: Publish report to job summary
-        if: always()
+          scripts/textmate-bench-regression.sh "$out/reference-baseline.jsonl" "$out"
+      - name: Publish TextMate benchmark report
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         run: |
           if [ -f "$RUNNER_TEMP/textmate-bench-regression/report.md" ]; then
             cat "$RUNNER_TEMP/textmate-bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         with:
           name: textmate-benchmark-regression
           path: ${{ runner.temp }}/textmate-bench-regression/
           if-no-files-found: warn
           retention-days: 14
-
-  cassette-conformance:
-    name: Helix cassette conformance
-    runs-on: ubuntu-latest
-    # The Helix lane replays all 210 recorded cassettes and asserts every
-    # recorded field (text, mode, selection count, selections, cursors and
-    # viewport scroll).
-    # It is expected to stay green, so this job gates the main CI.
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Initialize Oniguruma submodule
-        shell: bash
-        run: git submodule update --init --depth 1 --jobs 4 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
-      - name: Cache Zig source packages
-        uses: actions/cache@v5
-        with:
-          path: zig-pkg
-          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
-      - name: Strict Helix cassette suite
-        run: zig build test-oracle-helix -Dstrip=true
-
-  vim-cassette-conformance:
-    needs: extension-host
-    name: Vim cassette conformance
-    runs-on: ubuntu-latest
-    # The Vim lane replays all 346 recorded cassettes and asserts every
-    # recorded field (text, mode, cursor and viewport scroll). It is expected
-    # to stay green, so this job gates the main CI.
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - uses: ./.github/actions/setup-editor
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Cache Zig source packages
-        uses: actions/cache@v5
-        with:
-          path: zig-pkg
-          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
-      - name: Strict Vim cassette suite
-        run: zig build test-oracle-vim -Dstrip=true

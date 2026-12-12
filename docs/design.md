@@ -290,11 +290,12 @@ keeps its immutable text while edits invalidate the tree’s reference.
   line edits, wrapped paragraphs, flex, cell borders, ANSI encoding and
   focus/hover/hit testing. The runner reports first-iteration and median
   timings, an allocation mode and baseline deltas; there is no JIT warmup, so no
-  iteration is discarded. The `UI stress + report` CI job runs the filtered
+  iteration is discarded. The `Linux (tests)` CI job runs the filtered
   stress tests plus timing/allocation benchmarks and publishes the assembled
-  markdown report as an artifact and in the job summary. The `UI benchmark
-  regression` job compares the same release benchmark with the committed
-  `ui/bench/baseline.jsonl` on `ubuntu-24.04` and fails on a median timing
+  markdown report as an artifact and in the job summary. Its `UI benchmark
+  regression` step measures the revision that last updated
+  `ui/bench/baseline.jsonl` on the same `ubuntu-24.04` runner and compares
+  the candidate against it. The check fails on a median timing
   regression above 50 % (10 µs absolute floor) or a requested-bytes regression
   above 5 %; a new label is reported, a removed or renamed label fails. The
   baseline is recorded by the `Benchmark baseline` workflow (a dispatch uploads
@@ -988,19 +989,23 @@ selection are not yet ported.
 
 ## Build, packaging, and CI
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the same native build,
-`zig build test`, `zig build test-extension-host` and `zig build test-e2e` on Linux (inotify), macOS
-(kqueue) and Windows (`ReadDirectoryChangesW`). On a cache miss, the shared
-extension host job initializes `vscode/` and bundles the Node host, built-in
+GitHub Actions (`.github/workflows/ci.yml`) runs two jobs per platform on
+Linux (inotify), macOS (kqueue) and Windows (`ReadDirectoryChangesW`).
+The test job runs both unit test groups with one `zig build test` and a
+shared worker limit. Linux also runs strict Helix and Vim cassette replay,
+the UI stress report and the UI and TextMate benchmark checks. In parallel,
+the build and E2E job runs `zig build` and `zig build test-extension-host`,
+then stages the same executable for both installed `zig build test-e2e`
+suites. On a cache miss, the shared extension host job initializes
+`vscode/` and bundles the Node host, built-in
 extensions and TypeScript SDK. Native jobs initialize their native dependencies
 and restore the editor data and host bundles they need from workflow artifacts.
 This covers real TypeScript/JavaScript tsserver behavior, native JSON and other
-language services, and native extension-host IPC on every platform. Only
-system dependency installation (ripgrep) differs. The terminal layer uses the
+language services, and native extension-host IPC on every platform.
+The terminal layer uses the
 Windows console API for raw mode, sizing and input polling, and Unicode
 console output; the host converts ANSI/UTF-8 frames to UTF-16 for real console
-handles and leaves redirected output in UTF-8. Specialized UI
-stress and strict reference-conformance reports run separately.
+handles and leaves redirected output in UTF-8.
 
 The standalone Zig runner in `scripts/e2e/` launches the staged or
 installed binary through the native PTY or Windows ConPTY. It reads the VT

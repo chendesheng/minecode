@@ -33,7 +33,7 @@ into one frame and writes the ANSI diff.
   Markdown preview placeholders are consumed through the library's
   `ui/src/terminal/image.zig`.
 - `zig build test` from the repository root runs [tests/tests.zig](tests/tests.zig)
-  with the editor suite. The `UI stress + report` CI job runs the stress
+  with the editor suite. The `Linux (tests)` CI job runs the stress
   scenarios and publishes the benchmark report.
 
 ## Cross-worker messaging
@@ -988,15 +988,15 @@ allocation mode and a markdown table), adapted to native Zig. TermDOM warms up
 because V8 runs interpreted/optimizing tiers; Zig has no equivalent, so **no
 iteration is discarded and there is no `--warmup` option**. Every sample is
 reported; the runner prints the first iteration separately from the
-min/p50/p90/p99/max distribution. The `UI stress + report` CI job runs this
-report script and publishes the assembled markdown as a job-summary and
-artifact.
+min/p50/p90/p99/max distribution. The `Linux (tests)` CI job runs this
+script and publishes the assembled markdown in the job summary and as the
+`ui-stress-report` artifact.
 
 ### Committed benchmark baseline and CI regression gate
 
 `bench/baseline.jsonl` is a committed baseline recorded on the `ubuntu-24.04`
 CI runner with `--allocated --runs 7 --iterations 20`. The `UI benchmark
-regression` CI job extracts the revision that last updated that file and
+regression` step extracts the revision that last updated that file and
 measures its UI benchmarks on the same runner as the candidate. It then runs
 `scripts/bench-regression.sh` against those fresh reference measurements and
 fails when a measurement regresses:
@@ -1066,7 +1066,7 @@ look fast.
   machine).
 - `--report FILE` writes the same benchmark table as a self-contained markdown
   report, including build/host metadata, the check result and violations. CI
-  uses this for the `UI stress + report` and `UI benchmark regression` jobs.
+  uses this for the `UI stress and report` and `UI benchmark regression` steps.
 - `--profile NAME --seconds N` keeps one scenario running for an external
   profiler. It prints the PID; use `sample <pid> N` on macOS or
   `perf record -g` on Linux.

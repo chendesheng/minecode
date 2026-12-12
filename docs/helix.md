@@ -405,11 +405,9 @@ extension active. Besides text/cursor, they assert split orientation, spatial
 group order, tab order and the active tab/group. They run in the full
 `zig build test` suite and the focused `zig build test-window-cassettes` lane.
 
-The Helix lane is green (308/308) and is gated in CI by the
-`cassette-conformance` job; the Vim lane is also green (346/346) and gated by
-`vim-cassette-conformance`. No cases or assertions are excluded from either
-lane. See
-[scripts/oracle/README.md](../scripts/oracle/README.md) for the
+The `Linux (tests)` CI job runs both Helix and Vim cassettes with
+`zig build test-oracle`. Both suites must pass with all assertions enabled.
+See [scripts/oracle/README.md](../scripts/oracle/README.md) for the
 `check`/`record` workflow and artifact flow.
 
 Tutor coverage is tracked explicitly. Covered: basic `hjkl`, word and WORD
