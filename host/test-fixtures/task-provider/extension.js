@@ -28,6 +28,8 @@ exports.activate = async function (context) {
                 },
                 close() {}
             })));
+        // The fixture checks teardown after the custom PTY closes.
+        task.presentationOptions = { close: true };
         const subscriptions = [];
         try {
             const ended = new Promise(resolve => {
@@ -58,6 +60,8 @@ exports.activate = async function (context) {
         const task = new vscode.Task({ type: 'fixture-run' }, vscode.TaskScope.Workspace, 'Actual native task', 'fixture',
             new vscode.ProcessExecution(shell, args));
         const events = [];
+        // This fixture checks terminal teardown, including the nonzero exit.
+        task.presentationOptions = { close: true };
         const subscriptions = [];
         try {
             const ended = new Promise(resolve => {

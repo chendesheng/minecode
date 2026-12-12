@@ -1,0 +1,12 @@
+install-extension fixtures/language-features.vsix --proposed-api
+install-extension fixtures/command-client.vsix
+file example.json "{}\n"
+file request.json <<JSON
+{"extension":"minecode.language-features-fixture","command":"fixture.executeCodeLens","args":["$document",2]}
+JSON
+launch example.json
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "[{\"title\":\":{}\",\"start\":0},{\"title\":\"resolved lens\",\"start\":1}]"

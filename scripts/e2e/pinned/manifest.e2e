@@ -1,0 +1,13 @@
+install-extension fixtures/command-client.vsix
+file request.json <<JSON
+{"extension":"vscode.extension-editing"}
+JSON
+file package.json "{\"contributes\": {\"configurationDefaults\": "
+launch package.json
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "true"
+type End Ctrl+Space
+expect screen() "language"

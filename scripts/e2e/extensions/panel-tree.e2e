@@ -1,0 +1,12 @@
+install-extension fixtures/command-client.vsix
+file request.json <<JSON
+{"command":"fixture.panel.focus"}
+JSON
+install-extension fixtures/tree-view.vsix
+file project.txt "Panel example\n"
+launch project.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen() "Panel row"

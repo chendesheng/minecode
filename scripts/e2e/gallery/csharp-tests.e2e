@@ -1,0 +1,47 @@
+# C# extension runs real xUnit tests at the editor cursor
+install-extension muhammad-sammy.csharp@2.160.9-g01198ecc1f --timeout 300
+settings {"dotnet.defaultSolution":"ProbeTests.sln","dotnet.server.useOmnisharp":false,"dotnet.server.suppressMiscellaneousFilesToasts":true}
+install-extension fixtures/command-client.vsix
+file ProbeTests.cs <<CONTENT
+using Xunit;
+
+public class ProbeTests
+{
+    [Fact]
+    public void Passing() => Assert.Equal(2, 1 + 1);
+    [Fact]
+    public void Failing() => Assert.Equal(2, 1 + 2);
+}
+CONTENT
+file Helper.cs "public static class Helper { }\n"
+file ProbeTests.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n"
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file ProbeTests.sln <<CONTENT
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Global
+EndGlobal
+CONTENT
+sh "dotnet sln ProbeTests.sln add ProbeTests.csproj && dotnet restore ProbeTests.sln --ignore-failed-sources"
+launch ProbeTests.cs --cols 180 --rows 48
+expect extension-host() ready
+click .editor, text="Passing"
+file result.json ""
+file request.json <<JSON
+{"command":"dotnet.test.runTestsInContext"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect-not file("result.json") equals "" --timeout 180
+sh "node -e \"const r=require('./result.json');process.exit(r.testsPassed===1 && r.testsFailed===0 ? 0 : 1)\""
+click .editor, text="Failing"
+file result.json ""
+file request.json <<JSON
+{"command":"dotnet.test.runTestsInContext"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect-not file("result.json") equals "" --timeout 180
+sh "node -e \"const r=require('./result.json');process.exit(r.testsPassed===0 && r.testsFailed===1 ? 0 : 1)\""

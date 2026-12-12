@@ -1,0 +1,33 @@
+# Go extension discovers and runs a passing and a failing test
+install-extension golang.Go@0.58.0 --timeout 300
+settings {"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.testExplorer.enable":true,"go.testExplorer.alwaysRunBenchmarks":true,"go.enableCodeLens":{"runtest":true}}
+file probe_test.go <<CONTENT
+package probe
+import "testing"
+func TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal("incorrect answer") } }
+func TestFailing(t *testing.T) { t.Fatal("intentional gallery failure") }
+func BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }
+CONTENT
+file go.mod <<CONTENT
+module example.com/galleryprobe
+
+go 1.24.2
+CONTENT
+file probe.go <<CONTENT
+package probe
+func Double(n int) int { return n * 2 }
+CONTENT
+# This standard-library project needs no network modules. Use the isolated Go profile.
+sh "go env -w GOPROXY=off"
+launch probe_test.go --cols 180 --rows 48
+expect extension-host() ready
+# The Testing activity appears when the extension registers its controller.
+click ltrb=[2,,2,], text="T" --timeout 90
+expect screen(.sidebar) "TESTING"
+expect screen(.sidebar) "probe_test.go" --timeout 90
+# Run all, then open the latest output and check both individual results.
+click .sidebar,on-row="TESTING",text="▶"
+expect screen(.sidebar) "×" --timeout 180
+click .sidebar,on-row="TESTING",text="O"
+expect screen(ltrb=[,4,,],on-row="TestFailing") "×" --timeout 180
+expect screen(ltrb=[,4,,],on-row="TestPassing") "✓" --timeout 180

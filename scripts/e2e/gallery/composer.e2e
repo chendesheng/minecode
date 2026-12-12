@@ -1,0 +1,29 @@
+# Composer installs a local dependency and runs a script
+install-extension devsense.composer-php-vscode@1.76.19579 --timeout 300
+install-extension fixtures/command-client.vsix
+file composer.json "{\"name\":\"minecode/gallery-probe\",\"version\":\"1.0.0\",\"repositories\":[{\"type\":\"path\",\"url\":\"packages/local\",\"options\":{\"symlink\":false}},{\"packagist.org\":false}],\"require\":{\"minecode/local-probe\":\"1.0.0\"},\"scripts\":{\"gallery-probe\":\"@php -r \\\"file_put_contents('gallery-script.txt', 'ok');\\\"\"}}"
+file packages/local/composer.json "{\"name\":\"minecode/local-probe\",\"version\":\"1.0.0\"}"
+sh <<SETUP
+    set -e
+    cp "$MINECODE_GALLERY_COMPOSER_PHAR" composer.phar
+    php -r 'exit(hash_file("sha256", "composer.phar") === "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec" ? 0 : 1);'
+SETUP
+launch composer.json --cols 180 --rows 48
+expect extension-host() ready
+file request.json <<JSON
+{"command":"composer.install"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect file("composer.lock") exists --timeout 120
+sh "grep -q minecode/local-probe composer.lock"
+file request.json <<JSON
+{"command":"composer.run-script"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen(.picker) "gallery-probe"
+type Enter
+expect file("gallery-script.txt") equals "ok" --timeout 120

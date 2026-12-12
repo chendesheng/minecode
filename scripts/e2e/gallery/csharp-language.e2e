@@ -1,0 +1,35 @@
+# C# extension publishes a real Roslyn type diagnostic
+install-extension muhammad-sammy.csharp@2.160.9-g01198ecc1f --timeout 300
+settings {"dotnet.defaultSolution":"Probe.sln","dotnet.server.useOmnisharp":false,"dotnet.server.suppressMiscellaneousFilesToasts":true,"dotnet.inlayHints.enableInlayHintsForParameters":true,"dotnet.inlayHints.enableInlayHintsForLiteralParameters":true,"editor.semanticHighlighting.enabled":true,"workbench.colorTheme":"Visual Studio 2019 Dark"}
+file App/Probe.cs <<CONTENT
+public class Probe
+{
+public static int Answer() => "bad";
+public static int Use() => MathTools.Twice(21);
+public static int Completion() => MathTools.Twi;
+public static string Metadata() => string.Concat("a", "b");
+public static List<int> MissingImport() => new();
+}
+CONTENT
+file App/Probe.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n"
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file Library/Library.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n"
+file Library/MathTools.cs <<CONTENT
+public static class MathTools
+{
+    public static int Twice(int value) => value * 2;
+}
+CONTENT
+file Probe.sln <<CONTENT
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Global
+EndGlobal
+CONTENT
+sh "dotnet sln Probe.sln add App/Probe.csproj Library/Library.csproj && dotnet restore Probe.sln --ignore-failed-sources"
+launch App/Probe.cs --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Cannot implicitly convert type 'string' to 'int'" --timeout 240

@@ -1,0 +1,18 @@
+# Java Pack activates JDT and the Java Projects companion
+install-extension vscjava.vscode-java-pack@0.31.2 --timeout 300
+settings {"java.server.launchMode":"Standard","java.project.sourcePaths":["src"],"java.configuration.updateBuildConfiguration":"automatic","java.import.gradle.enabled":false,"java.import.maven.enabled":false}
+install-extension fixtures/command-client.vsix
+file src/Probe.java "public class Probe { public static int answer() { return \"bad\"; } }\n"
+launch src/Probe.java --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "cannot convert from String to int" --timeout 240
+file request.json <<JSON
+{"command":"javaProjectExplorer.focus"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen(.sidebar) "Java" --timeout 90

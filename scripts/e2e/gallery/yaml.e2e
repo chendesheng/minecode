@@ -1,0 +1,9 @@
+# YAML extension publishes a real syntax diagnostic
+install-extension redhat.vscode-yaml@2.0.0 --timeout 300
+file example.yaml "name: [one, two\n"
+launch example.yaml --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Flow sequence" --timeout 240

@@ -1,0 +1,11 @@
+install-extension esbenp.prettier-vscode@12.4.0 --timeout 300
+settings {"editor.defaultFormatter":"esbenp.prettier-vscode"}
+file example.js "const obj={a:1,b:\"é\"};"
+launch example.js
+expect extension-host() ready
+type Ctrl+P ">Format Document"
+expect screen(.picker) "Format Document" --timeout 90
+type Enter
+expect screen(.editor) "const obj = { a: 1, b: \"é\" };"
+type Ctrl+S
+expect file("example.js") equals "const obj = { a: 1, b: \"é\" };\n"

@@ -1,0 +1,19 @@
+# PHP Tools publishes a real PHP syntax diagnostic
+install-extension devsense.phptools-vscode@1.76.19579 --timeout 300
+settings {"php.version":"8.4","php.problems.scope":"opened"}
+file index.php <<CONTENT
+<?php
+function probe( { }
+CONTENT
+file composer.json "{\"name\":\"minecode/php-probe\",\"require\":{\"php\":\"^8.4\"}}"
+sh <<SETUP
+    set -e
+    cp "$MINECODE_GALLERY_COMPOSER_PHAR" composer.phar
+    php -r 'exit(hash_file("sha256", "composer.phar") === "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec" ? 0 : 1);'
+SETUP
+launch index.php --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Syntax error: unexpected token" --timeout 240

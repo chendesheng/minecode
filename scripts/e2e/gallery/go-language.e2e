@@ -1,0 +1,29 @@
+# Go extension publishes a real gopls type diagnostic
+install-extension golang.Go@0.58.0 --timeout 300
+settings {"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","gopls":{"semanticTokens":true},"go.inlayHints.parameterNames":true,"editor.semanticHighlighting.enabled":true}
+file main.go <<CONTENT
+package main
+import "example.com/galleryprobe/tools"
+func answer() int { return "bad" }
+func use() int { return tools.Double(21) }
+func completion() { _ = tools.Doub }
+func main() { _ = strings.ToUpper("hello") }
+CONTENT
+file go.mod <<CONTENT
+module example.com/galleryprobe
+
+go 1.24.2
+CONTENT
+file tools/math.go <<CONTENT
+package tools
+func Double(n int) int { return n * 2 }
+func Example() int { return Double(21) }
+CONTENT
+# This standard-library project needs no network modules. Use the isolated Go profile.
+sh "go env -w GOPROXY=off"
+launch main.go --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "cannot use" --timeout 240

@@ -1,0 +1,15 @@
+# Swift extension diagnoses a SwiftPM project through SourceKit-LSP
+install-extension swiftlang.swift-vscode@2.18.1 --timeout 300
+install-extension fixtures/command-client.vsix
+file Sources/GalleryProbe/Probe.swift "public func answer() -> Int { return \"bad\" }\n"
+file Package.swift <<CONTENT
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "GalleryProbe", targets: [.target(name: "GalleryProbe")])
+CONTENT
+launch Sources/GalleryProbe/Probe.swift --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Cannot convert return expression" --timeout 240

@@ -1,0 +1,52 @@
+# Go extension toggles coverage and builds a package
+install-extension golang.Go@0.58.0 --timeout 300
+settings {"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.buildOnSave":"off","go.lintOnSave":"off"}
+install-extension fixtures/command-client.vsix
+file probe.go <<CONTENT
+package probe
+func Double(n int) int {
+ if n < 0 { return -n }
+ return n * 2
+}
+CONTENT
+file go.mod <<CONTENT
+module example.com/galleryprobe
+
+go 1.24.2
+CONTENT
+file probe_test.go <<CONTENT
+package probe
+import "testing"
+func TestDouble(t *testing.T) { if Double(21) != 42 { t.Fatal("incorrect") } }
+CONTENT
+file sub/math.go <<CONTENT
+package sub
+func Twice(n int) int { return n * 2 }
+CONTENT
+# This standard-library project needs no network modules. Use the isolated Go profile.
+sh "go env -w GOPROXY=off"
+launch probe.go --cols 180 --rows 48
+expect extension-host() ready
+file request.json <<JSON
+{"command":"go.test.coverage"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen(.editor) "return n * 2" --bg "#408080" --timeout 120
+expect screen(.editor) "return -n" --bg "#804040"
+file request.json <<JSON
+{"command":"go.test.coverage"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect-not screen(.editor) "return n * 2" --bg "#408080"
+file result.json ""
+file request.json <<JSON
+{"command":"go.build.package"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect file("result.json") equals "null" --timeout 120

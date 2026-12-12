@@ -1,0 +1,10 @@
+install-extension magicstack.MagicPython@1.1.1 --timeout 300
+settings {"workbench.colorTheme":"Dark+"}
+file example.py3 <<CONTENT
+@decorator
+def function(arg: int):
+    return f'{arg}'
+CONTENT
+launch example.py3
+expect screen(.status) "Python"
+expect screen(.editor) "decorator" --fg "#dcdcaa"

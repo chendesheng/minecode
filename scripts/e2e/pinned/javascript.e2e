@@ -1,0 +1,15 @@
+file broken.cjs "function f() {\n    return 1;\n}\n"
+launch broken.cjs
+expect extension-host() ready
+expect screen(.status) "JavaScript"
+type Ctrl+Home Down Down End Backspace
+expect screen(:2) "broken.cjs ●"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect screen() "'}' expected" --timeout 60
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+type "}"
+expect screen(.status) "✖ 0"

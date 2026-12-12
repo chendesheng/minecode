@@ -1,0 +1,10 @@
+install-extension EricSia.pythonsnippets3@3.3.18 --timeout 300
+file example.py "swap"
+launch example.py
+expect screen(.status) "Python"
+type End Ctrl+Space
+expect screen(on-row="│ swap") "S  swap "
+type Enter
+expect screen(.editor) "a, b = b, a"
+type "left" Tab "right" Escape Ctrl+S
+expect file("example.py") equals "left, right = right, left"

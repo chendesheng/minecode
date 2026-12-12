@@ -1,0 +1,10 @@
+# Java extension publishes a real JDT type diagnostic
+install-extension redhat.java@1.58.0 --timeout 300
+settings {"java.server.launchMode":"Standard","java.project.sourcePaths":["src"],"java.configuration.updateBuildConfiguration":"automatic","java.import.gradle.enabled":false,"java.import.maven.enabled":false}
+file src/Main.java "public class Main { public static int answer() { return \"bad\"; } }\n"
+launch src/Main.java --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "cannot convert from String to int" --timeout 240

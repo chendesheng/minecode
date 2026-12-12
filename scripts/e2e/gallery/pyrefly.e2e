@@ -1,0 +1,13 @@
+# Pyrefly bundled server publishes a real Python type diagnostic
+install-extension meta.pyrefly@1.5.0 --timeout 300 --proposed-api
+settings {"pyrefly.pyreflyExecutable":"bundled","python.pyrefly.typeCheckingMode":"strict","python.pyrefly.displayTypeErrors":"force-on"}
+file example.py <<CONTENT
+def f() -> int:
+    return 'bad'
+CONTENT
+launch example.py --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "is not assignable to declared return type" --timeout 240

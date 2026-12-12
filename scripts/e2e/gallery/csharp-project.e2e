@@ -1,0 +1,60 @@
+# C# extension generates source, switches contexts and restarts Roslyn
+install-extension muhammad-sammy.csharp@2.160.9-g01198ecc1f --timeout 300
+settings {"dotnet.defaultSolution":"Probe.sln","dotnet.server.useOmnisharp":false,"dotnet.server.suppressMiscellaneousFilesToasts":true}
+install-extension fixtures/command-client.vsix
+file App/Program.cs <<CONTENT
+using System.Text.Json;
+using GalleryGenerated;
+Console.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));
+Console.WriteLine(SharedMarker.Context);
+CONTENT
+file App/Probe.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n"
+file App/GeneratedContext.cs <<CONTENT
+using System.Text.Json.Serialization;
+namespace GalleryGenerated;
+[JsonSerializable(typeof(int))]
+internal partial class ProbeJsonContext : JsonSerializerContext { }
+CONTENT
+file Library/Library.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n"
+file Shared.cs <<CONTENT
+internal static class SharedMarker
+{
+#if LIBRARY_CONTEXT
+    public const string Context = "Library";
+#else
+    public const string Context = "Probe";
+#endif
+
+    public static string Read() => Context;
+}
+CONTENT
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file Probe.sln <<CONTENT
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Global
+EndGlobal
+CONTENT
+sh "dotnet sln Probe.sln add App/Probe.csproj Library/Library.csproj && dotnet restore Probe.sln --ignore-failed-sources"
+sh "dotnet build Probe.sln --no-restore"
+launch App/Program.cs --cols 180 --rows 48
+expect extension-host() ready
+file request.json <<JSON
+{"command":"dotnet.restartServer"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect file("result.json") equals "null" --timeout 180
+file request.json <<JSON
+{"command":"dotnet.generateAssets"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect file(".vscode/tasks.json") exists --timeout 90
+sh "mkdir -p .minecode && cp .vscode/tasks.json .minecode/tasks.json"
+type Ctrl+P ">Tasks: Run Build Task"
+expect screen(.picker) "Tasks: Run Build Task" --timeout 90
+type Enter
+expect screen() "Build succeeded" --timeout 120

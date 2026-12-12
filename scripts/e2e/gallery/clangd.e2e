@@ -1,0 +1,11 @@
+# Clangd language server publishes a real C++ diagnostic
+install-extension llvm-vs-code-extensions.vscode-clangd@0.6.0 --timeout 300
+settings {"clangd.path":"clangd","clangd.checkUpdates":false}
+file src/main.cpp "int main() { return unknown_symbol; }\n"
+file compile_flags.txt "-std=c++17\n"
+launch src/main.cpp --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "undeclared identifier" --timeout 240

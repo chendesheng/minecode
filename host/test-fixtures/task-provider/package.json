@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "engines": { "vscode": "^1.100.0" },
   "main": "./extension.js",
-  "activationEvents": ["onTaskType:fixture"],
+  "activationEvents": ["onTaskType:fixture", "onCommand:fixture.task.execute", "onCommand:fixture.task.custom"],
   "contributes": {
     "taskDefinitions": [{ "type": "fixture", "required": [], "properties": {} }]
   }

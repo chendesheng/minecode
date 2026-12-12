@@ -20,6 +20,7 @@ exports.activate = function (context) {
             const removed = await this.getSessions();
             await context.secrets.delete('session');
             changed.fire({ removed, changed: [], added: [] });
+            context.subscriptions.push(vscode.window.setStatusBarMessage('Fixture signed out'));
         }
     };
     context.subscriptions.push(changed, vscode.authentication.registerAuthenticationProvider('fixture', 'Fixture accounts', provider));

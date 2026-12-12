@@ -1,0 +1,26 @@
+# Java Test discovers and runs real JUnit tests
+install-extension vscjava.vscode-java-test@0.47.0 --timeout 300
+settings {"java.server.launchMode":"Standard","java.configuration.updateBuildConfiguration":"automatic","java.import.gradle.enabled":false,"java.import.maven.enabled":true}
+file src/test/java/ProbeTest.java <<CONTENT
+import org.junit.Test;
+import static org.junit.Assert.assertEquals;
+public class ProbeTest {
+ @Test public void testPass() { assertEquals(1,1); }
+ @Test public void testFail() { assertEquals(1,2); }
+}
+CONTENT
+file pom.xml "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-junit</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>"
+sh "mvn -B -ntp test-compile"
+launch src/test/java/ProbeTest.java --cols 180 --rows 48
+expect extension-host() ready
+# The Testing activity appears when the extension registers its controller.
+click ltrb=[2,,2,], text="T" --timeout 90
+expect screen(.sidebar) "TESTING"
+click .sidebar,on-row="TESTING",text="↻"
+expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 120
+# Run all, then open the latest output and check both individual results.
+click .sidebar,on-row="TESTING",text="▶"
+expect screen(.sidebar) "×" --timeout 180
+click .sidebar,on-row="TESTING",text="O"
+expect screen(ltrb=[,4,,],on-row="testFail") "×" --timeout 180
+expect screen(ltrb=[,4,,],on-row="testPass") "✓" --timeout 180

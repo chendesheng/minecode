@@ -1,0 +1,25 @@
+{
+  "publisher": "minecode",
+  "name": "live-language",
+  "version": "1.0.0",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:live-example"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "live-example",
+        "aliases": [
+          "Live Example"
+        ],
+        "extensions": [
+          ".live-example"
+        ]
+      }
+    ]
+  }
+}

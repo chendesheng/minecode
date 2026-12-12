@@ -1,0 +1,11 @@
+file conflict.txt "<<<<<<< HEAD\ncurrent\n=======\nincoming\n>>>>>>> branch\n"
+launch conflict.txt
+expect extension-host() ready
+type Ctrl+P ">Accept All Incoming"
+expect screen(.picker) "Accept All Incoming"
+type Enter
+expect screen(.editor) "incoming"
+expect screen(:2) "conflict.txt ●"
+expect-not screen(.editor) "current"
+type Ctrl+S
+expect file("conflict.txt") equals "incoming\n"

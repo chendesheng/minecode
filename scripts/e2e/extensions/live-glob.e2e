@@ -1,0 +1,11 @@
+package-fixture live-glob
+file src/project.marker ""
+launch
+expect extension-host() ready
+expect-not file("activated.txt") exists
+type Ctrl+P ">Install from VSIX"
+expect screen(.picker) "Install from VSIX"
+type Enter
+expect screen() "Path to extension VSIX package"
+type "fixtures/live-glob.vsix" Enter
+expect file("activated.txt") equals "minecode.live-glob"

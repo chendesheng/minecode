@@ -1,0 +1,24 @@
+# Maven extension discovers a project and runs its compile goal
+install-extension vscjava.vscode-maven@0.45.3 --timeout 300
+settings {"maven.executable.preferMavenWrapper":false,"maven.executable.options":"-B -ntp"}
+install-extension fixtures/command-client.vsix
+file pom.xml "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-probe</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>\n"
+file src/main/java/Probe.java "public class Probe { public static int answer() { return 42; } }\n"
+launch pom.xml --cols 180 --rows 48
+expect extension-host() ready
+file request.json <<JSON
+{"command":"mavenProjects.focus"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen() "gallery-probe" --timeout 120
+file request.json <<JSON
+{"command":"maven.goal.execute"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen() "goal"
+type "compile" Enter
+expect file("target/classes/Probe.class") exists --timeout 180

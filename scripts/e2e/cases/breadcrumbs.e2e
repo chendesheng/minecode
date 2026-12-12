@@ -2,6 +2,11 @@
 settings {"workbench.iconMode":"nerd","explorer.compactFolders":false,"json.schemas":[{"fileMatch":["**/breadcrumbs.json"],"schema":{"type":"object","properties":{"lastEntry":{"type":"string"}}}}],"workbench.colorCustomizations":{"breadcrumb.foreground":"#a1a2a3","breadcrumb.focusForeground":"#f1f2f3","scrollbarSlider.background":"#123456","list.activeSelectionBackground":"#234567","list.hoverBackground":"#345678"}}
 file crumb-folder/child-folder/leaf.txt "Nested file target\n"
 file crumb-folder/sibling.txt "Sibling file target\n"
+file first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md <<MD
+# Overflow heading with a deliberately long title to exercise the breadcrumb viewport and trailing ellipsis without obscuring the editor type
+
+Body marker for breadcrumb scrolling.
+MD
 file crumb-folder/breadcrumbs.json <<JSON
 
 {
@@ -33,12 +38,6 @@ launch crumb-folder/breadcrumbs.json --cols 120 --rows 40
 expect screen(.editor) "nestedObject"
 expect screen(on-row="breadcrumbs.json") "│  crumb-folder"
 expect screen(.sidebar,on-row="child-folder") ""
-# Hover a breadcrumb and leave it; the configured focus color is observable.
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
-hover on-row="breadcrumbs.json", text="crumb-folder"
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#f1f2f3"
-hover .editor, text="{"
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
 # A file segment opens sibling files and folders, with a compact frame.
 click on-row="crumb-folder", text="breadcrumbs.json"
 expect screen(.editor) "╭────────────────────────────╮"
@@ -67,6 +66,12 @@ type Ctrl+Home Down Down Home Right Right Right
 expect screen(.editor,on-row="breadcrumbs.json") "nestedObject" --timeout 45
 type Ctrl+Home
 expect screen(.editor,on-row="breadcrumbs.json") "…" --timeout 45
+# Hover after the outline refresh so it cannot replace the hovered item.
+expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
+hover on-row="breadcrumbs.json", text="crumb-folder"
+expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#f1f2f3"
+hover .editor, text="{"
+expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
 click .editor, on-row="breadcrumbs.json", text="…"
 expect screen(.editor) "╭────────────────────────────╮"
 # Root ellipsis opens the outline tree; the shared codicon resolver supplies
@@ -117,21 +122,24 @@ expect screen(.editor) "╭─────────────────�
 expect screen(.editor) " sibling.txt" --count 2
 click .editor, text="lastEntry"
 expect-not screen(.editor) "╭────────────────────────────╮"
-type Alt+Q
-expect app() stopped
 
 # Horizontal overflow is a viewport, not a synthetic leading ellipsis.
 # The long Markdown heading must truncate before the editor-type button.
-file first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md <<MD
-# Overflow heading with a deliberately long title to exercise the breadcrumb viewport and trailing ellipsis without obscuring the editor type
-
-Body marker for breadcrumb scrolling.
-MD
-launch first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md --cols 95 --rows 25
-type Ctrl+Home Right Right Right
+# Use the initialized workbench so startup contributions cannot reset the
+# breadcrumb viewport between scrolling and clicking the revealed folder.
+resize 95 25
+type Ctrl+P "overflow.md"
+expect screen(.picker) "overflow.md"
+type Enter
 expect screen(.editor,on-row="Text Editor") "Overflow heading" --timeout 45
 expect screen(.editor,on-row="Text Editor") "…" --right-of "Overflow heading"
 expect-not screen(.editor,on-row="Text Editor") "first-overflow-folder"
+# Open and dismiss the symbol picker before scrolling. Moving the text
+# cursor here would schedule another reveal of the last breadcrumb.
+click .editor,on-row="Text Editor",text="Overflow heading"
+expect screen(.editor,on-row="Overflow heading") "Overflow heading" --bg "#234567"
+type Escape
+expect screen(.editor) has-cursor
 # Vertical wheel is converted to horizontal scrolling, like VS Code.
 scroll .editor,on-row="Text Editor",text="Overflow heading" up 40
 expect screen(.editor,on-row="Text Editor") "first-overflow-folder"

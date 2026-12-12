@@ -1,0 +1,17 @@
+install-extension fixtures/lsp-language-features.vsix
+file sample.txt "alpha(1)é\n  beta\n}\n"
+launch sample.txt
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect screen() "Mock diagnostic"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+type Ctrl+P ">Mock LSP Workspace Edit"
+expect screen(.picker) "Mock LSP Workspace Edit"
+type Enter
+expect screen(.editor) "// nested edit"
+type Ctrl+S
+expect file("sample.txt") equals "// mock save\n// nested edit\nalpha(1)é\n  beta\n}\n"

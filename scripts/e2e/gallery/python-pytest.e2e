@@ -1,0 +1,49 @@
+# Python selects a real venv, runs a file and executes pytest
+install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
+install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
+settings {"python.defaultInterpreterPath":"${workspaceFolder}/.venv","python.testing.unittestEnabled":false,"python.testing.pytestEnabled":true,"python.useEnvironmentsExtension":true}
+file test_probe.py <<CONTENT
+import pathlib
+import sys
+
+def test_pass():
+    assert 1 == 1
+
+def test_fail():
+    assert 1 == 2
+
+if __name__ == '__main__':
+    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)
+CONTENT
+file .minecode/settings.json "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n"
+sh <<SETUP
+    set -e
+    python -m venv .venv
+    interpreter=.venv/bin/python
+    test -x "$interpreter" || interpreter=.venv/Scripts/python.exe
+    "$interpreter" -m pip install --no-deps pytest==9.0.1 iniconfig==2.1.0 packaging==25.0 pluggy==1.6.0 pygments==2.19.2 colorama==0.4.6 exceptiongroup==1.3.0 tomli==2.3.0
+SETUP
+launch test_probe.py --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Select Interpreter"
+expect screen(.picker) "Select Interpreter" --timeout 90
+type Enter
+type ".venv"
+expect screen(.picker) ".venv" --timeout 60
+type Enter
+type Ctrl+P ">Run Python File in Terminal"
+expect screen(.picker) "Run Python File in Terminal" --timeout 90
+type Enter
+expect file("gallery-python-run.txt") exists --timeout 90
+sh "grep -q .venv gallery-python-run.txt"
+# The Testing activity appears when the extension registers its controller.
+click ltrb=[2,,2,], text="T" --timeout 90
+expect screen(.sidebar) "TESTING"
+click .sidebar,on-row="TESTING",text="↻"
+expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 120
+# Run all, then open the latest output and check both individual results.
+click .sidebar,on-row="TESTING",text="▶"
+expect screen(.sidebar) "×" --timeout 180
+click .sidebar,on-row="TESTING",text="O"
+expect screen(ltrb=[,4,,],on-row="test_fail") "×" --timeout 180
+expect screen(ltrb=[,4,,],on-row="test_pass") "✓" --timeout 180

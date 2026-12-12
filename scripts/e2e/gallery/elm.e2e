@@ -1,0 +1,16 @@
+# Elm language server checks an actual Elm project
+install-extension Elmtooling.elm-ls-vscode@2.10.0 --timeout 300
+settings {"elmLS.skipInstallPackageConfirmation":true}
+file src/Main.elm <<CONTENT
+module Main exposing (value)
+
+value : Int
+value = "bad"
+CONTENT
+file elm.json "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}"
+launch src/Main.elm --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Type mismatch error." --timeout 240

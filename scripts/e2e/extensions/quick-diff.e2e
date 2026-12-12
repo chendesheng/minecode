@@ -1,0 +1,8 @@
+install-extension fixtures/quick-diff.vsix --proposed-api
+file quickdiff-fixture.txt "after\nsecond\n"
+launch quickdiff-fixture.txt
+expect extension-host() ready
+expect screen(.editor) "▌"
+type F12
+expect screen(.editor) "before"
+expect screen(.status) "Ln 2"

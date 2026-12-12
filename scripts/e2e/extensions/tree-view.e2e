@@ -1,0 +1,31 @@
+install-extension fixtures/command-client.vsix
+file request.json <<JSON
+{"command":"fixture.tree.focus"}
+JSON
+install-extension fixtures/tree-view.vsix
+file project.txt "Tree example\n"
+launch project.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen() "Parent"
+type Right
+expect screen() "Child"
+
+expect screen() "Leaf 0"
+file request.json <<JSON
+{"command":"fixture.tree.reveal"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "\"child\""
+file request.json <<JSON
+{"command":"fixture.tree.refresh"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen() "Leaf 1"
+expect-not screen() "Leaf 0"

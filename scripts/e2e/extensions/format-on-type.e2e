@@ -1,0 +1,10 @@
+install-extension fixtures/language-features.vsix --proposed-api
+settings {"editor.formatOnType":true}
+file example.json "{}\n"
+launch example.json
+expect extension-host() ready
+expect screen(.editor) ":{}"
+type End ";"
+expect screen(.editor) "{}!"
+type Ctrl+S
+expect file("example.json") equals "{}!\n"

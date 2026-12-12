@@ -1,0 +1,22 @@
+install-extension fixtures/quick-input.vsix
+install-extension fixtures/command-client.vsix
+file sample.txt "Choose a value\n"
+file request.json <<JSON
+{"extension":"minecode.quick-input-fixture","command":"fixture.inputBox"}
+JSON
+launch sample.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen() "invalid"
+type Ctrl+A "valid"
+type Enter
+expect file("result.json") equals "\"valid\""
+file request.json <<JSON
+{"extension":"minecode.quick-input-fixture","command":"fixture.cancelPick"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "true"

@@ -1,0 +1,80 @@
+install-extension fixtures/authentication.vsix
+install-extension fixtures/command-client.vsix
+file sample.txt "Fixture sample\n"
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[false,"read"]}
+JSON
+launch sample.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "false"
+
+file result.json ""
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[true,"read"]}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen(.picker) "Sign in and allow"
+type Enter
+expect file("result.json") equals "{\"error\":\"Account access was not granted\"}"
+
+file result.json ""
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[true,"read"]}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect screen(.picker) "Sign in and allow"
+type Down Enter
+expect file("result.json") equals "true"
+
+file result.json ""
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[false,"read"]}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "true"
+
+file result.json ""
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[false,"write"]}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "false"
+
+type Ctrl+P ">Manage Accounts"
+expect screen(.picker) "Manage Accounts"
+type Enter
+click .picker, text="Fixture accounts"
+expect screen(.picker) "Fixture user"
+type Enter
+expect screen(.picker) "Sign out"
+type Down Enter
+# Reopening Manage Accounts cancels a pending sign-out. Wait for the provider.
+expect screen(.status) "Fixture signed out"
+type Ctrl+P ">Manage Accounts"
+expect screen(.picker) "Manage Accounts"
+type Enter
+click .picker, text="Fixture accounts"
+expect screen() "Fixture accounts accounts"
+expect-not screen(.picker) "Fixture user"
+type Escape
+expect screen(.editor) has-cursor
+
+file result.json ""
+file request.json <<JSON
+{"extension":"minecode.accounts-fixture","command":"fixture.account","args":[false,"read"]}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "false"

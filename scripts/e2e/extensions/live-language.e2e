@@ -1,0 +1,15 @@
+package-fixture live-language
+file example.live-example "LiveText\n"
+launch example.live-example
+expect screen(.status) "Plain Text"
+expect extension-host() ready
+expect-not file("activated.txt") exists
+type Ctrl+P ">Install from VSIX"
+expect screen(.picker) "Install from VSIX"
+type Enter
+expect screen() "Path to extension VSIX package"
+type "fixtures/live-language.vsix" Enter
+expect file("activated.txt") equals "minecode.live-language"
+expect screen(.status) "Live Example"
+hover .editor, text="LiveText"
+expect screen() "Hover from live language extension"

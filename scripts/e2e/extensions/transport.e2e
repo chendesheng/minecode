@@ -1,0 +1,13 @@
+install-extension fixtures/transport.vsix
+install-extension fixtures/command-client.vsix
+file background.txt "background fixture"
+file sample.txt "active"
+file request.json <<JSON
+{"extension":"minecode.transport-fixture","command":"fixture.transportEcho","largeEcho":true}
+JSON
+launch sample.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "true"

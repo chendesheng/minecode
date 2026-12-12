@@ -1,0 +1,14 @@
+# Gleam language server publishes a real type diagnostic
+install-extension gleam.gleam@2.13.1 --timeout 300
+file src/gallery_probe.gleam "pub fn main() -> Int { \"bad\" }\n"
+file gleam.toml <<CONTENT
+name = "gallery_probe"
+version = "1.0.0"
+target = "javascript"
+CONTENT
+launch src/gallery_probe.gleam --cols 180 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems" --timeout 90
+type Enter
+expect screen() "Type mismatch" --timeout 240

@@ -1,0 +1,22 @@
+# Gradle extension loads wrapper tasks and runs a real task
+install-extension vscjava.vscode-gradle@3.18.0 --timeout 300
+install-extension fixtures/command-client.vsix
+file build.gradle "tasks.register('galleryProbe') { doLast { file('gallery-gradle.txt').text = 'ok' } }\n"
+file settings.gradle "rootProject.name = 'gallery-probe'\n"
+sh "gradle wrapper --gradle-version 8.14.3 --distribution-type bin --gradle-distribution-sha256-sum bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531 --no-daemon"
+launch build.gradle --cols 180 --rows 48
+expect extension-host() ready
+file request.json <<JSON
+{"command":"gradleTasksView.focus"}
+JSON
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command" --timeout 90
+type Enter
+expect screen(.sidebar) "gallery-probe" --timeout 120
+type Ctrl+P ">Tasks: Run Task"
+expect screen(.picker) "Tasks: Run Task" --timeout 90
+type Enter
+type "gradle" Enter
+expect screen(.picker) "galleryProbe" --timeout 120
+type "galleryProbe" Enter
+expect file("gallery-gradle.txt") equals "ok" --timeout 180

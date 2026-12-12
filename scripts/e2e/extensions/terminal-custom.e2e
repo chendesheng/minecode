@@ -1,0 +1,12 @@
+install-extension fixtures/terminal-api.vsix --proposed-api
+install-extension fixtures/command-client.vsix
+file sample.txt "Fixture sample\n"
+file request.json <<JSON
+{"extension":"minecode.terminal-api-fixture","command":"fixture.terminal.custom"}
+JSON
+launch sample.txt
+expect extension-host() ready
+type Ctrl+P ">Run Fixture Command"
+expect screen(.picker) "Run Fixture Command"
+type Enter
+expect file("result.json") equals "true"

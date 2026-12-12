@@ -170,7 +170,9 @@ expect screen(.picker) "Toggle Problems"
 type Enter
 click :2, text="catalog.ts"
 click on-row="stockCount", text="true"
-type Ctrl+Z Ctrl+S
+type Ctrl+P ">Undo"
+expect screen(.picker) "Undo"
+type Enter Ctrl+S
 expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
 click :2, text="report.ts"
 type Ctrl+P ">Toggle Problems"

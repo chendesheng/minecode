@@ -1,0 +1,26 @@
+# Python discovers and executes real unittest tests
+install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
+install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
+settings {"python.defaultInterpreterPath":"python","python.testing.unittestEnabled":true,"python.testing.pytestEnabled":false,"python.useEnvironmentsExtension":true}
+file test_probe.py <<CONTENT
+import unittest
+
+class Probe(unittest.TestCase):
+    def test_pass(self):
+        self.assertEqual(1, 1)
+    def test_fail(self):
+        self.assertEqual(1, 2)
+CONTENT
+launch test_probe.py --cols 180 --rows 48
+expect extension-host() ready
+# The Testing activity appears when the extension registers its controller.
+click ltrb=[2,,2,], text="T" --timeout 90
+expect screen(.sidebar) "TESTING"
+click .sidebar,on-row="TESTING",text="↻"
+expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 120
+# Run all, then open the latest output and check both individual results.
+click .sidebar,on-row="TESTING",text="▶"
+expect screen(.sidebar) "×" --timeout 180
+click .sidebar,on-row="TESTING",text="O"
+expect screen(ltrb=[,4,,],on-row="test_fail") "×" --timeout 180
+expect screen(ltrb=[,4,,],on-row="test_pass") "✓" --timeout 180

@@ -25,7 +25,8 @@ click .sidebar, on-row="whole.txt", text="−"
 expect git() staged
 click .sidebar, on-row="whole.txt", text="+"
 expect git() staged whole.txt
-
+# Git can finish before the sidebar moves hunks.txt below the staged group.
+expect screen(.sidebar, on-row="whole.txt") "−"
 click .sidebar, text="hunks.txt"
 expect-all
     expect screen(.editor) "keep before"

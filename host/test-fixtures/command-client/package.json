@@ -1,0 +1,11 @@
+{
+  "publisher": "minecode",
+  "name": "command-client",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.74.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onCommand:fixture.invoke"],
+  "contributes": {
+    "commands": [{ "command": "fixture.invoke", "title": "Run Fixture Command" }]
+  }
+}
