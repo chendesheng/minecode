@@ -1,8 +1,7 @@
 // Port of source-control registration, provider/group/resource updates and
 // input/focus events in src/vs/workbench/api/browser/mainThreadSCM.ts.
-// Native providers already mounted by the workbench are reused when provider
-// identity and canonical root match; the extension's actual repository data
-// remains available without mounting a second copy of the same SCM view.
+// Native and extension-host discovery run concurrently. A matching provider
+// identity and canonical root share the native repository in either order.
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const scm = @import("../../contrib/scm/common/scm.zig");
@@ -22,6 +21,7 @@ pub const MainThreadSCM = struct {
     view_service: scm.ISCMViewService,
     host: Host,
     providers: std.AutoHashMapUnmanaged(i64, *Provider) = .empty,
+    added_listener: ?Subscription = null,
     removed_listener: ?usize = null,
     focus_listener: ?usize = null,
 
@@ -31,17 +31,46 @@ pub const MainThreadSCM = struct {
     };
 
     pub fn attach(self: *MainThreadSCM) !void {
+        self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
+        errdefer self.added_listener.?.dispose();
         self.removed_listener = try self.service.on_did_remove_repository.listen(self, repositoryRemoved);
         errdefer self.service.on_did_remove_repository.unlisten(self.removed_listener.?);
         self.focus_listener = try self.view_service.on_did_focus_repository.listen(self, repositoryFocused);
     }
 
     pub fn deinit(self: *MainThreadSCM) void {
+        if (self.added_listener) |listener| listener.dispose();
         if (self.removed_listener) |listener| self.service.on_did_remove_repository.unlisten(listener);
         if (self.focus_listener) |listener| self.view_service.on_did_focus_repository.unlisten(listener);
         var it = self.providers.valueIterator();
         while (it.next()) |provider| provider.*.destroy();
         self.providers.deinit(self.allocator);
+    }
+
+    fn repositoryAdded(repository: *scm.ISCMRepository, self: *MainThreadSCM) !void {
+        var it = self.providers.valueIterator();
+        while (it.next()) |entry| {
+            const provider = entry.*;
+            if (!provider.owns_repository or !provider.matches(repository.provider)) continue;
+            const previous = provider.repository.?;
+            defer previous.dispose();
+            const focused = self.view_service.focusedRepository() == previous;
+            const active = self.view_service.activeRepository();
+            if (repository.input.value().len == 0) repository.input.setValue(previous.input.value(), false);
+            // Transfer every handle sharing this registration before disposing
+            // the extension-owned repository and its input emitter.
+            var handles = self.providers.valueIterator();
+            while (handles.next()) |handle| {
+                if (handle.*.repository != previous) continue;
+                handle.*.unbind();
+                try handle.*.bindRepository(repository);
+            }
+            if (focused) self.view_service.focus(repository);
+            if (active) |value| {
+                if (value.pinned and value.repository == previous) self.view_service.pinActiveRepository(repository);
+            }
+            return;
+        }
     }
 
     fn repositoryRemoved(repository: *scm.ISCMRepository, self: *MainThreadSCM) !void {
@@ -204,26 +233,31 @@ const Provider = struct {
         return &self.iface;
     }
 
+    fn matches(self: *Provider, candidate: *const scm.ISCMProvider) bool {
+        if (!eq(candidate.provider_id, self.iface.provider_id)) return false;
+        const root = self.iface.root_path orelse return false;
+        const other_root = candidate.root_path orelse return false;
+        if (eq(root, other_root)) return true;
+        var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        const canonical = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, root, a) catch root;
+        const other = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, other_root, a) catch other_root;
+        return if (@import("builtin").os.tag == .windows) std.ascii.eqlIgnoreCase(canonical, other) else eq(canonical, other);
+    }
+
     fn bind(self: *Provider) !void {
-        if (self.iface.root_path) |root| {
-            for (self.owner.service.repositories()) |candidate| {
-                if (!eq(candidate.provider.provider_id, self.iface.provider_id)) continue;
-                const other_root = candidate.provider.root_path orelse continue;
-                var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
-                defer scratch.deinit();
-                const a = scratch.allocator();
-                const canonical = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, root, a) catch root;
-                const other = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, other_root, a) catch other_root;
-                if (!if (@import("builtin").os.tag == .windows) std.ascii.eqlIgnoreCase(canonical, other) else eq(canonical, other)) continue;
-                self.repository = self.owner.service.getRepository(candidate.id);
-                break;
-            }
+        for (self.owner.service.repositories()) |candidate| {
+            if (!self.matches(candidate.provider)) continue;
+            if (self.owner.service.getRepository(candidate.id)) |repository| return self.bindRepository(repository);
         }
-        if (self.repository == null) {
-            self.repository = try self.owner.service.registerSCMProvider(self.interface());
-            self.owns_repository = true;
-        }
-        const repository = self.repository.?;
+        const repository = try self.owner.service.registerSCMProvider(self.interface());
+        self.owns_repository = true;
+        try self.bindRepository(repository);
+    }
+
+    fn bindRepository(self: *Provider, repository: *scm.ISCMRepository) !void {
+        self.repository = repository;
         try self.rememberInput();
         self.input_listener = try repository.input.on_did_change.listenSignal(self, inputChanged);
         if (self.owner.view_service.focusedRepository() == repository) try self.owner.host.notify(self.owner.host.context, "$setSelectedSourceControl", &.{integer(self.handle)});
@@ -691,23 +725,84 @@ test "MainThreadSCM: resource URI storage survives arena growth and is released"
     try std.testing.expectEqualStrings(resource.iface.multi_diff_original_uri.?, resource.iface.multi_diff_modified_uri.?);
 }
 
+const TestView = struct {
+    active: event.Emitter(?scm.ActiveRepository),
+    focused: event.Emitter(?*scm.ISCMRepository),
+    selection: ?*scm.ISCMRepository = null,
+    fn focusedFn(context: *anyopaque) ?*scm.ISCMRepository {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.selection;
+    }
+    fn focusFn(context: *anyopaque, repository: *scm.ISCMRepository) void {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        self.selection = repository;
+        self.focused.fire(repository) catch {};
+    }
+    fn pinFn(_: *anyopaque, _: ?*scm.ISCMRepository) void {}
+    fn interface(self: *@This()) scm.ISCMViewService {
+        return .{ .context = self, .focused_repository_fn = focusedFn, .focus_fn = focusFn, .pin_active_repository_fn = pinFn, .on_did_change_active_repository = &self.active, .on_did_focus_repository = &self.focused };
+    }
+};
+
+test "MainThreadSCM: reconcile a late native repository and keep its input binding" {
+    const a = std.testing.allocator;
+    var service = @import("../../contrib/scm/common/scmService.zig").SCMService.init(a);
+    defer service.deinit();
+    var view: TestView = .{ .active = .init(a), .focused = .init(a) };
+    defer view.active.deinit();
+    defer view.focused.deinit();
+    const Capture = struct {
+        sent: bool = false,
+        fn notify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (eq(method, "$onInputBoxValueChange")) self.sent = eq(str(arg(args, 1)).?, "next");
+        }
+    };
+    var capture: Capture = .{};
+    var actor: MainThreadSCM = .{ .allocator = a, .io = std.testing.io, .service = service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
+    defer actor.deinit();
+    try actor.attach();
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const temp = scratch.allocator();
+    const root = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", temp);
+    const dto = try std_uri.jsonComponents(temp, .{ .scheme = "file", .path = .{ .raw = root } });
+    const args = [_]rpc.Arg{ integer(1), .{ .json = .null }, .{ .json = .{ .string = "git" } }, .{ .json = .{ .string = "Git" } }, .{ .json = dto } };
+    _ = try actor.invoke("$registerSourceControl", &args, temp);
+    const provider = actor.providers.get(1).?;
+    view.interface().focus(provider.repository.?);
+    provider.repository.?.input.setValue("draft", true);
+    const native = try Provider.create(&actor, 2, "git", "Git", dto, false);
+    defer native.destroy();
+    native.iface.id = "native-git";
+    native.iface.root_path = "..";
+    {
+        const other = try service.registerSCMProvider(native.interface());
+        defer other.dispose();
+        try std.testing.expectEqual(@as(usize, 2), service.repositoryCount());
+        try std.testing.expect(provider.owns_repository);
+    }
+    native.iface.root_path = ".";
+    const repo = try service.registerSCMProvider(native.interface());
+    defer repo.dispose();
+    try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
+    try std.testing.expect(provider.repository == &repo.iface and !provider.owns_repository);
+    try std.testing.expect(view.selection == &repo.iface);
+    try std.testing.expectEqualStrings("draft", repo.iface.input.value());
+    repo.iface.input.setValue("next", true);
+    try std.testing.expect(capture.sent);
+    _ = try actor.invoke("$unregisterSourceControl", &.{integer(1)}, temp);
+    try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
+    _ = try actor.invoke("$registerSourceControl", &args, temp);
+    try std.testing.expect(actor.providers.get(1).?.repository == &repo.iface);
+    try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
+}
+
 test "MainThreadSCM: provider lifecycle, groups, resource commands and input events" {
     const a = std.testing.allocator;
     var scm_service = @import("../../contrib/scm/common/scmService.zig").SCMService.init(a);
     defer scm_service.deinit();
-    const View = struct {
-        active: event.Emitter(?scm.ActiveRepository),
-        focused: event.Emitter(?*scm.ISCMRepository),
-        fn focusedFn(_: *anyopaque) ?*scm.ISCMRepository {
-            return null;
-        }
-        fn focusFn(_: *anyopaque, _: *scm.ISCMRepository) void {}
-        fn pinFn(_: *anyopaque, _: ?*scm.ISCMRepository) void {}
-        fn interface(self: *@This()) scm.ISCMViewService {
-            return .{ .context = self, .focused_repository_fn = focusedFn, .focus_fn = focusFn, .pin_active_repository_fn = pinFn, .on_did_change_active_repository = &self.active, .on_did_focus_repository = &self.focused };
-        }
-    };
-    var view: View = .{ .active = .init(a), .focused = .init(a) };
+    var view: TestView = .{ .active = .init(a), .focused = .init(a) };
     defer view.active.deinit();
     defer view.focused.deinit();
     const Capture = struct {

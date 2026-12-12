@@ -641,8 +641,11 @@ and Git Base entry points and their helper scripts. This makes the upstream
 `vscode.git` extension exports available to dependent Node extensions instead
 of advertising only the native Git manifest. The native SCM service remains
 workbench owner. MainThreadSCM receives provider/group/resource diffs and
-input/focus events; matching native provider identity and canonical root
-reuse the existing SCM repository instead of registering a second one.
+input/focus events. Native Git and the Git extension discover repositories
+concurrently. When the provider ID and canonical root match, they share one
+native repository. If the extension registers first, the bridge transfers
+its input, focus and pin to the native repository and releases the temporary
+registration.
 The extension host retains its real Git API repository model. External
 provider history/quick diff/artifact UI, source-control input document and
 validation, timeline, and file decorations remain incomplete. The pinned `@vscode/fs-copyfile` addon is built on macOS and

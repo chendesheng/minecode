@@ -26,4 +26,6 @@ type Enter
 expect-all
     expect git() staged tracked.txt
     expect git() status "M  tracked.txt\n"
+    expect screen(.sidebar) "Staged Changes"
+    expect screen(.sidebar) "tracked.txt" --count 1
 end
