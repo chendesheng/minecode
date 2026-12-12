@@ -21,7 +21,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  extension-host:
+    uses: ./.github/workflows/extension-host.yml
+
   build:
+    needs: extension-host
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -64,9 +68,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - name: Initialize upstream submodules
-        shell: bash
-        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+      - uses: ./.github/actions/setup-editor
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -95,29 +97,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            host/package-lock.json
-            host/runtime/package-lock.json
-      - name: Cache Node host dependencies
-        id: host_node_cache
-        uses: actions/cache@v5
-        with:
-          path: host/node_modules
-          key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
-      - name: Install Node host dependencies
-        if: steps.host_node_cache.outputs.cache-hit != 'true'
-        working-directory: host
-        run: npm ci --ignore-scripts
-      - name: Build the pinned Git native file-copy dependency (macOS)
-        if: runner.os == 'macOS' && steps.host_node_cache.outputs.cache-hit != 'true'
-        working-directory: host
-        run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
-      - name: Bundle the pinned Node extension host
-        working-directory: host
-        run: npm run build
-      - name: Bundle essential builtin extensions (optional language features from Open VSX)
-        working-directory: host
-        run: node build-builtin-extensions.js --gallery-extensions
+          cache-dependency-path: host/runtime/package-lock.json
+      - uses: ./.github/actions/setup-host
       - name: Resolve release version
         id: version
         shell: bash
@@ -155,7 +136,7 @@ jobs:
       - name: Install the Node host runtime
         shell: bash
         run: |
-          zig build host -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
+          zig build host -Dprebuilt-host=true -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
       - name: Verify the binary and runtime assets
         shell: bash
         run: |

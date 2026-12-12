@@ -1,0 +1,18 @@
+name: Prepare editor build inputs
+description: Restore pinned editor data and initialize native dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v7
+      with:
+        name: editor-assets
+        path: dist/ci-host
+    - name: Restore grammars, themes, extension manifests and test fixtures
+      shell: bash
+      run: tar -xzf dist/ci-host/editor-assets.tar.gz
+    - name: Initialize native submodules
+      shell: bash
+      run: |
+        deps=(third_party/oniguruma ui/third_party/{libwcwidth,ImageMagick,zlib,libpng,libjpeg-turbo,libtiff})
+        git submodule update --init --depth 1 --jobs 4 "${deps[@]}" ||
+          git submodule update --init --depth 1 "${deps[@]}"

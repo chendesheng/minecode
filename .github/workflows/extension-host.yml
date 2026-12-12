@@ -1,0 +1,61 @@
+name: Extension host
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Prepare extension host and editor assets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Identify pinned sources and bundler inputs
+        id: inputs
+        # hashFiles cannot see uninitialized gitlinks. Hash the tracked tree
+        # entries so a pin change invalidates the cache before any checkout.
+        shell: bash
+        run: |
+          digest=$(git ls-tree -r HEAD -- vscode vscode-textmate \
+            host/build.js host/build-builtin-extensions.js host/native.mjs \
+            host/extensionHost.ts host/copilot-inline host/package{,-lock}.json \
+            src/vs/platform/product/common/galleryExtensions.txt \
+            .github/workflows/extension-host.yml scripts/ci/package-host.sh | sha256sum)
+          echo "key=host-bundles-${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        id: bundles
+        with:
+          path: dist/ci-host
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Initialize pinned host sources
+        if: steps.bundles.outputs.cache-hit != 'true'
+        run: git submodule update --init --depth 1 --jobs 2 vscode vscode-textmate
+      - uses: actions/setup-node@v5
+        if: steps.bundles.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: host/package-lock.json
+      - name: Build both extension sets and collect editor data
+        if: steps.bundles.outputs.cache-hit != 'true'
+        run: |
+          npm ci --prefix host --ignore-scripts --no-audit --no-fund
+          bash scripts/ci/package-host.sh
+      # Keep an immutable copy in this run. Consumers on every OS can use it
+      # even if the shared cache is evicted while their jobs are queued.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: editor-assets
+          path: dist/ci-host/editor-assets.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: extension-host
+          path: dist/ci-host/extension-host.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true

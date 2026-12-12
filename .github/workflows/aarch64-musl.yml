@@ -10,7 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  extension-host:
+    uses: ./.github/workflows/extension-host.yml
+
   build:
+    needs: extension-host
     name: aarch64 musl binary
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -18,8 +22,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+      - uses: ./.github/actions/setup-editor
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1

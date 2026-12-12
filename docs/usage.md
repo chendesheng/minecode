@@ -672,6 +672,15 @@ zig build run -- [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <d
 zig build test-extension-host             # boots the Node host and runs TypeScript extension interop
 ```
 
+CI uses the reusable `extension-host.yml` workflow to build the launcher and
+both extension sets once per cache miss. The key tracks the upstream gitlinks,
+host sources, bundling scripts, npm manifest and lockfile, and gallery list.
+Editor builds and tests download only the extension data, licenses and search
+fixtures they need. Host consumers also restore the portable bundles, select
+the target's MSAL binaries and run `zig build host -Dprebuilt-host=true` to
+install them with target-specific runtime dependencies. Local builds still
+bundle from the pinned sources by default.
+
 The native binary resolves executable extensions from its install prefix.
 The full test fixture (`zig build host -Dgallery-extensions=false`) builds the launcher and executable
 extensions from the pinned checkout. These provide TypeScript/JavaScript, HTML, CSS/Less/SCSS, Emmet,

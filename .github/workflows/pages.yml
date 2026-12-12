@@ -15,7 +15,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  extension-host:
+    uses: ./.github/workflows/extension-host.yml
+
   build:
+    needs: extension-host
     name: Build full workbench demo
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -30,8 +34,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+      - uses: ./.github/actions/setup-editor
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -59,11 +62,12 @@ jobs:
       - name: Build aarch64 binary
         run: |
           zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
-      - name: Install extension host build dependencies
-        working-directory: host
-        run: npm ci --ignore-scripts
+      - uses: ./.github/actions/setup-host
+        env:
+          MINECODE_TARGET_PLATFORM: linux
+          MINECODE_TARGET_ARCH: arm64
       - name: Build the ARM64 guest extension host runtime
-        run: zig build host -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
+        run: zig build host -Dprebuilt-host=true -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
       - uses: actions/cache@v5
         with:
           path: /tmp/zig-guest.tar.xz

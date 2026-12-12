@@ -1,0 +1,22 @@
+name: Restore extension host
+description: Install portable bundles and select the target's native binaries
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v7
+      with:
+        name: extension-host
+        path: dist/ci-host
+    - name: Stage host for this platform
+      shell: bash
+      run: |
+        mkdir -p host/dist
+        tar -xzf dist/ci-host/extension-host.tar.gz -C host/dist
+        node --input-type=module <<'JS'
+        import { existsSync } from 'node:fs';
+        import { linkHostModules, stageMsal } from './host/native.mjs';
+        if (existsSync('host/node_modules')) linkHostModules();
+        for (const name of ['extensions', 'gallery-release-extensions']) {
+          await stageMsal('host/dist/msal', 'host/dist/' + name);
+        }
+        JS
