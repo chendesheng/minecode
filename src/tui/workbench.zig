@@ -1538,6 +1538,23 @@ pub fn beginMousePointer(self: *Workbench) void {
     _ = self.ui_window.clearHover();
 }
 
+/// Match renderFrame's viewport overlays. A select popup is a sibling of
+/// the workbench, so its rows have no editor group or pane-local coordinates.
+pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
+    const surface = self.ui_window;
+    const viewport = surface.document().root orelse return false;
+    if (viewport.firstChild() == viewport.lastChild()) return false;
+
+    const target = try surface.elementFromPoint(event.x, event.y) orelse return false;
+    var layer = target;
+    while (layer.parent != viewport) layer = layer.parent orelse return false;
+    if (layer == self.layout.main_container) return false;
+
+    if (event.kind == .move) self.pointer = target.computedStyle().pointer;
+    _ = try surface.dispatchMouseAt(event);
+    return true;
+}
+
 /// Resolves the pointer for the editor pane under a mouse cell. The tab
 /// strip and breadcrumb row are handled by `handleTabMouse` before this is
 /// reached, so only the pane content remains.

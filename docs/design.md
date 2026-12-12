@@ -1500,8 +1500,11 @@ in [terminal-ui.md](terminal-ui.md).
   The registry preserves JSON enum values (including mixed booleans and
   strings), defaults, descriptions and bounds through the Settings model and
   JSON schema. The settings enum renderer builds a DOM `Select` with labels
-  and commits the original typed value by selected index, not its display text. The registered pane exposes its input surface so the host can
-  dispatch pointer events directly to DOM controls. The boolean renderer uses a terminal DOM checkbox input with the upstream
+  and commits the original typed value by selected index. The registered
+  pane handles the closed control. The popup mounts at the document root,
+  so the terminal host dispatches pointer events on it in window coordinates
+  before routing input to the panes underneath.
+  The boolean renderer uses a terminal DOM checkbox input with the upstream
   Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
   icons through the theme, with Unicode ballot boxes in plain mode.
   With a horizontal activity bar, the registered main-window TitlebarPart owns

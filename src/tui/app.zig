@@ -1544,6 +1544,7 @@ const InputDelivery = struct {
                 if (terminal_workbench.handleTabDragMouse(workbench, event)) return;
                 if (terminal_workbench.handlePanelDragMouse(workbench, event)) return;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
+                if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
                 if (terminal_workbench.handleTitlebarMouse(workbench, event)) return;
                 if (terminal_workbench.handleSashMouse(workbench, event)) return;
