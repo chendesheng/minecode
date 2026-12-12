@@ -9,7 +9,7 @@ terminal in the browser. No editor-only WebAssembly build is needed.
 The Pages workflow builds minecode with:
 
 ```sh
-git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma
+git submodule update --init --depth 1 vscode third_party/oniguruma
 zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 

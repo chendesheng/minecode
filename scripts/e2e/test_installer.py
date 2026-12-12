@@ -24,10 +24,10 @@ class InstallerTests(unittest.TestCase):
         self.bin = self.root / "bin"
         for directory in (self.repo, self.home, self.bin):
             directory.mkdir()
-        for directory in ("src", "vscode/src/vs", "vscode-textmate",
+        for directory in ("src", "vscode/src/vs",
                           "third_party/oniguruma/src", "ui/third_party/libwcwidth"):
             (self.repo / directory).mkdir(parents=True)
-        for file in ("build.zig", "src/main.zig", "vscode-textmate/package.json"):
+        for file in ("build.zig", "src/main.zig"):
             (self.repo / file).touch()
         self.env = dict(os.environ, HOME=str(self.home),
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"],

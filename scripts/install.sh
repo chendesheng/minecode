@@ -378,14 +378,14 @@ if [ "$mode" = local ]; then
     command -v zig >/dev/null 2>&1 || fail "zig is not on PATH; install Zig 0.17 first"
 
     missing=
-    for required in vscode/src/vs vscode-textmate/package.json third_party/oniguruma/src ui/third_party/libwcwidth; do
+    for required in vscode/src/vs third_party/oniguruma/src ui/third_party/libwcwidth; do
         if [ ! -e "$repo_root/$required" ]; then
             missing=$required
             break
         fi
     done
     if [ -n "$missing" ]; then
-        fail "Missing $missing. Initialize the submodules first: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth"
+        fail "Missing $missing. Initialize the submodules first: git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth"
     fi
 
     version=local
