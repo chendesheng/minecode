@@ -36,6 +36,7 @@ minecode                              # open the current directory
 minecode [<folder>] [<file>...]
 minecode --session <file> [<folder>] [<file>...]
 minecode --preview <file>
+command | minecode --pager
 minecode --zen [<folder>] [<file>...]
 minecode --editor [--zen] [--] <file>...
 minecode -g <file:line[:character]> [<file>...]
@@ -93,6 +94,47 @@ window exits. Choosing **Don't Save** returns status 1 when the window
 exits, even if other files were saved. Previously saved changes remain on
 disk. **Cancel** or a failed save keeps the editor open. Startup and file
 open errors return a nonzero status.
+
+### Use Minecode as a Git pager
+
+Try a single command or send any text stream to the pager.
+
+```sh
+git -c core.pager='minecode --pager' diff
+git --no-pager show HEAD | minecode --pager
+```
+
+After installing Minecode on your `PATH`, save your previous pager setting
+and set the default for Git commands that use a pager.
+
+```sh
+git config --global --get core.pager
+git config --global core.pager 'minecode --pager'
+```
+
+`GIT_PAGER` and command-specific pager settings can override this default.
+Use `git --no-pager diff` to bypass it once. To restore Delta, run
+`git config --global core.pager delta`. If you previously had no global
+pager setting, run `git config --global --unset core.pager`.
+The pager is independent of `interactive.diffFilter` and `$EDITOR`.
+
+Every nonempty stream opens a read-only editor in Zen Mode, even when the
+output fits on one screen. Your Zen Mode settings control the width and tabs.
+
+- `git diff` and `git diff --cached` open text changes in the usual diff
+  editor for one file or the Multi Diff Editor for several. These views use
+  Minecode's existing diff controls. The pager reads the original Git object
+  locally to fill in unchanged lines. If that object is unavailable, the
+  comparison shows the excerpts supplied by Git.
+- Output such as `git log`, `git blame` and `git diff --stat` stays in the
+  text editor. So do patches with binary changes, rename-only entries or
+  other content that the comparison would omit. The pager strips ANSI
+  sequences and highlights patch regions in the text using the Diff grammar.
+  Your usual text editor bindings apply, including Helix or Vim if enabled.
+
+The pager reserves no extra keys. Close the last view with `Ctrl+W` or
+quit with `Alt+Q` to return to Git. Empty input exits immediately. Redirected
+output and sessions without a controlling terminal pass through unchanged.
 
 ### Window and session behavior
 

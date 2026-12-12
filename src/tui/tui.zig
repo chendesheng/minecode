@@ -92,7 +92,7 @@ extern "kernel32" fn WriteFile(
 ) callconv(.winapi) windows.BOOL;
 
 /// Platform-specific state saved by `enableRawMode`.
-pub const RawModeState = if (is_windows) WindowsRawMode else posix.termios;
+pub const RawModeState = if (is_windows) WindowsRawMode else struct { input: posix.fd_t, original: posix.termios };
 
 const WindowsRawMode = struct {
     input: ?windows.HANDLE = null,
@@ -104,12 +104,16 @@ const WindowsRawMode = struct {
 };
 
 pub fn enableRawMode() !RawModeState {
-    if (is_windows) return enableRawModeWindows();
-    return enableRawModePosix();
+    return enableRawModeFor(Io.File.stdin());
 }
 
-fn enableRawModePosix() !posix.termios {
-    const orig_termios = try posix.tcgetattr(posix.STDIN_FILENO);
+pub fn enableRawModeFor(input: Io.File) !RawModeState {
+    if (is_windows) return enableRawModeWindows(input.handle);
+    return enableRawModePosix(input.handle);
+}
+
+fn enableRawModePosix(fd: posix.fd_t) !RawModeState {
+    const orig_termios = try posix.tcgetattr(fd);
     var raw = orig_termios;
 
     // Disable canonical mode, echo, extended input processing, and signals
@@ -128,16 +132,15 @@ fn enableRawModePosix() !posix.termios {
     raw.cc[@backingInt(posix.system.V.MIN)] = 0;
     raw.cc[@backingInt(posix.system.V.TIME)] = 0;
 
-    try posix.tcsetattr(posix.STDIN_FILENO, posix.TCSA.FLUSH, raw);
+    try posix.tcsetattr(fd, posix.TCSA.FLUSH, raw);
 
-    return orig_termios;
+    return .{ .input = fd, .original = orig_termios };
 }
 
-fn enableRawModeWindows() !WindowsRawMode {
+fn enableRawModeWindows(input: windows.HANDLE) !WindowsRawMode {
     var state = WindowsRawMode{};
     errdefer disableRawModeWindows(state);
 
-    const input = GetStdHandle(STD_INPUT_HANDLE);
     if (input != windows.INVALID_HANDLE_VALUE) {
         if (GetConsoleMode(input, &state.input_mode) != .FALSE) {
             state.input = input;
@@ -200,7 +203,7 @@ pub fn disableRawMode(state: RawModeState) !void {
         disableRawModeWindows(state);
         return;
     }
-    try posix.tcsetattr(posix.STDIN_FILENO, posix.TCSA.FLUSH, state);
+    try posix.tcsetattr(state.input, posix.TCSA.FLUSH, state.original);
 }
 
 fn disableRawModeWindows(state: WindowsRawMode) void {
@@ -584,7 +587,8 @@ pub fn installSigWinch() !void {
 pub fn readFd(allocator: std.mem.Allocator, io: Io, fd: anytype, buffer: *std.ArrayList(u8)) ![]const u8 {
     if (is_windows) {
         var tmp: [4096]u8 = undefined;
-        const n = Io.File.stdin().readStreaming(io, &.{tmp[0..]}) catch 0;
+        const keyboard = if (@TypeOf(fd) == windows.HANDLE) Io.File{ .handle = fd, .flags = .{ .nonblocking = false } } else Io.File.stdin();
+        const n = keyboard.readStreaming(io, &.{tmp[0..]}) catch 0;
         if (n > 0) try buffer.appendSlice(allocator, tmp[0..n]);
         return buffer.items;
     }
@@ -649,8 +653,12 @@ fn remainingMilliseconds(deadline: ?u64) windows.DWORD {
 }
 
 pub fn pollInput(timeout_ms: i32) !bool {
+    return pollKeyboard(Io.File.stdin(), timeout_ms);
+}
+
+pub fn pollKeyboard(keyboard: Io.File, timeout_ms: i32) !bool {
     if (is_windows) {
-        const handle = GetStdHandle(STD_INPUT_HANDLE);
+        const handle = keyboard.handle;
         if (handle == windows.INVALID_HANDLE_VALUE) return false;
         var mode: windows.DWORD = 0;
         const console = GetConsoleMode(handle, &mode) != .FALSE;
@@ -666,7 +674,7 @@ pub fn pollInput(timeout_ms: i32) !bool {
         }
     }
     var fds = [_]posix.pollfd{.{
-        .fd = posix.STDIN_FILENO,
+        .fd = keyboard.handle,
         .events = posix.POLL.IN,
         .revents = 0,
     }};
@@ -695,8 +703,11 @@ pub fn pollInputWithFd(extra_fd: ?i32, timeout_ms: i32) !PollResult {
 pub fn pollInputWithHandles(extra_handle: ?windows.HANDLE, worker_handle: windows.HANDLE, timeout_ms: i32) !PollResult {
     if (!is_windows) return pollInputWithFd(null, timeout_ms);
 
+    return pollConsole(GetStdHandle(STD_INPUT_HANDLE), extra_handle, worker_handle, timeout_ms);
+}
+
+pub fn pollConsole(stdin: windows.HANDLE, extra_handle: ?windows.HANDLE, worker_handle: windows.HANDLE, timeout_ms: i32) !PollResult {
     var handles: [3]windows.HANDLE = undefined;
-    const stdin = GetStdHandle(STD_INPUT_HANDLE);
     if (stdin == windows.INVALID_HANDLE_VALUE) {
         return .{ .input = false, .extra = false };
     }

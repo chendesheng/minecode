@@ -30,6 +30,8 @@ comptime {
     _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/clipboardService.zig");
     _ = @import("./tui/app.zig");
+    _ = @import("./tui/pager.zig");
+    _ = @import("./tui/pagerDiff.zig");
     _ = @import("./tui/tui.zig");
     _ = @import("./tui/editorView.zig");
     _ = @import("./tui/editorView.test.zig");

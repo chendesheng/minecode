@@ -75,6 +75,12 @@ Use `minecode --zen` to start in Zen Mode. For programs that launch
 [`$EDITOR`](docs/usage.md#use-minecode-as-editor), `minecode --editor --zen -- file`
 waits for the requested files to close and reports discarded edits to the caller.
 
+Try `git -c core.pager='minecode --pager' diff` to review text changes in
+Minecode's diff editor. Changes across multiple files open in the Multi Diff
+Editor. [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
+opens other output in a read-only text editor with your usual Helix or Vim
+bindings. Close the editor or press `Alt+Q` to quit.
+
 Run package targets from the repository root to share its Zig cache, e.g.
 `zig build ui-examples`, `zig build textmate-test`, or `zig build minimist-test`.
 

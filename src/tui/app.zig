@@ -1,4 +1,5 @@
 const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
+const pager = @import("pager.zig");
 const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
@@ -316,15 +317,18 @@ test "app: a path-less command line resolves the current directory as a folder" 
 const ProbeHost = struct {
     io: Io,
 
-    fn poll(_: *anyopaque, timeout_ms: i32) anyerror!bool {
-        return tui.pollInput(timeout_ms);
+    keyboard: Io.File,
+
+    fn poll(context: *anyopaque, timeout_ms: i32) anyerror!bool {
+        const self: *ProbeHost = @ptrCast(@alignCast(context));
+        return tui.pollKeyboard(self.keyboard, timeout_ms);
     }
 
     fn read(context: *anyopaque, allocator: std.mem.Allocator, buffer: *std.ArrayList(u8)) anyerror!void {
         const self: *ProbeHost = @ptrCast(@alignCast(context));
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(allocator);
-        const read_bytes = try tui.readFd(allocator, self.io, 0, &bytes);
+        const read_bytes = try tui.readFd(allocator, self.io, self.keyboard.handle, &bytes);
         try buffer.appendSlice(allocator, read_bytes);
     }
 };
@@ -415,7 +419,7 @@ pub fn main(init: std.process.Init) !u8 {
     defer profile.deinit();
 
     var file_logger: ?*logger.FileLogger = null;
-    const log_path = profile.mainLogPath(allocator) catch null;
+    const log_path = if (pre_args.pager) null else profile.mainLogPath(allocator) catch null;
     defer if (log_path) |path| allocator.free(path);
     if (log_path) |path| {
         file_logger = logger.FileLogger.create(allocator, io, path) catch |err| blk: {
@@ -457,7 +461,7 @@ pub fn main(init: std.process.Init) !u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(allocator);
     try paths.appendSlice(allocator, args.positionals);
-    try appendDefaultPath(allocator, &paths, args.session);
+    if (!args.pager) try appendDefaultPath(allocator, &paths, args.session);
     infoLog(log_service, "starting: preview={} session={s} paths={d}", .{
         args.preview,
         args.session orelse "-",
@@ -481,6 +485,7 @@ pub fn main(init: std.process.Init) !u8 {
             try streams.stderr.print("minecode --editor: {s}\n", .{@errorName(err)});
             return 1;
         };
+        if (args.pager and status == reload_status) return 0;
         if (status != reload_status) return if (status == 0 and invocation != null) invocation.?.exitStatus() else status;
         // Old startup options and layout strings remain live until the old
         // window has disposed all its listeners, parts and services.
@@ -563,7 +568,7 @@ fn suspendToBackground(context: *anyopaque) !void {
     try host.workbench.resetPointerShape(host.out);
     try tui.suspendProcess(host.out, host.orig_termios.*);
     // SIGCONT resumes execution here.
-    host.orig_termios.* = try tui.enableRawMode();
+    host.orig_termios.* = try tui.enableRawModeFor(host.terminal_host.keyboard);
     tui.rememberOrigTermios(host.orig_termios.*);
     try tui.enableBracketedPaste(host.out);
     try tui.enterAltScreen(host.out);
@@ -581,6 +586,9 @@ fn suspendToBackground(context: *anyopaque) !void {
 
 fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
+    var source = if (args.pager) try pager.Input.open(allocator, io) else null;
+    if (args.pager and source == null) return 0;
+    defer if (source) |*stream| stream.deinit(allocator, io);
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     const reloading = reload_state.part != null;
     var folders: std.ArrayList([]u8) = .empty;
@@ -691,7 +699,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     // release it before the safe allocator checks for leaks on exit.
     defer word_character_classifier.freeWordClassifierCache();
 
-    var orig_termios = try tui.enableRawMode();
+    const keyboard = if (source) |stream| stream.keyboard else Io.File.stdin();
+    var orig_termios = try tui.enableRawModeFor(keyboard);
     tui.rememberOrigTermios(orig_termios);
     defer tui.disableRawMode(orig_termios) catch {};
 
@@ -767,7 +776,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
 
     // Pipeline both capability queries under a single DA1 sentinel and overlap
     // the terminal round-trip with local workbench initialization below.
-    var probe_host = ProbeHost{ .io = io };
+    var probe_host = ProbeHost{ .io = io, .keyboard = keyboard };
     const probe_session = try ui.probe.Session.start(io, out);
 
     // Give file-only windows a stable identity even without --session.
@@ -785,7 +794,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     const identity = args.session orelse empty_identity;
     // External editors have no workspace memento, disk backups or saved
     // layout. Without a backup tracker the normal shutdown veto asks to save.
-    const workspace_profile = if (args.editor) null else profile.user_data_dir;
+    const workspace_profile = if (args.editor or args.pager) null else profile.user_data_dir;
     const workspace_storage_path = if (workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, identity) else null;
     defer if (workspace_storage_path) |path| allocator.free(path);
     // Explicit session files have an independent backup identity even in the
@@ -842,9 +851,9 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         try registry.?.registerEditorSerializerFactory(multi_diff.ID, factory_registry.SerializerFactory.bound(multi_diff.MultiDiffEditorSerializer, &multi_diff_serializer));
     }
 
-    const profile_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "state.vscdb" }) else null;
+    const profile_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "state.vscdb" }) else null;
     defer if (profile_storage_path) |path| allocator.free(path);
-    const application_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
+    const application_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
     defer if (application_storage_path) |path| allocator.free(path);
     const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
@@ -856,7 +865,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
         .workspace_storage_path = workspace_storage_path,
-        .pty_host = true,
+        .pty_host = !args.pager,
     };
 
     var surface: ui.Window = undefined;
@@ -892,7 +901,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         infoLog(log_service, "session restored: {d} tab(s)", .{workbench.tabCount()});
     }
     if (!restored) {
-        if (files.items.len == 0 and folders.items.len == 0 and !reloading and (backup_service == null or backup_service.?.backupCount() == 0)) {
+        if (!args.pager and files.items.len == 0 and folders.items.len == 0 and !reloading and (backup_service == null or backup_service.?.backupCount() == 0)) {
             report(log_service, "no files or folders to open and no restorable session", .{});
             return 0;
         }
@@ -937,13 +946,14 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     // OSC 22 needs no probe: a terminal without pointer-shape support ignores
     // the sequence and the frame is unaffected.
     workbench.setPointerShapes(true);
-    if (extension_service) |service| {
-        workbench.setExtensionsService(service);
-        try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
+    if (!args.pager) {
+        if (extension_service) |service| {
+            workbench.setExtensionsService(service);
+            try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
+        }
+        workbench.enableAsyncTokenization();
+        workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
     }
-    workbench.enableAsyncTokenization();
-    workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
-
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
     if (profile.user_data_dir) |dir| workbench.setTerminalProfileStorage(dir) catch {};
 
@@ -983,7 +993,11 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         if (files.items.len == 2 and folders.items.len == 0) .{ .original = files.items[0], .modified = files.items[1] } else null;
     var merge_session: ?*MergeEditorSession = null;
     defer if (merge_session) |value| value.deinit();
-    if (!restored) {
+    var page: ?pager.Page = null;
+    defer if (page) |*value| value.deinit();
+    if (source) |*stream| {
+        page = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
+    } else if (!restored) {
         if (args.merge and merge_request != null) {
             try workbench.openPath(merge_request.?.result);
             if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
@@ -1061,7 +1075,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
 
     // Git contributes `operationInProgress` and other command preconditions.
     _ = workbench.ensureContextKeys() catch {};
-    workbench.initGitAsync() catch {};
+    if (!args.pager) workbench.initGitAsync() catch {};
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     if (workbench.activeTab()) |active| {
         try active.ensureControllers();
@@ -1128,7 +1142,9 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer allocator.free(host_script_path);
     const host_bundle_exists = if (std.Io.Dir.cwd().access(io, host_script_path, .{})) |_| true else |_| false;
 
-    if (!has_enabled_extensions) {
+    if (args.pager) {
+        // The built-in modal runtimes above own pager input. No Node host.
+    } else if (!has_enabled_extensions) {
         infoLog(log_service, "extension host disabled: no enabled extensions installed", .{});
         if (extension_service) |service| if (profile.user_data_dir) |data_dir| {
             extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
@@ -1177,6 +1193,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     var needs_render = false;
     var terminal_host = try TerminalHostLoop.init(workbench, out, probe_result.leftover, null);
     defer terminal_host.deinit();
+    terminal_host.keyboard = keyboard;
     terminal_host.scheduleFrames(&needs_render);
 
     try tui.hideCursor(out);
@@ -1192,10 +1209,11 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     };
     workbench.core.provideRestoreState(&restore_timer, saved_layout) catch |err| report(log_service, "workbench restore failed: {s}", .{@errorName(err)});
     // Apply the launch request once, after restoration and before first paint.
-    if (args.zen and !reloading and !workbench.layout.isZenModeActive()) try workbench.layout_api.toggleZenMode();
+    if ((args.zen or args.pager) and !reloading and !workbench.layout.isZenModeActive()) try workbench.layout_api.toggleZenMode();
     var wait_window: native_window.WaitWindow = undefined;
-    if (invocation) |value| try wait_window.trackClosedWaitFiles(value, allocator, io, &workbench.window_events, &workbench.editor_api, &workbench.working_copy_service, workbench.dialog_api, workbench.host_api);
-    defer if (invocation != null) wait_window.deinit();
+    const wait_invocation = if (page) |*value| &value.invocation else invocation;
+    if (wait_invocation) |value| try wait_window.trackClosedWaitFiles(value, allocator, io, &workbench.window_events, &workbench.editor_api, &workbench.working_copy_service, workbench.dialog_api, workbench.host_api);
+    defer if (wait_invocation != null) wait_window.deinit();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
     if (workbench.activeTab()) |active| try active.view.refresh();
@@ -1232,6 +1250,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     };
     workbench.setSuspendHandler(.{ .context = &suspend_host, .run = suspendToBackground });
     defer workbench.setSuspendHandler(null);
+    if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
+    defer if (page) |*value| value.stop();
     defer workbench.window_events.joinHandlers();
     while (true) {
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
@@ -3536,4 +3556,137 @@ test "app: external editor waits for a dirty working copy after its tab closes" 
     try expectExternalEditorShutdown(wb);
     try std.testing.expect(!wb.isDialogOpen());
     try std.testing.expectEqual(@as(u8, 0), invocation.exitStatus());
+}
+
+test "app: pager takes stdin exclusively" {
+    const a = std.testing.allocator;
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    const streams = cli_mod.Streams{ .stdout = &writer, .stderr = &writer };
+    var args = (try cli_mod.dispatch(a, std.testing.io, &.{"--pager"}, .{}, streams, true)).launch;
+    defer args.deinit();
+    try std.testing.expect(args.pager);
+    for ([_][]const []const u8{
+        &.{ "--pager", "file" },
+        &.{ "--pager", "--preview" },
+        &.{ "--pager", "--editor" },
+        &.{ "--pager", "--zen" },
+        &.{ "--pager", "--diff", "a", "b" },
+        &.{ "--pager", "--session", "state" },
+        &.{ "--pager", "--list-extensions" },
+    }) |invalid| {
+        const rejected = try cli_mod.dispatch(a, std.testing.io, invalid, .{}, streams, true);
+        try std.testing.expectEqual(@as(u8, 1), rejected.handled);
+    }
+}
+
+test "app: pager opens a focused read-only workbench editor with modal cursor motions" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    inline for (.{ HelixRuntime, VimRuntime }) |Runtime| {
+        const window = try TestWindow.init(a, io, &.{}, 100, 22);
+        defer window.deinit();
+        const wb = window.workbench;
+        var bytes = "first\nsecond\nthird\nfourth".*;
+        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        const runtime = try Runtime.init(a, wb.builtin_host);
+        defer runtime.deinit();
+        try runtime.enable();
+        try wb.layout_api.toggleZenMode();
+        var wait: native_window.WaitWindow = undefined;
+        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+        defer wait.deinit();
+        const tab = wb.activeTab().?;
+        try std.testing.expect(tab.input.isReadonly() and tab.editor.isReadOnly());
+        try std.testing.expectEqualStrings("minecode-pager", tab.editor.languageId());
+        try std.testing.expect(wb.focus == .editor);
+        var out: Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+        for ([_][]const u8{ "2", "j" }) |key| {
+            var event = ui.KeyEvent{ .key = .{ .text = key } };
+            try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &event));
+        }
+        try std.testing.expectEqual(3, tab.editor.modelCursorPosition().lineNumber);
+        try std.testing.expectError(error.ReadOnly, tab.editor.insertText("X"));
+        try page.input.document.appendGeneratedContents("\nfifth");
+        try std.testing.expectEqual(5, tab.editor.model.getLineCount());
+        try std.testing.expect(!tab.editor.isDirty());
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        const moved = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+        try std.testing.expectEqual(start.row + 2, moved.row);
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try std.testing.expect(!wb.isDialogOpen());
+        try expectExternalEditorShutdown(wb);
+    }
+}
+
+test "app: streamed Git patches replace stdin with the native read-only comparison and close with it" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = "git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    const second = "diff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+added\n";
+    for ([_]bool{ false, true }) |multiple| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = if (multiple) first ++ second else first });
+        const stream = try tmp.dir.openFile(io, "patch", .{});
+        defer stream.close(io);
+        const window = try TestWindow.init(a, io, &.{}, 120, 25);
+        defer window.deinit();
+        const wb = window.workbench;
+        var bytes = "diff --".*;
+        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        try wb.layout_api.toggleZenMode();
+        var wait: native_window.WaitWindow = undefined;
+        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+        defer wait.deinit();
+        var failure: ?anyerror = null;
+        try page.start(stream, &wb.window_events, &failure);
+        defer page.stop();
+        const deadline = time_compat.milliTimestamp(io) + 6000;
+        while (true) {
+            const now = time_compat.milliTimestamp(io);
+            if (now >= deadline) return error.ComparisonTimeout;
+            _ = try wb.window_events.dispatchChecked(now);
+            if (failure) |err| return err;
+            if (wb.activeTab()) |tab| {
+                if (wb.tabCount() == 1) {
+                    if (multiple) {
+                        if (multi_diff.fromTab(tab)) |multi| {
+                            if (multi.widget.getViewModel()) |vm| {
+                                if (!vm.isLoading()) break;
+                            }
+                        }
+                    } else if (tab.isDiff()) break;
+                }
+            }
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        const tab = wb.activeTab().?;
+        if (multiple) {
+            const multi = multi_diff.fromTab(tab).?;
+            try std.testing.expectEqual(2, multi.widget.getViewModel().?.items().len);
+            const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
+            try std.testing.expect(control.original_editor.isReadOnly() and control.modified_editor.isReadOnly());
+        } else {
+            const widget = tab.diff.?.widget;
+            try std.testing.expect(widget.original_editor.isReadOnly() and widget.modified_editor.isReadOnly());
+            const original = try widget.original_editor.model.getLineContent(1);
+            defer original.deinit();
+            const modified = try widget.modified_editor.model.getLineContent(1);
+            defer modified.deinit();
+            try std.testing.expectEqualStrings("old", original.items);
+            try std.testing.expectEqualStrings("new", modified.items);
+        }
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try std.testing.expect(!wb.isDialogOpen());
+        try expectExternalEditorShutdown(wb);
+    }
 }

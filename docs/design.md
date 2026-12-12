@@ -3949,7 +3949,7 @@ hand-written in the terminal shell:
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping
   original/modified order. `--merge` opens the result operand and attaches the
   ported `MergeEditorModel` through `mergeEditorSession.zig`.
-- Two terminal-only switches reuse workbench services. `--zen` enters Zen
+- The terminal-only `--zen` switch enters Zen
   Mode through the layout service after restoration and before first paint,
   unless already active. Reload respects the current layout.
 - `--editor` omits workspace storage, automatic sessions and disk backups
@@ -3961,6 +3961,33 @@ hand-written in the terminal shell:
   marker. The process retains explicit Don't Save decisions across reloads
   and exits with failure after shutdown completes. This is independent of
   the desktop CLI's `--wait` marker protocol.
+- `--pager` opens the first block of piped input as a read-only
+  `TextResourceEditorInput` backed by the model resolver. It uses the
+  workbench's normal editor, Zen Mode layout, keybindings, cursor and
+  built-in Vim and Helix runtimes. There is no pager keymap. The same
+  close listener used by `--editor` ends the invocation when the last
+  view of the input closes. The pager skips session restore, backups,
+  Git activation, language servers and the Node extension host.
+- Keyboard input, terminal probes and raw mode use the controlling
+  terminal independently of stdin. Windows opens `CONIN$` and macOS
+  reopens the terminal device because `poll` rejects the `/dev/tty`
+  alias. A single cancellable read posts each block to the window queue.
+  The streaming adaptation of ANSI removal in `strings.ts` handles UTF-8
+  and escape sequences split across reads. `appendGeneratedContents`
+  extends the shared document without dirtying it. The stream grammar
+  includes `source.diff` inside patch regions.
+- At EOF, a worker checks standalone Git patches. It reads original blobs
+  by object ID with `git cat-file` and lazy fetching disabled, verifies
+  the context and deletions, then applies the hunks in memory. This keeps
+  staged and historical comparisons independent of the working tree.
+  Missing blobs yield excerpts. Unsupported sections or a context mismatch
+  keep the entire stream in the text editor.
+- The pager registers read-only virtual snapshots with the model resolver
+  and passes their URIs to `IEditorService.openDiff` or
+  `openMultiDiffResources`. Once the comparison is active, the close
+  listener follows it and the window queue closes the stream tab. Diff
+  rendering, focus and input stay with the existing editor panes. The
+  pager creates no temporary patch files and never reruns `git diff`.
 - The extension-management CLI lives in
   `src/vs/platform/extensionManagement/common/extensionManagementCLI.zig` and
   uses `extensionsScannerService`, the transactional installer and the Open VSX

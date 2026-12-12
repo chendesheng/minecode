@@ -44,6 +44,7 @@ pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usi
 const WakeSignal = @import("wakeSignal.zig").Signal;
 
 pub const TerminalHostLoop = struct {
+    keyboard: std.Io.File,
     worker_wake: *WakeSignal,
     workbench: *Workbench,
     output: *std.Io.Writer,
@@ -68,7 +69,7 @@ pub const TerminalHostLoop = struct {
         workbench.window_events.setWake(.{ .context = wake, .signal = WakeSignal.notify });
         workbench.clipboard_service.native_io = workbench.io;
         workbench.clipboard_service.attachOutput(output);
-        return .{ .worker_wake = wake, .workbench = workbench, .output = output, .input_buffer = buffer };
+        return .{ .keyboard = .stdin(), .worker_wake = wake, .workbench = workbench, .output = output, .input_buffer = buffer };
     }
 
     pub fn scheduleFrames(self: *TerminalHostLoop, needs_render: *bool) void {
@@ -114,7 +115,7 @@ pub const TerminalHostLoop = struct {
             // short deadline while terminal work is outstanding so that
             // output is still picked up promptly.
             const effective = if (self.hostPollingRequired()) @min(timeout, pty_host_poll_timeout_ms) else timeout;
-            const polled = try tui.pollInputWithHandles(null, self.worker_wake.handles, effective);
+            const polled = try tui.pollConsole(self.keyboard.handle, null, self.worker_wake.handles, effective);
             result.input = polled.input;
             if (polled.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
             self.pumpPtyHost();
@@ -134,7 +135,7 @@ pub const TerminalHostLoop = struct {
         const posix = std.posix;
         const workbench = self.workbench;
         self.watched.len = 0;
-        try self.watch(posix.STDIN_FILENO, posix.POLL.IN, .input);
+        try self.watch(self.keyboard.handle, posix.POLL.IN, .input);
         try self.watch(self.worker_wake.handles[0], posix.POLL.IN, .worker_completion);
         if (workbench.terminal_service) |service| {
             if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watch(host_fd, posix.POLL.IN, .pty_host);
@@ -242,7 +243,7 @@ pub const TerminalHostLoop = struct {
 
     pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !ui.input.DecodeResult {
         const w = self.workbench;
-        if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.allocator, w.io, 0, &self.input_buffer);
+        if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.allocator, w.io, self.keyboard.handle, &self.input_buffer);
         if (w.terminalAcceptsPaste()) {
             while (true) {
                 switch (try terminal_input.takePaste(w.allocator, &self.input_buffer)) {

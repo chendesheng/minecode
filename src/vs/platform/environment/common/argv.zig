@@ -88,6 +88,7 @@ pub const NativeParsedArgs = struct {
     /// Minecode additions, not upstream `code` switches.
     editor: bool = false,
     zen: bool = false,
+    pager: bool = false,
     preview: bool = false,
     session: ?[]const u8 = null,
 

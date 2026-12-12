@@ -59,6 +59,7 @@ const supported_help_options = [_][]const u8{
     "version",
     "editor",
     "zen",
+    "pager",
     "preview",
     "session",
 };
@@ -136,6 +137,11 @@ pub fn dispatch(
         return .{ .handled = 0 };
     }
 
+    if (args.pager and (args.positionals.len != 0 or args.editor or args.preview or args.session != null or args.diff or args.merge or args.goto or args.zen or args.isExtensionManagementCommand())) {
+        try streams.stderr.print("Usage: command | minecode --pager\n", .{});
+        args.deinit();
+        return .{ .handled = 1 };
+    }
     if (args.editor and (args.positionals.len == 0 or args.preview or args.session != null or args.diff or args.merge or args.goto or args.isExtensionManagementCommand())) {
         try streams.stderr.print("Usage: minecode --editor [--zen] [--] <file>...\n", .{});
         args.deinit();

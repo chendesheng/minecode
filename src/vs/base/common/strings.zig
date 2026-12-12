@@ -1145,3 +1145,85 @@ test "charCount counts grapheme clusters" {
     try std.testing.expectEqual(@as(usize, 1), charCount("\u{1F1EF}\u{1F1F5}"));
     try std.testing.expectEqual(@as(usize, 1), charCount("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"));
 }
+
+/// Streaming adaptation of removeAnsiEscapeCodes in src/vs/base/common/strings.ts.
+/// A read can split both a control sequence and a UTF-8 scalar. Keep only
+/// decoder state, never an unbounded OSC payload. Incomplete controls at EOF
+/// are discarded so they cannot reach a terminal.
+pub const AnsiDecoder = struct {
+    state: enum { text, escape, intermediate, csi, osc, osc_escape } = .text,
+    scalar: [4]u8 = undefined,
+    count: usize = 0,
+
+    pub fn append(self: *AnsiDecoder, a: Allocator, out: *std.ArrayList(u8), bytes: []const u8) !void {
+        for (bytes) |byte| {
+            if (self.count != 0 and byte & 0xc0 != 0x80) try self.finish(a, out);
+            if (self.count == 0 and byte < 128) {
+                try self.accept(a, out, byte, &.{byte});
+                continue;
+            }
+            self.scalar[self.count] = byte;
+            self.count += 1;
+            const length = unicode.utf8ByteSequenceLength(self.scalar[0]) catch {
+                if (byte == 0x9b or byte == 0x9c or byte == 0x9d) {
+                    self.count = 0;
+                    try self.accept(a, out, byte, &.{byte});
+                } else try self.finish(a, out);
+                continue;
+            };
+            if (self.count == length) {
+                const encoded = self.scalar[0..length];
+                const cp = unicode.utf8Decode(encoded) catch {
+                    try self.finish(a, out);
+                    continue;
+                };
+                self.count = 0;
+                try self.accept(a, out, cp, encoded);
+            }
+        }
+    }
+
+    pub fn finish(self: *AnsiDecoder, a: Allocator, out: *std.ArrayList(u8)) !void {
+        if (self.count != 0) try self.accept(a, out, 0xfffd, "�");
+        self.count = 0;
+    }
+
+    fn accept(self: *AnsiDecoder, a: Allocator, out: *std.ArrayList(u8), cp: u21, bytes: []const u8) !void {
+        switch (self.state) {
+            .text => switch (cp) {
+                0x1b => self.state = .escape,
+                0x9b => self.state = .csi,
+                0x9d => self.state = .osc,
+                0x9c => {},
+                else => try out.appendSlice(a, bytes),
+            },
+            .escape => self.state = switch (cp) {
+                '[' => .csi,
+                ']' => .osc,
+                0x20...0x2f => .intermediate,
+                else => .text,
+            },
+            .intermediate => if (cp < 0x20 or cp > 0x2f) {
+                self.state = .text;
+            },
+            .csi => if (cp >= 0x40 and cp <= 0x7e) {
+                self.state = .text;
+            },
+            .osc, .osc_escape => self.state = switch (cp) {
+                7, 0x9c => .text,
+                0x1b => .osc_escape,
+                '\\' => if (self.state == .osc_escape) .text else .osc,
+                else => .osc,
+            },
+        }
+    }
+};
+
+pub fn removeAnsiEscapeCodes(a: Allocator, text: []const u8) ![]u8 {
+    var decoder: AnsiDecoder = .{};
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    try decoder.append(a, &out, text);
+    try decoder.finish(a, &out);
+    return out.toOwnedSlice(a);
+}
