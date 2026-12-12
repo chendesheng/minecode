@@ -1,5 +1,5 @@
 const std = @import("std");
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
 const LineTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens;
 const TokenTextMetadata = @import("../../../common/tokens/lineTokens.zig").TokenTextMetadata;

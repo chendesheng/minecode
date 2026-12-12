@@ -40,19 +40,19 @@ const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
-const diagnostics_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig");
-const service_rename = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/rename.zig");
-const service_workspace_edit = @import("markdownLanguageService/vscode-markdown-languageservice/src/util/editBuilder.zig");
-const service_uri = @import("markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
-const service_workspace_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
-const code_action_types = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/codeActions/codeActionTypes.zig");
-const ServicePosition = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig").Position;
-const ServiceRange = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig").Range;
-const service_document_symbol = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/documentSymbol.zig");
+const diagnostics_mod = @import("markdown_language_server").diagnostics;
+const service_rename = @import("markdown_language_server").rename;
+const service_workspace_edit = @import("markdown_language_server").editBuilder;
+const service_uri = @import("markdown_language_server").uri;
+const service_workspace_mod = @import("markdown_language_server").workspace;
+const code_action_types = @import("markdown_language_server").codeActionTypes;
+const ServicePosition = @import("markdown_language_server").position.Position;
+const ServiceRange = @import("markdown_language_server").range.Range;
+const service_document_symbol = @import("markdown_language_server").documentSymbol;
 const ServiceDocumentSymbol = service_document_symbol.DocumentSymbol;
 const paste_drop_providers = @import("../../../../../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
-const service_path_completions = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
-const service_folding = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/foldingRange.zig");
+const service_path_completions = @import("markdown_language_server").pathCompletions;
+const service_folding = @import("markdown_language_server").foldingRange;
 const ServiceFoldingRange = service_folding.FoldingRange;
 const ServiceFoldingRangeKind = service_folding.FoldingRangeKind;
 
@@ -71,7 +71,7 @@ const markdown_selector: selector_mod.Selector = .{ .list = &.{
     .{ .filter = .{ .language = "skill" } },
 } };
 
-fn serviceRangeToEditor(range: @import("markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig").Range) Range {
+fn serviceRangeToEditor(range: @import("markdown_language_server").range.Range) Range {
     return Range.init(
         range.start.line + 1,
         range.start.character + 1,
@@ -841,7 +841,7 @@ const PathCompletionRequest = struct {
         document.release();
     }
 
-    fn convertPathCompletionItems(allocator: Allocator, items: []const @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig").CompletionItem) ![]completion.CompletionItem {
+    fn convertPathCompletionItems(allocator: Allocator, items: []const @import("markdown_language_server").pathCompletions.CompletionItem) ![]completion.CompletionItem {
         const converted = try allocator.alloc(completion.CompletionItem, items.len);
         for (items, 0..) |item, index| {
             converted[index] = .{
@@ -936,7 +936,7 @@ const SelectionRangeRequest = struct {
                 continue;
             };
             var depth: usize = 0;
-            var cursor: ?*const @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/smartSelect.zig").SelectionRange = node;
+            var cursor: ?*const @import("markdown_language_server").smartSelect.SelectionRange = node;
             while (cursor) |value| {
                 depth += 1;
                 cursor = value.parent;
@@ -979,7 +979,7 @@ const WorkspaceSymbolsRequest = struct {
         if (!self.active) {
             if (result) |maybe| {
                 const owned = maybe;
-                if (owned) |symbols| @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/workspaceSymbols.zig").deinitSymbols(self.client.allocator, symbols);
+                if (owned) |symbols| @import("markdown_language_server").workspaceSymbols.deinitSymbols(self.client.allocator, symbols);
             } else |_| {}
             return;
         }
@@ -2173,7 +2173,7 @@ pub const MarkdownLanguageFeatures = struct {
             .positions = positions_copy,
             .callback = callback,
         };
-        var service_positions = try arena.alloc(@import("markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig").Position, positions.len);
+        var service_positions = try arena.alloc(@import("markdown_language_server").position.Position, positions.len);
         for (positions, 0..) |position, index| {
             service_positions[index] = .{ .line = position.lineNumber - 1, .character = position.column - 1 };
         }

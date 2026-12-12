@@ -6,8 +6,8 @@ const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const Client = @import("markdownLanguageClient.zig").Client;
-const DocumentSymbol = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/documentSymbol.zig").DocumentSymbol;
-const FoldingRange = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/foldingRange.zig").FoldingRange;
+const DocumentSymbol = @import("markdown_language_server").documentSymbol.DocumentSymbol;
+const FoldingRange = @import("markdown_language_server").foldingRange.FoldingRange;
 
 const SymbolSummary = struct {
     called: usize = 0,
@@ -148,9 +148,9 @@ const DiagnosticsSummary = struct {
     called: usize = 0,
     missing: usize = 0,
     count: usize = 0,
-    first_code: ?@import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticCode = null,
+    first_code: ?@import("markdown_language_server").diagnostics.DiagnosticCode = null,
 
-    fn ready(context: *anyopaque, result: anyerror!?@import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticsResult) void {
+    fn ready(context: *anyopaque, result: anyerror!?@import("markdown_language_server").diagnostics.DiagnosticsResult) void {
         const self: *DiagnosticsSummary = @ptrCast(@alignCast(context));
         self.called += 1;
         const value = result catch {
@@ -181,7 +181,7 @@ const RevalidationSummary = struct {
 
 test "markdown client: watcher file change invalidates caches and notifies dependents" {
     const allocator = testing.allocator;
-    const diagnostics_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig");
+    const diagnostics_mod = @import("markdown_language_server").diagnostics;
     const std_uri = @import("../../../../base/common/stdUri.zig");
     const client_mod = @import("markdownLanguageClient.zig");
 

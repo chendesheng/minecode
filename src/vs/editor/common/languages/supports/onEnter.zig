@@ -8,7 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const strings = @import("../../../../base/common/strings.zig");
-const regexp = @import("../../../../../support/regexp.zig");
+const regexp = @import("regexp");
 const language_configuration = @import("../languageConfiguration.zig");
 const editor_options = @import("../../config/editorOptions.zig");
 

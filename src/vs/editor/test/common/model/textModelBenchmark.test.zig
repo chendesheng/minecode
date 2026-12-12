@@ -30,7 +30,7 @@ const PrefixSumComputer = @import("../../../common/model/prefixSumComputer.zig")
 const ConstantTimePrefixSumComputer = @import("../../../common/model/prefixSumComputer.zig").ConstantTimePrefixSumComputer;
 const BracketGuideOptions = @import("../../../common/textModelGuides.zig").BracketGuideOptions;
 const String = @import("../../../../base/common/strings.zig").String;
-const re = @import("../../../../../support/regexp.zig");
+const re = @import("regexp");
 
 fn enabled() bool {
     return build_options.bench;

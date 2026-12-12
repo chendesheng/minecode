@@ -216,14 +216,17 @@ pub fn build(b: *std.Build) void {
         addPackageSteps(b, "ui", ui_dep);
         addPackageSteps(b, "textmate", vscode_textmate_dep);
         addPackageSteps(b, "minimist", minimist_dep);
-        const markdown_deps = markdownModules(b, target, optimize);
-        const markdown = markdown_deps.parser;
-        const markdown_entities = markdown_deps.entities;
+        const servers = LanguageServers.init(b, target, optimize, onig);
+        if (!onig_static) {
+            addOnigLibraryPath(b, servers.regexp, onig_paths);
+            servers.regexp.linkSystemLibrary("onig", .{});
+        }
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const terminal_vt = terminalVtModule(b, target, optimize, codegen);
         const sqlite = sqliteModule(b, target, optimize, codegen);
         applyCodegenDeep(b, terminal_vt, codegen);
-        applyCodegenDeep(b, markdown, codegen);
+        applyCodegenDeep(b, servers.markdown, codegen);
+        applyCodegenDeep(b, servers.json, codegen);
         applyCodegenDeep(b, vscode_syntax, codegen);
 
         // We will also create a module for our other entry point, 'main.zig'.
@@ -250,8 +253,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
         exe.root_module.addImport("minimist", minimist);
-        exe.root_module.addImport("markdown", markdown);
-        exe.root_module.addImport("markdown_entities", markdown_entities);
+        servers.addImports(exe.root_module);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("terminal-vt", terminal_vt);
         exe.root_module.addImport("sqlite", sqlite);
@@ -307,7 +309,7 @@ pub fn build(b: *std.Build) void {
             .timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds"),
         };
         if (pool.workers == 0) @panic("-Dtest-workers must be at least 1");
-        const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, markdown_entities, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
+        const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, servers, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
         tests.dependOn(setupInstalledTests(b, pool, target, optimize, codegen, terminal_vt, workspace_search.pcre2, host, gallery_test_step));
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
@@ -405,6 +407,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
     else
         b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe, .magickwand = magickwand }).module("ui");
     capture.root_module.addImport("ui", host_release_ui);
+    capture.root_module.addImport("language_support", languageSupport(b, b.graph.host, .safe));
     const run_capture = b.addRunArtifact(capture);
     run_capture.stdio = .inherit;
     b.step("capture-gallery-lock", "Resolve the frozen gallery targets and emit their package lock").dependOn(&run_capture.step);
@@ -422,6 +425,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
     });
     applyCompileOptions(tests, codegen);
     tests.root_module.addImport("ui", ui);
+    tests.root_module.addImport("language_support", languageSupport(b, target, optimize));
     const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
     run_tests.addArtifactArg(tests);
     run_tests.stdio = .inherit;
@@ -634,34 +638,42 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     return abi;
 }
 
-/// The pinned CommonMark + GFM package, split into the parser and the HTML5
-/// character-reference table the Markdown HTML renderer also needs.
-const MarkdownModules = struct {
+const LanguageServers = struct {
+    json: *std.Build.Module,
+    markdown: *std.Build.Module,
+    support: *std.Build.Module,
+    regexp: *std.Build.Module,
     parser: *std.Build.Module,
     entities: *std.Build.Module,
+
+    fn init(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module) LanguageServers {
+        const json = b.dependency("json_language_server", .{ .target = target, .optimize = optimize, .@"external-onig" = true });
+        const markdown = b.dependency("markdown_language_server", .{ .target = target, .optimize = optimize });
+        const shared = b.dependency("language_server", .{ .target = target, .optimize = optimize });
+        const regexp = shared.module("regexp");
+        regexp.addImport("oniguruma", onig);
+        return .{
+            .json = json.module("json_language_server"),
+            .markdown = markdown.module("markdown_language_server"),
+            .support = shared.module("language_support"),
+            .regexp = regexp,
+            .parser = markdown.module("markdown"),
+            .entities = markdown.module("markdown_entities"),
+        };
+    }
+
+    fn addImports(self: LanguageServers, module: *std.Build.Module) void {
+        module.addImport("json_language_server", self.json);
+        module.addImport("markdown_language_server", self.markdown);
+        module.addImport("language_support", self.support);
+        module.addImport("regexp", self.regexp);
+        module.addImport("markdown", self.parser);
+        module.addImport("markdown_entities", self.entities);
+    }
 };
 
-/// Builds the markdown modules from the pinned CommonMark + GFM package.
-///
-/// The upstream package exposes no Zig module and its own build script also
-/// builds its CLI and test executables. Only the parser and its `entities`
-/// module are needed here, so the modules are wired from the package sources.
-/// `entities` is not re-exported by the package root, but raw HTML fragments
-/// need the same HTML5 table for text and attribute values.
-fn markdownModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) MarkdownModules {
-    const dep = b.dependency("markdown_zig", .{ .target = target, .optimize = optimize });
-    const entities = b.createModule(.{
-        .root_source_file = dep.path("src/entities.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    const module = b.createModule(.{
-        .root_source_file = dep.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    module.addImport("entities", entities);
-    return .{ .parser = module, .entities = entities };
+fn languageSupport(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
+    return b.dependency("language_server", .{ .target = target, .optimize = optimize }).module("language_support");
 }
 
 const VscodeGrammar = struct {
@@ -1109,6 +1121,7 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
     // library's WorkerIo, so the watcher root needs the same module import as
     // the full test roots.
     watcher_module.addImport("ui", ui);
+    watcher_module.addImport("language_support", languageSupport(b, target, optimize));
     const enable_fsevents = fseventsEnabled(b, target);
     const watcher_options = b.addOptions();
     watcher_options.addOption(bool, "fsevents", enable_fsevents);
@@ -1218,8 +1231,7 @@ fn createTestRootModule(
     vscode_textmate: *std.Build.Module,
     ui: *std.Build.Module,
     minimist: *std.Build.Module,
-    markdown: *std.Build.Module,
-    markdown_entities: *std.Build.Module,
+    servers: LanguageServers,
     vscode_syntax: *std.Build.Module,
     terminal_vt: *std.Build.Module,
     sqlite: *std.Build.Module,
@@ -1240,8 +1252,7 @@ fn createTestRootModule(
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
     module.addImport("minimist", minimist);
-    module.addImport("markdown", markdown);
-    module.addImport("markdown_entities", markdown_entities);
+    servers.addImports(module);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("terminal-vt", terminal_vt);
     module.addImport("sqlite", sqlite);
@@ -1314,7 +1325,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, markdown_entities: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, servers: LanguageServers, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1372,6 +1383,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
         run.setCwd(b.addTempFiles().getDirectory());
         test_shard_core.dependOn(&run.step);
     }
+    var layer_steps: [test_layers.len]*std.Build.Step = undefined;
     var layer_modules: [test_layers.len]*std.Build.Module = undefined;
     for (test_layers, 0..) |layer, index| {
         const module = createTestRootModule(
@@ -1384,8 +1396,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
-            markdown,
-            markdown_entities,
+            servers,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1421,6 +1432,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
         }
         const layer_step = b.step(b.fmt("test-{s}", .{layer.step_name}), b.fmt("Run the {s} tests", .{layer.step_name}));
         layer_step.dependOn(&run.step);
+        layer_steps[index] = layer_step;
     }
     const base_tests_module = layer_modules[0];
     const platform_tests_module = layer_modules[1];
@@ -1527,8 +1539,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
         vscode_textmate,
         ui,
         minimist,
-        markdown,
-        markdown_entities,
+        servers,
         vscode_syntax,
         terminal_vt,
         sqlite,
@@ -1588,6 +1599,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     });
     applyCompileOptions(terminal_tests, codegen);
     terminal_tests.root_module.addImport("ui", ui);
+    servers.addImports(terminal_tests.root_module);
     terminal_tests.root_module.addImport("oniguruma", onig);
     if (!onig_static) {
         addOnigLibraryPath(b, terminal_tests.root_module, onig_paths);
@@ -1629,8 +1641,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
-            markdown,
-            markdown_entities,
+            servers,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1692,8 +1703,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
-            markdown,
-            markdown_entities,
+            servers,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1723,6 +1733,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     applyCompileOptions(json_tests, codegen);
     json_tests.root_module.addImport("oniguruma", onig);
     json_tests.root_module.addImport("ui", ui);
+    servers.addImports(json_tests.root_module);
     applyCodegenDeep(b, json_tests.root_module, codegen);
     if (!onig_static) {
         addOnigLibraryPath(b, json_tests.root_module, onig_paths);
@@ -1732,69 +1743,71 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     const json_test_step = b.step("test-json", "Run native JSON language service tests");
     json_test_step.dependOn(&run_json_tests.step);
 
-    const json_bench_module = b.createModule(.{
-        .root_source_file = b.path("src/json_bench_tests.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    json_bench_module.addImport("oniguruma", onig);
-    json_bench_module.addImport("ui", ui);
-    if (!onig_static) {
-        addOnigLibraryPath(b, json_bench_module, onig_paths);
-        json_bench_module.linkSystemLibrary("onig", .{});
+    // Named modules own their tests. Keep them in the usual shards and
+    // focused client suites while allowing independent server-only runs.
+    for ([_]struct {
+        name: []const u8,
+        module: *std.Build.Module,
+        focused: ?*std.Build.Step = null,
+        filter: ?[]const u8 = null,
+    }{
+        .{ .name = "json-language-server", .module = servers.json, .focused = json_test_step, .filter = json_filter orelse test_filter },
+        .{ .name = "markdown-language-server", .module = servers.markdown, .focused = markdown_language_test_step },
+        .{ .name = "language-support", .module = servers.support },
+        .{ .name = "regexp", .module = servers.regexp },
+    }) |suite| {
+        const tests = b.addTest(.{
+            .name = suite.name,
+            .root_module = suite.module,
+            .filters = if (suite.filter orelse test_filter) |f| &.{f} else &.{},
+        });
+        applyCompileOptions(tests, codegen);
+        const run = b.addRunArtifact(tests);
+        if (suite.focused) |focused| {
+            run.setCwd(b.path(suite.name));
+            focused.dependOn(&run.step);
+            test_shard_workbench.dependOn(&run.step);
+            layer_steps[4].dependOn(&run.step);
+        } else {
+            test_shard_core.dependOn(&run.step);
+            layer_steps[0].dependOn(&run.step);
+        }
+        b.step(b.fmt("{s}-test", .{suite.name}), b.fmt("Run the {s} package tests", .{suite.name})).dependOn(&run.step);
+        check_tests_step.dependOn(&tests.step);
     }
-    const json_bench_options = b.addOptions();
-    json_bench_options.addOption(bool, "bench", true);
-    json_bench_module.addOptions("build_options", json_bench_options);
-    applyCodegenDeep(b, json_bench_module, codegen);
-    const json_bench_tests = b.addTest(.{
-        .name = "json_bench",
-        .root_module = json_bench_module,
-        .filters = &.{b.option([]const u8, "json-bench-filter", "Filter native JSON language service benchmarks") orelse "benchmark: JSON"},
-    });
-    applyCompileOptions(json_bench_tests, codegen);
-    const run_json_bench = std.Build.Step.Run.create(b, "run JSON language service benchmarks");
-    run_json_bench.addArtifactArg(json_bench_tests);
-    run_json_bench.stdio = .inherit;
-    const json_bench_step = b.step("bench-json", "Run the native JSON language service allocation and performance benchmarks");
-    json_bench_step.dependOn(&run_json_bench.step);
-    test_shard_core.dependOn(&json_bench_tests.step);
 
-    const markdown_bench_module = createTestRootModule(
-        b,
-        target,
-        optimize,
-        codegen,
-        onig,
-        workspace_search,
-        vscode_textmate,
-        ui,
-        minimist,
-        markdown,
-        markdown_entities,
-        vscode_syntax,
-        terminal_vt,
-        sqlite,
-        onig_paths,
-        onig_static,
-        true,
-        false,
-        bench_file,
-        "src/markdown_bench_tests.zig",
-    );
-    const markdown_bench_tests = b.addTest(.{
-        .name = "markdown_bench",
-        .root_module = markdown_bench_module,
-        .filters = &.{b.option([]const u8, "markdown-bench-filter", "Filter native Markdown language service benchmarks") orelse "benchmark: Markdown"},
-    });
-    applyCompileOptions(markdown_bench_tests, codegen);
-    const run_markdown_bench = std.Build.Step.Run.create(b, "run Markdown language service benchmarks");
-    run_markdown_bench.addArtifactArg(markdown_bench_tests);
-    run_markdown_bench.stdio = .inherit;
-    const markdown_bench_step = b.step("bench-markdown", "Run the native Markdown language service allocation and performance benchmarks");
-    markdown_bench_step.dependOn(&run_markdown_bench.step);
-    test_shard_core.dependOn(&markdown_bench_tests.step);
+    for ([_]struct { id: []const u8, name: []const u8, module: *std.Build.Module }{
+        .{ .id = "json", .name = "JSON", .module = servers.json },
+        .{ .id = "markdown", .name = "Markdown", .module = servers.markdown },
+    }) |suite| {
+        const directory = b.fmt("{s}-language-server", .{suite.id});
+        const module = b.createModule(.{
+            .root_source_file = b.path(b.fmt("{s}/bench.zig", .{directory})),
+            .target = target,
+            .optimize = optimize,
+        });
+        // Benchmarks exercise the same sources with a different test root.
+        var imports = suite.module.import_table.iterator();
+        while (imports.next()) |entry| module.addImport(entry.key_ptr.*, entry.value_ptr.*);
+        const options = b.addOptions();
+        options.addOption(bool, "bench", true);
+        module.addOptions("build_options", options);
+        applyCodegenDeep(b, module, codegen);
+        const filter = b.option([]const u8, b.fmt("{s}-bench-filter", .{suite.id}), b.fmt("Filter native {s} language service benchmarks", .{suite.name}));
+        const tests = b.addTest(.{
+            .name = b.fmt("{s}_bench", .{suite.id}),
+            .root_module = module,
+            .filters = &.{filter orelse b.fmt("benchmark: {s}", .{suite.name})},
+        });
+        applyCompileOptions(tests, codegen);
+        const description = b.fmt("Run the native {s} language service benchmarks", .{suite.name});
+        const run = std.Build.Step.Run.create(b, description);
+        run.setCwd(b.path(directory));
+        run.addArtifactArg(tests);
+        run.stdio = .inherit;
+        b.step(b.fmt("bench-{s}", .{suite.id}), description).dependOn(&run.step);
+        test_shard_core.dependOn(&tests.step);
+    }
 
     // Debug-build performance harness for the file-open/edit hot paths. The
     // tests are skipped in the normal suite unless this step enables them.
@@ -1810,8 +1823,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
-            markdown,
-            markdown_entities,
+            servers,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1841,8 +1853,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
             vscode_textmate,
             ui,
             minimist,
-            markdown,
-            markdown_entities,
+            servers,
             vscode_syntax,
             terminal_vt,
             sqlite,
@@ -1870,6 +1881,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     diff_bench_module.addImport("oniguruma", onig);
     diff_bench_module.addImport("vscode_textmate", vscode_textmate);
     diff_bench_module.addImport("ui", ui);
+    servers.addImports(diff_bench_module);
     diff_bench_module.addImport("vscode-syntax", vscode_syntax);
     if (!onig_static) {
         addOnigLibraryPath(b, diff_bench_module, onig_paths);
@@ -1933,6 +1945,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
         .optimize = optimize,
     });
     tree_bench_module.addImport("ui", ui);
+    servers.addImports(tree_bench_module);
     const tree_bench_options = b.addOptions();
     tree_bench_options.addOption(bool, "bench", true);
     tree_bench_module.addOptions("build_options", tree_bench_options);
@@ -2045,6 +2058,7 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     });
     addWorkspaceSearchDeps(search_bench_module, workspace_search);
     search_bench_module.addImport("ui", ui);
+    servers.addImports(search_bench_module);
     const search_bench_options = b.addOptions();
     search_bench_options.addOption(bool, "bench", true);
     search_bench_module.addOptions("build_options", search_bench_options);

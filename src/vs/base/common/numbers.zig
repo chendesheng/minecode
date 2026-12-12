@@ -7,11 +7,7 @@ pub fn clamp(value: f64, min: f64, max: f64) f64 {
     return @min(@max(value, min), max);
 }
 
-/// Move an unsigned position by a signed delta, clamping to [0, maximum].
-pub fn offsetClamped(value: usize, delta: isize, maximum: usize) usize {
-    const distance = @abs(delta);
-    return @min(maximum, if (delta < 0) value -| distance else value +| distance);
-}
+pub const offsetClamped = @import("language_support").numbers.offsetClamped;
 
 test "offsetClamped handles the full range of positions and deltas" {
     const last = std.math.maxInt(usize);

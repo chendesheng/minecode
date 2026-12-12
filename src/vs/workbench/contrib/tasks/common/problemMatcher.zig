@@ -5,7 +5,7 @@
 // background watching pattern sequences are supported, including `applyTo`
 // open/closed-document filters.
 const std = @import("std");
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const tasks = @import("tasks.zig");
 const manager = @import("../../../services/extensions/common/extensionHostManager.zig");
@@ -352,7 +352,7 @@ const Location = struct {
 
 /// A location capture is `line`, `line,col`, or
 /// `line,col,endLine,endCol` (msCompile and custom patterns).
-fn parseLocation(matched: @import("../../../../../support/regexp.zig").SearchResult, group: usize) ?Location {
+fn parseLocation(matched: @import("regexp").SearchResult, group: usize) ?Location {
     const location = matched.groupNOrNull(group) orelse return null;
     var parts = std.mem.splitScalar(u8, location, ',');
     const line = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;

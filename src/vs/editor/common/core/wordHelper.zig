@@ -1,6 +1,6 @@
 // Port of `src/vs/editor/common/core/wordHelper.ts`.
 const std = @import("std");
-const RegExp = @import("../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const timeCompat = @import("../../../base/common/timeCompat.zig");
 
 pub const USUAL_WORD_SEPARATORS = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";

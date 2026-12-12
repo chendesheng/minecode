@@ -700,9 +700,20 @@ a host catalog stays plaintext. A late extension scan rebuilds the catalog and
 reloads it into every open editor, including diff panes created outside the
 catalog-aware constructors.
 
+The JSON and Markdown servers are path dependencies with independent test
+binaries. Both expose `Server.textDocument()` using the shared
+[typed LSP requests](../language-server/lsp.zig). Requests borrow UTF-8
+inputs and can pin a document version. Each server owns its open documents.
+The workbench owns the worker queues, cancellation and provider registration.
+It transfers owned buffers on open and resync, then sends incremental changes
+through the same API as standalone consumers. The packages share portable
+URI, glob, regex, slug and numeric helpers with the editor. The executable
+still compiles the imported Zig modules together. TextMate retains its
+line-oriented tokenizer API.
+
 JSON, JSONC and snippets editors use the built-in native Zig port of
 `jsonc-parser`, `vscode-json-languageservice` and `json-language-features`
-(`src/vs/workbench/services/language/common/jsonLanguageService/`), linked
+(`json-language-server/`), linked
 directly into the `minecode` binary with no Node process or `lib/minecode`
 asset. The service activates lazily on the first `json`, `jsonc` or `snippets`
 document, running on one `ui.Worker(ServerCommand, Response)` thread with a
@@ -745,7 +756,7 @@ closes or the client is replaced. The editor keeps only the text model and the
 edit application path.
 
 Markdown editors use a native in-process structural language service
-(`services/language/common/markdownLanguageService/`) for document symbols and
+(`markdown-language-server/`) for document symbols and
 folding. The service parses the pinned `markdown-zig` AST through a
 markdown-it-shaped token adapter, builds a header table of contents with full
 section ranges and extracts link-definition spans. A lazy

@@ -1,61 +1,46 @@
-// Native Markdown language service tests. The upstream-shaped suites live
-// under `src/vs/workbench/services/language/common/markdownLanguageService/`,
-// mirroring `vscode-markdown-languageservice/src/test/`.
 comptime {
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/textDocument.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/parser.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/noLinkRanges.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/parserAdapter.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/tableOfContents.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/tableOfContents.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/linkDefinitions.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/documentLinks.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/documentSymbols.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/documentSymbols.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/folding.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/folding.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/server/markdownLanguageServer.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/server/markdownLanguageServer.test.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageClient.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageClient.test.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageFeatures.zig");
     _ = @import("./vs/workbench/contrib/markdown/common/markdownConfiguration.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageFeatures.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/path.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/path.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/mdLinks.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/documentLink.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspaceCache.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/workspaceCache.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/documentLinks.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/definitions.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/documentHighlights.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/pathCompletions.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/definition.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/documentHighlight.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/smartSelect.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/smartSelect.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/diagnostics.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/workspaceSymbols.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/references.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/rename.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/fileRename.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/references.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/rename.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/fileRename.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/codeActions/organizeLinkDef.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/codeActions/extractLinkDef.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/codeActions/removeLinkDefinition.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/codeActions/organizeLinkDef.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/codeActions/extractLinkDef.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/codeActions/removeLinkDefinition.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/hover.test.zig");
-    _ = @import("./vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/test/updatePastedLinks.test.zig");
+}
+
+// Exercise both package boundaries using exactly the same typed LSP requests.
+test "language servers: UTF-8 textDocument lifecycle and versioned requests" {
+    const std = @import("std");
+    const json = @import("json_language_server");
+    const markdown = @import("markdown_language_server");
+    const lsp = json.lsp;
+    const allocator = std.testing.allocator;
+    const json_server = try json.Server.init(allocator, null, .{});
+    defer json_server.deinit();
+    var markdown_server = markdown.Server.init(allocator, std.testing.io);
+    defer markdown_server.deinit();
+
+    inline for (.{ json_server.textDocument(), markdown_server.textDocument() }, .{ "json", "markdown" }, .{ "{\r\n\"😀x\": 1}", "\r\n# 😀x" }, .{ 1, 2 }, .{ "😀new", "# 😀new" }) |endpoint, language, text, start, expected| {
+        const uri = "file:///example." ++ language;
+        const id: lsp.TextDocumentIdentifier = .{ .uri = uri };
+        try endpoint.didOpen(lsp.DidOpenTextDocumentParams{ .text_document = .{ .uri = uri, .language_id = language, .version = 1, .text = "" } });
+        const changes: lsp.DidChangeTextDocumentParams = .{
+            .text_document = .{ .uri = uri, .version = 3 },
+            .content_changes = &.{
+                .{ .text = text },
+                .{ .range = lsp.Range.createCoords(1, start + 4, 1, start + 5), .text = "new" },
+            },
+        };
+        try endpoint.didChange(changes);
+        try std.testing.expectError(error.StaleVersion, endpoint.didChange(changes));
+        try std.testing.expectError(error.StaleVersion, endpoint.documentSymbol(allocator, .{ .text_document = id, .version = 1 }));
+        const request: lsp.DocumentParams = .{ .text_document = id };
+        const symbols = try endpoint.documentSymbol(allocator, request);
+        defer {
+            for (symbols) |*symbol| symbol.deinit(allocator);
+            allocator.free(symbols);
+        }
+        endpoint.didClose(lsp.DidCloseTextDocumentParams{ .text_document = id });
+        try std.testing.expectError(error.UnknownDocument, endpoint.didChange(changes));
+        try std.testing.expectEqual(1, symbols.len);
+        try std.testing.expectEqualStrings(expected, symbols[0].name);
+    }
 }

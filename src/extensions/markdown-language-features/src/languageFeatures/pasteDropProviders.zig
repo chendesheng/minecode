@@ -49,18 +49,18 @@ const Position = @import("../../../../vs/editor/common/core/position.zig").Posit
 const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
 const features = @import("../../../../vs/editor/common/services/languageFeatures.zig");
 
-const service_text_document = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/textDocument.zig");
+const service_text_document = @import("markdown_language_server").textDocument;
 const ServiceTextDocument = service_text_document.TextDocument;
-const service_position = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig");
-const service_range = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig");
-const service_config = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
+const service_position = @import("markdown_language_server").position;
+const service_range = @import("markdown_language_server").range;
+const service_config = @import("markdown_language_server").config;
 const LsConfiguration = service_config.LsConfiguration;
-const service_workspace = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
+const service_workspace = @import("markdown_language_server").workspace;
 const IWorkspace = service_workspace.IWorkspace;
-const update_pasted = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/updatePastedLinks.zig");
-const service_edit = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/editBuilder.zig");
-const service_path = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/path.zig");
-const service_uri = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
+const update_pasted = @import("markdown_language_server").updatePastedLinks;
+const service_edit = @import("markdown_language_server").editBuilder;
+const service_path = @import("markdown_language_server").path;
+const service_uri = @import("markdown_language_server").uri;
 
 const markdown_engine = @import("../markdownEngine.zig");
 const MarkdownEngine = markdown_engine.MarkdownEngine;

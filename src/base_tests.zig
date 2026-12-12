@@ -15,7 +15,6 @@ comptime {
     _ = @import("./vs/base/common/buffer.zig");
     _ = @import("./vs/base/common/strings.zig");
     _ = @import("./vs/base/test/common/strings.test.zig");
-    _ = @import("./support/regexp.zig");
     _ = @import("./vs/base/common/network.zig");
     _ = @import("./vs/base/common/extpath.zig");
     _ = @import("./vs/base/common/uri.zig");

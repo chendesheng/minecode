@@ -25,7 +25,7 @@ const languages = @import("../languages.zig");
 const IColor = languages.IColor;
 const IColorInformation = languages.IColorInformation;
 
-const regexp = @import("../../../../support/regexp.zig");
+const regexp = @import("regexp");
 const RegExp = regexp.RegExp;
 
 /// The document the colors are computed for.

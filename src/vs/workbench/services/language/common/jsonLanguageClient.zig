@@ -30,9 +30,9 @@ const WorkerIo = ui.WorkerIo;
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const Cancellation = @import("../../../../base/common/cancellation.zig");
 const strings = @import("../../../../base/common/strings.zig");
-const jsonc = @import("jsonLanguageService/jsonc-parser/src/main.zig");
-const ls_mod = @import("jsonLanguageService/vscode-json-languageservice/src/jsonLanguageService.zig");
-const service_mod = @import("jsonLanguageService/server/jsonService.zig");
+const jsonc = @import("json_language_server").jsonc;
+const ls_mod = @import("json_language_server").service;
+const service_mod = @import("json_language_server").server;
 const schema_req_mod = @import("jsonSchemaRequestService.zig");
 const req_types = @import("../../../../base/parts/request/common/request.zig");
 
@@ -1216,37 +1216,23 @@ pub const Client = struct {
         fn computeRequest(self: *ServerRuntime, kind: *const RequestKind) ResponsePayload {
             const alloc = self.client.allocator;
             const now = self.nowMs();
+            var endpoint = self.service.textDocument();
+            endpoint.now_ms = now;
             return switch (kind.*) {
                 .diagnostics => |uri| blk: {
-                    const snap = self.service.retainDocument(uri) orelse break :blk .{ .diagnostics = alloc.alloc(Diagnostic, 0) catch break :blk .err };
-                    defer snap.release();
-                    const inst = self.service.retainLanguageService();
-                    defer inst.release();
-                    const res = self.service.validateSnapshot(alloc, snap, inst, now) catch break :blk .err;
+                    const res = endpoint.diagnostic(alloc, .{ .text_document = .{ .uri = uri } }) catch break :blk .err;
                     break :blk .{ .diagnostics = res };
                 },
                 .completion => |v| blk: {
-                    const snap = self.service.retainDocument(v.uri) orelse break :blk .{ .completion = .{} };
-                    defer snap.release();
-                    const inst = self.service.retainLanguageService();
-                    defer inst.release();
-                    const res = self.service.doCompleteSnapshot(alloc, snap, inst, v.pos, now) catch break :blk .err;
+                    const res = endpoint.completion(alloc, .{ .text_document = .{ .uri = v.uri }, .position = v.pos }) catch break :blk .err;
                     break :blk .{ .completion = res };
                 },
                 .hover => |v| blk: {
-                    const snap = self.service.retainDocument(v.uri) orelse break :blk .{ .hover = null };
-                    defer snap.release();
-                    const inst = self.service.retainLanguageService();
-                    defer inst.release();
-                    const res = self.service.doHoverSnapshot(alloc, snap, inst, v.pos, now) catch break :blk .err;
+                    const res = endpoint.hover(alloc, .{ .text_document = .{ .uri = v.uri }, .position = v.pos }) catch break :blk .err;
                     break :blk .{ .hover = res };
                 },
                 .document_symbols => |uri| blk: {
-                    const snap = self.service.retainDocument(uri) orelse break :blk .{ .document_symbols = alloc.alloc(DocumentSymbol, 0) catch break :blk .err };
-                    defer snap.release();
-                    const inst = self.service.retainLanguageService();
-                    defer inst.release();
-                    const res = self.service.findDocumentSymbolsSnapshot(alloc, snap, inst, now) catch break :blk .err;
+                    const res = endpoint.documentSymbol(alloc, .{ .text_document = .{ .uri = uri } }) catch break :blk .err;
                     break :blk .{ .document_symbols = res };
                 },
                 .document_symbols_flat => |uri| blk: {
@@ -1262,7 +1248,7 @@ pub const Client = struct {
                     break :blk .{ .sort = res };
                 },
                 .folding_ranges => |uri| blk: {
-                    const res = self.service.getFoldingRanges(alloc, uri) catch break :blk .err;
+                    const res = endpoint.foldingRange(alloc, .{ .text_document = .{ .uri = uri } }) catch break :blk .err;
                     break :blk .{ .folding_ranges = res };
                 },
                 .selection_ranges => |v| blk: {
@@ -1270,7 +1256,7 @@ pub const Client = struct {
                     break :blk .{ .selection_ranges = res };
                 },
                 .document_links => |uri| blk: {
-                    const res = self.service.findLinks(alloc, uri, now) catch break :blk .err;
+                    const res = endpoint.documentLink(alloc, .{ .text_document = .{ .uri = uri } }) catch break :blk .err;
                     break :blk .{ .document_links = res };
                 },
                 .document_colors => |uri| blk: {
@@ -1328,7 +1314,7 @@ pub const Client = struct {
                             .text = c.text,
                         };
                     }
-                    _ = self.service.changeDocument(v.uri, v.version, changes_buf) catch {};
+                    self.service.textDocument().didChange(.{ .text_document = .{ .uri = v.uri, .version = v.version }, .content_changes = changes_buf }) catch {};
                     cmd.deinit(alloc);
                 },
                 .replace_document => |*v| {
@@ -1337,7 +1323,7 @@ pub const Client = struct {
                     cmd.deinit(alloc);
                 },
                 .close_document => |u| {
-                    self.service.closeDocument(u);
+                    self.service.textDocument().didClose(.{ .text_document = .{ .uri = u } });
                     alloc.free(u);
                 },
                 .configure => |*v| {

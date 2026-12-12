@@ -674,7 +674,7 @@ test "autoIndent decls are analyzed" {
 // Tests
 // ---------------------------------------------------------------------------
 
-const regexp = @import("../../../../support/regexp.zig");
+const regexp = @import("regexp");
 const RegExp = regexp.RegExp;
 const LanguageConfiguration = language_configuration.LanguageConfiguration;
 const IndentationRule = language_configuration.IndentationRule;

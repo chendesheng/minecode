@@ -651,7 +651,7 @@ test "markdown features: rename reports the provider rejection message" {
     const prepared = (try harness.value).?;
     try testing.expect(prepared.reject_reason != null);
     try testing.expectEqualStrings(
-        @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/rename.zig").rename_not_supported_message,
+        @import("markdown_language_server").rename.rename_not_supported_message,
         prepared.reject_reason.?,
     );
 }

@@ -9,7 +9,7 @@ const Allocator = std.mem.Allocator;
 const search_types = @import("search.zig");
 const PatternInfo = search_types.PatternInfo;
 const strings = @import("../../../../base/common/strings.zig");
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const search = @import("../../../../base/common/search.zig");
 
 pub const ReplacePattern = struct {

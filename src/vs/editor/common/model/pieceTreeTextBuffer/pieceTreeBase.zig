@@ -32,8 +32,8 @@ const SearchData = @import("../../model.zig").SearchData;
 const Searcher = @import("../textModelSearch.zig").Searcher;
 const createFindMatch = @import("../textModelSearch.zig").createFindMatch;
 const isValidMatch = @import("../textModelSearch.zig").isValidMatch;
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-const re = @import("../../../../../support/regexp.zig");
+const RegExp = @import("regexp").RegExp;
+const re = @import("regexp");
 
 const AverageBufferSize = 65535;
 

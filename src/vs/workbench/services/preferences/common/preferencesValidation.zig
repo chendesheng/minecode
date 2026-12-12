@@ -12,7 +12,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const json = std.json;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
-const regexp = @import("../../../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 pub const Schema = struct {
     value_type: ?[]const u8 = null,

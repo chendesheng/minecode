@@ -25,7 +25,7 @@ provides them.
 - Project: <https://github.com/microsoft/node-jsonc-parser>
 - License: MIT (see `licenses/node-jsonc-parser-LICENSE.md`)
 - Use: behavior reference and test suite for the native Zig JSONC parser in
-  `src/vs/workbench/services/language/common/jsonLanguageService/jsonc-parser/`.
+  `json-language-server/jsonc-parser/`.
 
 ## vscode-json-languageservice
 
@@ -33,14 +33,14 @@ provides them.
 - License: MIT (see `licenses/vscode-json-languageservice-LICENSE.md`)
 - Use: behavior reference, embedded meta-schemas and test fixtures for the
   native Zig JSON language service in
-  `src/vs/workbench/services/language/common/jsonLanguageService/vscode-json-languageservice/`.
+  `json-language-server/vscode-json-languageservice/`.
 
 ## vscode-markdown-languageservice
 
 - Project: <https://github.com/microsoft/vscode-markdown-languageservice>
 - Version: 0.5.0, tag commit `d9830a4e26dab1570aed9005188ff45d35845147`
 - License: MIT (see
-  `src/vs/workbench/services/language/common/markdownLanguageService/licenses/vscode-markdown-languageservice-LICENSE.md`)
+  `markdown-language-server/licenses/vscode-markdown-languageservice-LICENSE.md`)
 - Use: behavior reference and ported test cases for the native Zig Markdown
   table of contents, document symbols, link definitions and folding
   algorithms.
@@ -50,7 +50,7 @@ provides them.
 - Project: <https://github.com/microsoft/vscode-markdown-languageserver>
 - Version: 0.5.0, tag commit `2226f581e1aefc38fada39de42abef4f597cff8d`
 - License: MIT (see
-  `src/vs/workbench/services/language/common/markdownLanguageService/licenses/vscode-markdown-languageserver-LICENSE.md`)
+  `markdown-language-server/licenses/vscode-markdown-languageserver-LICENSE.md`)
 - Use: behavior reference for the native in-process Markdown document store,
   version handling and feature dispatch.
 

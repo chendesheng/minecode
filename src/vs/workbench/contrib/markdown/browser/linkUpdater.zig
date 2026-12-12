@@ -38,10 +38,10 @@ const model_service = @import("../../../../editor/common/services/modelService.z
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
-const ServiceRange = @import("../../../services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig").Range;
+const ServiceRange = @import("markdown_language_server").range.Range;
 const markdown_language = @import("../../../services/language/common/markdownLanguageClient.zig");
-const file_rename = @import("../../../services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/fileRename.zig");
-const service_uri = @import("../../../services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
+const file_rename = @import("markdown_language_server").fileRename;
+const service_uri = @import("markdown_language_server").uri;
 
 pub const enabled_setting = "markdown.updateLinksOnFileMove.enabled";
 pub const include_setting = "markdown.updateLinksOnFileMove.include";
@@ -545,8 +545,8 @@ pub const FeaturesEditsProvider = struct {
 const testing = std.testing;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const cancellation = @import("../../../../base/common/cancellation.zig");
-const edit_builder = @import("../../../services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/editBuilder.zig");
-const service_uri_mod = @import("../../../services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
+const edit_builder = @import("markdown_language_server").editBuilder;
+const service_uri_mod = @import("markdown_language_server").uri;
 
 const FakeWorkingCopyFile = struct {
     on_will: Emitter(working.WorkingCopyFileEvent),

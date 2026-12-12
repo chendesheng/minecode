@@ -20,7 +20,7 @@ const ui = @import("ui");
 const WorkerIo = ui.WorkerIo;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 const IRequestOptions = @import("../../../../base/parts/request/common/request.zig").IRequestOptions;
-const ls_mod = @import("jsonLanguageService/vscode-json-languageservice/src/jsonLanguageService.zig");
+const ls_mod = @import("json_language_server").service;
 const types = ls_mod.types;
 const uri_util = ls_mod.uri;
 

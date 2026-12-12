@@ -423,8 +423,7 @@ moving the editor. A release archive already has this layout.
 
 Workspace search uses the bundled PCRE2 library and the Zig directory walker. Building and running it requires neither a Rust toolchain nor a ripgrep executable.
 
-Run package commands from the repository root. Their names start with
-`ui-`, `textmate-` or `minimist-`; `zig build -l` lists them. They use
+Run package commands from the repository root. `zig build -l` lists them. They use
 the checkout's `.zig-cache/`, including in a fresh worktree.
 
 ```sh
@@ -433,6 +432,10 @@ zig build ui-example-hello      # one example
 zig build ui-test               # standalone UI suite
 zig build textmate-test         # tokenizer and baseline tests
 zig build minimist-test         # argument parser tests
+zig build json-language-server-test      # standalone JSON server
+zig build markdown-language-server-test  # standalone Markdown server
+zig build test-json                      # JSON server and workbench client
+zig build test-markdown-language-service # Markdown server and workbench client
 ```
 
 For a standalone invocation from inside a package directory, pass
@@ -1260,7 +1263,7 @@ providers; `markdown.editor.filePaste.videoSnippet` and `.audioSnippet` control
 the inserted media markup and default to the upstream `<video>`/`<audio>`
 templates. Preview rendering and scroll synchronization are unchanged. See
 [design.md](design.md#markdown-language-features) and the
-[service README](../src/vs/workbench/services/language/common/markdownLanguageService/README.md).
+[service README](../markdown-language-server/README.md).
 
 ## Logs and diagnostics
 

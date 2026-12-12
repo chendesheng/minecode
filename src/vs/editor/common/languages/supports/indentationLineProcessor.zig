@@ -9,7 +9,7 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const strings = @import("../../../../base/common/strings.zig");
-const regexp = @import("../../../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 const line_tokens = @import("../../tokens/lineTokens.zig");
 const LineTokens = line_tokens.LineTokens;

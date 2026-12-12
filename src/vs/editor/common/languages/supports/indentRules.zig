@@ -1,5 +1,5 @@
 const IndentationRule = @import("../languageConfiguration.zig").IndentationRule;
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 
 pub const IndentMetadata = packed struct(u4) {
     increase: bool,

@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const language_configuration = @import("../../../../common/languages/languageConfiguration.zig");
-const regexp = @import("../../../../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 const RegExp = regexp.RegExp;
 const EnterAction = language_configuration.EnterAction;

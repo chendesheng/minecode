@@ -13,7 +13,7 @@ const EditorService = @import("../../../../vs/workbench/services/editor/browser/
 const commands = @import("../../../../vs/platform/commands/common/commands.zig");
 const Manager = @import("previewManager.zig").MarkdownPreviewManager;
 const links = @import("../util/openDocumentLink.zig");
-const markdown_path = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/path.zig");
+const markdown_path = @import("markdown_language_server").path;
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 
 pub const Host = struct {

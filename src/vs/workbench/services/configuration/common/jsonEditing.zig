@@ -9,7 +9,7 @@
 // original bytes instead of re-serializing a parsed tree.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const jsonc = @import("../../language/common/jsonLanguageService/jsonc-parser/src/main.zig");
+const jsonc = @import("json_language_server").jsonc;
 const parser = jsonc.parser;
 
 pub const Value = std.json.Value;

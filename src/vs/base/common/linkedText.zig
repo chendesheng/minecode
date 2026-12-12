@@ -1,7 +1,7 @@
 // Port of `src/vs/base/common/linkedText.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const regexp = @import("../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 pub const ILink = struct {
     label: []const u8,

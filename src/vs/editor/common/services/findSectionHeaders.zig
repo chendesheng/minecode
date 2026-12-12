@@ -9,7 +9,7 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const strings = @import("../../../base/common/strings.zig");
-const re = @import("../../../../support/regexp.zig");
+const re = @import("regexp");
 const RegExp = re.RegExp;
 
 const Range = @import("../core/range.zig").Range;

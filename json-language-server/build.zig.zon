@@ -1,0 +1,22 @@
+.{
+    .name = .json_language_server,
+    .version = "0.1.0",
+    .fingerprint = 0x58376fb8a023a85f,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .language_server = .{ .path = "../language-server" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "README.md",
+        "oniguruma.h",
+        "jsonc-parser",
+        "vscode-json-languageservice",
+        "server",
+        "licenses",
+        "root.zig",
+        "tests.zig",
+        "bench.zig",
+    },
+}

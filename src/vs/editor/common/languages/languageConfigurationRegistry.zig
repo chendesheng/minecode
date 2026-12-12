@@ -3,7 +3,7 @@
 // the borrowed contribution on the same change event that invalidates the cache.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const RegExp = @import("../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const LanguageConfiguration = @import("./languageConfiguration.zig").LanguageConfiguration;
 const CharacterPairSupport = @import("./supports/characterPair.zig");
 const IndentRulesSupport = @import("./supports/indentRules.zig").IndentRulesSupport;

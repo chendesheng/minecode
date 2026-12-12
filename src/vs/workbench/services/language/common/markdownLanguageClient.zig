@@ -30,26 +30,27 @@ const Window = @import("../../../../base/common/windowDispatch.zig");
 const Cancellation = @import("../../../../base/common/cancellation.zig");
 const strings = @import("../../../../base/common/strings.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
-const service = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/documentSymbol.zig");
+const lsp = @import("markdown_language_server").lsp;
+const service = @import("markdown_language_server").documentSymbol;
 const DocumentSymbol = service.DocumentSymbol;
 const deinitSymbols = service.deinitSymbols;
-const folding_types = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/foldingRange.zig");
+const folding_types = @import("markdown_language_server").foldingRange;
 const FoldingRange = folding_types.FoldingRange;
-const Position = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig").Position;
-const Range = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig").Range;
-const path_completions = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
+const Position = @import("markdown_language_server").position.Position;
+const Range = @import("markdown_language_server").range.Range;
+const path_completions = @import("markdown_language_server").pathCompletions;
 pub const PathCompletionList = path_completions.CompletionList;
-const smart_select = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/smartSelect.zig");
+const smart_select = @import("markdown_language_server").smartSelect;
 pub const SelectionRanges = smart_select.SelectionRanges;
-const workspace_symbols = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/workspaceSymbols.zig");
+const workspace_symbols = @import("markdown_language_server").workspaceSymbols;
 pub const WorkspaceSymbol = workspace_symbols.Symbol;
-const diagnostics_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig");
+const diagnostics_mod = @import("markdown_language_server").diagnostics;
 pub const DiagnosticOptions = diagnostics_mod.DiagnosticOptions;
 pub const DiagnosticsResult = diagnostics_mod.DiagnosticsResult;
-const config_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
+const config_mod = @import("markdown_language_server").config;
 pub const PreferredMdPathExtensionStyle = config_mod.PreferredMdPathExtensionStyle;
 pub const ReferenceLocation = server_mod.Server.ReferenceLocation;
-const server_mod = @import("markdownLanguageService/server/markdownLanguageServer.zig");
+const server_mod = @import("markdown_language_server").server;
 const MarkdownServer = server_mod.Server;
 pub const DocumentLink = server_mod.DocumentLink;
 pub const Location = server_mod.Location;
@@ -64,7 +65,7 @@ pub const RevalidatedDocument = server_mod.RevalidatedDocument;
 pub const FileMoveEdits = server_mod.FileMoveEdits;
 pub const CodeActionDiagnostic = server_mod.CodeActionDiagnostic;
 pub const CodeActionContext = server_mod.CodeActionContext;
-const code_action_types = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/codeActions/codeActionTypes.zig");
+const code_action_types = @import("markdown_language_server").codeActionTypes;
 pub const CodeAction = code_action_types.CodeAction;
 
 pub const Error = error{
@@ -1501,11 +1502,11 @@ pub const Client = struct {
                             .text = item.text,
                         };
                     }
-                    self.server.changeDocument(change.uri, change.version, changes) catch {};
+                    self.server.textDocument().didChange(.{ .text_document = .{ .uri = change.uri, .version = change.version }, .content_changes = changes }) catch {};
                     command.deinit(allocator);
                 },
                 .close_document => |uri| {
-                    self.server.closeDocument(uri);
+                    self.server.textDocument().didClose(.{ .text_document = .{ .uri = uri } });
                     command.deinit(allocator);
                 },
                 .configure_workspace => |uris| {
@@ -1543,22 +1544,28 @@ pub const Client = struct {
 
         fn computeRequest(self: *ServerRuntime, kind: *const RequestKind) ResponsePayload {
             const allocator = self.client.allocator;
+            var endpoint = self.server.textDocument();
             return switch (kind.*) {
                 .document_symbols => |value| blk: {
-                    const symbols = self.server.documentSymbols(
-                        allocator,
-                        value.uri,
-                        value.version,
-                        value.include_link_definitions,
-                    ) catch break :blk .err;
+                    endpoint.include_link_definitions = value.include_link_definitions;
+                    const symbols = endpoint.documentSymbol(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                    }) catch break :blk .err;
                     break :blk .{ .document_symbols = symbols };
                 },
                 .folding_ranges => |value| blk: {
-                    const ranges = self.server.foldingRanges(allocator, value.uri, value.version) catch break :blk .err;
+                    const ranges = endpoint.foldingRange(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                    }) catch break :blk .err;
                     break :blk .{ .folding_ranges = ranges };
                 },
                 .document_links => |value| blk: {
-                    const links = self.server.documentLinks(allocator, value.uri, value.version) catch break :blk .err;
+                    const links = endpoint.documentLink(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                    }) catch break :blk .err;
                     break :blk .{ .document_links = links };
                 },
                 .document_highlights => |value| blk: {
@@ -1570,14 +1577,13 @@ pub const Client = struct {
                     break :blk .{ .definition = location };
                 },
                 .path_completions => |value| blk: {
-                    const list = self.server.pathCompletions(
-                        allocator,
-                        value.uri,
-                        value.version,
-                        value.position,
-                        value.enabled,
-                        value.include_workspace_header_completions,
-                    ) catch break :blk .err;
+                    endpoint.path_completions_enabled = value.enabled;
+                    endpoint.include_workspace_header_completions = value.include_workspace_header_completions;
+                    const list = endpoint.completion(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                        .position = lsp.Position.fromByteColumn(value.position.line, value.position.character) orelse break :blk .err,
+                    }) catch break :blk .err;
                     break :blk .{ .path_completions = list };
                 },
                 .selection_ranges => |value| blk: {
@@ -1589,7 +1595,11 @@ pub const Client = struct {
                     break :blk .{ .workspace_symbols = symbols };
                 },
                 .diagnostics => |value| blk: {
-                    const result = self.server.diagnostics(allocator, value.uri, value.version, value.options.options) catch break :blk .err;
+                    endpoint.diagnostic_options = value.options.options;
+                    const result = endpoint.diagnostic(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                    }) catch break :blk .err;
                     break :blk .{ .diagnostics = result };
                 },
                 .references => |value| blk: {
@@ -1613,7 +1623,11 @@ pub const Client = struct {
                     break :blk .{ .rename_edits = edit };
                 },
                 .hover => |value| blk: {
-                    const hover = self.server.hover(allocator, value.uri, value.version, value.position) catch break :blk .err;
+                    const hover = endpoint.hover(allocator, .{
+                        .text_document = .{ .uri = value.uri },
+                        .version = value.version,
+                        .position = lsp.Position.fromByteColumn(value.position.line, value.position.character) orelse break :blk .err,
+                    }) catch break :blk .err;
                     break :blk .{ .hover = hover };
                 },
                 .file_renames => |value| blk: {

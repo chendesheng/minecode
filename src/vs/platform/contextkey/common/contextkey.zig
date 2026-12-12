@@ -21,7 +21,7 @@ const scanner_module = @import("scanner.zig");
 const Scanner = scanner_module.Scanner;
 const Token = scanner_module.Token;
 const TokenType = scanner_module.TokenType;
-const regexp = @import("../../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 pub const ExprType = enum(u8) {
     False = 0,

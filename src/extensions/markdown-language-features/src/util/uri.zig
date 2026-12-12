@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const native = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/util/uri.zig");
+const native = @import("markdown_language_server").uri;
 
 pub const URI = native.URI;
 pub const parse = native.parse;

@@ -17,7 +17,7 @@ const FoldingRules = language_configuration.FoldingRules;
 const IndentationRule = language_configuration.IndentationRule;
 const IAutoClosingPairConditional = language_configuration.IAutoClosingPairConditional;
 const IAutoClosingPair = language_configuration.IAutoClosingPair;
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 
 /// Reads `root/relative_path` as JSONC and returns a configuration whose
 /// strings are owned by `arena`.

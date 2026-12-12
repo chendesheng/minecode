@@ -58,8 +58,8 @@ const markdown_smart = @import("../extensions/markdown-language-features/src/lan
 const markdown_copy_files = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/copyFiles.zig");
 const markdown_drop_resource = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/dropOrPasteResource.zig");
 const markdown_uri = @import("../extensions/markdown-language-features/src/util/uri.zig");
-const markdown_service_config = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
-const markdown_service_workspace = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
+const markdown_service_config = @import("markdown_language_server").config;
+const markdown_service_workspace = @import("markdown_language_server").workspace;
 const editor_group_view = @import("../vs/workbench/browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
 const editor_part = @import("../vs/workbench/browser/parts/editor/editorPart.zig");
@@ -4564,7 +4564,7 @@ pub const TerminalWorkbench = struct {
         context: *anyopaque,
         arena: std.mem.Allocator,
         document_uri: ?[]const u8,
-    ) @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticOptions {
+    ) @import("markdown_language_server").diagnostics.DiagnosticOptions {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const resource = self.markdownConfigResource(arena, document_uri);
         const enabled = if (self.configuration_api.getValueWithOverrides("markdown.validate.enabled", .{ .resource = resource })) |value|
@@ -4603,7 +4603,7 @@ pub const TerminalWorkbench = struct {
         if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.enabled", .{ .resource = resource })) |value| {
             if (value.* == .bool) settings.enabled = value.bool;
         }
-        const path_completions = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
+        const path_completions = @import("markdown_language_server").pathCompletions;
         if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.includeWorkspaceHeaderCompletions", .{ .resource = resource })) |value| {
             if (value.* == .string) {
                 settings.include_workspace_header_completions = path_completions.includeWorkspaceHeaderCompletionsFromSetting(value.string);
@@ -4616,7 +4616,7 @@ pub const TerminalWorkbench = struct {
         self: *TerminalWorkbench,
         key: []const u8,
         resource: ?[]const u8,
-    ) ?@import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticLevel {
+    ) ?@import("markdown_language_server").diagnostics.DiagnosticLevel {
         const value = self.configuration_api.getValueWithOverrides(key, .{ .resource = resource }) orelse return null;
         const text = switch (value.*) {
             .string => |text| text,
@@ -4634,7 +4634,7 @@ pub const TerminalWorkbench = struct {
         context: *anyopaque,
         resource: []const u8,
         version: u32,
-        values: []const @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").Diagnostic,
+        values: []const @import("markdown_language_server").diagnostics.Diagnostic,
     ) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const service = self.marker_service orelse return;

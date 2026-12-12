@@ -7,7 +7,7 @@
 // upstream exactly.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const jsonc = @import("../../../services/language/common/jsonLanguageService/jsonc-parser/src/main.zig");
+const jsonc = @import("json_language_server").jsonc;
 
 pub const InsertSnippetResult = struct {
     line: usize,

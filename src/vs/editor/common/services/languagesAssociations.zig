@@ -3,7 +3,7 @@
 // Terminal adaptations: the upstream module-global association lists become an
 // explicit `LanguageAssociations` instance. Data-URI labels use the URI path.
 const std = @import("std");
-const RegExp = @import("../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const Allocator = std.mem.Allocator;
 
 const glob = @import("../../../base/common/glob.zig");

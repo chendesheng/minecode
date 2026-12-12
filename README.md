@@ -91,6 +91,9 @@ the built-in advanced algorithm.
 
 Run package targets from the repository root to share its Zig cache, e.g.
 `zig build ui-examples`, `zig build textmate-test`, or `zig build minimist-test`.
+The standalone [JSON](json-language-server/) and [Markdown](markdown-language-server/)
+servers share a [typed language service API](language-server/). Run their suites
+with `zig build json-language-server-test markdown-language-server-test`.
 
 JSON/JSONC intelligence, Markdown document symbols/folding/sticky
 sections/links/definitions/rename/completions and syntax highlighting are built in with vendored Oniguruma; other language

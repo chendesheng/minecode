@@ -18,7 +18,7 @@ const Cancellation = @import("../../../../base/common/cancellation.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const strings = @import("../../../../base/common/strings.zig");
 const req_types = @import("../../../../base/parts/request/common/request.zig");
-const jsonc = @import("jsonLanguageService/jsonc-parser/src/main.zig");
+const jsonc = @import("json_language_server").jsonc;
 const json_language = @import("jsonLanguageClient.zig");
 const schema_req = @import("jsonSchemaRequestService.zig");
 

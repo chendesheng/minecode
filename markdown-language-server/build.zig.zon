@@ -1,0 +1,26 @@
+.{
+    .name = .markdown_language_server,
+    .version = "0.1.0",
+    .fingerprint = 0xa1694107bf39e440,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .language_server = .{ .path = "../language-server" },
+        // CommonMark + GFM Markdown parser shared by the service and editor.
+        .markdown_zig = .{
+            .url = "https://github.com/taggon/markdown-zig/archive/85bcc67eecc51253c75b0e92eddaedc6b2b2676d.tar.gz",
+            .hash = "markdown_zig-0.1.0-CgtizKttDgCpgI50MVPx17vN9PdqTPRuKy-Z4uBQ8A-2",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "README.md",
+        "parserAdapter.zig",
+        "vscode-markdown-languageservice",
+        "server",
+        "licenses",
+        "root.zig",
+        "tests.zig",
+        "bench.zig",
+    },
+}

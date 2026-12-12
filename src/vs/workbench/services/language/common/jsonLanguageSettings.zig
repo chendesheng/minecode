@@ -17,7 +17,7 @@ const config_mod = @import("../../../../platform/configuration/common/configurat
 const IConfigurationService = config_mod.IConfigurationService;
 const json_language = @import("jsonLanguageClient.zig");
 const schema_req = @import("jsonSchemaRequestService.zig");
-const uri_util = @import("jsonLanguageService/vscode-json-languageservice/src/uri.zig");
+const uri_util = @import("json_language_server").uri;
 const configuration_registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 
 pub const MappedSettings = struct {

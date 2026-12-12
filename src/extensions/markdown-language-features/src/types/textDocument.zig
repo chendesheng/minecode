@@ -10,8 +10,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const uri_mod = @import("../util/uri.zig");
 const URI = uri_mod.URI;
-const position_mod = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig");
-const range_mod = @import("../../../../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/types/range.zig");
+const position_mod = @import("markdown_language_server").position;
+const range_mod = @import("markdown_language_server").range;
 
 pub const Position = position_mod.Position;
 pub const Range = range_mod.Range;

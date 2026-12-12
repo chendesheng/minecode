@@ -14,7 +14,7 @@ requiring Node.js or an external language-server process.
   0.5.0 at `2226f581e1aefc38fada39de42abef4f597cff8d`, plus the existing
   `markdown-zig` and VS Code pins. The source map, license notices, adaptation
   list and coverage ledger live in
-  `src/vs/workbench/services/language/common/markdownLanguageService/README.md`.
+  `markdown-language-server/README.md`.
   Fixtures are inline Zig ports of the upstream tests; no npm or Node runtime is
   needed for the service suite.
 - [x] **Phase 1A — generic Sticky Scroll folding fallback.** The candidate order
@@ -83,7 +83,7 @@ area.
 Documented initial-milestone adaptations and deliberate gaps (full detail in
 the service README):
 
-- No LSP/JSON-RPC, serialized DTOs or Node runtime. The worker computes
+- Typed LSP requests with no JSON-RPC framing or Node runtime. The worker computes
   requests inline because the structural milestone has no workspace I/O;
   cancellation removes the window handler and drops the stale reply.
 - Positions are zero-based UTF-8 byte columns; the workbench adds one at the
@@ -129,7 +129,7 @@ Recorded when the plan was written (Phase 1A/1B above supersede the sticky/root-
 | Syntax folding | `languageFeaturesService.zig` has a folding-range registry and `folding.zig` already uses `SyntaxRangeProvider`; Phase 1B adds the Markdown provider. |
 | Sticky Scroll | At planning time `stickyScrollModelProvider.zig` skipped the syntax folding candidate and fell directly to indentation (fixed by Phase 1A). |
 | Markdown parser | `build.zig.zon` already pins `markdown-zig`. `markdownTerminalRenderer.zig` uses its AST, heading depths and source positions and produces heading anchors. |
-| JSON precedent | `src/vs/workbench/services/language/common/jsonLanguageService/` is an in-process native port (54 Zig files, 17,036 lines including tests in this checkout; another ~2,850 lines in its client/features/request-service glue). |
+| JSON precedent | `json-language-server/` is an in-process native port with a separate workbench client. |
 
 The Markdown extension could instead be bundled as Javascript. That would be
 an alternative delivery mechanism, not the target of this plan. The native
@@ -149,7 +149,7 @@ The specification is the repository's pinned VS Code 1.147.0 checkout at
 | `vscode/src/vs/editor/contrib/stickyScroll/browser/stickyScrollModelProvider.ts` and `stickyScrollProvider.ts` | Generic sticky model ordering, provider invalidation, scheduling and cancellation. |
 | `vscode/src/vs/editor/contrib/folding/browser/syntaxRangeProvider.ts` | Existing syntax folding range computation and result sanitation. |
 | `markdown-zig` | Existing package at `85bcc67eecc51253c75b0e92eddaedc6b2b2676d`; CommonMark + GFM AST and positions. |
-| [Native JSON implementation](design.md#language-features-and-built-in-extensions) and [implementation README](../src/vs/workbench/services/language/common/jsonLanguageService/README.md) | Transport, ownership, scheduling and native type precedent. Use the actual current implementation when old plan text differs. |
+| [Native JSON implementation](design.md#language-features-and-built-in-extensions) and [implementation README](../json-language-server/README.md) | Transport, ownership, scheduling and native type precedent. Use the actual current implementation when old plan text differs. |
 
 The two Markdown npm versions and their release integrity hashes are in the
 pinned `vscode/pnpm-lock.yaml`. Before porting, resolve the corresponding
@@ -231,9 +231,9 @@ algorithm belongs in one file.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/vs/workbench/services/language/common/markdownLanguageService/README.md` | Source/revision map, licenses, documented adaptations and coverage ledger. |
-| `.../markdownLanguageService/vscode-markdown-languageservice/src/` | Portable upstream service modules, native types, parser/workspace interfaces, table of contents, link analysis, caches, feature algorithms and upstream-shaped tests. |
-| `.../markdownLanguageService/server/` | Port the upstream language-server state and request behavior to native calls; document ownership, immutable versions and feature orchestration. |
+| `markdown-language-server/README.md` | Source/revision map, licenses, documented adaptations and coverage ledger. |
+| `markdown-language-server/vscode-markdown-languageservice/src/` | Portable upstream service modules, native types, parser/workspace interfaces, table of contents, link analysis, caches, feature algorithms and upstream-shaped tests. |
+| `markdown-language-server/server/` | Port the upstream language-server state and request behavior to native calls; document ownership, immutable versions and feature orchestration. |
 | `.../markdownLanguageClient.zig` | Lazy in-process worker client, typed request/result/notification transport, cancellation. |
 | `.../markdownLanguageFeatures.zig` | Workbench-owned model attachment, provider registration, native type conversions, diagnostics and provider lifecycle, analogous to `jsonLanguageFeatures.zig`. |
 | `.../markdownLanguageWorkspace.zig` / `markdownLanguageSettings.zig` | Injected workspace and configuration adapters; reuse existing resource, search, files and watcher services. |
@@ -244,7 +244,8 @@ algorithm belongs in one file.
 
 Use the portable service APIs from the model/consumer paths; do not introduce a
 new general-purpose host API. Tests mirror upstream basenames and directories;
-register service suites through `src/workbench_tests.zig` (`src/markdown_language_tests.zig`)
+register server suites in `markdown-language-server/tests.zig`, client tests
+in `src/markdown_language_tests.zig` (via `src/workbench_tests.zig`)
 and extension/TUI suites through `src/tui_tests.zig` (`src/markdown_extension_tests.zig`,
 `src/tui/pasteDropHost.test.zig`). The layer roots are what `zig build test` runs.
 

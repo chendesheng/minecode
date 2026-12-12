@@ -7,7 +7,7 @@ const Range = @import("../core/range.zig").Range;
 const strings = @import("../../../base/common/strings.zig");
 const unicodeCharacters = @import("../../../base/common/unicodeCharacters.zig");
 const wordHelper = @import("../core/wordHelper.zig");
-const RegExp = @import("../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 
 /// The subset of `ITextModel` the highlighter needs.
 pub const IUnicodeCharacterSearcherTarget = struct {

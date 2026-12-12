@@ -2,9 +2,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const StringHashMap = std.StringHashMap;
-const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-const RegExpOptions = @import("../../../../../support/regexp.zig").Options;
-const escapeRegExp = @import("../../../../../support/regexp.zig").escapeRegExp;
+const RegExp = @import("regexp").RegExp;
+const RegExpOptions = @import("regexp").Options;
+const escapeRegExp = @import("regexp").escapeRegExp;
 const Range = @import("../../core/range.zig").Range;
 const CharacterPair = @import("../languageConfiguration.zig").CharacterPair;
 

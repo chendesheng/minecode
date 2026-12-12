@@ -1,0 +1,13 @@
+.{
+    .name = .language_server,
+    .version = "0.1.0",
+    .fingerprint = 0x467eec9019ef7827,
+    .minimum_zig_version = "0.17.0",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "README.md",
+        "lsp.zig",
+        "support",
+    },
+}

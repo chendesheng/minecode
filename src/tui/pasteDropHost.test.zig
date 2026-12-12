@@ -45,8 +45,8 @@ const quick_input_common = @import("../vs/platform/quickinput/common/quickInput.
 const paste_drop_providers = @import("../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
 const markdown_uri = @import("../extensions/markdown-language-features/src/util/uri.zig");
 const copy_files = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/copyFiles.zig");
-const markdown_service_config = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
-const markdown_service_workspace = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
+const markdown_service_config = @import("markdown_language_server").config;
+const markdown_service_workspace = @import("markdown_language_server").workspace;
 
 const markdown_selector: @import("../vs/editor/common/languageSelector.zig").Selector = .{
     .list = &.{.{ .filter = .{ .language = "markdown" } }},

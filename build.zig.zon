@@ -52,11 +52,9 @@
         .vscode_textmate = .{
             .path = "textmate",
         },
-        // CommonMark + GFM Markdown parser used by the hover markdown renderer.
-        .markdown_zig = .{
-            .url = "https://github.com/taggon/markdown-zig/archive/85bcc67eecc51253c75b0e92eddaedc6b2b2676d.tar.gz",
-            .hash = "markdown_zig-0.1.0-CgtizKttDgCpgI50MVPx17vN9PdqTPRuKy-Z4uBQ8A-2",
-        },
+        .language_server = .{ .path = "language-server" },
+        .json_language_server = .{ .path = "json-language-server" },
+        .markdown_language_server = .{ .path = "markdown-language-server" },
         // See `zig fetch --save <url>` for a command-line interface for adding dependencies.
         //.example = .{
         //    // When updating this field to a new URL, be sure to delete the corresponding
@@ -120,6 +118,9 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "language-server",
+        "json-language-server",
+        "markdown-language-server",
         "third_party/pcre2",
         "third_party/zlob",
         "scripts/check-workbench.zig",

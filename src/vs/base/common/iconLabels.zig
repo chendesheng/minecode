@@ -3,7 +3,7 @@
 // are not ported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const regexp = @import("../../../support/regexp.zig");
+const regexp = @import("regexp");
 
 const icon_pattern = "\\$\\([A-Za-z0-9-]+(?:~[A-Za-z]+)?\\)";
 const escape_pattern = "(\\\\)?" ++ icon_pattern;

@@ -1976,9 +1976,9 @@ Constraints:
 ### 15.6 JSON/JSONC/snippets language features
 
 `json-language-features` is ported natively into the editor binary under
-`src/vs/workbench/services/language/common/jsonLanguageService/` (covering
+`json-language-server/` (covering
 `jsonc-parser`, `vscode-json-languageservice`, and the server/client state in
-`jsonLanguageService/server/jsonService.zig`, `jsonSchemaRequestService.zig`,
+`json-language-server/server/jsonService.zig`, `jsonSchemaRequestService.zig`,
 `jsonLanguageSettings.zig`, and `jsonLanguageClient.zig`). It is not run through
 the Node extension host or a separate child process: the in-process client
 starts lazily on a dedicated `ui.WorkerIo.Thread` with a server-local `ui.WorkerIo` on the

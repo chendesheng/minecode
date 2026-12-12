@@ -239,7 +239,7 @@ const TestLanguageCatalog = struct {
 
     fn configureLanguage(_: *anyopaque, _: Allocator, language_id: []const u8) !?language_configuration.LanguageConfiguration {
         if (std.mem.eql(u8, language_id, "json")) {
-            const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+            const RegExp = @import("regexp").RegExp;
             var config = language_configuration.empty();
             config.comments = .{
                 .lineComment = .{ .comment = "//", .noIndent = null },
@@ -818,7 +818,7 @@ test "Editor: conversion between tab and space indentation" {
 test "Editor: reindent lines uses language indentation rules" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+    const RegExp = @import("regexp").RegExp;
 
     const increase = try RegExp.init("\\{$", .{});
     const decrease = try RegExp.init("^\\s*\\}", .{});
@@ -848,7 +848,7 @@ test "Editor: reindent lines uses language indentation rules" {
 test "Editor: Enter honors increaseIndentPattern" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+    const RegExp = @import("regexp").RegExp;
 
     const increase = try RegExp.init("^\\s*for\\b", .{});
     const decrease = try RegExp.init("^\\s*end\\b", .{});

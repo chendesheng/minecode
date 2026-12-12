@@ -15,7 +15,7 @@ const TokenPacked = @import("../../../../common/tokens/lineTokens.zig").TokenPac
 const TokenMetadata = @import("../../../../common/encodedTokenAttributes.zig").TokenMetadata;
 const NullState = @import("../../../../common/languages/nullTokenize.zig").NullState;
 const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
-const RegExp = @import("../../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
 const command_runner = @import("../../../../common/commands/commandRunner.zig");
 

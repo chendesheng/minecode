@@ -292,7 +292,7 @@ pub const TokenizationTextModelPart = struct {
         return null;
     }
 
-    fn getWordDefinition(self: *TokenizationTextModelPart, languageId: []const u8) ?@import("../../../../../support/regexp.zig").RegExp {
+    fn getWordDefinition(self: *TokenizationTextModelPart, languageId: []const u8) ?@import("regexp").RegExp {
         if (self._languageConfigurationService) |service| {
             var config = service.getLanguageConfiguration(languageId);
             return config.getWordDefinition();

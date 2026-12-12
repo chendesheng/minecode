@@ -20,7 +20,7 @@ const TokenPacked = @import("../../../../common/tokens/lineTokens.zig").TokenPac
 const TokenMetadata = @import("../../../../common/encodedTokenAttributes.zig").TokenMetadata;
 const NullState = @import("../../../../common/languages/nullTokenize.zig").NullState;
 const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
-const RegExp = @import("../../../../../../support/regexp.zig").RegExp;
+const RegExp = @import("regexp").RegExp;
 
 const smart_select = @import("../../../../contrib/smartSelect/browser/smartSelect.zig");
 const SelectionRangesOptions = smart_select.SelectionRangesOptions;
