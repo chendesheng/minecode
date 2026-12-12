@@ -237,6 +237,7 @@ pub const Step = struct {
     session: bool = false,
     no_workspace: bool = false,
     shell: bool = false,
+    git_pager: ?enum { diff, show } = null,
     proposed: bool = false,
     cols: u16 = 140,
     rows: u16 = 40,
@@ -273,6 +274,8 @@ pub const Step = struct {
         if (!tok.quoted and starts(v, "--")) return error.MissingOptionValue;
         if (c == .launch and eq(key, "cols")) {
             self.cols = try size(v);
+        } else if (c == .launch and eq(key, "git-pager")) {
+            self.git_pager = if (eq(v, "diff")) .diff else if (eq(v, "show")) .show else return error.InvalidGitPager;
         } else if (c == .launch and eq(key, "rows")) {
             self.rows = try size(v);
         } else if (eq(key, "timeout") and (c.assertion() or switch (c) {
@@ -372,7 +375,11 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
     };
     if (!valid) return error.WrongNumberOfArguments;
     switch (step.cmd) {
-        .launch, .fswatch, .staged => for (v) |s| try pathName(s),
+        .launch => {
+            if (step.git_pager != null and (step.shell or step.session or step.no_workspace or n != 0)) return error.InvalidGitPager;
+            for (v) |s| try pathName(s);
+        },
+        .fswatch, .staged => for (v) |s| try pathName(s),
         .file => try pathName(v[0]),
         .file_check => {
             try pathName(v[0]);
@@ -583,6 +590,11 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect screen() \"unterminated\n",
         "launch\nexpect screen() \"x\" --timeout nan\n",
         "launch --cols 0\n",
+        "launch --git-pager log\n",
+        "launch --git-pager diff --session\n",
+        "launch --git-pager show --shell\n",
+        "launch --git-pager diff --no-workspace\n",
+        "launch --git-pager show file.txt\n",
         "launch\nexpect screen(:0) x\n",
         "launch\nclick .unknown, text=\"x\"\n",
         "launch\nexpect screen(.picker:abc) x\n",

@@ -1,0 +1,99 @@
+# Use the same two text changes first in the working tree and then in HEAD.
+settings {"helix.enabled":true,"zenMode.centerLayout":false,"zenMode.showTabs":"single","zenMode.hideLineNumbers":false}
+file alpha.txt "anchor\nalphaOld\nend\n"
+file beta.txt "start\nbetaOld\nfinish\n"
+file original.txt "move only\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git config core.autocrlf false
+    git add -- alpha.txt beta.txt original.txt
+    git commit -qm seed
+SETUP
+file alpha.txt "anchor\nalphaNew\nend\n"
+file beta.txt "start\nbetaNew\nfinish\n"
+
+launch --git-pager diff --cols 160
+expect-all
+    expect screen(:2) "Multi Diff Editor"
+    expect screen(on-row="alpha.txt") "▾"
+    expect screen(on-row="beta.txt") "▾"
+    expect screen(on-row="alphaNew", ltrb=[,,80,]) "-alphaOld"
+    expect screen(ltrb=[81,,,]) "+alphaNew"
+    expect screen(ltrb=[,,80,]) "-betaOld"
+    expect screen(on-row="betaOld", ltrb=[81,,,]) "+betaNew"
+    expect-not screen() "diff --git"
+end
+expect process("--pager") running
+click text="alphaOld"
+expect screen(text="alphaOld") has-cursor .block
+type "l"
+expect screen(text="lphaOld") has-cursor .block
+click text="alpha.txt"
+expect-all
+    expect screen(on-row="alpha.txt") "▸"
+    expect-not screen() "alphaOld"
+    expect-not screen() "alphaNew"
+    expect screen(on-row="betaOld") "betaNew"
+end
+click text="alpha.txt"
+expect-all
+    expect screen(on-row="alpha.txt") "▾"
+    expect screen(on-row="alphaOld") "alphaNew"
+end
+type Alt+Q
+expect app() stopped
+expect children() stopped
+
+# A pure rename must not send the whole commit back to the text pager.
+sh "git mv original.txt renamed.txt && git commit -qam PagerCommit"
+# The comparison must use the committed snapshot even after another edit.
+file alpha.txt "uncommitted\n"
+launch --git-pager show --cols 160
+expect-all
+    expect screen(:2) "Multi Diff Editor"
+    expect screen(on-row="alpha.txt") "▾"
+    expect screen(on-row="beta.txt") "▾"
+    expect screen(on-row="alphaNew", ltrb=[,,80,]) "-alphaOld"
+    expect screen(ltrb=[81,,,]) "+alphaNew"
+    expect screen(ltrb=[,,80,]) "-betaOld"
+    expect screen(on-row="betaOld", ltrb=[81,,,]) "+betaNew"
+    expect-not screen() "uncommitted"
+    expect-not screen() "diff --git"
+end
+expect process("--pager") running
+# Helix must follow focus across both sides of the same comparison.
+click text="betaOld"
+expect screen(text="betaOld") has-cursor .block
+type "l"
+expect screen(text="etaOld") has-cursor .block
+click text="betaNew"
+expect screen(text="betaNew") has-cursor .block
+type "l"
+expect screen(text="etaNew") has-cursor .block
+click text="beta.txt"
+expect-all
+    expect screen(on-row="beta.txt") "▸"
+    expect-not screen() "betaOld"
+    expect-not screen() "betaNew"
+    expect screen(on-row="alphaOld") "alphaNew"
+end
+click text="beta.txt"
+expect-all
+    expect screen(on-row="beta.txt") "▾"
+    expect screen(on-row="betaOld") "betaNew"
+end
+
+# The previous editor retains Git's message and rename-only entry.
+type Ctrl+P ">Open Previous Editor"
+click .picker, text="Open Previous Editor"
+expect-all
+    expect screen() "PagerCommit"
+    expect screen() "rename from original.txt"
+    expect screen() "rename to renamed.txt"
+end
+type Alt+Q
+expect app() stopped
+expect children() stopped

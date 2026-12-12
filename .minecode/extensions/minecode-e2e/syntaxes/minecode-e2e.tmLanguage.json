@@ -96,7 +96,7 @@
     { "include": "#locator" },
     {
       "name": "variable.parameter.option.minecode-e2e",
-      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|shell|proposed-api|timeout|right|right-of|count|bg|fg)(?=\\s|$)"
+      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|shell|git-pager|proposed-api|timeout|right|right-of|count|bg|fg)(?=\\s|$)"
     },
     {
       "name": "constant.numeric.minecode-e2e",

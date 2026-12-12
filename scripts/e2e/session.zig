@@ -1,5 +1,5 @@
-//! One installed Minecode process per launch, with a real interactive shell
-//! for the suspend/resume workflow. The emulator only receives PTY output.
+//! Launch the installed editor directly, as a Git pager, or from an
+//! interactive shell for job control. Only PTY output reaches the emulator.
 const std = @import("std");
 const windows = @import("builtin").os.tag == .windows;
 const pty = @import("support").pty;
@@ -27,13 +27,24 @@ active: bool = true,
 exited: bool = false,
 track: bool,
 
+fn shellCommand(a: mem.Allocator, args: []const Str) !Str {
+    var cmd: std.ArrayList(u8) = .empty;
+    for (args) |arg| {
+        if (cmd.items.len != 0) try cmd.append(a, ' ');
+        try cmd.append(a, '\'');
+        try cmd.appendSlice(a, try mem.replaceOwned(u8, a, arg, "'", "'\\''"));
+        try cmd.append(a, '\'');
+    }
+    return cmd.items;
+}
+
 pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Session {
     const a = f.a;
     const self = try a.create(Session);
     const dir = try join(a, &.{ f.artifacts, try fmt(a, "session-{d}", .{number}) });
     var args = try f.cli();
     if (s.session) try args.appendSlice(a, &.{ "--session", try join(a, &.{ f.root, "session.json" }) });
-    if (!s.no_workspace) try args.append(a, f.workspace);
+    if (s.git_pager != null) try args.append(a, "--pager") else if (!s.no_workspace) try args.append(a, f.workspace);
     for (s.args) |file| {
         const abs = try f.file(a, file);
         try args.append(a, if (s.no_workspace) file else abs);
@@ -41,13 +52,26 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Se
     var env: std.ArrayList(pty.EnvVar) = .empty;
     var it = f.env.iterator();
     while (it.next()) |entry| try env.append(a, .{ .key = entry.key_ptr.*, .value = entry.value_ptr.* });
-    if (s.shell) {
+    var executable = f.launcher;
+    var argv: []const Str = args.items[1..];
+    if (s.git_pager) |command| {
+        // Git must own the terminal and pipe its output to the installed
+        // pager. Restrict GIT_PAGER to this launch, including on relaunch.
+        try env.append(a, .{ .key = "GIT_PAGER", .value = try shellCommand(a, args.items) });
+        executable = f.shell;
+        argv = switch (command) {
+            .diff => &.{ "-c", "exec git diff" },
+            .show => &.{ "-c", "exec git show" },
+        };
+    } else if (s.shell) {
+        executable = f.shell;
+        argv = &.{ "--noprofile", "--norc", "-i" };
         if (windows) return error.RequiresPosixShell;
         try env.appendSlice(a, &.{ .{ .key = "PS1", .value = "MCE2E> " }, .{ .key = "ENV", .value = "/dev/null" }, .{ .key = "BASH_ENV", .value = "/dev/null" } });
     }
     const proc = try pty.PtyProcess.spawn(std.heap.c_allocator, .{
-        .executable = if (s.shell) f.shell else f.launcher,
-        .args = if (s.shell) &.{ "--noprofile", "--norc", "-i" } else args.items[1..],
+        .executable = executable,
+        .args = argv,
         .cwd = f.workspace,
         .env = env.items,
         .inherit_env = false,
@@ -63,14 +87,7 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Se
         while (mem.find(u8, self.transcript.items, "MCE2E> ") == null) {
             if (now(f.io) > deadline or try self.pump()) return error.ShellStartupFailed;
         }
-        var cmd: std.ArrayList(u8) = .empty;
-        for (args.items) |arg| {
-            try cmd.appendSlice(a, " '");
-            try cmd.appendSlice(a, try mem.replaceOwned(u8, a, arg, "'", "'\\''"));
-            try cmd.append(a, '\'');
-        }
-        try cmd.append(a, '\n');
-        try self.send(cmd.items);
+        try self.send(try mem.concat(a, u8, &.{ try shellCommand(a, args.items), "\n" }));
         while (self.tree.job == null) {
             if (now(f.io) > deadline or try self.pump()) return error.ShellJobMissing;
             try self.tree.observe(f.io, true);
