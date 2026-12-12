@@ -3345,7 +3345,10 @@ a palette item.
   previews receive the window completion queue for asynchronous opens and use
   synchronous loading on restore. The multi-diff contribution binds its
   restored source after mounting and owns the file-list, control and document
-  subscriptions. Preferences retains its singleton input across pane lifetimes.
+  subscriptions. When a multi-diff pane scrolls out of view, the projected
+  lines remove their hidden-area decorations from the shared text model
+  before the pane can be reused. Other views retain their own folded ranges.
+  Preferences retains its singleton input across pane lifetimes.
   An extension detail pane owns its input. Its label icon comes from the input
   and resolves through the product icon theme. Switching extensions publishes
   the new preview before disposing the old one. The window event fiber waits

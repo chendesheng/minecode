@@ -304,6 +304,35 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(f.vm.items()[0].diffEditorViewModel.isDiffUpToDate());
         }
 
+        test "View: MultiDiffEditorWidget scrolling away releases hidden areas before reusing a pane" {
+            const middle = "\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n";
+            const a = try textItem("/first.txt", "old" ++ middle ++ "old", "new" ++ middle ++ "new");
+            defer a.release();
+            const b = try textItem("/second.txt", "x\ny\nz", "X\nY\nZ");
+            defer b.release();
+            const c = try textItem("/third.txt", "one\ntwo\nthree", "ONE\nTWO\nTHREE");
+            defer c.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b, c }, .noCards, 120, 5);
+            defer f.deinit();
+            const item = f.vm.items()[0];
+            for (0..3) |_| {
+                const widget = f.widget.impl.bindingFor(item).?.editor.?;
+                try widget.collapseAllUnchangedRegions();
+                const left = widget.original_editor.view_lines.hidden_decoration_ids;
+                const right = widget.modified_editor.view_lines.hidden_decoration_ids;
+                try testing.expect(left.len != 0 and right.len != 0);
+                const left_id = left[0];
+                const right_id = right[0];
+                try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
+                try testing.expect(f.widget.impl.bindingFor(item) == null);
+                try testing.expect(item.original.model.getDecorationRange(left_id) == null);
+                try testing.expect(item.modified.model.getDecorationRange(right_id) == null);
+                try f.scroll(0);
+                try testing.expect(f.widget.impl.bindingFor(item) != null);
+            }
+        }
+
         test "View: MultiDiffEditorWidget header disclosure, action and body follow DOM keyboard focus" {
             const item = try textItem("/header.txt", "old\nnext", "new\nnext");
             defer item.release();

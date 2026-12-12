@@ -134,11 +134,19 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn deinit(self: *ProjectedViewModelLines) void {
+        // ViewModelLinesFromProjectedModel.dispose: the model can outlive
+        // this view, and each hidden decoration borrows its hidden_options.
+        if (self.hidden_decoration_ids.len != 0) {
+            const allocator = self.model.getAllocator();
+            const removed = self.model.deltaDecorations(self.hidden_decoration_ids, &.{}, 0) catch &.{};
+            allocator.free(removed);
+            allocator.free(self.hidden_decoration_ids);
+            self.hidden_decoration_ids = &.{};
+        }
         for (self.projections.items) |*projection| projection.deinit();
         self.projections.deinit(self.allocator);
         self.prefix.deinit();
         self.hidden_ranges.deinit(self.allocator);
-        self.model.getAllocator().free(self.hidden_decoration_ids);
         self.classifier.deinit();
         self.cursor_line_content.deinit(self.allocator);
         self.view_line_content.deinit(self.allocator);
@@ -1316,6 +1324,29 @@ test "ProjectedViewModelLines: hidden areas remove view lines" {
     try std.testing.expect(!try lines.setHiddenAreas(&hidden));
     try std.testing.expect(try lines.setHiddenAreas(&.{}));
     try std.testing.expectEqual(@as(usize, 4), lines.getViewLineCount());
+}
+
+test "ProjectedViewModelLines: disposing a view removes only its own hidden-area decorations" {
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+    const a = std.testing.allocator;
+    var ctx = try TestModel.init(a, "a\nb\nc\nd", "nullLanguage");
+    defer ctx.deinit();
+    var sibling = try ProjectedViewModelLines.init(a, ctx.model, 80, 4, .None, .normal);
+    defer sibling.deinit();
+    _ = try sibling.setHiddenAreas(&.{Range.init(3, 1, 3, 1)});
+    const sibling_id = sibling.hidden_decoration_ids[0];
+
+    // A virtualized diff reuses the document when its pane scrolls back.
+    for (0..3) |_| {
+        const detached_id = blk: {
+            var lines = try ProjectedViewModelLines.init(a, ctx.model, 80, 4, .None, .normal);
+            defer lines.deinit();
+            _ = try lines.setHiddenAreas(&.{Range.init(2, 1, 2, 1)});
+            break :blk lines.hidden_decoration_ids[0];
+        };
+        try std.testing.expect(ctx.model.getDecorationRange(detached_id) == null);
+        try std.testing.expect(ctx.model.getDecorationRange(sibling_id) != null);
+    }
 }
 
 test "ProjectedViewModelLines: hidden areas track edits as decorations" {
