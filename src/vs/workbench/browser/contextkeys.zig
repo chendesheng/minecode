@@ -20,7 +20,9 @@ pub const WindowContextState = struct {
     active_multi_diff: bool = false,
     /// Upstream `activeEditorPane` context key; empty when no pane is active.
     active_pane_id: []const u8 = "",
+    editor_part_modal: bool = false,
     in_settings_editor: bool = false,
+    settings_search_has_value: bool = false,
     in_settings_search: bool = false,
     suggest_widget_visible: bool = false,
     multi_diff_all_collapsed: bool = false,
@@ -67,7 +69,9 @@ const WindowContextKeys = struct {
     can_toggle_readonly: contextkeys.IContextKey,
     editor_focus: contextkeys.IContextKey,
     active_editor_pane: contextkeys.IContextKey,
+    editor_part_modal: contextkeys.IContextKey,
     in_settings_editor: contextkeys.IContextKey,
+    settings_search_has_value: contextkeys.IContextKey,
     in_settings_search: contextkeys.IContextKey,
     suggest_widget_visible: contextkeys.IContextKey,
     in_multi_diff_editor: contextkeys.IContextKey,
@@ -145,7 +149,9 @@ const WindowContextKeys = struct {
             .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
             .can_toggle_readonly = try service.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
             .active_editor_pane = try service.createKey("activeEditor", .{ .string = "" }),
+            .editor_part_modal = try service.createKey("editorPartModal", .{ .boolean = false }),
             .in_settings_editor = try service.createKey(preferences.CONTEXT_SETTINGS_EDITOR, .{ .boolean = false }),
+            .settings_search_has_value = try service.createKey("settingsSearchHasValue", .{ .boolean = false }),
             .in_settings_search = try service.createKey(preferences.CONTEXT_SETTINGS_SEARCH_FOCUS, .{ .boolean = false }),
             .suggest_widget_visible = try service.createKey("suggestWidgetVisible", .{ .boolean = false }),
             .in_multi_diff_editor = try service.createKey("inMultiDiffEditor", .{ .boolean = false }),
@@ -337,7 +343,9 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_compare_editor_can_swap.set(.{ .boolean = state.active_diff });
         keys.text_compare_editor_visible.set(.{ .boolean = state.visible_diff });
         keys.active_editor_pane.set(.{ .string = state.active_pane_id });
+        keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
         keys.in_settings_editor.set(.{ .boolean = state.in_settings_editor });
+        keys.settings_search_has_value.set(.{ .boolean = state.settings_search_has_value });
         keys.in_settings_search.set(.{ .boolean = state.in_settings_search });
         keys.suggest_widget_visible.set(.{ .boolean = state.suggest_widget_visible });
         keys.in_multi_diff_editor.set(.{ .boolean = state.active_multi_diff });

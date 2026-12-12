@@ -158,7 +158,8 @@ pub const ISettingsEditorOptions = struct {
     query: ?[]const u8 = null,
     reveal_setting: ?RevealSetting = null,
     focus_search: bool = false,
-    json_editor: bool = false,
+    json_editor: ?bool = null,
+    from_active_group: bool = false,
     open_to_side: bool = false,
 };
 

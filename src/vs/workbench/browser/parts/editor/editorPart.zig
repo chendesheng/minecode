@@ -63,6 +63,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         group_views: std.ArrayList(*GroupView),
         root: *LayoutNode,
         grid_element: ?*ui.Node = null,
+        modal: @import("modalEditorPart.zig").ModalEditorPart(GroupView) = .{},
         /// Cell-border terminals draw dividers on cell edges. The glyph
         /// fallback needs a gutter cell.
         cell_borders: bool = false,
@@ -283,6 +284,19 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
         }
 
+        /// The modal group shares the service and pane registry, but has its
+        /// own container outside the main part's serializable split tree.
+        pub fn createModalEditorPart(self: *Self) !*GroupView {
+            if (self.modal.view) |view| return view;
+            const group = try self.service.createModalGroup();
+            errdefer self.service.removeGroup(group) catch {};
+            const view = try self.createView(group);
+            self.modal.view = view;
+            self.modal.layout();
+            self.on_did_add_group.fire(view) catch {};
+            return view;
+        }
+
         pub fn activeView(self: *const Self) ?*GroupView {
             return self.viewForGroup(self.service.activeGroup());
         }
@@ -446,7 +460,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                     defer memento.deinit();
                     // Active group last for shared-view-state fallback.
                     for ([_]bool{ false, true }) |active| for (self.group_views.items) |group| {
-                        if ((group.group == self.service.active) != active) continue;
+                        if (self.modal.view == group or (group.group == self.service.mainGroup()) != active) continue;
                         for (group.tabs.items) |tab| {
                             const serializer = registry.getEditorSerializer(tab.editorInput()) orelse continue;
                             if (!serializer.canSerialize(serializer.context, tab.editorInput())) continue;
@@ -470,6 +484,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             direction: Orientation,
             new_first: bool,
         ) !*GroupView {
+            if (self.modal.view == target) return error.SplitUnsupported;
             const group_direction: GroupDirection = switch (direction) {
                 .horizontal => if (new_first) .LEFT else .RIGHT,
                 .vertical => if (new_first) .UP else .DOWN,
@@ -537,7 +552,9 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn removeView(self: *Self, view: *GroupView) bool {
             if (self.group_views.items.len <= 1) return false;
             self.active_sash = null;
-            if (!grid.removeRoot(*GroupView, self.allocator, &self.root, view)) return false;
+            if (self.modal.view == view) {
+                self.modal.detach();
+            } else if (!grid.removeRoot(*GroupView, self.allocator, &self.root, view)) return false;
 
             for (self.group_views.items, 0..) |candidate, index| {
                 if (candidate == view) {
@@ -627,16 +644,25 @@ pub fn EditorPart(comptime GroupView: type) type {
             }) catch {};
             host.copy.discard(host.copy.context, tab);
 
+            if (self.modal.view == pane and pane.tabs.items.len == 0) {
+                const main = self.service.mainGroup();
+                self.service.activateGroup(main);
+                self.collapseGroup(pane, host);
+                if (self.viewForGroup(main)) |view| view.focus();
+                return;
+            }
+
             // A final empty group remains as the editor surface. Otherwise
             // close an empty group and activate the most recently used
             // nonempty group, before restoring its visible editor control.
+            if (self.modal.view == pane) self.modal.layout();
             if (pane.tabs.items.len == 0) {
                 const ordered = try self.service.getGroups(self.allocator, .MOST_RECENTLY_ACTIVE);
                 defer self.allocator.free(ordered);
                 for (ordered) |group| {
                     if (group == pane.group) continue;
                     const candidate = self.viewForGroup(group) orelse continue;
-                    if (candidate.tabs.items.len == 0) continue;
+                    if (candidate == self.modal.view or candidate.tabs.items.len == 0) continue;
                     if (self.maximized_group == pane) self.setMaximizedGroup(null);
                     self.service.activateGroup(group);
                     self.collapseGroup(pane, host);
@@ -753,6 +779,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Only the visible group is laid out when the group is maximized.
         pub fn layoutEditorArea(self: *Self, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
             for (self.group_views.items) |pane| {
+                if (self.modal.view == pane) {
+                    try pane.layoutEditorArea(self.modal.parent.?, .{}, true, false, colors, shortcuts);
+                    continue;
+                }
                 const visible = self.maximized_group == null or self.maximized_group == pane;
                 try pane.layoutEditorArea(self.grid_element.?, self.base.bounds.?, visible, show_tips, colors, shortcuts);
             }
@@ -772,6 +802,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.syncRects(self.root);
             if (self.maximized_group) |expanded| expanded.rect = self.contentRect();
             for (self.group_views.items) |view| {
+                if (self.modal.view == view) continue;
                 if (@hasDecl(GroupView, "updatePartOptions")) view.updatePartOptions(self.part_options.show_tabs, self.part_options.breadcrumbs_enabled);
                 view.layout();
                 if (@hasDecl(GroupView, "layoutDom")) if (self.grid_element) |parent| {
@@ -788,6 +819,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             var views: std.ArrayList(*GroupView) = .empty;
             errdefer views.deinit(allocator);
             try collectOrdered(GroupView, self.root, allocator, &views);
+            if (self.modal.view) |modal| try views.append(allocator, modal);
             return views.toOwnedSlice(allocator);
         }
 
@@ -807,7 +839,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn viewAt(self: *const Self, x: usize, y: usize) ?*GroupView {
-            if (self.maximized_group) |view| {
+            if (self.modal.view orelse self.maximized_group) |view| {
                 const rect = view.rect;
                 if (x >= rect.x.snap() and x < rect.right().snap() and y >= rect.y.snap() and y < rect.bottom().snap()) return view;
                 return null;
@@ -959,7 +991,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
-            if (@hasDecl(GroupView, "createContainer")) if (self.grid_element) |parent| try view.createContainer(parent);
+            const container = if (self.service.modal_group == group) self.modal.parent else self.grid_element;
+            if (@hasDecl(GroupView, "createContainer")) if (container) |parent| try view.createContainer(parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
             if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try view.attachTitleMenu(host);
             // Upstream `doCreateGroupView`: a focused group becomes the active

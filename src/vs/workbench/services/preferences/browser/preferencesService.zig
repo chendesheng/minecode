@@ -14,7 +14,8 @@ const IPreferencesService = @import("../common/preferences.zig").IPreferencesSer
 const preferences = @import("../common/preferences.zig");
 const preferencesModels = @import("../common/preferencesModels.zig");
 const preferencesInput = @import("../common/preferencesEditorInput.zig");
-const IEditorService = @import("../../editor/common/editorService.zig").IEditorService;
+const editor_service = @import("../../editor/common/editorService.zig");
+const IEditorService = editor_service.IEditorService;
 const TextFileService = @import("../../textfile/common/textFileService.zig").TextFileService;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const registry_mod = @import("../../../../platform/configuration/common/configurationRegistry.zig");
@@ -132,8 +133,9 @@ pub const PreferencesService = struct {
     /// Opens the Settings editor. `json_editor` keeps the JSON-file behavior;
     /// the default follows `workbench.settings.editor` like upstream.
     pub fn openSettings(self: *PreferencesService, options: preferences.ISettingsEditorOptions) !void {
-        const json_editor = options.json_editor or self.prefersJsonEditor();
-        if (json_editor) return self.openSettingsJson();
+        const json_editor = options.query == null and (options.json_editor orelse self.prefersJsonEditor());
+        const group = self.getEditorGroupFromOptions(options);
+        if (json_editor) return self.doOpenSettingsJson(group);
         const target = try self.targetFromOptions(options);
         const query = if (options.reveal_setting) |reveal| try std.fmt.allocPrint(self.allocator, "@id:{s}", .{reveal.key}) else options.query;
         defer if (options.reveal_setting != null and query != null) self.allocator.free(query.?);
@@ -141,7 +143,14 @@ pub const PreferencesService = struct {
         input.show_defaults = false;
         input.defaults = null;
         try input.setOptions(query, target);
-        try self.editor_service.openEditorInput(&input.base, .{ .pinned = true });
+        try self.editor_service.openEditorInput(&input.base, .{ .preferred_group = group });
+    }
+
+    fn getEditorGroupFromOptions(self: *PreferencesService, options: preferences.ISettingsEditorOptions) editor_service.PreferredGroup {
+        if (options.from_active_group and !options.open_to_side) return .source;
+        const mode = if (self.configuration) |config| config.getString(editor_service.USE_MODAL_EDITOR_SETTING) else null;
+        if (!std.mem.eql(u8, mode orelse "some", "off")) return .modal;
+        return if (options.open_to_side) .side else .active;
     }
 
     /// Opens the read-only default settings view. The terminal renders the
@@ -183,9 +192,13 @@ pub const PreferencesService = struct {
     }
 
     pub fn openSettingsJson(self: *PreferencesService) !void {
+        try self.doOpenSettingsJson(self.getEditorGroupFromOptions(.{}));
+    }
+
+    fn doOpenSettingsJson(self: *PreferencesService, group: editor_service.PreferredGroup) !void {
         const resource = try editableResource(self.settings_paths.*);
         try self.createIfNotExists(resource, empty_editable_settings_content);
-        try self.editor_service.openEditor(resource, .{});
+        try self.editor_service.openEditor(resource, .{ .preferred_group = group, .force_text = true });
     }
 
     /// Opens the read-only defaults as a virtual `vscode://defaultsettings`
@@ -216,7 +229,7 @@ pub const PreferencesService = struct {
         if (!textual) return error.KeybindingsEditorNotPorted;
         const resource = try editableResource(self.keybindings_paths.*);
         try self.createIfNotExists(resource, empty_keybindings_content);
-        try self.editor_service.openEditor(resource, .{});
+        try self.editor_service.openEditor(resource, .{ .preferred_group = self.getEditorGroupFromOptions(.{}) });
     }
 
     fn editableResource(paths: []const []const u8) ![]const u8 {

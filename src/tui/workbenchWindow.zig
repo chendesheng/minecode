@@ -3347,6 +3347,7 @@ pub const TerminalWorkbench = struct {
     /// have independent focus surfaces, so move between their registered
     /// layout containers only when the focused control has no next stop.
     pub fn handleTabFocus(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
+        if (self.part.modal.view != null) return false;
         if (event.mods.ctrl or event.mods.alt or self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible()) return false;
         const target = self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor();
         const configured = self.focus == .editor and if (target) |editor| editor.getTabFocusMode() else false;
@@ -6316,7 +6317,9 @@ pub const TerminalWorkbench = struct {
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,
+            .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
             .in_settings_editor = if (settings_pane) |pane| !pane.show_defaults else false,
+            .settings_search_has_value = if (settings_pane) |pane| pane.search_box.getValue().len != 0 else false,
             .in_settings_search = self.focus == .editor and if (settings_pane) |pane| pane.searchFocused() else false,
             .suggest_widget_visible = if (settings_pane) |pane| pane.suggestion_visible else false,
             .active_pane_id = if (multi_diff != null) @import("../vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else if (active) |tab| tab.pane_id orelse tab.input.editor_id orelse tab.input.type_id else "",

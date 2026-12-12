@@ -225,6 +225,9 @@ pub const SettingsEditor2 = struct {
             if (body.parent != parent) _ = try parent.appendChild(body);
             return;
         }
+        // Higher-numbered workbench sheets leave empty entries in the style
+        // table. A non-null classStyle alone cannot prove registration.
+        _ = try parent.document.registerSheet(settingsCss.sheet);
         const body = try parent.document.createElement(.div);
         _ = try parent.appendChild(body);
         self.body = body.retain();
@@ -322,6 +325,7 @@ pub const SettingsEditor2 = struct {
     }
 
     fn scheduleSearch(self: *SettingsEditor2, query: []const u8) !void {
+        if ((self.pending_query.items.len == 0) != (query.len == 0)) self.contextChanged();
         try self.pending_query.resize(self.allocator, query.len);
         @memcpy(self.pending_query.items, query);
         if (self.window) |window| {
@@ -544,7 +548,6 @@ pub const SettingsEditor2 = struct {
             .background = bg,
         });
         if (self.search_box.copy_support) |support| doc.copy_support = support;
-        if (doc.classStyle(settingsCss.base) == null) _ = try doc.registerSheet(settingsCss.sheet);
         self.search_box.color = if (palette) |p| p.colorOr("input.foreground", fg) else fg;
         const input_bg = self.themeColor("input.background", .{ 60, 60, 60 });
         self.search_box.background = input_bg;
@@ -1508,7 +1511,7 @@ pub const SettingsEditor2 = struct {
             self.status_message = "No settings file is available for this target.";
             return;
         };
-        try self.input.editor_service.openEditor(path, .{});
+        try self.input.editor_service.openEditor(path, .{ .preferred_group = .source, .force_text = true });
         self.status_message = "Opened the settings file for this value.";
     }
 

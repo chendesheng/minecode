@@ -20,7 +20,9 @@ const in_search: Expr = .{ .Defined = preferences.CONTEXT_SETTINGS_SEARCH_FOCUS 
 // The terminal Settings input handles suggestions locally, after global
 // bindings. Give its Escape handler the precedence of VS Code's hideSuggestWidget.
 const no_suggestions: Expr = .{ .Not = "suggestWidgetVisible" };
-const clear_search_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &in_search, &no_suggestions }) };
+// Yield Escape to the modal when the search field is already empty.
+const search_has_value: Expr = .{ .Defined = "settingsSearchHasValue" };
+const clear_search_when: Expr = .{ .And = @constCast(&[_]*const Expr{ &in_search, &no_suggestions, &search_has_value }) };
 
 const open_settings_id = "workbench.action.openSettings";
 const open_settings_keybinding = keybindings.IKeybindingRule{
@@ -169,7 +171,7 @@ fn openSettingsFromJson(_: *anyopaque, accessor: ServicesAccessor) !void {
     var query_buf: [512]u8 = undefined;
     const query = std.fmt.bufPrint(&query_buf, "@id:{s}", .{key}) catch return;
     const preferences_service = try service(accessor);
-    try preferences_service.openSettings(.{ .query = query });
+    try preferences_service.openSettings(.{ .query = query, .from_active_group = true });
 }
 
 fn openGlobalSettings(_: *anyopaque, accessor: ServicesAccessor) !void {

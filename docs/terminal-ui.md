@@ -367,9 +367,10 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   run flagged `from_paste` and never runs keybindings. A paste split across
   reads is held, start marker included, until its terminator arrives so its
   newlines are never decoded as ordinary Enter presses. Text runs borrow the
-  input buffer. Extended keyboard protocols (CSI u, kitty), key
-  release/repeat, legacy X10 mouse reports and terminal focus reporting are not
-  decoded yet.
+  input buffer. Simple modified printable ASCII reports use the same key
+  dispatch for CSI u and xterm modifyOtherKeys. The decoder does not negotiate
+  extended reporting or decode kitty subparameters, releases or repeats.
+  Legacy X10 mouse reports remain unsupported.
 
 ### 4.5 Select and option
 
@@ -2049,7 +2050,7 @@ Library constraints:
   Source Control and Extensions containers. There is no Settings container:
   upstream's
   Settings entry is the activity-bar gear action whose Settings item opens the
-  Settings editor as an editor tab. In the default layout Manage sits one cell
+  Settings editor in a centered modal by default. In the default layout Manage sits one cell
   above the foot of the rail, leaving a one-cell gap below it. With the
   activity bar at the top or bottom it sits at
   the right of a one-row title toolbar, including with the sidebar closed.
@@ -2181,8 +2182,15 @@ Library constraints:
   `ConfigurationEditing`/`jsonEditing` path: the target file is edited as text,
   so comments, key order and indentation survive (the former whole-file
   `std.json.Stringify` rewrite is gone).
-  The Settings editor is an editor tab rendered from the ported catalog:
-  - the search input owns the single visible caret. A Settings tab has no
+  Settings uses the editor pane registry in a floating group by default.
+  The workbench composites the main grid, a half-black backdrop, the modal
+  frame and the group before painting Quick Input, menus and dialogs. A
+  one-row title with move, maximize and close actions replaces pixel chrome.
+  Cell edges replace CSS shadows and resize sashes. The modal receives
+  pointer events before the surrounding workbench. Its content receives
+  coordinates relative to the mounted editor. The Settings UI renders
+  the ported catalog.
+  - the search input owns the single visible caret. A Settings pane has no
     code-editor control. The header shows the query count during search and
     the available User, Workspace and Folder targets;
   - the TOC is 24 cells wide and hides below 88 cells. It initially selects
@@ -2909,7 +2917,7 @@ listed in [DOM view bodies](#83-dom-view-bodies).
   `Range`/`Selection` facade are still absent; the internal
   `ui.text_selection` engine provides word, paragraph and programmatic
   sentence granularity. Keyboard events and focus are in; key
-  release/repeat, CSI u/kitty reports are not. Focus events are not cancelable
+  release/repeat and full kitty keyboard negotiation remain unsupported. Focus events are not cancelable
   and there are no `:focus`-style selectors; focus is explicit state plus
   listeners. Hiding or removing focusability from the focused element keeps it
   focused, matching Chrome's dynamic behavior; only removing the node clears

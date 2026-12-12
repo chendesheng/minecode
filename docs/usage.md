@@ -625,8 +625,17 @@ comments and trailing commas are accepted. The TUI profile lives at
 `Code/User` directory (`~/Library/Application Support/Code/User` on macOS,
 `~/.config/Code/User` on Linux, `%APPDATA%\Code\User` on Windows).
 
-Press `Ctrl+,` (or run **Preferences: Open Settings (UI)**) to open the Settings
-editor as an editor tab. **Manage → Settings** opens the same pane. The gear
+Press `Ctrl+,` or choose **Manage → Settings** to open Settings in a centered
+floating editor. **Preferences: Open Settings (UI)** always opens the graphical
+editor, even if `workbench.settings.editor` selects JSON. Both versions float
+by default. Set `workbench.editor.useModal` to `"off"` to open them as tabs.
+With an empty search, press `Esc`, click outside or use **×** to dismiss the
+pane. The terminal must send a distinct key sequence for `Ctrl+,`, such as
+CSI u or xterm modifyOtherKeys. The other title buttons move the editor into the main group (**↗**)
+or maximize and restore the pane (**□**). Drag the header to move it, or
+drag the sides or bottom to resize it.
+
+The gear
 sits just above the foot of the default activity bar (one blank cell below it)
 or at the top right when `workbench.activityBar.location` is `top` or
 `bottom`. Type to search, or click **Filter Settings** at the right end of

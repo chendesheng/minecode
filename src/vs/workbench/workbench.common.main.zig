@@ -200,6 +200,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, panel_actions.close_panel_action);
     try commands.registerAction(instantiation, panel_actions.toggle_maximized_panel_action);
     for (panel_actions.positioning_actions) |action| try commands.registerAction(instantiation, action);
+    for (@import("browser/parts/editor/editorCommands.zig").modalEditorCommands(contributions.groups)) |action| try commands.registerAction(instantiation, action);
     for (contributions.groups.closeEditorsActions()) |action| try commands.registerAction(instantiation, action);
     for (contributions.groups.tabActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.groups.unlockGroupAction());

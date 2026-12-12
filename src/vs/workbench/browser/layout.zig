@@ -513,6 +513,7 @@ pub const Layout = struct {
         self.layoutPart(.titlebar, geometry.titlebarRect());
         self.layout(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
         if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
+        geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, geometry.titlebarRect().bottom().snap());
     }
 
     fn layoutPart(self: *Layout, id: Parts, rect: ui.Rect) void {

@@ -389,7 +389,9 @@ pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
     const col = pane.rect.x.snap() + cell.col;
     const rect = workbench.geometry().workbenchGridLayout().editor;
-    if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= workbench.cols) return null;
+    if (workbench.part.modal.view == pane) {
+        if (row >= pane.rect.bottom().snap() or col >= pane.rect.right().snap()) return null;
+    } else if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= workbench.cols) return null;
     return .{ .row = row, .col = col };
 }
 
@@ -602,6 +604,7 @@ fn paintEditorGroups(self: *Workbench, ui_window: *ui.Window) !void {
         try renderPane(self, expanded);
     } else {
         for (self.part.group_views.items) |pane| {
+            if (pane == self.part.modal.view) continue;
             try renderPane(self, pane);
         }
     }
@@ -615,6 +618,11 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
             .no_folder = self.workspace.getWorkbenchState() == .EMPTY,
             .part_focused = self.focus == .statusbar,
         });
+    }
+    if (self.part.modal.view) |view| {
+        try self.part.modal.paint(self.ui_window, &self.frame.next, self.theme_palette);
+        try renderPane(self, view);
+        try self.ui_window.paintElementInto(view.dom.?.split_view, &self.frame.next);
     }
     if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, &self.frame.next, self.theme_palette);
     if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, &self.frame.next, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
@@ -1254,10 +1262,23 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return true;
 }
 
+pub fn handleModalEditorMouse(self: *Workbench, event: *const ui.MouseEvent) !bool {
+    const commands = @import("../vs/workbench/browser/parts/editor/editorCommands.zig");
+    const view = self.part.modal.view orelse return false;
+    switch (self.part.modal.handleMouse(event)) {
+        .content => return if (event.y < view.rect.y.snap() + view.chromeHeight()) handleTabMouse(self, event) else false,
+        .consume => {},
+        .close => try self.commands.execute(commands.CLOSE_MODAL_EDITOR_COMMAND_ID),
+        .maximize => try self.commands.execute(commands.TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID),
+        .move_to_main => try self.commands.execute(commands.MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID),
+    }
+    return true;
+}
+
 pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.layout.isVisible(.editor)) return false;
     if (handleTabDragMouse(self, event)) return true;
-    if (!WorkbenchGrid.Rects.inColumn(self.geometry().workbenchGridLayout().editor, event.x)) return false;
+    if (self.part.modal.view == null and !WorkbenchGrid.Rects.inColumn(self.geometry().workbenchGridLayout().editor, event.x)) return false;
 
     const pane = self.part.viewAt(event.x, event.y) orelse {
         self.clearTabHover();
@@ -2718,7 +2739,7 @@ pub fn handlePanelDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
 
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {
     if (!self.layout.isVisible(.editor)) return null;
-    const rect = self.geometry().workbenchGridLayout().editor;
+    const rect = if (self.part.modal.view) |modal| modal.rect else self.geometry().workbenchGridLayout().editor;
     if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return null;
     const surface = synchronizeEditorDom(self) catch return null;
     const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;

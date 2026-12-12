@@ -14,6 +14,7 @@ pub const workbench = @import("media/style_css.zig");
 pub const part = @import("media/part_css.zig");
 pub const gridview = @import("../../base/browser/ui/grid/gridview_css.zig");
 pub const splitview = @import("../../base/browser/ui/splitview/splitview_css.zig");
+pub const modal_editor = @import("parts/editor/media/modalEditorPart_css.zig");
 pub const editor_group = @import("parts/editor/media/editorgroupview_css.zig");
 
 /// Registers every workbench sheet. Safe to call once per document;
@@ -25,6 +26,7 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(gridview.sheet);
     _ = try doc.registerSheet(splitview.sheet);
     _ = try doc.registerSheet(editor_group.sheet);
+    _ = try doc.registerSheet(modal_editor.sheet);
 }
 
 test "workbench css: registers the part and search sheets" {
@@ -39,6 +41,7 @@ test "workbench css: registers the part and search sheets" {
     try std.testing.expectEqual(ui.Overflow.hidden, part_style.overflow.?);
     const editor_group_style = doc.classStyle(@backingInt(editor_group.Class.editor_group_container)).?;
     try std.testing.expect(editor_group_style.height != null);
+    try std.testing.expect(doc.classStyle(@backingInt(modal_editor.Class.modal_editor_title)).?.bold.?);
 }
 
 const editor_css = @import("../../editor/browser/editorCss.zig");

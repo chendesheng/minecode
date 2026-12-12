@@ -25,6 +25,17 @@ test "input: printable runs and control keys" {
     try std.testing.expect(ctrl_q.items[0].mods.ctrl);
 }
 
+test "input: modified printable chords include Ctrl+comma in both terminal encodings" {
+    const a = std.testing.allocator;
+    var keys = try decodeKeys(a, "\x1b[44;5u\x1b[27;5;44~\x1b[44;5:3u\x1b[?1u\x1b[44;50u\x1b[27;5;99999999~");
+    defer keys.deinit(a);
+    try std.testing.expectEqual(2, keys.items.len);
+    for (keys.items) |key| {
+        try std.testing.expectEqual(@as(u21, ','), key.key.char);
+        try std.testing.expectEqual(Modifiers{ .ctrl = true }, key.mods);
+    }
+}
+
 test "input: named keys and modifiers" {
     const allocator = std.testing.allocator;
     var events = try decodeKeys(allocator, "\x1b[A\x1b[3~\x1b[1;5C\x1b[5~\x1b[Z\x1b[24~\x1b[18~\x1b[18;2~\x1b[15;3~\x1b[15;4~");

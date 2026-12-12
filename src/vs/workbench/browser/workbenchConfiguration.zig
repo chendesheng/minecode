@@ -18,6 +18,19 @@
 /// Editor-tab and group settings read by the terminal workbench.
 pub const editor_layout_properties = [_]@import("../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{
+        .key = "workbench.editor.useModal",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "off" }, .{ .string = "some" }, .{ .string = "all" } },
+        .enum_descriptions = &.{
+            "Editors never open in a modal overlay.",
+            "Certain editors such as Settings and Keyboard Shortcuts may open in a centered modal overlay.",
+            "All editors open in a centered modal overlay.",
+        },
+        .description = "Controls whether editors open in a modal overlay.",
+        .default = .{ .string = "some" },
+        .scope = .WINDOW,
+    },
+    .{
         .key = "workbench.editor.showTabs",
         .value_type = "string",
         .enum_values = &.{ .{ .string = "multiple" }, .{ .string = "single" }, .{ .string = "none" } },

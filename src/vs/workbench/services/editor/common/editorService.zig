@@ -30,7 +30,11 @@ pub fn applyTextEditorSelection(options: *OpenOptions, selection: ITextEditorSel
     );
 }
 
+pub const USE_MODAL_EDITOR_SETTING = "workbench.editor.useModal";
+pub const PreferredGroup = enum { active, modal, side, source };
+
 pub const OpenOptions = struct {
+    preferred_group: PreferredGroup = .active,
     /// Preview editors are replaced by the next preview in the group.
     pinned: bool = true,
     preserve_focus: bool = false,

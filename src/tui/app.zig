@@ -1545,19 +1545,26 @@ const InputDelivery = struct {
                 if (terminal_workbench.handlePanelDragMouse(workbench, event)) return;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
-                if (terminal_workbench.handleTitlebarMouse(workbench, event)) return;
-                if (terminal_workbench.handleSashMouse(workbench, event)) return;
-                if (terminal_workbench.handleStatusbarMouse(workbench, event)) return;
-                if (terminal_workbench.handlePanelMouse(workbench, event)) return;
-                if (terminal_workbench.handleSidebarMouse(workbench, event)) {
-                    refresh_editor = false;
-                    return;
-                }
-                if (terminal_workbench.handleTabMouse(workbench, event)) return;
-                if (terminal_workbench.handleTerminalMouse(workbench, event)) return;
-                if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
-                    self.needs_render.* = true;
-                    return;
+                if (workbench.part.modal.view != null) {
+                    if (try terminal_workbench.handleModalEditorMouse(workbench, event)) {
+                        self.needs_render.* = true;
+                        return;
+                    }
+                } else {
+                    if (terminal_workbench.handleTitlebarMouse(workbench, event)) return;
+                    if (terminal_workbench.handleSashMouse(workbench, event)) return;
+                    if (terminal_workbench.handleStatusbarMouse(workbench, event)) return;
+                    if (terminal_workbench.handlePanelMouse(workbench, event)) return;
+                    if (terminal_workbench.handleSidebarMouse(workbench, event)) {
+                        refresh_editor = false;
+                        return;
+                    }
+                    if (terminal_workbench.handleTabMouse(workbench, event)) return;
+                    if (terminal_workbench.handleTerminalMouse(workbench, event)) return;
+                    if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
+                        self.needs_render.* = true;
+                        return;
+                    }
                 }
 
                 // The editor pane resolves text/pointer/resize shapes from

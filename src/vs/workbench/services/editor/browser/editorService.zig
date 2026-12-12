@@ -1111,6 +1111,20 @@ pub const EditorOpening = struct {
         self.pruneTabs(pane.group.id);
     }
 
+    fn findGroup(self: *EditorOpening, options: OpenOptions) !void {
+        try @import("../common/editorGroupFinder.zig").findGroup(self.group_actions, self.configuration, options);
+    }
+
+    fn restoreModalFocus(self: *EditorOpening, options: OpenOptions) void {
+        if (!options.preserve_focus) return;
+        if (self.part.modal.view) |view| self.part.service.activateGroup(view.group);
+    }
+
+    fn closeEmptyModal(self: *EditorOpening) void {
+        const view = self.part.modal.view orelse return;
+        if (view.group.model.count() == 0) self.part.collapseGroup(view, self.group_actions.transfer);
+    }
+
     /// Opens an input kept alive by its owning service. Preferences keeps
     /// its singleton input across closing and reopening the Settings pane.
     pub fn openInputEditor(self: *EditorOpening, input: *EditorInput, options: OpenOptions) !void {
@@ -1137,6 +1151,9 @@ pub const EditorOpening = struct {
     fn mountInput(self: *EditorOpening, input: *EditorInput, options: OpenOptions, consumed: *bool) !void {
         const registry = self.panes orelse return error.EditorPaneRegistryUnavailable;
         const descriptor = registry.getEditorPane(input.type_id) orelse return error.UnsupportedEditorInput;
+        try self.findGroup(options);
+        defer self.restoreModalFocus(options);
+        errdefer self.closeEmptyModal();
         const opened = try self.part.service.openEditor(input, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
         // Roll the group back before destroying a partially mounted tab.
         var owned_tab: ?*Tab = null;
@@ -1153,7 +1170,7 @@ pub const EditorOpening = struct {
                     if (control.set_input_options) |apply| apply(control.context, input);
                 }
                 try pane.activateTab(tab);
-                if (!options.preserve_focus) tab.focusEditor();
+                if (!options.preserve_focus) pane.focus();
             }
             self.pruneTabs(pane.group.id);
             return;
@@ -1166,7 +1183,7 @@ pub const EditorOpening = struct {
         mounted = true;
         owned_tab = null;
         try pane.activateTab(tab);
-        if (!options.preserve_focus) tab.focusEditor();
+        if (!options.preserve_focus) pane.focus();
         self.pruneTabs(pane.group.id);
     }
 
@@ -1256,6 +1273,11 @@ pub const EditorOpening = struct {
     fn openExistingInput(self: *EditorOpening, path: []const u8, existing: *FileEditorInput, options: OpenOptions) !void {
         const service = EditorService{ .part = self.part };
         if (service.findOpenFileInput(self.io, path)) |mounted| {
+            if (self.part.modal.view != null and !self.part.service.activeGroup().model.contains(.{ .input = &mounted.base }, .{})) {
+                const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+                const editor = try Editor.createViewFromDocument(mounted.document, size.width, size.height, .{ .reserve_scrollbar = true });
+                return self.openCreatedTextEditor(path, editor, options);
+            }
             try self.finishTextEditorOpen(path, try service.openExistingFileInput(mounted, options), options);
         } else {
             const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
@@ -1348,6 +1370,9 @@ pub const EditorOpening = struct {
     }
 
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
+        try self.findGroup(options);
+        defer self.restoreModalFocus(options);
+        errdefer self.closeEmptyModal();
         self.cancelPendingDiff();
         self.history.recordActiveNavigation(.USER);
         if (self.resourceInputFactory(path, options)) |factory| {
@@ -1406,6 +1431,7 @@ pub const EditorOpening = struct {
                 // dispose the source before this transaction can use it.
                 var open_options = item.options;
                 open_options.pinned = true;
+                open_options.preferred_group = .source;
                 try self.openPathWithOptions(item.resource, open_options);
                 replacement = destination.activeTab();
             }
@@ -1459,6 +1485,11 @@ pub const EditorOpening = struct {
     }
 
     pub fn requestOpenPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) void {
+        self.findGroup(options) catch |err| {
+            self.setStatusHint("Open failed: {s}", .{@errorName(err)});
+            return;
+        };
+        defer self.restoreModalFocus(options);
         const previous_read = self.takePendingOpen();
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
@@ -1704,6 +1735,10 @@ pub const EditorOpening = struct {
         const job = self.pending_open.?;
         std.debug.assert(job.read == read);
         self.pending_open = null;
+        defer self.closeEmptyModal();
+        defer self.restoreModalFocus(job.options);
+        if (self.part.modal.view != null and job.options.preserve_focus and job.options.preferred_group == .active)
+            self.part.service.activateGroup(self.part.service.mainGroup());
         defer read.destroy();
         var loaded = read.awaitResult() catch |err| {
             self.setStatusHint("Open failed: {s}", .{@errorName(err)});

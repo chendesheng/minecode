@@ -363,7 +363,7 @@ pub const GroupActions = struct {
         try self.splitActiveInDirection(if (self.preferredSideBySideDirection() == .RIGHT) .DOWN else .RIGHT);
     }
 
-    fn action(self: *GroupActions, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) actions.Action2 {
+    pub fn action(self: *GroupActions, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) actions.Action2 {
         return self.actionWithOptions(id, title, run, args, true);
     }
 
@@ -585,6 +585,22 @@ pub const GroupActions = struct {
     pub fn closeEditor(self: *GroupActions, pane: *GroupView, tab: *Tab) !void {
         if (self.dialog_service.hasDialog() or tab.input.hasCapability(Capabilities.CannotClose)) return;
         try pane.handleCloseConfirmation(tab, self.dialog_service.*, self.close_host);
+    }
+
+    pub fn closeModalEditor(self: *GroupActions) !void {
+        const view = self.part.modal.view orelse return;
+        if (view.tabs.items.len == 0) return self.part.collapseGroup(view, self.transfer);
+        try view.closeEditors(view.tabs.items, self.dialog_service.*, self.close_host);
+    }
+
+    pub fn toggleModalEditorMaximized(self: *GroupActions) !void {
+        if (self.part.modal.view != null) self.part.modal.toggleMaximized();
+    }
+
+    pub fn moveModalEditorToMain(self: *GroupActions) !void {
+        const view = self.part.modal.view orelse return;
+        const main = self.part.viewForGroup(self.part.service.mainGroup()) orelse return;
+        try self.part.mergeGroup(view, main, self.transfer);
     }
 
     pub fn closeActiveEditor(self: *GroupActions) !void {

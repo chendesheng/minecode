@@ -10,9 +10,9 @@
 //! from the input buffer, so dispatch an event before reusing that buffer.
 //!
 //! Terminals report key presses, not releases or repeats, so every key event
-//! here is a `key_down`. Extended keyboard reports (CSI u / kitty) are not
-//! enabled; the sequences handled are what a normal xterm-compatible terminal
-//! sends.
+//! here is a `key_down`. TermDOM's coded-key path is adapted for modified
+//! printable ASCII (CSI u and xterm modifyOtherKeys), without negotiating
+//! extended reporting or synthesizing release events.
 
 const std = @import("std");
 const event = @import("../dom/event.zig");
@@ -428,12 +428,33 @@ fn parseModifiers(params: []const u8) Modifiers {
     if (std.mem.indexOfScalar(u8, params, ';') == null) return .{};
     const encoded = parseLast(params) orelse return .{};
     if (encoded < 2) return .{};
+    return decodeModifiers(encoded);
+}
+
+fn decodeModifiers(encoded: usize) Modifiers {
     const bits = encoded - 1;
     return .{
         .shift = (bits & 1) != 0,
         .alt = (bits & 2) != 0,
         .ctrl = (bits & 4) != 0,
     };
+}
+
+// Ctrl+punctuation often has no legacy control byte. Keep the browser key
+// and modifiers separate for dispatch, just as for modified cursor keys.
+fn decodeCodedKey(csi: Token.Csi) ?KeyEvent {
+    if (csi.intermediate.len != 0) return null;
+    var fields = std.mem.splitScalar(u8, csi.parameters, ';');
+    const first = fields.next() orelse return null;
+    const modifier = fields.next() orelse return null;
+    const code = if (csi.final == 'u') first else fields.next() orelse return null;
+    if (fields.next() != null) return null;
+    const encoded = std.fmt.parseUnsigned(usize, modifier, 10) catch return null;
+    if (encoded < 2 or encoded > 8) return null;
+    const cp = std.fmt.parseUnsigned(u8, code, 10) catch return null;
+    if (cp < 0x20 or cp > 0x7e) return null;
+    const mods = decodeModifiers(encoded);
+    return .{ .key = .{ .char = if (mods.shift) std.ascii.toUpper(cp) else cp }, .mods = mods };
 }
 
 fn decodeCsi(
@@ -452,6 +473,10 @@ fn decodeCsi(
 
     if ((csi.final == 'I' or csi.final == 'O') and csi.parameters.len == 0 and csi.intermediate.len == 0) {
         try result.append(allocator, .{ .focus = csi.final == 'I' });
+        return;
+    }
+    if (csi.final == 'u' or (csi.final == '~' and std.mem.startsWith(u8, csi.parameters, "27;"))) {
+        if (decodeCodedKey(csi)) |key| try result.append(allocator, .{ .key = key });
         return;
     }
     const mods = parseModifiers(csi.parameters);

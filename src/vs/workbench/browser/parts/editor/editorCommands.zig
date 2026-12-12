@@ -9,6 +9,33 @@ const GroupActions = @import("editorActions.zig").GroupActions;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
+const in_modal = Expr{ .Defined = "editorPartModal" };
+const no_suggestions = Expr{ .Not = "suggestWidgetVisible" };
+const no_editor_focus = Expr{ .Not = "editorFocus" };
+const editor_focus = Expr{ .Defined = "editorFocus" };
+const close_when = Expr{ .And = @constCast(&[_]*const Expr{ &in_modal, &no_suggestions, &no_editor_focus }) };
+const close_text_when = Expr{ .And = @constCast(&[_]*const Expr{ &in_modal, &no_suggestions, &editor_focus }) };
+pub const CLOSE_MODAL_EDITOR_COMMAND_ID = "workbench.action.closeModalEditor";
+pub const MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID = "workbench.action.moveModalEditorToMain";
+pub const TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID = "workbench.action.toggleModalEditorMaximized";
+
+pub fn modalEditorCommands(groups: *GroupActions) [3]@import("../../../../platform/actions/common/actions.zig").Action2 {
+    var close = groups.action(CLOSE_MODAL_EDITOR_COMMAND_ID, "Close Modal Editor", GroupActions.closeModalEditor, .{});
+    close.command.precondition = &in_modal;
+    close.keybindings = &.{
+        .{ .id = CLOSE_MODAL_EDITOR_COMMAND_ID, .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + 10, .when = &close_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
+        .{ .id = CLOSE_MODAL_EDITOR_COMMAND_ID, .weight = @backingInt(bindings.KeybindingWeight.EditorContrib) - 1, .when = &close_text_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
+    };
+    var toggle = groups.action(TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID, "Maximize Modal Editor", GroupActions.toggleModalEditorMaximized, .{});
+    toggle.command.precondition = &in_modal;
+    var move = groups.action(MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID, "Open Modal Editor in Main Window", GroupActions.moveModalEditorToMain, .{});
+    move.command.precondition = &in_modal;
+    return .{ close, toggle, move };
+}
+
 pub const REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID = "reopenActiveEditorWith";
 
 pub const ReopenActiveEditorWithArgs = struct {

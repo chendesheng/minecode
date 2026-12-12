@@ -1466,10 +1466,29 @@ in [terminal-ui.md](terminal-ui.md).
   keybinding files, and reloads automatically. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
   missing.
-  The Settings editor is ported as an editor tab registered through the new
+  The Settings UI and JSON use the preferences service's preferred group.
+  With `workbench.editor.useModal` set to its default `some`, the editor
+  service opens a shared `ModalEditorPart` over the main editor grid.
+  `off` uses the main group. Switching between the UI and JSON from
+  within the editor preserves its group. The modal has its own registered
+  group view and keeps the underlying tabs mounted. It is excluded from
+  saved grids, recent group IDs and editor mementos. Closing uses the normal
+  editor confirmation flow. The title offers move to main, maximize and
+  close. The terminal uses a one-row header and cell edges, with 8 × 16
+  cell metrics for the browser's pixel constraints. The default size is
+  80% of the available window. Position and size survive reopening in the
+  window. Profile persistence, auxiliary windows and the browser's
+  modal sidebar and header context menu are not ported. The `all` mode
+  covers normal path and registered pane opens, with tabs for multiple
+  editors. Specialized open paths such as diffs retain their existing routing.
+
+  The Settings editor is registered through the
   `EditorPaneRegistry`/`EditorPaneDescriptor` (`editorPaneRegistry.zig`), the
   terminal equivalent of upstream's editor-pane registry (`Ctrl+,` and
-  `workbench.action.openSettings`). It builds its catalog from the
+  `workbench.action.openSettings`). The terminal input adapter decodes
+  modified printable ASCII reported by CSI u and xterm modifyOtherKeys
+  into ordinary key events, allowing `Ctrl+,` to reach this registration
+  without enabling extended keyboard mode. Settings builds its catalog from the
   configuration registry, renders the upstream TOC/group/setting list with the
   user/workspace/folder target selector, filters with the local search
   provider and debounces the query on the window deadline queue.
@@ -1745,8 +1764,7 @@ in [terminal-ui.md](terminal-ui.md).
   local extension inventory described in [Using minecode](usage.md#extensions-side-panel). `Alt-1..4` switches containers
   while the side panel has focus. There is no Settings container: upstream's
   Settings entry is the `workbench.actions.manage` activity-bar gear, an
-  action whose Settings item opens the Settings editor as an editor tab, not a
-  view container. The Settings editor itself is ported (see the configuration
+  action whose Settings item opens the same floating editor. The Settings editor itself is ported (see the configuration
   section) and opens through `Ctrl+,`, the command palette, and the
   `workbench.action.openSettings` menu registration. The painted activity-bar
   gear, one cell above the rail's bottom edge, hosts the global
@@ -3458,8 +3476,7 @@ a palette item.
   the same editor memento automatically for profile-backed windows.
   Dirty contents are kept separately by the working-copy backup service
   and applied to file and untitled models during restoration. Side-by-side/diff inputs exist at the workbench
-  layer while the TUI tab strip remains single-editor; the Settings editor is
-  still a placeholder. Quick open
+  layer while the TUI tab strip remains single-editor. Quick open
   searches
   workspace files and the TUI command table; extension-contributed commands and
   files outside the workspace are not reachable through it yet.

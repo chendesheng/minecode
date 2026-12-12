@@ -193,6 +193,7 @@ pub const EditorGroupsService = struct {
     allocator: Allocator,
     groups: std.ArrayList(*EditorGroup),
     active: *EditorGroup,
+    modal_group: ?*EditorGroup = null,
     on_did_visible_editors_change: Emitter(void),
     on_did_active_editor_change: Emitter(?*EditorInput),
     // Multiplex each IEditorGroup.onDidModelChange without retaining a group
@@ -293,6 +294,20 @@ pub const EditorGroupsService = struct {
         return group;
     }
 
+    pub fn mainGroup(self: *const EditorGroupsService) *EditorGroup {
+        for (self.most_recent_active_groups.items) |group| {
+            if (group != self.modal_group) return group;
+        }
+        return self.groups.items[0];
+    }
+
+    pub fn createModalGroup(self: *EditorGroupsService) !*EditorGroup {
+        if (self.modal_group) |group| return group;
+        const group = try self.createGroup(.{});
+        self.modal_group = group;
+        return group;
+    }
+
     pub fn removeGroup(self: *EditorGroupsService, group: *EditorGroup) !void {
         if (self.groups.items.len <= 1) return error.LastGroup;
         const index = self.indexOf(group) orelse return error.GroupNotFound;
@@ -306,6 +321,7 @@ pub const EditorGroupsService = struct {
         }
         self.updateMostRecentActive(group, false);
         _ = self.groups.orderedRemove(index);
+        if (self.modal_group == group) self.modal_group = null;
 
         group.model.deinit();
         self.allocator.destroy(group);
@@ -364,29 +380,36 @@ pub const EditorGroupsService = struct {
         return .{ .group = group, .result = result };
     }
 
-    /// Serializes all groups in creation order plus the active group index.
+    /// Only the main editor part participates in grid restoration.
     pub fn serializePart(
         self: *EditorGroupsService,
         allocator: Allocator,
         registry: *editor_factory.EditorFactoryRegistry,
     ) !SerializedEditorPart {
-        const groups = try allocator.alloc(group_mod.SerializedEditorGroupModel, self.groups.items.len);
+        const groups = try allocator.alloc(group_mod.SerializedEditorGroupModel, self.groups.items.len - @as(usize, @intFromBool(self.modal_group != null)));
         var initialized: usize = 0;
         errdefer {
             for (groups[0..initialized]) |*group| group.deinit(allocator);
             allocator.free(groups);
         }
-        for (self.groups.items, 0..) |group, index| {
-            groups[index] = try group.model.serialize(allocator, registry);
+        const active = self.mainGroup();
+        var active_index: usize = 0;
+        for (self.groups.items) |group| {
+            if (group == self.modal_group) continue;
+            if (group == active) active_index = initialized;
+            groups[initialized] = try group.model.serialize(allocator, registry);
             initialized += 1;
         }
 
-        const recent = try allocator.alloc(GroupIdentifier, self.most_recent_active_groups.items.len);
-        for (recent, self.most_recent_active_groups.items) |*id, group| id.* = group.id;
+        var recent: std.ArrayList(GroupIdentifier) = .empty;
+        errdefer recent.deinit(allocator);
+        for (self.most_recent_active_groups.items) |group| {
+            if (group != self.modal_group) try recent.append(allocator, group.id);
+        }
         return .{
             .groups = groups,
-            .active_group = self.indexOf(self.active) orelse 0,
-            .most_recent_active_groups = recent,
+            .active_group = active_index,
+            .most_recent_active_groups = try recent.toOwnedSlice(allocator),
         };
     }
 
