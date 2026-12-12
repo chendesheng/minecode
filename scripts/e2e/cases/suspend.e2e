@@ -18,5 +18,17 @@ expect screen() "Changed SuspendFixtureText"
 # The resumed process still accepts input and can save.
 type Ctrl+S
 expect file("suspend.txt") equals "Changed SuspendFixtureText\n"
+
+# While the editor is stopped the shell is an ordinary terminal, so it can
+# change the same file from outside. The clean buffer must reload that change
+# after fg, without an external sh/signal helper.
+type Ctrl+Z
+expect app() suspended
+type "printf 'ExternalAfterResume\\n' > suspend.txt" Enter
+expect file("suspend.txt") equals "ExternalAfterResume\n"
+type "fg" Enter
+expect app() running
+expect screen(.editor) "ExternalAfterResume"
+expect-not screen(.editor) "Changed SuspendFixtureText"
 type Alt+Q
 expect app() stopped
