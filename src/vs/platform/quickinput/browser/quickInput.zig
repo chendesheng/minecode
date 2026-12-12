@@ -19,6 +19,54 @@ const QuickPickItem = quick_input.QuickPickItem;
 const Item = quick_input.Item;
 const ItemActivation = quick_input.ItemActivation;
 const observableModule = @import("../../../base/common/observableInternal/observables/observableValue.zig");
+const dispatch = @import("../../../base/common/windowDispatch.zig");
+const IConfigurationService = @import("../../configuration/common/configuration.zig").IConfigurationService;
+
+/// Mouse placement from QuickInputHoverDelegate. A window deadline replaces
+/// the managed hover timeout. Keep only the row index until it fires, never
+/// a borrowed provider description or a node from the virtualized list.
+pub const QuickInputHoverDelegate = struct {
+    configuration: ?*const IConfigurationService = null,
+    deadline: dispatch.Task = .{},
+    target: ?usize = null,
+    x: usize = 0,
+    y: usize = 0,
+    visible: bool = false,
+
+    pub fn bind(self: *QuickInputHoverDelegate, window: ?*dispatch.Queue, configuration: ?*const IConfigurationService) void {
+        self.configuration = configuration;
+        self.deadline = .{ .queue = window, .context = self, .run = show };
+    }
+
+    pub fn enter(self: *QuickInputHoverDelegate, index: usize, x: usize, y: usize) void {
+        const queue = self.deadline.queue orelse return;
+        if (self.target == index) return;
+        self.hide();
+        self.target = index;
+        self.x = x;
+        self.y = y;
+        var delay: i64 = if (@import("builtin").os.tag == .macos) 1500 else 500;
+        if (self.configuration) |config| {
+            if (config.getValue("workbench.hover.delay")) |value| {
+                if (value.* == .integer) delay = @max(0, value.integer);
+            }
+        }
+        self.deadline.schedule(@import("../../../base/common/timeCompat.zig").milliTimestamp(queue.io) +| delay);
+    }
+
+    fn show(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *QuickInputHoverDelegate = @ptrCast(@alignCast(context));
+        self.visible = true;
+        return true;
+    }
+
+    pub fn hide(self: *QuickInputHoverDelegate) void {
+        if (self.target == null) return;
+        self.deadline.cancel();
+        self.target = null;
+        self.visible = false;
+    }
+};
 
 pub const QuickPick = struct {
     io: std.Io,
@@ -327,8 +375,11 @@ pub const QuickPick = struct {
             if (delta > 0) self.focusFirst() else self.focusLast();
             return;
         };
-        const next = @mod(@as(isize, @intCast(row)) + delta, @as(isize, @intCast(self.rows.items.len)));
-        self.setActiveIndex(self.rows.items[@intCast(next)]);
+        const next = if (self.can_select_many)
+            offsetClamped(row, delta, self.rows.items.len - 1)
+        else
+            @as(usize, @intCast(@mod(@as(isize, @intCast(row)) + delta, @as(isize, @intCast(self.rows.items.len)))));
+        self.setActiveIndex(self.rows.items[next]);
     }
 
     fn movePage(self: *QuickPick, delta: isize) void {

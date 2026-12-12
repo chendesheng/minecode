@@ -22,6 +22,10 @@
 // paint, because an SGR underline over the existing input glyphs cannot be
 // expressed without overwriting them. The rounded frame still uses the native
 // cell-border protocol when available and box-drawing glyphs otherwise.
+// Multi-select uses one row for the filter, count badge and OK button. The
+// badge gives way to the filter on narrow terminals. The list takes keyboard
+// focus on navigation, with Ctrl+Space retained as a terminal toggle shortcut.
+// Description hovers use the upstream plain-text fallback in a single row.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -55,6 +59,16 @@ pub const Layout = struct {
     inset: usize = 0,
     header_rows: usize = 0,
     footer_rows: usize = 0,
+    ok_width: usize = 0,
+
+    fn filterWidth(self: Layout) usize {
+        return self.content().width -| (if (self.ok_width > 0) self.ok_width + 1 else 0);
+    }
+
+    fn overOk(self: Layout, x: usize, y: usize) bool {
+        const inner = self.inputContent();
+        return y == inner.y and x >= inner.x + inner.width - self.ok_width and x < inner.x + inner.width;
+    }
 
     fn inputContent(self: Layout) Layout {
         var result = self.content();
@@ -79,6 +93,13 @@ pub const Styles = struct {
     focus_border: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
     widget_border: ui.Color = .{ .r = 69, .g = 69, .b = 69 },
     input_background: ui.Color = base_background,
+    badge_background: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
+    badge_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
+    button_background: ui.Color = .{ .r = 14, .g = 99, .b = 156 },
+    button_hover_background: ui.Color = .{ .r = 17, .g = 119, .b = 187 },
+    button_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
+    hover_widget_background: ui.Color = .{ .r = 45, .g = 45, .b = 45 },
+    hover_widget_foreground: ui.Color = base_foreground,
     picker_group_border: ui.Color = base_dim_foreground,
     keybinding_background: ui.Color = .{ .r = 55, .g = 55, .b = 55 },
     keybinding_foreground: ui.Color = base_foreground,
@@ -108,6 +129,8 @@ pub const QuickPickWidget = struct {
     caps: ui.cell_border.Capabilities = .{},
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
+    list_focused: bool = false,
+    ok_focused: bool = false,
     focused_button: ?struct { item: ?usize, index: usize } = null,
     progress_frame: ?usize = null,
     scrollbar: ?ScrollbarState = null,
@@ -125,6 +148,7 @@ pub const QuickPickWidget = struct {
     dom_dirty: bool = true,
     layout: Layout = .{},
     hover_index: ?usize = null,
+    description_hover: @import("./quickInput.zig").QuickInputHoverDelegate = .{},
     syncing: bool = false,
     active_picker: ?*QuickPick = null,
     /// Resolved per-row icon presentation supplied by the workbench.
@@ -156,6 +180,7 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn deinit(self: *QuickPickWidget) void {
+        self.description_hover.hide();
         self.controller.deinit();
         self.input.deinit();
         self.allocator.destroy(self);
@@ -168,7 +193,9 @@ pub const QuickPickWidget = struct {
         cols: usize,
         rows: usize,
     ) Layout {
-        var width: usize = @min(cols -| 2, 80);
+        // Leave room for a 63-cell prompt beside the count and OK on wide screens.
+        const max_width: usize = if (picker.can_select_many) 86 else 80;
+        var width: usize = @min(cols -| 2, max_width);
         width = @max(width, @min(cols, 20));
         if (width > cols) width = cols;
 
@@ -176,7 +203,8 @@ pub const QuickPickWidget = struct {
         const extra = rows -| (1 + 2 * inset);
         const header: usize = if ((picker.title.len > 0 or picker.buttons.len > 0) and extra > 0) 1 else 0;
         const footer: usize = if ((picker.prompt.len > 0 or picker.validation_message.len > 0 or self.focused_button != null) and extra > header) 1 else 0;
-        const list_rows: usize = @min(picker.rows.items.len, 15, extra -| (header + footer));
+        const max_rows: usize = if (picker.can_select_many) @max(1, rows * 2 / 5) else 15;
+        const list_rows: usize = @min(picker.rows.items.len, max_rows, extra -| (header + footer));
         const height = @min(rows, 1 + list_rows + header + footer + 2 * inset);
         self.layout = .{
             .inset = inset,
@@ -187,6 +215,7 @@ pub const QuickPickWidget = struct {
             .list_rows = list_rows,
             .header_rows = header,
             .footer_rows = footer,
+            .ok_width = if (picker.can_select_many and width - 2 * inset >= 8) 4 else 0,
         };
         picker.page_size = @max(list_rows, 1);
         return self.layout;
@@ -223,7 +252,7 @@ pub const QuickPickWidget = struct {
             try self.buildDom(doc, root, picker, layout);
             if (self.input.currentNode()) |input| {
                 const active = doc.focusedElement();
-                const focus_input = self.focused_action == null and self.focused_button == null;
+                const focus_input = self.focused_action == null and self.focused_button == null and !self.ok_focused and !self.list_focused;
                 if (focus_input and (opening or active == root or active == input)) {
                     _ = doc.focus(input);
                 } else if (!focus_input and active == input) {
@@ -242,7 +271,6 @@ pub const QuickPickWidget = struct {
         const full_y = content.y - layout.y;
         const full_width = content.width;
         const full_height = content.height;
-        try self.buildFrame(doc, root, layout);
 
         if (layout.header_rows > 0) {
             const count = buttonCount(picker.buttons, full_width);
@@ -261,7 +289,23 @@ pub const QuickPickWidget = struct {
         const inner = layout.inputContent();
         const inner_x = inner.x - layout.x;
         const inner_y = inner.y - layout.y;
-        try self.buildInput(doc, root, inner_x, inner_y, inner.width);
+        const filter_width = layout.filterWidth();
+        var text_width = filter_width;
+        if (picker.can_select_many) {
+            var buffer: [32]u8 = undefined;
+            const count = try std.fmt.bufPrint(&buffer, "{d} Selected", .{picker.checked_ids.items.len});
+            const badge_width = count.len + 2;
+            if (filter_width >= badge_width + 5) {
+                text_width -= badge_width;
+                _ = try overlayLabel(doc, root, inner_x + text_width, inner_y, badge_width, count, "count", self.colors.badge_foreground, self.colors.badge_background);
+            }
+            if (layout.ok_width > 0) {
+                const ok = try overlayLabel(doc, root, inner_x + inner.width - layout.ok_width, inner_y, layout.ok_width, "OK", "ok", self.colors.button_foreground, if (self.ok_focused) self.colors.button_hover_background else self.colors.button_background);
+                try ok.setAttribute("role", "button");
+                try ok.setHoverStyle(.{ .background = self.colors.button_hover_background });
+            }
+        }
+        try self.buildInput(doc, root, inner_x, inner_y, text_width);
         if (self.caps.has(.round)) {
             const focus = try doc.createElement(.div);
             focus.asElement().pointer_events = false;
@@ -269,7 +313,7 @@ pub const QuickPickWidget = struct {
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(inner_x) },
                 .top = .{ .cells = @floatFromInt(inner_y) },
-                .width = .{ .cells = @floatFromInt(inner.width) },
+                .width = .{ .cells = @floatFromInt(filter_width) },
                 .height = .{ .cells = 1 },
                 .border = ui.EdgeDecl.all(2),
                 .border_style = .rounded,
@@ -281,19 +325,48 @@ pub const QuickPickWidget = struct {
         try self.buildList(doc, root, picker, layout, inner_y);
         try self.buildScrollbar(doc, root, layout, inner_x, inner_y, inner.width);
         try self.buildProgress(doc, root, layout);
+        // Full-width list rows would otherwise paint over the frame edges.
+        try self.buildFrame(doc, root, layout);
+        const hover = &self.description_hover;
+        if (hover.visible and layout.list_rows > 1) {
+            const index = hover.target orelse return;
+            if (index >= picker.items.items.len or picker.items.items[index] != .item) return;
+            const text = picker.items.items[index].item.description;
+            const width = @min(inner.width, textWidth(text) + 2);
+            const x = @min(hover.x, inner.width - width);
+            const y = if (hover.y < layout.list_rows) hover.y + 1 else hover.y -| 1;
+            const node = try overlayLabel(doc, root, inner_x + x, inner_y + y, width, text, "description-hover", self.colors.hover_widget_foreground, self.colors.hover_widget_background);
+            node.setPointerEvents(false);
+        }
+    }
+
+    fn overlayLabel(doc: *ui.Document, parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, part: []const u8, fg: ui.Color, bg: ui.Color) !*ui.Node {
+        const node = try doc.createElement(.div);
+        try node.addClass(css.Class.overlay_label);
+        try node.setAttribute("data-part", part);
+        try node.setStyle(.{
+            .left = .{ .cells = @floatFromInt(x) },
+            .top = .{ .cells = @floatFromInt(y) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .color = fg,
+            .background = bg,
+        });
+        _ = try node.appendChild(try doc.createText(text));
+        _ = try parent.appendChild(node);
+        return node;
     }
 
     fn buildFrame(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, layout: Layout) !void {
         if (layout.inset == 0) return;
         const border = self.styles.widget_border;
         const frame = try doc.createElement(.div);
+        frame.setPointerEvents(false);
         var frame_style = ui.Style{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(layout.width) },
             .height = .{ .cells = @floatFromInt(layout.height) },
-            .background = self.colors.background,
             .overflow = .hidden,
         };
         if (self.caps.has(.round)) {
@@ -504,7 +577,10 @@ pub const QuickPickWidget = struct {
                 &.{},
                 css.Class.checkbox,
             );
-            if (checkbox) |node| try node.setAttribute("data-part", "checkbox");
+            if (checkbox) |node| {
+                try node.setAttribute("data-part", "checkbox");
+                try node.setAttribute("aria-checked", if (checked) "true" else "false");
+            }
         }
 
         const rows = try doc.createElement(.div);
@@ -520,7 +596,10 @@ pub const QuickPickWidget = struct {
         try icon_label.addClass(css.Class.icon_label);
         _ = try line.appendChild(icon_label);
 
-        if (entry.file_icon) {
+        if (entry.icon) |icon| {
+            if (try appendFlexGlyph(doc, icon_label, self.iconText(icon), .{ .fg = detail_fg }, css.Class.icon)) |node|
+                try node.setAttribute("data-part", "icon");
+        } else if (entry.file_icon) {
             if (self.file_icon_provider) |provider| {
                 if (provider.resolve(provider.context, entry.label)) |icon| {
                     if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
@@ -747,6 +826,10 @@ pub const QuickPickWidget = struct {
         fp.addStr(picker.placeholder);
         fp.addBool(picker.busy);
         fp.addBool(picker.can_select_many);
+        fp.addInt(picker.checked_ids.items.len);
+        fp.addBool(self.ok_focused);
+        fp.addBool(self.list_focused);
+        fp.addBool(self.description_hover.visible);
         fp.addBool(picker.password);
         fp.addBool(picker.enabled);
         if (picker.active_index) |index| {
@@ -779,6 +862,7 @@ pub const QuickPickWidget = struct {
                     fp.addStr(entry.description);
                     fp.addStr(entry.detail);
                     fp.addBool(entry.file_icon);
+                    if (entry.icon) |icon| fp.addStr(self.iconText(icon));
                     fp.addInt(entry.keycaps.len);
                     for (entry.keycaps) |key| fp.addStr(key);
                     fp.addInt(entry.actions.len);
@@ -879,11 +963,14 @@ pub const QuickPickWidget = struct {
         self.scrollbar = null;
         self.scrollbar_visible = false;
         self.focused_action = null;
+        self.ok_focused = false;
+        self.list_focused = false;
         self.focused_button = null;
         self.progress_frame = null;
     }
 
     pub fn leaveList(self: *QuickPickWidget) void {
+        self.description_hover.hide();
         self.over_list = false;
         self.over_thumb = false;
         self.hover_index = null;
@@ -920,7 +1007,7 @@ pub const QuickPickWidget = struct {
     fn advanceButton(self: *QuickPickWidget, picker: *QuickPick, backward: bool) bool {
         const width = self.layout.inputContent().width;
         const top = buttonCount(picker.buttons, width);
-        const row = if (picker.activeItem()) |item| buttonCount(item.buttons, width -| 2 -| (if (picker.can_select_many) @as(usize, 4) else 0)) else 0;
+        const row = if (picker.activeItem()) |item| buttonCount(item.buttons, width -| 2 -| (if (picker.can_select_many) @as(usize, 2) else 0)) else 0;
         const total = top + row;
         if (total == 0) return false;
         const current: ?usize = if (self.focused_button) |focus| if (focus.item == null) focus.index else top + focus.index else null;
@@ -935,6 +1022,7 @@ pub const QuickPickWidget = struct {
 
     /// Handles one key. Returns true when the picker consumed it.
     pub fn handleKey(self: *QuickPickWidget, picker: *QuickPick, event: *ui.KeyEvent) bool {
+        self.description_hover.hide();
         self.active_picker = picker;
         self.syncInput(picker);
         if (event.key == .escape) {
@@ -943,7 +1031,12 @@ pub const QuickPickWidget = struct {
         }
         if (!picker.enabled) return true;
         if (event.key == .tab) {
+            self.list_focused = false;
             if (self.advanceButton(picker, event.mods.shift)) return true;
+            if (self.layout.ok_width > 0) {
+                self.ok_focused = !self.ok_focused;
+                return true;
+            }
             const entry = picker.activeItem() orelse return true;
             const count = actionCount(entry.*, true, self.layout.inputContent().width);
             if (count == 0) return true;
@@ -953,6 +1046,20 @@ pub const QuickPickWidget = struct {
             } else if (event.mods.shift) count - 1 else 0;
             return true;
         }
+        const space = switch (event.key) {
+            .text => |text| std.mem.eql(u8, text, " "),
+            .char => |ch| ch == ' ',
+            else => false,
+        };
+        if (self.ok_focused and space) {
+            picker.accept();
+            return true;
+        }
+        if (picker.can_select_many and space and (self.list_focused or event.mods.ctrl) and !event.mods.alt) {
+            picker.toggleActiveChecked() catch {};
+            return true;
+        }
+        self.ok_focused = false;
         if (event.key == .enter) {
             if (self.focusedButton(picker)) |button| {
                 const focus = self.focused_button.?;
@@ -965,6 +1072,15 @@ pub const QuickPickWidget = struct {
         self.focused_button = null;
         const focused = self.focused_action;
         self.focused_action = null;
+        if (picker.can_select_many) {
+            const navigation = switch (event.key) {
+                .up, .down, .page_up, .page_down => true,
+                .home, .end => event.mods.ctrl,
+                .char => |ch| event.mods.ctrl and !event.mods.alt and (ch == 'n' or ch == 'N' or ch == 'p' or ch == 'P'),
+                else => false,
+            };
+            if (navigation) self.list_focused = true;
+        }
         switch (event.key) {
             .escape => {
                 picker.hide();
@@ -1018,12 +1134,6 @@ pub const QuickPickWidget = struct {
                 // Ctrl chord without moving the list.
                 if (event.mods.ctrl and !event.mods.alt) {
                     switch (ch) {
-                        ' ' => {
-                            if (picker.can_select_many) {
-                                picker.toggleActiveChecked() catch {};
-                                return true;
-                            }
-                        },
                         'n', 'N' => {
                             picker.focusNext();
                             return true;
@@ -1039,6 +1149,10 @@ pub const QuickPickWidget = struct {
             else => {},
         }
 
+        self.list_focused = false;
+        if (picker.can_select_many) {
+            if (self.input.currentNode()) |input| _ = input.focus();
+        }
         return self.input.handleKey(event);
     }
 
@@ -1076,8 +1190,17 @@ pub const QuickPickWidget = struct {
         }
         const x = event.x - inner.x;
         const y = event.y - inner.y;
+        if (event.kind != .move) self.description_hover.hide();
         if (y == 0) {
             self.leaveList();
+            if (self.layout.overOk(event.x, event.y)) {
+                if ((event.kind == .down or event.kind == .click) and event.button == .left) picker.accept();
+                return true;
+            }
+            if (event.kind == .down or event.kind == .click) {
+                self.list_focused = false;
+                self.ok_focused = false;
+            }
             self.syncInput(picker);
             if (self.controller.container) |container| {
                 const doc = container.document;
@@ -1098,6 +1221,7 @@ pub const QuickPickWidget = struct {
                 const offset: f64 = @floatFromInt(row);
                 self.over_thumb = offset >= state.getSliderPosition() and offset < state.getSliderPosition() + state.getSliderSize();
                 self.hover_index = null;
+                self.description_hover.hide();
                 if ((event.kind == .down or event.kind == .click) and event.button == .left) {
                     var initial = state;
                     if (!self.over_thumb) {
@@ -1113,11 +1237,22 @@ pub const QuickPickWidget = struct {
         const index = self.layoutIndex(picker, row);
         if (event.kind == .move) {
             self.hover_index = index;
+            if (self.controller.container) |container| {
+                if (index) |item| {
+                    if (domPartAt(container.document, event.x, event.y, "description") != null) {
+                        self.description_hover.enter(item, x, y);
+                        return true;
+                    }
+                }
+            }
+            self.description_hover.hide();
             return true;
         }
         if (event.kind == .click or event.kind == .down) {
             if (index) |value| {
                 self.focused_action = null;
+                self.list_focused = false;
+                self.ok_focused = false;
                 switch (picker.items.items[value]) {
                     .item => |entry| {
                         if (event.button != .left) return true;
@@ -1171,13 +1306,18 @@ pub const QuickPickWidget = struct {
         part: []const u8,
         index_attr: []const u8,
     ) ?usize {
+        const node = domPartAt(document, x, y, part) orelse return null;
+        const raw = node.getAttribute(index_attr) orelse return null;
+        return std.fmt.parseInt(usize, raw, 10) catch null;
+    }
+
+    fn domPartAt(document: *ui.Document, x: usize, y: usize, part: []const u8) ?*ui.Node {
         const hit = document.elementFromPoint(x, y) orelse return null;
         var current: ?*ui.Node = hit;
         while (current) |node| : (current = node.parent) {
             const value = node.getAttribute("data-part") orelse continue;
             if (!std.mem.eql(u8, value, part)) continue;
-            const raw = node.getAttribute(index_attr) orelse return null;
-            return std.fmt.parseInt(usize, raw, 10) catch null;
+            return node;
         }
         return null;
     }
@@ -1191,6 +1331,7 @@ pub const QuickPickWidget = struct {
         {
             return .default;
         }
+        if (self.layout.overOk(x, y)) return .pointer;
         if (y == layout.y) return .text;
         if (self.scrollbar != null and x == layout.x + layout.width - 1) return .default;
         const row = y - layout.y - 1;
@@ -1981,8 +2122,8 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const label_text = try label.textContentAlloc(allocator);
     defer allocator.free(label_text);
     try std.testing.expectEqualStrings("alpha", label_text);
-    // One-cell inset + one-cell row start + checkbox (4) + file icon (2).
-    try std.testing.expectEqual(@as(usize, layout.x + 7), ui.cell.snap(label.boundingRect().floatX()));
+    // One-cell inset + one-cell row start + checkbox (2) + file icon (2).
+    try std.testing.expectEqual(@as(usize, layout.x + 5), ui.cell.snap(label.boundingRect().floatX()));
 
     // Upstream flex tree: row > entry > label > rows; separator and action
     // bar are children of entry, not absolutely positioned row children.
@@ -2078,4 +2219,116 @@ test "QuickPickWidget: file rows use the supplied icon presentation and full lab
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "AudioDiagnostics.cs") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "Speech") != null);
+}
+
+test "QuickPickWidget: multi-select header, right-aligned group, keyboard and OK hit testing" {
+    const a = std.testing.allocator;
+    var window = try ui.Window.init(a, .{ .cols = 100, .rows = 20 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    const widget = try QuickPickWidget.init(a);
+    defer widget.deinit();
+    var picker = try QuickPick.init(a, std.testing.io);
+    defer picker.deinit();
+    var frame = try ui.Frame.init(a, 100, 20);
+    defer frame.deinit();
+
+    var accepted = false;
+    picker.on_accept_context = &accepted;
+    picker.on_accept = struct {
+        fn accept(context: *anyopaque) void {
+            const result: *bool = @ptrCast(@alignCast(context));
+            result.* = true;
+        }
+    }.accept;
+    picker.can_select_many = true;
+    picker.placeholder = "Select one/more history item references to view, type to filter";
+    picker.item_activation = .none;
+    try picker.setItems(&.{
+        .{ .separator = .{ .label = "branches" } },
+        .{ .item = .{ .id = "feature", .label = "feature", .description = "abc1234", .icon = icon_presentation.codicon(codicons.Codicon.gitBranch, "B") } },
+    });
+    try picker.setCheckedIds(&.{"hidden"});
+    frame.begin();
+    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
+    const inner = layout.inputContent();
+    const header = try frame.next.rowText(a, inner.y);
+    defer a.free(header);
+    try std.testing.expect(std.mem.indexOf(u8, header, picker.placeholder) != null);
+    try std.testing.expect(std.mem.indexOf(u8, header, "1 Selected") != null);
+    try std.testing.expect(std.mem.indexOf(u8, header, "OK") != null);
+    const row = try frame.next.rowText(a, inner.y + 1);
+    defer a.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "☐ B feature abc1234") != null);
+    const group = findPart(doc.root.?, "separator").?;
+    try std.testing.expect(ui.cell.snap(group.boundingRect().floatX()) >= inner.x + inner.width - 12);
+    const ok_x = inner.x + inner.width - 2;
+    try std.testing.expectEqual(ui.Pointer.pointer, widget.pointerAt(&picker, ok_x, inner.y));
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.button_background), frame.next.bg[frame.next.index(ok_x, inner.y)]);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.badge_background), frame.next.bg[frame.next.index(ok_x - 6, inner.y)]);
+    try std.testing.expect(findPart(doc.root.?, "ok").?.hasClass(css.Class.overlay_label));
+
+    var down = ui.KeyEvent{ .key = .down };
+    var space = ui.KeyEvent{ .key = .{ .text = " " } };
+    try std.testing.expect(widget.handleKey(&picker, &down));
+    try std.testing.expect(widget.handleKey(&picker, &space));
+    try std.testing.expect(picker.isChecked("feature"));
+    frame.begin();
+    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
+    const updated = try frame.next.rowText(a, inner.y);
+    defer a.free(updated);
+    try std.testing.expect(std.mem.indexOf(u8, updated, "2 Selected") != null);
+    try std.testing.expectEqual(@as(u32, '│'), frame.next.cluster[frame.next.index(layout.x, inner.y + 1)]);
+    var letter = ui.KeyEvent{ .key = .{ .char = 'a' } };
+    try std.testing.expect(widget.handleKey(&picker, &letter));
+    try std.testing.expectEqualStrings("a", picker.value.items);
+    var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = ok_x, .y = inner.y };
+    try std.testing.expect(widget.handleMouse(&picker, &click));
+    try std.testing.expect(accepted);
+}
+
+test "QuickPickWidget: description hover is delayed and canceled when leaving the row" {
+    const a = std.testing.allocator;
+    const dispatch = @import("../../../base/common/windowDispatch.zig");
+    var scheduler = try ui.WorkerIo.init(a, std.testing.io, .{});
+    defer scheduler.deinit();
+    var queue = dispatch.Queue.initWithWorkerIo(&scheduler);
+    var window = try ui.Window.init(a, .{ .cols = 100, .rows = 20 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    const widget = try QuickPickWidget.init(a);
+    defer widget.deinit();
+    widget.description_hover.bind(&queue, null);
+    var picker = try QuickPick.init(a, std.testing.io);
+    defer picker.deinit();
+    var frame = try ui.Frame.init(a, 100, 20);
+    defer frame.deinit();
+    picker.can_select_many = true;
+    try picker.setItems(&.{
+        .{ .item = .{ .id = "main", .label = "main", .description = "abc1234" } },
+        .{ .item = .{ .id = "next", .label = "next" } },
+    });
+    frame.begin();
+    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
+    const description = findPart(doc.root.?, "description").?;
+    var event = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(description.boundingRect().floatX()) + 2, .y = layout.inputContent().y + 1 };
+    try std.testing.expect(widget.handleMouse(&picker, &event));
+    const deadline = widget.description_hover.deadline.at orelse return error.MissingHover;
+    _ = queue.dispatch(deadline - 1);
+    try std.testing.expect(!widget.description_hover.visible);
+    _ = queue.dispatch(deadline);
+    frame.begin();
+    _ = try renderTestWidget(widget, &window, &picker, &frame.next, deadline);
+    const tooltip = try frame.next.rowText(a, event.y + 1);
+    defer a.free(tooltip);
+    try std.testing.expect(std.mem.indexOf(u8, tooltip, "abc1234") != null);
+    event.y += 1;
+    try std.testing.expect(widget.handleMouse(&picker, &event));
+    try std.testing.expect(!widget.description_hover.visible);
+    event.y -= 1;
+    try std.testing.expect(widget.handleMouse(&picker, &event));
+    widget.leaveList();
+    try std.testing.expect(widget.description_hover.deadline.at == null);
 }

@@ -30,12 +30,15 @@ pub const Class = enum(u16) {
     keycap,
     text,
     widget,
+    overlay_label,
 };
 
 const styles = [_]ui.Style{
     // .quick-input-list-entry: flex, align-items center, height 100%, padding.
     .{
         .display = .flex,
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
         .align_items = .center,
         .height = .{ .percent = 100 },
         .overflow = .hidden,
@@ -138,11 +141,11 @@ const styles = [_]ui.Style{
         .overflow = .hidden,
         .text_align = .center,
     },
-    // Checkbox slot: "[x] " / "[ ] ".
+    // One checkbox glyph and the gap before the label.
     .{
         .display = .block,
         .flex_shrink = 0,
-        .width = .{ .cells = 4 },
+        .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
     },
@@ -161,6 +164,14 @@ const styles = [_]ui.Style{
         .white_space = .pre,
     },
     .{ .position = .absolute, .z_index = 2550, .overflow = .hidden },
+    // Single-line count badge, OK action and description tooltip.
+    .{
+        .position = .absolute,
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .text_align = .center,
+        .overflow = .hidden,
+    },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

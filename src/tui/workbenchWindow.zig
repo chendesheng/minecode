@@ -2286,6 +2286,7 @@ pub const TerminalWorkbench = struct {
             .{
                 .context = self,
                 .window = &self.window_events,
+                .configuration = &self.configuration_api,
                 .editor_service = &self.editor_api,
                 .preferences = &self.preferences_api,
                 .code_editors = &self.code_editor_api,
