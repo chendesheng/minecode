@@ -3053,11 +3053,17 @@ test "app: std.log routes engine diagnostics to the log file" {
 test "app: Helix mouse reset keeps wrapped sticky header and body click targets" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const source = try std.Io.Dir.cwd().readFileAlloc(io, "host/build.js", allocator, .limited(1024 * 1024));
-    defer allocator.free(source);
+    // Keep the sticky parent on line 81. The body fits in 50 model lines
+    // but overflows the viewport once its indented calls wrap at 60 columns.
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(allocator);
+    for (0..80) |_| try source.appendSlice(allocator, "// preceding code\n");
+    try source.appendSlice(allocator, "function buildHost() {\n");
+    for (0..32) |_| try source.appendSlice(allocator, "    bundle.add('extensions/language-features/client/dist/node/extension.js');\n");
+    try source.appendSlice(allocator, "}\n");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "build.js", .data = source });
+    try tmp.dir.writeFile(io, .{ .sub_path = "build.js", .data = source.items });
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path_len = try tmp.dir.realPathFile(io, "build.js", &path_buffer);
     const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 92, 53);
