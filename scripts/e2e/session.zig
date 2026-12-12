@@ -21,6 +21,7 @@ tree: Tree,
 shell: bool,
 dir: Str,
 transcript: std.ArrayList(u8) = .empty,
+fed: usize = 0,
 inputs: std.ArrayList(u8) = .empty,
 active: bool = true,
 exited: bool = false,
@@ -79,12 +80,29 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Se
 }
 pub fn send(self: *Session, bytes: Str) !void {
     if (self.exited) return error.AlreadyExited;
+    self.drainFrames();
     if (self.track and mem.find(u8, bytes, "\x1bq") != null) try self.tree.observe(self.f.io, true);
     try self.inputs.print(self.f.a, "{f}\n", .{std.zig.fmtString(bytes)});
     try self.process.write(bytes);
 }
+/// Before new input or a resize, consume any output from the previous action.
+pub fn drainFrames(self: *Session) void {
+    const data = self.transcript.items;
+    if (self.fed < data.len) self.terminal.feed(data[self.fed..]);
+    self.fed = data.len;
+}
+pub fn pumpFrame(self: *Session) !bool {
+    if (self.fed == self.transcript.items.len) try self.readOutput();
+    if (self.fed < self.transcript.items.len) self.fed = self.terminal.feedFrame(self.transcript.items, self.fed);
+    return self.exited and self.fed == self.transcript.items.len;
+}
 pub fn pump(self: *Session) !bool {
-    if (self.exited) return true;
+    try self.readOutput();
+    self.drainFrames();
+    return self.exited;
+}
+fn readOutput(self: *Session) !void {
+    if (self.exited) return;
     if (self.process.hasPendingWrite()) try self.process.flush();
     var buf: [65536]u8 = undefined;
     for (0..64) |i| {
@@ -99,13 +117,11 @@ pub fn pump(self: *Session) !bool {
             break;
         }
         try self.transcript.appendSlice(self.f.a, buf[0..n]);
-        self.terminal.feed(buf[0..n]);
     }
     if (self.process.waitForExit(0)) {
         _ = self.process.reap();
         self.exited = true;
     }
-    return self.exited;
 }
 pub fn state(self: *Session, desired: Str, deadline: i64) !void {
     if (!self.shell) return error.RequiresShellLaunch;

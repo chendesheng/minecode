@@ -108,6 +108,7 @@ fn execute(r: *Runner, s: Step, children: []const Step) !void {
         .type => try r.app.?.send(try mem.concat(a, u8, v)),
         .resize => {
             const app = r.app.?;
+            app.drainFrames();
             const start = app.transcript.items.len;
             try app.terminal.emulator.resize(s.cols, s.rows);
             try app.process.resize(s.cols, s.rows);
@@ -149,7 +150,7 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
         var frame: ?screen.Screen = null;
         if (r.app) |app| {
             if (app.active) {
-                if (try app.pump()) return error.UnexpectedExit;
+                if (try app.pumpFrame()) return error.UnexpectedExit;
                 frame = try app.terminal.frame(a);
                 if (frame.?.held) continue;
             }

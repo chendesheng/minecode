@@ -23,6 +23,23 @@ pub const Terminal = struct {
     pub fn deinit(t: *Terminal) void {
         t.emulator.deinit();
     }
+    /// A single read can contain several synchronized updates. Expose each
+    /// completed frame to assertions, even if its terminator spans two reads.
+    pub fn feedFrame(t: *Terminal, transcript: Str, start: usize) usize {
+        const marker = "\x1b[?2026l";
+        const completed = if (mem.findPos(u8, transcript, start -| (marker.len - 1), marker)) |pos|
+            pos + marker.len
+        else
+            transcript.len;
+        // The TUI restores the cursor after the synchronized cell update.
+        // Include those bytes unless another repaint would replace this one.
+        const end = if (mem.findPos(u8, transcript, completed, "\x1b[?2026h") != null)
+            completed
+        else
+            transcript.len;
+        t.feed(transcript[start..end]);
+        return end;
+    }
     pub fn feed(t: *Terminal, data: Str) void {
         // The VT frame exports visibility and position. Track DECSCUSR, which
         // is not exported, even when a sequence spans several PTY reads.
@@ -279,6 +296,27 @@ test "split frames, Unicode cells, colors and cursor state are terminal observat
     t.feed("\x1b[?25l\x1b[2J");
     const cleared = try t.frame(a);
     try std.testing.expect(!cleared.visible and cleared.search(step, "Hello").first == null);
+}
+
+test "one PTY read can finish the copy flash and restore the selection" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: Terminal = .{};
+    try t.init(std.testing.allocator, std.testing.io, 24, 6);
+    defer t.deinit();
+    const flash = "\x1b[?2026h\x1b[48;2;235;188;98mbravo\x1b[?2026l";
+    const output = flash ++ "\x1b[?25l\x1b[?2026h\r\x1b[48;2;52;86;120mbravo\x1b[?2026l\x1b[?25h";
+    const split = flash.len - 2;
+    const start = t.feedFrame(output[0..split], 0);
+    try std.testing.expect((try t.frame(a)).held);
+    const next = t.feedFrame(output, start);
+    var step = dsl.Step{ .cmd = .screen, .source = "", .line = 1, .bg = 0xebbc62 };
+    try std.testing.expect((try t.frame(a)).search(step, "bravo").first != null);
+    try std.testing.expectEqual(output.len, t.feedFrame(output, next));
+    step.bg = 0x345678;
+    const restored = try t.frame(a);
+    try std.testing.expect(restored.visible and restored.search(step, "bravo").first != null);
 }
 
 test "mouse actions address terminal columns within the selected frame" {
