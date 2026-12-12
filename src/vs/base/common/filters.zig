@@ -275,6 +275,35 @@ pub fn matchesContiguousSubString(word: []const u8, target: []const u8) ?Match {
     return null;
 }
 
+/// The default matchesFuzzy filter. A simple pattern escapes every regexp
+/// character except '*'. Match those literal runs directly, including the
+/// greedy final wildcard, then try the camel-case anchors. The caller owns
+/// the returned byte ranges. Case folding follows the other ASCII matchers.
+pub fn matchesFuzzy(allocator: std.mem.Allocator, word: []const u8, target: []const u8) !?[]Match {
+    if (matchSimplePattern(word, target)) |match| return try allocator.dupe(Match, &.{match});
+    return matchesCamelCase(allocator, word, target);
+}
+
+fn matchSimplePattern(word: []const u8, target: []const u8) ?Match {
+    var parts = std.mem.splitScalar(u8, word, '*');
+    const first = parts.first();
+    const start = std.ascii.findIgnoreCase(target, first) orelse return null;
+    var end = start + first.len;
+    while (parts.next()) |part| {
+        if (parts.index == null) {
+            if (part.len > target.len - end) return null;
+            var last = target.len - part.len;
+            while (true) {
+                if (std.ascii.startsWithIgnoreCase(target[last..], part)) return .{ .start = start, .end = last + part.len };
+                if (last == end) return null;
+                last -= 1;
+            }
+        }
+        end = (std.ascii.findIgnoreCasePos(target, end, part) orelse return null) + part.len;
+    }
+    return .{ .start = start, .end = end };
+}
+
 /// Port of `matchesSubString`: case-insensitive subsequence matching with
 /// consecutive positions coalesced into ranges. The caller owns the result.
 pub fn matchesSubString(allocator: std.mem.Allocator, word: []const u8, target: []const u8) !?[]Match {
