@@ -1,0 +1,74 @@
+# Separate tips make an accidentally unfiltered graph observable.
+file graph.txt "Graph fixture\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name "Graph Fixture"
+    git config user.email graph@example.invalid
+    git config commit.gpgsign false
+    git add graph.txt
+    git commit -qm Seed
+    git checkout -qb feature
+    git commit --allow-empty -qm F-tip
+    git checkout -q main
+    git checkout -qb remote
+    git commit --allow-empty -qm R-tip
+    git update-ref refs/remotes/origin/demo HEAD
+    git checkout -q main
+    git branch -D remote
+    git commit --allow-empty -qm M-tip
+    git update-ref refs/tags/snapshot HEAD
+SETUP
+settings {"git.branchSortOrder":"alphabetically","git.commitShortHashLength":9,"workbench.iconMode":"plain","workbench.hover.delay":50}
+launch graph.txt --cols 160 --rows 45
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidebar) "M-tip"
+# In a narrow sidebar the graph filter shows only its branch icon.
+click .sidebar, text="B"
+expect screen(:2) "Select one/more history item references to view, type to filter"
+expect screen(:2) "1 Selected"
+expect screen(:2) "OK"
+expect screen(.picker:1) "All history item references"
+expect screen(.picker:2) "☑ Auto Current history item reference(s)"
+expect screen(.picker:3) "feature"
+expect screen(.picker:3) "branches"
+expect screen(.picker:5) "origin/demo"
+expect screen(.picker:5) "Remote branch at"
+expect screen(.picker:5) "remote branches"
+expect screen(.picker:6) "snapshot"
+expect screen(.picker:6) "Tag at"
+expect screen(.picker:6) "tags"
+hover .picker, text="Remote branch at"
+expect screen(.picker:6) "Remote branch at"
+type Down Down Down Space
+expect screen(.picker:3) "☑ B feature"
+expect screen(.picker:2) "☐ Auto"
+expect screen(:2) "1 Selected"
+type "orig*demo"
+expect screen(.picker:1) "origin/demo"
+expect-not screen(.picker) "feature"
+click .picker, text="origin/demo"
+expect screen(:2) "2 Selected"
+click :2, text="OK"
+expect screen(.sidebar) "F-tip"
+expect screen(.sidebar) "R-tip"
+expect-not screen(.sidebar) "M-tip"
+click .sidebar, text="B"
+expect screen(:2) "2 Selected"
+expect screen(.picker:3) "feature"
+expect screen(.picker:4) "origin/demo"
+click .picker, text="All history item references"
+expect screen(:2) "1 Selected"
+type Escape
+expect-not screen(:2) "Selected"
+click .sidebar, text="B"
+expect screen(:2) "2 Selected"
+click .picker, text="Current history item reference(s)"
+expect screen(:2) "1 Selected"
+type Enter
+expect-not screen(:2) "Selected"
+expect screen(.sidebar) "M-tip"
+expect-not screen(.sidebar) "F-tip"

@@ -357,6 +357,13 @@ working-tree diff and click a changed line to reveal its **Stage Block**
 select the lines on the right, then right-click and choose **Unstage Selected
 Ranges**. A right-click on a single changed line selects that line for the action.
 
+Click **Auto** (or the current filter) in the Source Control Graph header
+to choose branches, remote branches and tags. Type to filter the list.
+Click a row or use Up/Down and Space to toggle it. The count includes checked
+references hidden by the filter. **All** and **Auto** each clear other choices.
+Press Enter or click **OK** to apply. Escape or confirming with no checks keeps
+the previous graph. Reopen the picker to see your checked references first.
+
 ## Extension tests
 
 When an enabled extension registers a test controller, Testing appears in the

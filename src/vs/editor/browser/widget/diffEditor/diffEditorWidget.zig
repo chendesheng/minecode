@@ -1509,6 +1509,10 @@ pub const DiffEditorWidget = struct {
         }
         const widths = self.paneWidths();
         const palette = self.modified_view.themeColors();
+        // ViewLines measures the text width during paint. Let it reserve or
+        // release the horizontal scrollbar row before laying out the overview.
+        if (self.sideBySide() or widths.original > 0) try self.original_view.paint();
+        try self.modified_view.paint();
         // Build this frame's bounded chrome window (gutter, moved-block
         // connectors, toolbar and overview ruler) on the widget's retained
         // DOM surface, then composite only the cells those parts painted.
@@ -1548,8 +1552,6 @@ pub const DiffEditorWidget = struct {
             }
         }
 
-        if (self.sideBySide() or widths.original > 0) try self.original_view.paint();
-        try self.modified_view.paint();
         const container = self.chrome.body.element.?.parent.?;
         try container.document.defaultView().?.paintElementInto(container, &frame.next);
     }
@@ -1769,7 +1771,7 @@ pub const DiffEditorWidget = struct {
         defer if (event.kind == .down) self.hide_unchanged.captureDragStart(event.y);
         const widths = self.paneWidths();
         if (self.overview.drag != null or (widths.overview > 0 and event.x >= self.currentWidth() - widths.overview and self.sash.drag == null)) {
-            if (self.overview.dispatchMouse(self.modified_editor, event, self.currentHeight())) {
+            if (self.overview.dispatchMouse(self.modified_editor, event)) {
                 if (self.sideBySide()) self.syncScrollFromPane(.modified);
                 return true;
             }

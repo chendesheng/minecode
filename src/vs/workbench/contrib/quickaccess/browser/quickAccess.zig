@@ -70,6 +70,13 @@ fn resolveStyles(palette: ?*const theme_colors_mod.ThemeColors) widget_mod.Style
     styles.focus_border = colors.colorOr("focusBorder", styles.focus_border);
     styles.widget_border = colors.colorOr("widget.border", styles.widget_border);
     styles.input_background = colors.colorOr("input.background", styles.background);
+    styles.badge_background = colors.colorOr("badge.background", styles.badge_background);
+    styles.badge_foreground = colors.colorOr("badge.foreground", styles.badge_foreground);
+    styles.button_background = colors.colorOr("button.background", styles.button_background);
+    styles.button_hover_background = colors.colorOr("button.hoverBackground", styles.button_hover_background);
+    styles.button_foreground = colors.colorOr("button.foreground", styles.button_foreground);
+    styles.hover_widget_background = colors.colorOr("editorHoverWidget.background", styles.hover_widget_background);
+    styles.hover_widget_foreground = colors.colorOr("editorHoverWidget.foreground", styles.foreground);
     styles.picker_group_border = colors.colorOr("pickerGroup.border", styles.dim_foreground);
     styles.keybinding_background = colors.colorOr("keybindingLabel.background", styles.keybinding_background);
     styles.keybinding_foreground = colors.colorOr("keybindingLabel.foreground", styles.foreground);
@@ -147,6 +154,7 @@ const dispatch = @import("../../../../base/common/windowDispatch.zig");
 
 pub const Host = struct {
     window: ?*dispatch.Queue = null,
+    configuration: ?*const @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService = null,
     editor_service: ?*const @import("../../../services/editor/common/editorService.zig").IEditorService = null,
     preferences: ?*const @import("../../../services/preferences/common/preferences.zig").IPreferencesService = null,
     code_editors: ?*const @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService = null,
@@ -233,6 +241,7 @@ pub const QuickAccessService = struct {
 
         self.widget = try QuickPickWidget.init(allocator);
         errdefer self.widget.deinit();
+        self.widget.description_hover.bind(host.window, host.configuration);
         self.widget.on_action = triggerAction;
         self.widget.action_context = self;
         self.widget.file_icon_provider = .{ .context = self, .resolve = resolveFileIcon };
@@ -550,6 +559,7 @@ pub const QuickAccessService = struct {
     }
 
     fn didHide(self: *QuickAccessService) void {
+        self.widget.description_hover.hide();
         if (self.widget.controller.hide()) {
             if (self.host.return_focus) |focus| focus(self.host.context);
         }

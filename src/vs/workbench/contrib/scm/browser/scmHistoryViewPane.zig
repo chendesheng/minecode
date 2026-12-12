@@ -9,7 +9,7 @@
 // - hover is plain text (no markdown/avatars/commands);
 // - one click selects and a second click on the selected commit toggles
 //   expansion. Open Changes uses the host's single-file diff and picker;
-// - initial history loading and pagination await detached provider reads on
+// - initial history loading, pagination and the reference picker await reads on
 //   the window executor; ref resolution and cursor reveal remain synchronous.
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
@@ -142,7 +142,7 @@ pub const SCMHistoryViewPane = struct {
     pub const ID = HISTORY_VIEW_PANE_ID;
 
     quick_input: ?*QuickInputService = null,
-    ref_picker: ?*RefPickState = null,
+    ref_picker: ?*HistoryItemRefPicker = null,
 
     allocator: Allocator,
     provider: ?*history.ISCMHistoryProvider = null,
@@ -225,7 +225,7 @@ pub const SCMHistoryViewPane = struct {
         self.refs_reaction = null;
         if (self.takePageJob()) |job| job.cancel();
         self.list_focus.deinit();
-        if (self.ref_picker != null) self.quick_input.?.hide();
+        if (self.ref_picker) |picker| picker.input.hideSession(picker);
         self.clearOwnedKeys(&self.expanded);
         self.clearOwnedKeys(&self.collapsed_folders);
         self.expanded.deinit();
@@ -242,59 +242,170 @@ pub const SCMHistoryViewPane = struct {
         self.* = undefined;
     }
 
-    const RefPickState = struct {
+    const HistoryItemRefPicker = struct {
         view: *SCMHistoryViewPane,
+        input: *QuickInputService,
+        // The worker builds the references in this arena. After it completes,
+        // the session borrows their labels, icons and IDs until onHide.
         arena: std.heap.ArenaAllocator,
+        request: history.HistoryItemRefsRequest = undefined,
+        completion: dispatch.Task = .{},
+        future: ?std.Io.Future(void) = null,
+        result: anyerror![]history.ISCMHistoryItemRef = error.Canceled,
+
+        fn load(self: *HistoryItemRefPicker, provider: *history.ISCMHistoryProvider) !void {
+            const allocator = self.arena.allocator();
+            if (self.view.host.window) |window| if (provider.capture_history_item_refs_fn) |capture| {
+                self.request = try capture(provider.context, allocator);
+                self.completion = .{ .queue = window, .context = self, .run = onLoaded, .progress = true };
+                self.future = try window.io.concurrent(run, .{self});
+                return;
+            };
+            try self.setItems(try provider.provideHistoryItemRefs(allocator, null));
+        }
+
+        fn run(self: *HistoryItemRefPicker) void {
+            defer self.completion.post();
+            dispatch.workerCall(self.completion.queue.?.io, read, .{self}) catch {};
+        }
+
+        fn read(self: *HistoryItemRefPicker) !void {
+            self.result = self.request.read(self.request.context, self.arena.allocator(), self.completion.queue.?.workerIo());
+        }
+
+        fn onLoaded(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *HistoryItemRefPicker = @ptrCast(@alignCast(context));
+            self.future.?.await(self.completion.queue.?.io);
+            self.future = null;
+            const refs = self.result catch |err| {
+                self.fail(err);
+                return true;
+            };
+            self.setItems(refs) catch |err| self.fail(err);
+            return true;
+        }
+
+        fn fail(self: *HistoryItemRefPicker, err: anyerror) void {
+            self.view.last_error = err;
+            if (self.view.host.status) |status| status(self.view.host.context, @errorName(err));
+            self.input.hideSession(self);
+        }
+
+        fn categoryLessThan(_: void, a: history.ISCMHistoryItemRef, b: history.ISCMHistoryItemRef) bool {
+            return std.mem.lessThan(u8, a.category orelse "", b.category orelse "");
+        }
+
+        fn refItem(ref: history.ISCMHistoryItemRef) QuickPickItem {
+            return .{ .item = .{
+                .id = ref.id,
+                .label = ref.name,
+                .description = ref.description orelse "",
+                .icon = if (ref.icon) |icon| refIcon(icon) else null,
+            } };
+        }
+
+        fn setItems(self: *HistoryItemRefPicker, refs: []history.ISCMHistoryItemRef) !void {
+            const allocator = self.arena.allocator();
+            var items: std.ArrayList(QuickPickItem) = .empty;
+            var selected: std.ArrayList([]const u8) = .empty;
+            try items.append(allocator, .{ .item = .{ .id = "all", .label = "All", .description = "All history item references" } });
+            try items.append(allocator, .{ .item = .{ .id = "auto", .label = "Auto", .description = "Current history item reference(s)" } });
+
+            // Stable grouping preserves the provider's ordering within each category.
+            std.mem.sort(history.ISCMHistoryItemRef, refs, {}, categoryLessThan);
+            switch (self.view.filter_kind) {
+                .all => try selected.append(allocator, "all"),
+                .auto => try selected.append(allocator, "auto"),
+                .selected => {
+                    try items.append(allocator, .{ .separator = .{} });
+                    for (refs) |ref| {
+                        if (!self.view.isHistoryItemInFilter(ref.id)) continue;
+                        try items.append(allocator, refItem(ref));
+                        try selected.append(allocator, ref.id);
+                    }
+                },
+            }
+            var category: ?[]const u8 = null;
+            for (refs) |ref| {
+                if (self.view.filter_kind == .selected and self.view.isHistoryItemInFilter(ref.id)) continue;
+                const label = ref.category orelse "";
+                if (category == null or !std.mem.eql(u8, category.?, label)) {
+                    category = label;
+                    try items.append(allocator, .{ .separator = .{ .label = label } });
+                }
+                try items.append(allocator, refItem(ref));
+            }
+            _ = try self.input.updateSession(self, .{ .items = items.items, .selected_ids = selected.items, .busy = false });
+        }
+
+        fn isMode(id: []const u8) bool {
+            return std.mem.eql(u8, id, "all") or std.mem.eql(u8, id, "auto");
+        }
+
+        fn onSelection(context: *anyopaque, ids: []const []const u8) void {
+            const self: *HistoryItemRefPicker = @ptrCast(@alignCast(context));
+            if (ids.len < 2) return;
+            // QuickPick appends the newly checked ID. A mode replaces all
+            // checks, while checking a reference removes the previous mode.
+            const last = ids.len - 1;
+            const selected = if (isMode(ids[last])) ids[last..] else if (isMode(ids[0])) ids[1..] else return;
+            _ = self.input.updateSession(self, .{ .selected_ids = selected }) catch |err| self.fail(err);
+        }
+
+        fn onAccept(context: *anyopaque, _: []const u8, ids: []const []const u8) void {
+            const self: *HistoryItemRefPicker = @ptrCast(@alignCast(context));
+            defer self.input.hideSession(self);
+            if (ids.len == 0) return;
+            if (std.mem.eql(u8, ids[0], "all")) {
+                self.view.setFilterAll();
+            } else if (std.mem.eql(u8, ids[0], "auto")) {
+                self.view.setFilterAuto();
+            } else {
+                self.view.setFilterRefs(ids) catch |err| {
+                    self.view.last_error = err;
+                    if (self.view.host.status) |status| status(self.view.host.context, @errorName(err));
+                };
+            }
+        }
+
+        fn onHide(context: *anyopaque) void {
+            const self: *HistoryItemRefPicker = @ptrCast(@alignCast(context));
+            if (self.future) |*future| {
+                self.completion.detach();
+                future.cancel(self.completion.queue.?.io);
+            }
+            if (self.view.ref_picker == self) self.view.ref_picker = null;
+            self.arena.deinit();
+            self.view.allocator.destroy(self);
+        }
     };
 
-    fn disposeRefPick(context: *anyopaque) void {
-        const state: *RefPickState = @ptrCast(@alignCast(context));
-        const view = state.view;
-        if (view.ref_picker == state) view.ref_picker = null;
-        state.arena.deinit();
-        view.allocator.destroy(state);
-    }
-
-    /// Port of pickHistoryItemRef. The existing terminal quick input supports
-    /// one selected reference at a time, plus Auto and All.
     pub fn pickHistoryItemRef(self: *SCMHistoryViewPane) !void {
         const input = self.quick_input orelse return;
         const provider = self.provider orelse return;
-        const refs = try provider.provideHistoryItemRefs(self.allocator, null);
-        defer history.freeHistoryItemRefs(self.allocator, refs);
-
-        const state = try self.allocator.create(RefPickState);
-        state.* = .{ .view = self, .arena = std.heap.ArenaAllocator.init(self.allocator) };
-        errdefer disposeRefPick(state);
-        const arena = state.arena.allocator();
-        var items: std.ArrayList(QuickPickItem) = .empty;
-        try items.append(arena, .{ .item = .{ .id = "all", .label = "All", .description = "All history item references" } });
-        try items.append(arena, .{ .item = .{ .id = "auto", .label = "Auto", .description = "Current history item references" } });
-        if (refs.len > 0) try items.append(arena, .{ .separator = .{ .label = "References" } });
-        for (refs) |reference| {
-            try items.append(arena, .{ .item = .{
-                .id = try arena.dupe(u8, reference.id),
-                .label = try arena.dupe(u8, reference.name),
-                .description = if (reference.description) |value| try arena.dupe(u8, value) else "",
-            } });
-        }
-        self.ref_picker = state;
-        try input.showPick(items.items, .{
-            .placeholder = "Select a history item reference to view",
-            .cleanup = disposeRefPick,
-            .cleanup_context = state,
-        }, refPickAccepted, state);
-    }
-
-    fn refPickAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {
-        const state: *RefPickState = @ptrCast(@alignCast(context));
-        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
-        const view = state.view;
-        if (std.mem.eql(u8, item.id, "all")) {
-            view.setFilterAll();
-        } else if (std.mem.eql(u8, item.id, "auto")) {
-            view.setFilterAuto();
-        } else try view.setFilterRefs(&.{item.id});
+        const picker = try self.allocator.create(HistoryItemRefPicker);
+        picker.* = .{
+            .view = self,
+            .input = input,
+            .arena = std.heap.ArenaAllocator.init(std.heap.page_allocator),
+        };
+        input.showSession(.{
+            .placeholder = "Select one/more history item references to view, type to filter",
+            .can_select_many = true,
+            .sort_by_label = true,
+            .busy = true,
+        }, .{
+            .context = picker,
+            .on_selection = HistoryItemRefPicker.onSelection,
+            .on_accept = HistoryItemRefPicker.onAccept,
+            .on_hide = HistoryItemRefPicker.onHide,
+        }) catch |err| {
+            HistoryItemRefPicker.onHide(picker);
+            return err;
+        };
+        self.ref_picker = picker;
+        errdefer input.hideSession(picker);
+        try picker.load(provider);
     }
 
     pub fn refreshAction(self: *SCMHistoryViewPane) !void {
@@ -303,6 +414,9 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn setProvider(self: *SCMHistoryViewPane, provider: ?*history.ISCMHistoryProvider) void {
+        if (self.provider != provider) {
+            if (self.ref_picker) |picker| picker.input.hideSession(picker);
+        }
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
         self.provider = provider;
@@ -337,6 +451,15 @@ pub const SCMHistoryViewPane = struct {
             self.rebuildRows() catch {};
         }
         self.revision += 1;
+    }
+
+    fn refIcon(icon: history.RefIcon) icon_presentation.Icon {
+        return switch (icon) {
+            .head => icon_presentation.codicon(codicons.Codicon.target, "H"),
+            .branch => icon_presentation.codicon(codicons.Codicon.gitBranch, "B"),
+            .remote => icon_presentation.codicon(codicons.Codicon.cloud, "R"),
+            .tag => icon_presentation.codicon(codicons.Codicon.tag, "T"),
+        };
     }
 
     fn iconText(self: *const SCMHistoryViewPane, value: icon_presentation.Icon) []const u8 {
@@ -378,8 +501,17 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn setFilterRefs(self: *SCMHistoryViewPane, ids: []const []const u8) !void {
+        // The picker owns its checks until hide. Copy the entire selection
+        // before replacing the previous filter, including on allocation failure.
+        var next = try std.ArrayList([]u8).initCapacity(self.allocator, ids.len);
+        errdefer {
+            for (next.items) |id| self.allocator.free(id);
+            next.deinit(self.allocator);
+        }
+        for (ids) |id| next.appendAssumeCapacity(try self.allocator.dupe(u8, id));
         self.clearFilterIds();
-        for (ids) |id| try self.filter_ids.append(self.allocator, try self.allocator.dupe(u8, id));
+        self.filter_ids.deinit(self.allocator);
+        self.filter_ids = next;
         self.filter_kind = .selected;
         self.resetAndRefresh();
     }
@@ -696,19 +828,30 @@ pub const SCMHistoryViewPane = struct {
                 return provider.provideHistoryItemRefs(arena, null) catch &.{};
             },
             .selected => {
-                const ids = try arena.alloc([]const u8, self.filter_ids.items.len);
-                for (self.filter_ids.items, 0..) |id, index| ids[index] = id;
-                const refs = try provider.provideHistoryItemRefs(arena, ids);
-                if (refs.len == 0) {
+                // Git accepts prefix patterns. Keep exact IDs only, and drop
+                // references which disappeared since the filter was accepted.
+                const refs = try provider.provideHistoryItemRefs(arena, self.filter_ids.items);
+                var count: usize = 0;
+                for (refs) |ref| {
+                    if (!self.isHistoryItemInFilter(ref.id)) continue;
+                    refs[count] = ref;
+                    count += 1;
+                }
+                if (count == 0) {
                     self.filter_kind = .auto;
                     self.clearFilterIds();
-                    var fallback: std.ArrayList(history.ISCMHistoryItemRef) = .empty;
-                    if (provider.currentRef()) |ref| try fallback.append(arena, try ref.clone(arena));
-                    if (provider.remoteRef()) |ref| try fallback.append(arena, try ref.clone(arena));
-                    if (provider.baseRef()) |ref| try fallback.append(arena, try ref.clone(arena));
-                    return fallback.toOwnedSlice(arena);
+                    return self.resolveFilter(arena, provider);
                 }
-                return refs;
+                if (count < self.filter_ids.items.len) {
+                    var i = self.filter_ids.items.len;
+                    while (i > 0) {
+                        i -= 1;
+                        for (refs[0..count]) |ref| {
+                            if (std.mem.eql(u8, ref.id, self.filter_ids.items[i])) break;
+                        } else self.allocator.free(self.filter_ids.orderedRemove(i));
+                    }
+                }
+                return refs[0..count];
             },
         }
     }
@@ -963,7 +1106,7 @@ pub const SCMHistoryViewPane = struct {
         const provider = self.provider orelse return &.{};
         const has_remote = provider.remoteRef() != null;
         self.actions = .{
-            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.sourceControl, "B"), .show_label = true, .label_max_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(100) },
+            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = refIcon(.branch), .show_label = true, .label_max_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(100) },
             .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .icon = icon_presentation.codicon(codicons.Codicon.target, "H"), .enabled = self.hasCurrentHistoryItem() },
             .{ .id = "git.fetchAll", .label = "Fetch From All Remotes", .icon = icon_presentation.codicon(codicons.Codicon.gitFetch, "⇣") },
             .{ .id = "git.pullRef", .label = "Pull", .icon = icon_presentation.codicon(codicons.Codicon.repoPull, "↓"), .enabled = has_remote },
@@ -1684,13 +1827,7 @@ pub const SCMHistoryViewPane = struct {
                 }
             }
 
-            const badge_icon: icon_presentation.Icon = switch (icon) {
-                .head => icon_presentation.codicon(codicons.Codicon.target, "H"),
-                .branch => icon_presentation.codicon(codicons.Codicon.sourceControl, "B"),
-                .remote => icon_presentation.codicon(codicons.Codicon.cloud, "R"),
-                .tag => icon_presentation.codicon(codicons.Codicon.tag, "T"),
-            };
-            const glyph = self.iconText(badge_icon);
+            const glyph = self.iconText(refIcon(icon));
             const text = if (show_name)
                 try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ glyph, reference.name })
             else if (count > 1)

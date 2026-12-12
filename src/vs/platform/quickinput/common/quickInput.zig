@@ -131,6 +131,7 @@ pub const Item = struct {
     actions: []const ItemAction = &.{},
     buttons: []const Button = &.{},
     file_icon: bool = false,
+    icon: ?@import("../../theme/common/iconPresentation.zig").Icon = null,
     keycaps: []const []const u8 = &.{},
     id: []const u8 = "",
     label: []const u8,

@@ -3,7 +3,7 @@
 // Terminal adaptations:
 // - The provider is backed by the mirrored `Repository`/`git.zig` instead of
 //   the extension host RPC and `Repository.log`/`getMergeBase`/... are
-//   synchronous for standalone callers; live pagination captures a detached
+//   synchronous for standalone callers; live pages and the ref picker capture a detached
 //   Git reader for the existing WorkerIo executor.
 // - File decorations, avatars, emoji expansion, markdown tooltips and the
 //   chat-context methods are not ported; the Graph pane builds its own plain
@@ -35,6 +35,7 @@ pub const GitHistoryProvider = struct {
     ref_changes_observable: *observableModule.ObservableValue(scm_history.ISCMHistoryItemRefsChangeEvent, void),
 
     commit_short_hash_length: usize = 7,
+    branch_sort_order: git_common.GitRefSort = .committerdate,
     git: ?*Git = null,
     last_head_name: ?[]u8 = null,
     last_error: ?anyerror = null,
@@ -160,7 +161,7 @@ pub const GitHistoryProvider = struct {
             new_refs.deinit(self.allocator);
         }
         for (fetched) |reference| {
-            const item_ref = try toHistoryItemRef(self.allocator, reference);
+            const item_ref = try toHistoryItemRef(self.allocator, reference, self.commit_short_hash_length);
             try new_refs.append(self.allocator, item_ref);
         }
         util.sortHistoryItemRefs(new_refs.items);
@@ -351,25 +352,27 @@ pub const GitHistoryProvider = struct {
         allocator: Allocator,
         history_item_refs: ?[]const []const u8,
     ) ![]scm_history.ISCMHistoryItemRef {
-        const query: git_common.GitRefQuery = if (history_item_refs) |refs|
-            .{ .patterns = refs }
-        else
-            .{};
-        const refs = try self.repository.getRefs(allocator, query, CancellationToken.None);
+        return readHistoryItemRefs(self.repository, allocator, history_item_refs, self.branch_sort_order, self.commit_short_hash_length);
+    }
+
+    fn readHistoryItemRefs(
+        repository: *git_browser.GitRepository,
+        allocator: Allocator,
+        history_item_refs: ?[]const []const u8,
+        sort: git_common.GitRefSort,
+        short_hash_length: usize,
+    ) ![]scm_history.ISCMHistoryItemRef {
+        const refs = try repository.getRefs(allocator, .{ .patterns = history_item_refs orelse &.{}, .sort = sort }, CancellationToken.None);
         defer git_common.freeGitRefs(allocator, refs);
 
         var result: std.ArrayList(scm_history.ISCMHistoryItemRef) = .empty;
         errdefer freeRefList(allocator, &result);
 
+        try result.ensureTotalCapacity(allocator, refs.len);
         for ([_]git_common.GitRefType{ .head, .remote_head, .tag }) |kind| {
             for (refs) |reference| {
                 if (reference.ref_type != kind) continue;
-                const prefix: []const u8 = switch (kind) {
-                    .remote_head => "Remote branch at ",
-                    .tag => "Tag at ",
-                    .head => "",
-                };
-                try result.append(allocator, try toHistoryItemRefWithDescription(allocator, reference, prefix));
+                result.appendAssumeCapacity(try toHistoryItemRef(allocator, reference, short_hash_length));
             }
         }
         return result.toOwnedSlice(allocator);
@@ -377,6 +380,7 @@ pub const GitHistoryProvider = struct {
 
     pub fn attachGit(self: *GitHistoryProvider, git: *Git) void {
         self.git = git;
+        self.interface_value.capture_history_item_refs_fn = captureHistoryItemRefs;
         self.interface_value.capture_history_items_fn = captureHistoryItems;
     }
 
@@ -387,10 +391,40 @@ pub const GitHistoryProvider = struct {
         max_file_size: usize,
         has_current_ref: bool,
         short_hash_length: usize,
-        options: scm_history.ISCMHistoryOptions,
+        sort: git_common.GitRefSort,
+        options: scm_history.ISCMHistoryOptions = .{},
+
+        fn capture(self: *GitHistoryProvider, allocator: Allocator) !*HistoryRead {
+            const git = self.git.?;
+            const request = try allocator.create(HistoryRead);
+            request.* = .{
+                .exe = try allocator.dupe(u8, git.exe),
+                .root = try allocator.dupe(u8, self.repository.root_path),
+                .timeout = git.timeout,
+                .max_file_size = git.max_file_size,
+                .has_current_ref = self.ref_observable.get() != null and !git.isDisabled(),
+                .short_hash_length = self.commit_short_hash_length,
+                .sort = self.branch_sort_order,
+            };
+            return request;
+        }
 
         fn run(context: *anyopaque, allocator: Allocator, io: std.Io) ![]scm_history.ISCMHistoryItem {
             const request: *HistoryRead = @ptrCast(@alignCast(context));
+            return request.read(allocator, io, .items);
+        }
+
+        fn runRefs(context: *anyopaque, allocator: Allocator, io: std.Io) ![]scm_history.ISCMHistoryItemRef {
+            const request: *HistoryRead = @ptrCast(@alignCast(context));
+            return request.read(allocator, io, .refs);
+        }
+
+        const Kind = enum { items, refs };
+
+        fn read(request: *HistoryRead, allocator: Allocator, io: std.Io, comptime kind: Kind) ![]switch (kind) {
+            .items => scm_history.ISCMHistoryItem,
+            .refs => scm_history.ISCMHistoryItemRef,
+        } {
             const git = try Git.init(allocator, .{ .git_path = request.exe, .io = io });
             defer git.deinit();
             git.timeout = request.timeout;
@@ -398,29 +432,26 @@ pub const GitHistoryProvider = struct {
             var delegate = git.interface();
             const repository = try git_browser.GitRepository.create(allocator, request.root, .{}, &delegate);
             defer repository.destroy();
+            if (kind == .refs) return readHistoryItemRefs(repository, allocator, null, request.sort, request.short_hash_length);
             return readHistoryItems(repository, request.has_current_ref, request.short_hash_length, allocator, request.options);
         }
     };
 
+    fn captureHistoryItemRefs(context: *anyopaque, allocator: Allocator) !scm_history.HistoryItemRefsRequest {
+        const self: *GitHistoryProvider = @ptrCast(@alignCast(context));
+        return .{ .context = try HistoryRead.capture(self, allocator), .read = HistoryRead.runRefs };
+    }
+
     fn captureHistoryItems(context: *anyopaque, allocator: Allocator, options: scm_history.ISCMHistoryOptions) !scm_history.HistoryItemsRequest {
         const self: *GitHistoryProvider = @ptrCast(@alignCast(context));
-        const git = self.git.?;
-        const request = try allocator.create(HistoryRead);
+        const request = try HistoryRead.capture(self, allocator);
         var captured = options;
         const refs = try allocator.alloc([]const u8, options.history_item_refs.len);
         for (refs, options.history_item_refs) |*ref, source| ref.* = try allocator.dupe(u8, source);
         captured.history_item_refs = refs;
         if (options.filter_text) |filter| captured.filter_text = try allocator.dupe(u8, filter);
         if (options.limit == .id) captured.limit = .{ .id = try allocator.dupe(u8, options.limit.id) };
-        request.* = .{
-            .exe = try allocator.dupe(u8, git.exe),
-            .root = try allocator.dupe(u8, self.repository.root_path),
-            .timeout = git.timeout,
-            .max_file_size = git.max_file_size,
-            .has_current_ref = self.ref_observable.get() != null and !git.isDisabled(),
-            .short_hash_length = self.commit_short_hash_length,
-            .options = captured,
-        };
+        request.options = captured;
         return .{ .context = request, .read = HistoryRead.run };
     }
 
@@ -683,14 +714,7 @@ fn freeRefList(allocator: Allocator, list: *std.ArrayList(scm_history.ISCMHistor
 fn toHistoryItemRef(
     allocator: Allocator,
     reference: git_common.GitRef,
-) !scm_history.ISCMHistoryItemRef {
-    return toHistoryItemRefWithDescription(allocator, reference, "");
-}
-
-fn toHistoryItemRefWithDescription(
-    allocator: Allocator,
-    reference: git_common.GitRef,
-    description_prefix: []const u8,
+    short_hash_length: usize,
 ) !scm_history.ISCMHistoryItemRef {
     const name = reference.name orelse return error.InvalidRef;
     const revision = reference.commit;
@@ -707,7 +731,12 @@ fn toHistoryItemRefWithDescription(
 
     var description: ?[]const u8 = null;
     if (revision) |value| {
-        const short = try util.truncate(allocator, value, 7);
+        const description_prefix: []const u8 = switch (reference.ref_type) {
+            .remote_head => "Remote branch at ",
+            .tag => "Tag at ",
+            .head => "",
+        };
+        const short = try util.truncate(allocator, value, short_hash_length);
         defer allocator.free(short);
         if (description_prefix.len > 0) {
             description = try std.fmt.allocPrint(allocator, "{s}{s}", .{ description_prefix, short });

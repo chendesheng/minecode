@@ -242,14 +242,12 @@ pub const TerminalScrollbar = struct {
         height: usize,
     ) void {
         if (height == 0) return;
-        var scroll_state = self.state(layout);
+        var scroll_state = verticalState(layout);
         if (!scroll_state.isNeeded()) return;
 
-        const geometry = thumbGeometry(scroll_state, height);
+        const halves = thumbHalfGeometry(scroll_state, height);
         const row = @min(y, height - 1);
-        const in_thumb = cols -| scrollbar_width <= x and
-            row >= geometry.top and
-            row < geometry.top + geometry.size;
+        const in_thumb = cols -| scrollbar_width <= x and halves.partAt(row) != null;
         if (!in_thumb) {
             const desired = scroll_state.getDesiredScrollPositionFromOffset(@floatFromInt(row));
             const applied = applyScrollPosition(layout, desired);
@@ -314,9 +312,9 @@ pub const TerminalScrollbar = struct {
         return true;
     }
 
-    /// Port of `EditorScrollbar`'s scroll-state ownership for the terminal.
-    pub fn state(self: *const TerminalScrollbar, layout: *ViewLayout) scrollbar_state.ScrollbarState {
-        _ = self;
+    /// The diff overview shares the modified editor's vertical viewport,
+    /// including any row reserved for a horizontal scrollbar.
+    pub fn verticalState(layout: *const ViewLayout) scrollbar_state.ScrollbarState {
         return scrollbar_state.ScrollbarState.initWithMinimumSliderSize(
             0,
             1,
@@ -347,11 +345,7 @@ pub const TerminalScrollbar = struct {
         if (left >= cols) return;
 
         const row_markers = self.overview.rows;
-        const scroll_state = self.state(layout);
-        const halves = if (scroll_state.isNeeded())
-            thumbHalfGeometry(scroll_state, text_height)
-        else
-            ThumbHalves{ .top = 0, .end = 0 };
+        const halves = thumbHalfGeometry(verticalState(layout), text_height);
 
         const previous_cells = self.cells.items.len;
         var new_column = false;
@@ -503,14 +497,7 @@ fn desiredCell(
     row: usize,
     thumb_color: ui.Color,
 ) CellPaint {
-    const thumb_part = thumbPartAt(halves, row);
-    if (thumb_part != .none) {
-        const vertical: decorationsOverviewRuler.Vertical = switch (thumb_part) {
-            .none => unreachable,
-            .full => .full,
-            .upper => .upper,
-            .lower => .lower,
-        };
+    if (halves.partAt(row)) |vertical| {
         return .{ .glyph = markerGlyph(.full, vertical), .color = thumb_color };
     }
     const marker = if (row < row_markers.len) row_markers[row] else null;
@@ -559,13 +546,21 @@ fn markerGlyph(lane: decorationsOverviewRuler.Lane, vertical: decorationsOvervie
 const ThumbHalves = struct {
     top: usize,
     end: usize,
+
+    /// Pointer events address whole rows. Either painted half is draggable.
+    pub fn partAt(self: ThumbHalves, row: usize) ?decorationsOverviewRuler.Vertical {
+        const row_start = row * 2;
+        const row_end = row_start + 2;
+        if (self.end <= row_start or self.top >= row_end) return null;
+        if (self.top <= row_start and self.end >= row_end) return .full;
+        if (self.top <= row_start) return .upper;
+        return .lower;
+    }
 };
 
-const ThumbPart = enum { none, upper, lower, full };
-
-fn thumbHalfGeometry(state: scrollbar_state.ScrollbarState, track_height: usize) ThumbHalves {
+pub fn thumbHalfGeometry(state: scrollbar_state.ScrollbarState, track_height: usize) ThumbHalves {
+    if (!state.isNeeded() or track_height == 0) return .{ .top = 0, .end = 0 };
     const total_halves = track_height * 2;
-    if (track_height == 0 or total_halves == 0) return .{ .top = 0, .end = 0 };
 
     // Round each edge independently from the exact geometry, so the thumb size
     // keeps its fractional half-cell instead of being forced to whole cells.
@@ -587,33 +582,6 @@ fn thumbHalfGeometry(state: scrollbar_state.ScrollbarState, track_height: usize)
         @intFromFloat(raw_end);
     if (end <= top) end = @min(top + 1, total_halves);
     return .{ .top = top, .end = end };
-}
-
-fn thumbPartAt(halves: ThumbHalves, row: usize) ThumbPart {
-    const row_start = row * 2;
-    const row_end = row_start + 2;
-    if (halves.end <= row_start or halves.top >= row_end) return .none;
-    if (halves.top <= row_start and halves.end >= row_end) return .full;
-    if (halves.top <= row_start) return .upper;
-    return .lower;
-}
-
-const ThumbGeometry = struct {
-    top: usize,
-    size: usize,
-};
-
-fn thumbGeometry(state: scrollbar_state.ScrollbarState, track_height: usize) ThumbGeometry {
-    if (track_height == 0) return .{ .top = 0, .size = 0 };
-
-    // Pointer events address whole rows, so the hit box covers every row the
-    // half-cell thumb touches. This keeps the painted edges draggable even
-    // though the paint is more precise than the upstream rounded slider.
-    const halves = thumbHalfGeometry(state, track_height);
-    if (halves.end <= halves.top) return .{ .top = 0, .size = 0 };
-    const top = halves.top / 2;
-    const last = (halves.end - 1) / 2;
-    return .{ .top = top, .size = last - top + 1 };
 }
 
 fn applyScrollPosition(layout: *ViewLayout, desired: f64) usize {
@@ -725,9 +693,9 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer scrollbar.deinit();
             const height = editor.textHeight();
             const cols = editor.screen_width;
-            const state = scrollbar.state(editor.viewLayout());
+            const state = TerminalScrollbar.verticalState(editor.viewLayout());
             try testing.expect(state.isNeeded());
-            const geometry = thumbGeometry(state, height);
+            const first_row = thumbHalfGeometry(state, height).top / 2;
 
             // A press below the thumb jumps toward the end of the document.
             scrollbar.beginDrag(editor.viewLayout(), cols - 1, height - 1, cols, 1, height);
@@ -743,10 +711,10 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try testing.expect(scrollbar.setHovered(false));
 
             // Grabbing the thumb and dragging two rows down advances the viewport.
-            scrollbar.beginDrag(editor.viewLayout(), cols - 1, geometry.top, cols, 1, height);
+            scrollbar.beginDrag(editor.viewLayout(), cols - 1, first_row, cols, 1, height);
             try testing.expect(scrollbar.isDragging());
             const before = editor.topViewLine();
-            const target = @min(height - 1, geometry.top + 2);
+            const target = @min(height - 1, first_row + 2);
             _ = scrollbar.dragTo(editor.viewLayout(), target, height);
             scrollbar.endDrag();
             try testing.expect(editor.topViewLine() >= before);

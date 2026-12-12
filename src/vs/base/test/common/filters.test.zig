@@ -306,6 +306,20 @@ fn expectCamel(allocator: std.mem.Allocator, word: []const u8, target: []const u
     }
 }
 
+test "matchesFuzzy: wildcard ranges, literal punctuation and camel case" {
+    const a = std.testing.allocator;
+    const wildcard = (try filters.matchesFuzzy(a, "ma*n", "origin/main-next")) orelse return error.MissingMatch;
+    defer a.free(wildcard);
+    try std.testing.expectEqualSlices(filters.Match, &.{.{ .start = 7, .end = 13 }}, wildcard);
+    const stars = (try filters.matchesFuzzy(a, "*FOO**bar*", "xFoo+bar!")) orelse return error.MissingMatch;
+    defer a.free(stars);
+    try std.testing.expectEqualSlices(filters.Match, &.{.{ .start = 0, .end = 9 }}, stars);
+    try std.testing.expect((try filters.matchesFuzzy(a, "v1.0", "v1X0")) == null);
+    const camel = (try filters.matchesFuzzy(a, "cc", "CamelCase")) orelse return error.MissingMatch;
+    defer a.free(camel);
+    try std.testing.expectEqualSlices(filters.Match, &.{ .{ .start = 0, .end = 1 }, .{ .start = 5, .end = 6 } }, camel);
+}
+
 test "matchesCamelCase" {
     const allocator = std.testing.allocator;
     try std.testing.expect((try filters.matchesCamelCase(allocator, "", "")) == null);

@@ -2032,8 +2032,17 @@ in [terminal-ui.md](terminal-ui.md).
   `scm.graph.showIncomingChanges`/`showOutgoingChanges` (true),
   `scm.defaultViewMode` (`list`), `scm.compactFolders` (true) and
   `git.commitShortHashLength` (7) are honored. The title actions select
-  All/Auto/one history-item reference, reveal the current commit, fetch, pull,
+  All, Auto or one or more references, reveal the current commit, fetch, pull,
   push or publish, and refresh. The Graph overflow switches list/tree.
+  The reference picker opens busy and reads Git refs on the window's worker
+  executor. Closing the picker detaches its completion and cancels the read.
+  The shared quick pick retains the query during loading, groups refs by
+  category in provider order and displays the provider icon and description.
+  The Git provider applies `git.branchSortOrder` and `git.commitShortHashLength`.
+  Checked references start above their groups on reopening. All and Auto
+  each exclude every other choice. The graph accepts only checked IDs,
+  including those hidden by the query. Dismissal and an empty selection leave
+  the current filter intact.
   Background ref changes while scrolled show "Outdated".
   View sections are 1-row headers split into weighted bodies (Changes/Graph
   40/40) with a draggable sash when both sections are expanded. A left click
@@ -2052,8 +2061,7 @@ in [terminal-ui.md](terminal-ui.md).
   on a changed resource reveals its corresponding diff without taking SCM
   focus. The optional changed-files list follows the current visible diff.
   Not ported: drag/drop, chat, clipboard copy actions and some Git write
-  operations (checkout/cherry-pick/push/publish); the ref picker is
-  single-select instead of upstream's multi-select; one repository per
+  operations (checkout/cherry-pick/push/publish); one repository per
   workspace so the repository picker is hidden; hover is plain text without
   avatars/markdown/command links; page fetches are capped at 20 per call.
   The commit dropdown offers Commit, Commit (Amend), Commit & Push and
@@ -2148,8 +2156,10 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   Model-content events debounce a new diff by 200 ms and computation-option
   changes schedule immediate work. Presentation-only changes retain the mounted
   views and models; obsolete results are detached, including on disposal.
-  The combined two-lane overview ruler uses two terminal cells and a draggable
-  viewport slider; the split sash supports double-click reset. `diffEditor.wordWrap`
+  The combined overview ruler uses one cell per lane. Its slider shares the
+  modified editor's viewport height, half-row edges and drag hit area, including
+  when a horizontal scrollbar occupies the last row. The split sash supports
+  double-click reset. `diffEditor.wordWrap`
   overrides the configured editor wrap mode, with the hidden original always
   unwrapped. The editor renderer supports layout whitespace, including scroll
   and hit-testing; diff-specific delegates and alignment use that same view

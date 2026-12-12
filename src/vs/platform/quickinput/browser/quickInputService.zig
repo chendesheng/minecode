@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const filters = @import("../../../base/common/filters.zig");
+const comparers = @import("../../../base/common/comparers.zig");
 const quick_input = @import("../common/quickInput.zig");
 const QuickPickItem = quick_input.QuickPickItem;
 const picker_quick_access = @import("./pickerQuickAccess.zig");
@@ -45,6 +46,7 @@ pub const QuickInputService = struct {
     picker: QuickPick,
     master: std.ArrayList(QuickPickItem),
     filtered: std.ArrayList(QuickPickItem),
+    match_arena: std.heap.ArenaAllocator,
     handler: ?PickHandler = null,
     handler_context: ?*anyopaque = null,
     allow_free_input: bool = false,
@@ -68,6 +70,7 @@ pub const QuickInputService = struct {
             .picker = try QuickPick.init(allocator, io),
             .master = .empty,
             .filtered = .empty,
+            .match_arena = .init(allocator),
         };
         self.picker.on_change_context = self;
         self.picker.on_change = onPickerChanged;
@@ -87,6 +90,7 @@ pub const QuickInputService = struct {
     pub fn deinit(self: *QuickInputService) void {
         self.hide();
         self.filtered.deinit(self.allocator);
+        self.match_arena.deinit();
         self.master.deinit(self.allocator);
         self.picker.deinit();
         self.allocator.destroy(self);
@@ -319,6 +323,8 @@ pub const QuickInputService = struct {
     }
 
     fn refresh(self: *QuickInputService) !void {
+        if (self.picker.can_select_many and self.picker.value.items.len == 0)
+            self.picker.item_activation = .none;
         try picker_quick_access.refresh(
             .{ .context = self, .get_picks = pickGetPicks },
             .{ .prefix = "", .no_results_pick = self.no_results },
@@ -413,10 +419,22 @@ pub const QuickInputService = struct {
         const self: *QuickInputService = @ptrCast(@alignCast(context));
         self.filtered.clearRetainingCapacity();
         if (self.allow_free_input) return self.master.items;
+        _ = self.match_arena.reset(.retain_capacity);
+        const matches = self.match_arena.allocator();
         for (self.master.items) |item| {
             switch (item) {
                 .separator => if (filter.len == 0) try self.filtered.append(self.allocator, item),
                 .item => |value| {
+                    if (self.sort_by_label and filter.len > 0) {
+                        var result = value;
+                        const label = try filters.matchesFuzzy(matches, filter, value.label);
+                        const description = if (self.match_on_description) try filters.matchesFuzzy(matches, filter, value.description) else null;
+                        if (label == null and description == null and !value.always_show and
+                            !(self.match_on_detail and try filters.matchesFuzzy(matches, filter, value.detail) != null)) continue;
+                        result.highlights = .{ .label = label orelse &.{}, .description = description orelse &.{} };
+                        try self.filtered.append(self.allocator, .{ .item = result });
+                        continue;
+                    }
                     if (filter.len == 0 or value.always_show or
                         filters.matchesBaseContiguousSubString(filter, value.label) != null or
                         (self.match_on_description and filters.matchesBaseContiguousSubString(filter, value.description) != null) or
@@ -427,22 +445,16 @@ pub const QuickInputService = struct {
                 },
             }
         }
-        if (self.sort_by_label) {
-            var begin: usize = 0;
-            while (begin < self.filtered.items.len) {
-                if (self.filtered.items[begin] == .separator) {
-                    begin += 1;
-                    continue;
+        if (self.sort_by_label and filter.len > 0) {
+            // Like QuickInputList.compareEntries, show label matches before
+            // metadata matches. An empty query retains the original groups.
+            std.mem.sort(QuickPickItem, self.filtered.items, filter, struct {
+                fn less(query: []const u8, left: QuickPickItem, right: QuickPickItem) bool {
+                    if (left.item.highlights.label.len == 0) return false;
+                    if (right.item.highlights.label.len == 0) return true;
+                    return comparers.compareAnything(left.item.label, right.item.label, query) < 0;
                 }
-                var end = begin + 1;
-                while (end < self.filtered.items.len and self.filtered.items[end] == .item) : (end += 1) {}
-                std.mem.sort(QuickPickItem, self.filtered.items[begin..end], {}, struct {
-                    fn less(_: void, left: QuickPickItem, right: QuickPickItem) bool {
-                        return std.ascii.lessThanIgnoreCase(left.item.label, right.item.label);
-                    }
-                }.less);
-                begin = end;
-            }
+            }.less);
         }
         return self.filtered.items;
     }

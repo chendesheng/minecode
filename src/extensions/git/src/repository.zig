@@ -1052,6 +1052,7 @@ pub const Repository = struct {
     fn onDidChangeConfiguration(change: configuration.Change, self: *Repository) !void {
         if (configuration.affectsConfiguration(change, "git.showCommitInput") or
             configuration.affectsConfiguration(change, "git.commitShortHashLength") or
+            configuration.affectsConfiguration(change, "git.branchSortOrder") or
             configuration.affectsConfiguration(change, "git.enableStatusBarSync") or
             configuration.affectsConfiguration(change, "git.branchProtection"))
             self.applyConfiguration();
@@ -1067,6 +1068,15 @@ pub const Repository = struct {
             }
         }
         self.setCommitShortHashLength(short_hash_length);
+        if (self.history) |history| {
+            history.branch_sort_order = .committerdate;
+            if (config) |service| {
+                if (service.getValue("git.branchSortOrder", .{})) |value| {
+                    if (value.* != .string or !std.mem.eql(u8, value.string, "committerdate"))
+                        history.branch_sort_order = .alphabetically;
+                }
+            }
+        }
         self.status_bar.setEnabled(if (config) |service| service.getBool("git.enableStatusBarSync", true) else true);
         var protected_branches: std.ArrayList([]const u8) = .empty;
         defer protected_branches.deinit(self.allocator);

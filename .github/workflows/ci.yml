@@ -297,18 +297,12 @@ jobs:
           zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseFast
           zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseSmall
 
-      - uses: actions/setup-python@v6
-        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
-        id: python
-        with:
-          python-version: '3.13'
       - name: Check portable cassette filenames and indexes
-        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
-        shell: pwsh
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
         run: |
-          python -m unittest discover -s scripts/oracle -p test_cassette_files.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/oracle/generate_cassette_index.py --check
+          zig test scripts/oracle/generate_cassette_index.zig
+          zig run scripts/oracle/generate_cassette_index.zig -- --check
       - name: Strict Helix and Vim cassette suites
         if: ${{ !cancelled() && steps.native.outcome == 'success' && runner.os == 'Linux' }}
         run: zig build test-oracle -Dcpu=baseline -Dstrip=true --summary all
