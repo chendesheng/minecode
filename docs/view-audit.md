@@ -245,8 +245,12 @@ cursors render as dimmed cursor-color blocks (the cursor foreground family
 composited 70% over the editor background with the cursor glyph color) rather
 than per-shape bars/underlines — a terminal cell cannot share its glyph with a
 bar/underline cursor, so this is the documented **T** substitution; the cursor
-width/grapheme/token-class fields remain informational. Blink is delegated to
-the terminal's native cursor blink, not a TUI timer.
+width/grapheme/token-class fields remain informational. Because the collapsed
+paint carries secondary carets in the line flag buffer, the cell after the last
+glyph is reserved for a caret at the end of a line, like the upstream cursor
+overlay; without it a line-end secondary caret has no cell and disappears
+(`Ctrl+D` on a line's final word, `Add Cursors to Line Ends`). Blink is
+delegated to the terminal's native cursor blink, not a TUI timer.
 
 **R6 — Gutter data/settings are mostly ported.**
 - `TerminalMargin` now consumes `LineNumbersOverlay`'s `active`, `dimmed` and

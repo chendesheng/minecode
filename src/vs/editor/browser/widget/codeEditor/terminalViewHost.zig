@@ -1058,6 +1058,17 @@ pub const TerminalViewHost = struct {
                 flags_len = @max(flags_len, end);
             }
         }
+        // Upstream paints cursors in their own overlay, so a caret at the end
+        // of a line sits in the cell after the last glyph. The collapsed
+        // terminal paint carries secondary cursors in this flag buffer, so
+        // reserve the caret cell; otherwise a line-end secondary caret has no
+        // cell and disappears.
+        const cursors = self.getCursorRenderData();
+        for (cursors) |cursor| {
+            if (!cursor.visible or cursor.plurality != .multi_secondary) continue;
+            if (cursor.position.lineNumber != view_line) continue;
+            flags_len = @max(flags_len, cursor.left +| 1);
+        }
         const flags = try self.allocator.alloc(u32, flags_len);
         errdefer self.allocator.free(flags);
         @memset(flags, 0);
@@ -1085,7 +1096,7 @@ pub const TerminalViewHost = struct {
         const model_line = editor.modelLineNumber(view_line);
         const output_index = editor.outputLineIndex(view_line);
         markSecondaryCursors(
-            self.getCursorRenderData(),
+            cursors,
             view_line,
             flags,
             args.secondary_cursor_flag,

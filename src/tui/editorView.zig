@@ -3874,6 +3874,74 @@ test "View: secondary caret uses its wrapped view column" {
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter, 1)] & ui.cell.Attr.inverse);
 }
 
+test "View: secondary caret at the end of a line keeps its cell" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try editor_all.createFromText(allocator, io, "alpha beta\ngamma delta", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    _ = view.setFocused(true);
+    // The second caret is one past the last glyph, like `Ctrl+D` on the final
+    // word of a line. Upstream paints it in the cell after the text.
+    try editor.setSelections(&.{ Selection.init(1, 2, 1, 2), Selection.init(1, 11, 1, 11) });
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const gutter = editor.gutterWidth();
+    const grid = view.surface.grid();
+    const caret = ui.cell.packColor(.{ .r = 149, .g = 149, .b = 149 });
+    try std.testing.expectEqual(Cell{ .row = 0, .col = gutter + 1 }, view.cursorCell().?);
+    try std.testing.expectEqual(caret, grid.bg[grid.index(gutter + 10, 0)]);
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 30, .g = 30, .b = 30 }),
+        grid.fg[grid.index(gutter + 10, 0)],
+    );
+    // The cell before the line-end caret keeps the editor background.
+    try std.testing.expect(grid.bg[grid.index(gutter + 9, 0)] != caret);
+}
+
+test "View: line-end cursors paint the end cell of every line" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "alpha beta\ngamma delta\nthird line",
+        "test.txt",
+        40,
+        6,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    _ = view.setFocused(true);
+    // `Editor: Add Cursors to Line Ends` places every caret one past its line.
+    try editor.setSelections(&.{
+        Selection.init(1, 11, 1, 11),
+        Selection.init(2, 12, 2, 12),
+        Selection.init(3, 11, 3, 11),
+    });
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const gutter = editor.gutterWidth();
+    const grid = view.surface.grid();
+    const caret = ui.cell.packColor(.{ .r = 149, .g = 149, .b = 149 });
+    // The primary caret stays the hardware cursor; the other two are cells.
+    try std.testing.expectEqual(Cell{ .row = 0, .col = gutter + 10 }, view.cursorCell().?);
+    try std.testing.expectEqual(caret, grid.bg[grid.index(gutter + 11, 1)]);
+    try std.testing.expectEqual(caret, grid.bg[grid.index(gutter + 10, 2)]);
+}
+
 test "View: wrapped caret follows painted indentation tabs and wide characters" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
