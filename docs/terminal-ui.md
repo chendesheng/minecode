@@ -634,6 +634,12 @@ hole to the root color. Borders use the same rule. The POC paints all rows;
 row-level damage bands are part of the API so the view can later name only
 changed lines.
 
+The non-inherited `background_pattern = .diagonal` tiles `╱` in the box's
+current color over the clipped background, before borders and children.
+The diff editor uses this for alignment gaps. A terminal cell cannot reproduce
+VS Code's 8-pixel gradient tile exactly. The font and cell dimensions set
+the stroke and slope, and the pattern adds no text nodes or model lines.
+
 Hover is the one live-DOM style input. When an element's box is painted and
 `Node.isHovered()` is true, the painter overlays `Element.hover_style` on the
 element's merged paint (colors and attributes; `false` clears an attribute,

@@ -13,7 +13,7 @@ const menus = @import("../../../../../../platform/contextview/browser/contextMen
 pub const InlineDiffDeletedCodeMargin = struct {
     hovered_row: ?usize = null,
 
-    pub fn render(self: *const InlineDiffDeletedCodeMargin, doc: *ui.Document, info: browser.IViewZone.RenderInfo, render_indicators: bool, color: ui.Color, background: ui.Color) !*ui.Node {
+    pub fn render(self: *const InlineDiffDeletedCodeMargin, doc: *ui.Document, info: browser.IViewZone.RenderInfo, render_indicators: bool, color: ui.Color, background: ?ui.Color) !*ui.Node {
         const root = try render_lines.renderMargin(doc, info, render_indicators, color, background);
         const row = self.hovered_row orelse return root;
         if (info.width == 0 or row < info.visible_start_row or row >= (info.visible_end_row orelse info.height)) return root;

@@ -8,6 +8,8 @@
 //!
 //! Borders paint as single-line box-drawing glyphs, or as cell-border protocol
 //! attributes on the box edge when the terminal supports them.
+//! A repeating diagonal background uses one box-drawing glyph per cell.
+//! Cell proportions determine its angle and spacing.
 //!
 //! Replaced `img` content paints as kitty Unicode-placeholder cells (the image
 //! id in the foreground color, `ui/src/terminal/image.zig`). Writing those
@@ -264,6 +266,7 @@ fn paintBoxContent(
                             const fill = Rect.intersect(fragment_rect, clip);
                             grid.fillLayoutRect(fill, own);
                         }
+                        if (style.background_pattern == .diagonal) drawDiagonalFill(grid, Rect.intersect(fragment_rect, clip), own);
                         if (borders.cell_borders) {
                             drawCellBorder(grid, fragment_rect, current.cell_border, style.border_style, border_color, own, clip);
                         } else {
@@ -287,6 +290,7 @@ fn paintBoxContent(
                     if (paints_background) {
                         grid.fillLayoutRect(fill, own);
                     }
+                    if (style.background_pattern == .diagonal) drawDiagonalFill(grid, Rect.intersect(rect, clip), own);
                     if (rounded_frame) |frame| {
                         if (paints_background) grid.clearLayoutBordersRect(rect);
                         const stroke = cellBorderStroke(frame_border.top, border_color, own);
@@ -500,6 +504,15 @@ const ClipBounds = struct {
             row >= self.top and row < self.bottom;
     }
 };
+
+/// Paint over the existing background before borders and child content.
+fn drawDiagonalFill(grid: *CellGrid, rect: Rect, paint: PaintStyle) void {
+    const bounds = ClipBounds.init(grid, rect);
+    if (bounds.left >= bounds.right or bounds.top >= bounds.bottom) return;
+    for (bounds.top..bounds.bottom) |row| {
+        grid.fillGlyphSpan(grid.index(bounds.left, row), bounds.right - bounds.left, '╱', 1, paint, true);
+    }
+}
 
 fn drawBorder(
     grid: *CellGrid,

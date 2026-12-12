@@ -3169,9 +3169,11 @@ fn marginTheme(palette: ?*const theme_colors_mod.ThemeColors) margin_mod.Theme {
         .filler = themedColor(palette, "editorLineNumber.foreground", .{ 70, 70, 70 }),
         .folding_control = themedColor(palette, "editorGutter.foldingControlForeground", .{ 110, 110, 110 }),
         .current_line_background = themedColor(palette, "editor.lineHighlightBackground", .{ 40, 40, 40 }),
-        .added_primary = if (palette) |colors| colors.colorOr("diffEditorGutter.insertedLineBackground", colors.color("editorGutter.addedBackground", .{ 72, 126, 2 })) else color(.{ 72, 126, 2 }),
+        .diff_inserted_background = if (palette) |colors| @import("../vs/editor/common/editorTheme.zig").optionalColor(colors.interface(), "diffEditorGutter.insertedLineBackground") else null,
+        .added_primary = themedColor(palette, "editorGutter.addedBackground", .{ 72, 126, 2 }),
         .modified_primary = themedColor(palette, "editorGutter.modifiedBackground", .{ 137, 85, 3 }),
-        .deleted_primary = if (palette) |colors| colors.colorOr("diffEditorGutter.removedLineBackground", colors.color("editorGutter.deletedBackground", .{ 173, 7, 7 })) else color(.{ 173, 7, 7 }),
+        .diff_removed_background = if (palette) |colors| @import("../vs/editor/common/editorTheme.zig").optionalColor(colors.interface(), "diffEditorGutter.removedLineBackground") else null,
+        .deleted_primary = themedColor(palette, "editorGutter.deletedBackground", .{ 173, 7, 7 }),
         .added_secondary = themedColor(palette, "editorGutter.addedBackground", .{ 47, 75, 6 }),
         .modified_secondary = themedColor(palette, "editorGutter.modifiedBackground", .{ 84, 54, 6 }),
         .deleted_secondary = themedColor(palette, "editorGutter.deletedBackground", .{ 98, 11, 11 }),
@@ -7863,6 +7865,7 @@ test "View: margin decorations paint the gutter row" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    view.terminal_view_host.viewRef().marginPart().setTheme(.{ .diff_inserted_background = .{ .r = 72, .g = 126, .b = 2 } });
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);

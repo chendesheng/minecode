@@ -324,7 +324,7 @@ fn appendTextLeaf(ctx: *LayoutContext, current: *LayoutBox, leaves: *LeafList) !
     try leaves.append(ctx.allocator, .{ .text = .{
         .box = current,
         .data = current.text orelse "",
-        .text_style = current.text_style,
+        .text_style = current.textStyle(),
     } });
 }
 
@@ -696,7 +696,7 @@ fn layoutInlineRun(
         .allocator = ctx.allocator,
         .doc = ctx.doc,
         .tables = &ctx.tables,
-        .text_style = run.text_style,
+        .text_style = run.textStyle(),
         .text_align = run.style.text_align,
         .max_width = available_width,
         .tab_size = ctx.doc.tab_size,
@@ -723,7 +723,7 @@ fn layoutTextContent(
         .allocator = ctx.allocator,
         .doc = ctx.doc,
         .tables = &ctx.tables,
-        .text_style = current.text_style,
+        .text_style = current.textStyle(),
         .text_align = text_align,
         .max_width = available_width,
         .tab_size = ctx.doc.tab_size,
@@ -754,7 +754,7 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
         .text => return text_layout.maxContentWidth(
             ctx.doc,
             current.text orelse "",
-            current.text_style,
+            current.textStyle(),
             ctx.doc.tab_size,
         ),
         .anonymous_inline => blk: {
@@ -907,7 +907,7 @@ fn layoutBlockChildren(
                     block_y,
                     content.w,
                     owner_height,
-                    child.text_style.text_align,
+                    child.textStyle().text_align,
                 ));
             },
             .element, .anonymous_flex_item => {

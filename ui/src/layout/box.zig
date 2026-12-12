@@ -88,9 +88,6 @@ pub const LayoutBox = struct {
     /// Inherited paint declarations from style-only `display: contents`
     /// ancestors. The painter applies this before the box's own declaration.
     paint_delta: style_mod.PaintStyle = .{},
-    /// Inherited text properties, resolved from the computed styles on the way
-    /// down the box tree.
-    text_style: style_mod.TextStyle = .{},
     /// Inherited mouse pointer shape, resolved from the direct styles on the
     /// way down the box tree (CSS `cursor` inheritance). Text and anonymous
     /// boxes carry the container's computed value.
@@ -143,6 +140,16 @@ pub const LayoutBox = struct {
     /// style/text/structure changes.
     max_content_width: Unit = Unit.zero,
     max_content_epoch: u32 = 0,
+
+    /// Keep text flow in the computed style only. Anonymous runs take their
+    /// text defaults from the containing box, even across display: contents.
+    pub fn textStyle(self: *const LayoutBox) style_mod.TextStyle {
+        var source = self;
+        while (source.kind == .anonymous_inline or source.kind == .anonymous_flex_item) {
+            source = source.parent orelse break;
+        }
+        return style_mod.TextStyle.fromComputed(source.style);
+    }
 
     pub fn displayInline(self: *const LayoutBox) bool {
         return switch (self.kind) {
@@ -466,7 +473,6 @@ pub const BoxTree = struct {
             const computed = elementStyle(inherited, node, node.asElement());
             if (computed.pointer != box.pointer) resolvePointers(box, computed.pointer);
             box.style = computed;
-            box.text_style = style_mod.TextStyle.fromComputed(computed);
             box.pointer = computed.pointer;
             if (elementImage(node, node.asElement())) |resolved| {
                 box.image = resolved.image;
@@ -502,7 +508,6 @@ pub const BoxTree = struct {
                 // The cached intrinsic size runs through the changed style and
                 // this subtree's inherited text properties.
                 box.style = effective;
-                box.text_style = style_mod.TextStyle.fromComputed(computed);
                 if (self.cell_borders) {
                     box.cell_border = style_mod.borderWidthsPtr(&computed);
                 }
@@ -759,7 +764,6 @@ fn createElementBox(
         .owner = node,
         .style = computed.*,
         .paint_delta = paint_delta,
-        .text_style = style_mod.TextStyle.fromComputed(computed.*),
         .pointer = computed.pointer,
         .parent = parent,
         .image = if (resolved) |value| value.image else null,
@@ -798,6 +802,16 @@ fn elementImage(node: *dom.Node, element: *const dom.Element) ?ResolvedImage {
     };
 }
 
+fn textBoxStyle(inherited: *const style_mod.ComputedStyle, flow: style_mod.TextFlow) style_mod.ComputedStyle {
+    const resolved = style_mod.TextStyle.resolveFlow(style_mod.TextStyle.fromComputed(inherited.*), flow);
+    return .{
+        .white_space = resolved.white_space,
+        .word_break = resolved.word_break,
+        .overflow_wrap = resolved.overflow_wrap,
+        .text_align = resolved.text_align,
+    };
+}
+
 fn createTextBox(
     tree: *BoxTree,
     parent: *LayoutBox,
@@ -814,10 +828,7 @@ fn createTextBox(
         .paint = text.paint,
         .paint_ref = text.paint_ref,
         .paint_delta = paint_delta,
-        .text_style = style_mod.TextStyle.resolveFlow(
-            style_mod.TextStyle.fromComputed(inherited.*),
-            text.flow,
-        ),
+        .style = textBoxStyle(inherited, text.flow),
         .pointer = inherited.pointer,
         .text = text.data,
         .parent = parent,
@@ -944,7 +955,7 @@ fn appendAltTextBox(
     box.* = .{
         .kind = .text,
         .paint_delta = paint_delta,
-        .text_style = style_mod.TextStyle.fromComputed(inherited.*),
+        .style = textBoxStyle(inherited, .{}),
         .pointer = inherited.pointer,
         .text = text,
         .parent = parent,
@@ -977,6 +988,7 @@ fn flushRun(
     style.min_width = .auto;
     style.max_width = .auto;
     style.background = null;
+    style.background_pattern = .none;
     style.overflow = .visible;
     style.text_overflow = .clip;
     style.z_index = 0;
@@ -1006,7 +1018,6 @@ fn flushRun(
     box.* = .{
         .kind = if (flex) .anonymous_flex_item else .anonymous_inline,
         .style = style,
-        .text_style = parent.text_style,
         .pointer = parent.pointer,
         .parent = parent,
     };
@@ -1022,7 +1033,6 @@ fn flushRun(
         inline_box.* = .{
             .kind = .anonymous_inline,
             .style = inline_style,
-            .text_style = parent.text_style,
             .pointer = parent.pointer,
             .parent = box,
         };

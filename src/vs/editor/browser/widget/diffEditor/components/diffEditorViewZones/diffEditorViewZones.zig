@@ -1,6 +1,6 @@
 // Port of `src/vs/editor/browser/widget/diffEditor/components/diffEditorViewZones/diffEditorViewZones.ts`.
-// Terminal adaptation: alignment heights are in cells, with a solid theme
-// background substituting for the CSS diagonal-fill image. Both side-by-side
+// Terminal adaptation: alignment heights are in cells, with a tiled diagonal
+// glyph substituting for the CSS diagonal-fill gradient. Both side-by-side
 // and inline modes use real model ranges, with viewport-windowed deleted code
 // constructed by renderLines.zig. Native selection of deleted code captures
 // window pointer motion and clamps to the selected deleted block.
@@ -292,7 +292,7 @@ pub const DiffEditorViewZones = struct {
         removed_line: ui.Color = .{ .r = 75, .g = 24, .b = 24 },
         removed_text: ui.Color = .{ .r = 92, .g = 30, .b = 30 },
         indicator: ui.Color = .{ .r = 158, .g = 93, .b = 80 },
-        removed_gutter: ui.Color = .{ .r = 75, .g = 24, .b = 24 },
+        removed_gutter: ?ui.Color = null,
         unchanged_region_background: ui.Color = .{ .r = 45, .g = 45, .b = 48 },
         unchanged_region_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
     };
@@ -670,7 +670,8 @@ pub const DiffEditorViewZones = struct {
     fn buildFiller(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
         const self: *DiffEditorViewZones = @ptrCast(@alignCast(context.?));
         const node = try doc.createElement(.div);
-        try node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .background = self.colors.filler });
+        try node.addClass(@import("../../style_css.zig").Class.diagonal_fill);
+        try node.setStyle(.{ .color = self.colors.filler });
         return node;
     }
 

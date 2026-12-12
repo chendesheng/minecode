@@ -75,6 +75,7 @@ test "editor css: sheets register into disjoint class ranges" {
     try std.testing.expectEqual(ui.Display.flex, disclosure.display.?);
     try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(diff_editor.Class.bottom)).?.pointer.?);
     try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(diff_editor.Class.fold_unchanged)).?.pointer.?);
+    try std.testing.expectEqual(ui.style.BackgroundPattern.diagonal, doc.classStyle(@backingInt(diff_editor.Class.diagonal_fill)).?.background_pattern.?);
 
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(multi_diff_editor.Class.header_content)).?.display.?);
 

@@ -62,8 +62,8 @@ fn optionalColorEqual(a: ?ui.Color, b: ?ui.Color) bool {
 /// Terminal mapping for the upstream `marginClassName` families. Unknown
 /// classes stay invisible, like an upstream class without a CSS rule.
 fn marginDecorationColor(class_name: []const u8, theme: Theme) ?ui.Color {
-    if (std.mem.eql(u8, class_name, "gutter-insert")) return theme.added_primary;
-    if (std.mem.eql(u8, class_name, "gutter-delete")) return theme.deleted_primary;
+    if (std.mem.eql(u8, class_name, "gutter-insert")) return theme.diff_inserted_background;
+    if (std.mem.eql(u8, class_name, "gutter-delete")) return theme.diff_removed_background;
     if (std.mem.eql(u8, class_name, "chat-editing-last-edit")) return .{ .r = 50, .g = 90, .b = 140 };
     return null;
 }
@@ -77,6 +77,10 @@ pub const Theme = struct {
     filler: ui.Color = .{ .r = 70, .g = 70, .b = 70 },
     folding_control: ui.Color = .{ .r = 110, .g = 110, .b = 110 },
     current_line_background: ui.Color = .{ .r = 40, .g = 40, .b = 40 },
+    // Diff signs share a cell with the margin. Keep the normal gutter behind
+    // them unless the theme explicitly supplies a diff gutter background.
+    diff_inserted_background: ?ui.Color = null,
+    diff_removed_background: ?ui.Color = null,
     added_primary: ui.Color = .{ .r = 72, .g = 126, .b = 2 },
     modified_primary: ui.Color = .{ .r = 137, .g = 85, .b = 3 },
     deleted_primary: ui.Color = .{ .r = 173, .g = 7, .b = 7 },
@@ -98,8 +102,8 @@ const QuickDiffMarker = struct {
         const icon = switch (self.glyph) {
             .bar => return "▌",
             .deletion_triangle => return "▸",
-            .insert_sign => icon_presentation.codicon(codicons.Codicon.diffAdded, "+"),
-            .delete_sign => icon_presentation.codicon(codicons.Codicon.diffRemoved, "-"),
+            .insert_sign => icon_presentation.codicon(codicons.Codicon.add, "+"),
+            .delete_sign => icon_presentation.codicon(codicons.Codicon.remove, "-"),
             .comment_range => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
             .first_line => icon_presentation.codicon(codicons.Codicon.triangleRight, ">"),
         };

@@ -2084,7 +2084,9 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   side-by-side comparison from a changed SCM resource. Both sides retain
   their real resource text models: `diffEditorViewZones.zig` inserts
   model-anchored whitespace to align changed blocks, wrapped lines and other
-  view zones; `diffEditorDecorations.zig` paints `line-insert`/`line-delete`
+  view zones. Alignment gaps repeat `╱` in `diffEditor.diagonalFill` over the
+  editor background. The terminal cell dimensions determine the angle and
+  spacing. `diffEditorDecorations.zig` paints `line-insert`/`line-delete`
   and `char-insert`/`char-delete`; the center gutter shows
   `│`/`+`/`~`/`-` and highlights the current block; dragging it resizes the
   panes. Diffs cover `HEAD ↔ working tree`, `HEAD ↔ index` and

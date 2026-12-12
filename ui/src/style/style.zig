@@ -373,6 +373,8 @@ pub const StyleMask = packed struct(u8) {
 /// An authored style declaration. Unset fields are not specified; class
 /// declarations merge in order, then the inline `Element` declaration wins.
 pub const UserSelect = enum { none, text };
+/// A non-inherited, single-cell tile painted in the element's current color.
+pub const BackgroundPattern = enum { none, diagonal };
 
 pub const Style = struct {
     position: ?Position = null,
@@ -416,6 +418,7 @@ pub const Style = struct {
 
     color: ?Color = null,
     background: ?Color = null,
+    background_pattern: ?BackgroundPattern = null,
     bold: ?bool = null,
     italic: ?bool = null,
     underline: ?bool = null,
@@ -577,6 +580,7 @@ pub const Style = struct {
         if (mask.paint) {
             if (self.color) |v| result.color = v;
             if (self.background) |v| result.background = v;
+            if (self.background_pattern) |v| result.background_pattern = v;
             if (self.bold) |v| result.bold = v;
             if (self.italic) |v| result.italic = v;
             if (self.underline) |v| result.underline = v;
@@ -601,7 +605,7 @@ pub const Style = struct {
         if (comptime inList(name, &.{ "display", "overflow", "text_overflow", "text_align", "visibility" })) return .display;
         if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap" })) return .text_flow;
         if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
-        if (comptime inList(name, &.{ "color", "background", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
+        if (comptime inList(name, &.{ "color", "background", "background_pattern", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
         if (comptime inList(name, &.{ "pointer", "user_select", "z_index", "translate_x", "translate_y" })) return .other;
         @compileError("unmapped Style field: " ++ name);
     }
@@ -667,6 +671,7 @@ pub const ComputedStyle = struct {
 
     color: ?Color = null,
     background: ?Color = null,
+    background_pattern: BackgroundPattern = .none,
     bold: ?bool = null,
     italic: ?bool = null,
     underline: ?bool = null,

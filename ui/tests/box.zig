@@ -193,10 +193,10 @@ test "BoxTree: text styles inherit from ancestors and can be overridden" {
     defer tree.deinit();
     try tree.rebuild(&doc);
 
-    try std.testing.expectEqual(style_mod.WhiteSpace.nowrap, tree.find(plain).?.text_style.white_space);
-    try std.testing.expectEqual(style_mod.WordBreak.keep_all, tree.find(plain).?.text_style.word_break);
-    try std.testing.expectEqual(style_mod.WhiteSpace.pre, tree.find(override).?.text_style.white_space);
-    try std.testing.expectEqual(style_mod.WordBreak.break_all, tree.find(override).?.text_style.word_break);
+    try std.testing.expectEqual(style_mod.WhiteSpace.nowrap, tree.find(plain).?.textStyle().white_space);
+    try std.testing.expectEqual(style_mod.WordBreak.keep_all, tree.find(plain).?.textStyle().word_break);
+    try std.testing.expectEqual(style_mod.WhiteSpace.pre, tree.find(override).?.textStyle().white_space);
+    try std.testing.expectEqual(style_mod.WordBreak.break_all, tree.find(override).?.textStyle().word_break);
 }
 
 test "BoxTree: pointer inherits through elements and text boxes" {
@@ -389,7 +389,7 @@ test "BoxTree: display none and contents resolve from class declarations" {
     // The contents element has no box, but its text child inherits its
     // computed alignment, color declaration and paint delta.
     const text_box = tree.find(contents.firstChild().?).?;
-    try std.testing.expectEqual(style_mod.WhiteSpace.pre, text_box.text_style.white_space);
+    try std.testing.expectEqual(style_mod.WhiteSpace.pre, text_box.textStyle().white_space);
     try std.testing.expectEqual(style_mod.Pointer.pointer, text_box.pointer);
     try std.testing.expectEqual(@as(u8, 9), text_box.paint_delta.color.?.r);
 }

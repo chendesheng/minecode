@@ -49,6 +49,39 @@ test "paint: text and backgrounds" {
     try std.testing.expectEqual(cell.packColor(.{ .r = 1, .g = 2, .b = 3 }), grid.bg[7]);
 }
 
+test "paint: diagonal background respects clipping, existing color and foreground content" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 3 });
+    defer doc.deinit();
+    const bg: ui.Color = .{ .r = 18, .g = 20, .b = 22 };
+    const fg: ui.Color = .{ .r = 55, .g = 60, .b = 65 };
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 }, .overflow = .hidden, .background = bg });
+    doc.setRoot(root);
+    const panel = try doc.createElement(.div);
+    try panel.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 10000 },
+        .color = fg,
+        .background_pattern = .diagonal,
+        .border = .{ .left = 1 },
+    });
+    _ = try root.appendChild(panel);
+    _ = try panel.appendChild(try doc.createText("x"));
+    var grid = try CellGrid.init(allocator, 8, 3);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+    for ([_][]const u8{ " │x╱╱╱", " │╱╱╱╱", "" }, 0..) |expected, y| {
+        const row = try grid.rowText(allocator, y);
+        defer allocator.free(row);
+        try std.testing.expectEqualStrings(expected, row);
+    }
+    try std.testing.expectEqual(cell.packColor(fg), grid.fg[grid.index(4, 1)]);
+    try std.testing.expectEqual(cell.packColor(bg), grid.bg[grid.index(4, 1)]);
+}
+
 test "paint: clipping by a widths box" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 2 });

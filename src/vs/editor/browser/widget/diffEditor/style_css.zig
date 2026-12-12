@@ -1,4 +1,5 @@
-// Port of `src/vs/editor/browser/widget/diffEditor/style.css` (unchanged regions).
+// Port of `src/vs/editor/browser/widget/diffEditor/style.css` (unchanged regions and alignment gaps).
+// The diagonal-fill gradient maps to a repeated terminal cell pattern.
 // Terminal adaptation: one cell row replaces the grid of subpixel drag strips
 // and center label. Selectors, transitions, transforms, font metrics, radii,
 // shadows, focus outlines and CSS theme variables are not represented here.
@@ -14,6 +15,7 @@ pub const Class = enum(u16) {
     breadcrumb_item = base + 5,
     breadcrumb_label = base + 6,
     fold_unchanged = base + 7,
+    diagonal_fill = base + 8,
 };
 
 const drag_handle: ui.Style = .{ .display = .block, .flex_shrink = 0, .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .pointer = .pointer };
@@ -26,6 +28,7 @@ const styles = [_]ui.Style{
     .{ .pointer = .pointer },
     .{ .white_space = .nowrap, .overflow = .hidden },
     .{ .pointer = .pointer }, // .fold-unchanged
+    .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .background_pattern = .diagonal },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

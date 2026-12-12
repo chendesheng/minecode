@@ -247,7 +247,7 @@ fn renderOriginalLine(allocator: std.mem.Allocator, doc: *ui.Document, content: 
     _ = try content.appendChild(line);
 }
 
-pub fn renderMargin(doc: *ui.Document, info: RenderInfo, render_indicators: bool, color: ui.Color, background: ui.Color) !*ui.Node {
+pub fn renderMargin(doc: *ui.Document, info: RenderInfo, render_indicators: bool, color: ui.Color, background: ?ui.Color) !*ui.Node {
     const root = try doc.createElement(.div);
     // Upstream `.inline-deleted-margin-view-zone` paints the removed-gutter
     // tint behind the deleted-code margin.

@@ -598,7 +598,20 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(f64, 4), whitespace[0].height);
             try widget.original_view.paint();
             const fill = widget.original_view.grid();
-            try testing.expectEqual(ui.cell.packColor(.{ .r = 40, .g = 42, .b = 44 }), fill.bg[fill.index(widget.original_editor.gutterWidth(), 0)]);
+            const zone = viewOf(widget.original_view).zone_content_root.?.first_child.?.first_child.?;
+            try testing.expect(zone.hasClass(@import("../../../browser/widget/diffEditor/style_css.zig").Class.diagonal_fill));
+            const start = widget.original_editor.gutterWidth();
+            const stripe = ui.cell.packColor(.{ .r = 40, .g = 42, .b = 44 });
+            for (0..4) |row| {
+                try testing.expect(fill.cluster[fill.index(start - 1, row)] != '╱');
+                for (start..widget.original_editor.textAreaRight()) |col| {
+                    const i = fill.index(col, row);
+                    try testing.expectEqual(@as(u32, '╱'), fill.cluster[i]);
+                    try testing.expectEqual(stripe, fill.fg[i]);
+                    try testing.expect(fill.bg[i] != stripe);
+                }
+            }
+            try testing.expectEqual(@as(u32, 'e'), fill.cluster[fill.index(start, 4)]);
             const modified = try widget.modifiedModel().getAllDecorations(1001, false);
             defer testing.allocator.free(modified);
             var found = false;
@@ -1211,6 +1224,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: pure deletion paints a revert arrow in the filler margin" {
             var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 20 });
             defer win.deinit();
+            try @import("../../../browser/editorCss.zig").register(win.document());
             const parent = try win.document().createElement(.div);
             win.document().setRoot(parent);
             const allocator = testing.allocator;
@@ -1228,7 +1242,7 @@ pub fn Tests(comptime View: type) type {
             for (0..20) |row| for (widths.modifiedLeft()..80 -| widths.overview) |column| {
                 const cell = frame.next.index(column, row);
                 if (frame.next.cluster[cell] == '→') arrows += 1;
-                if (frame.next.bg[cell] == ui.cell.packColor(filler)) filler_cells += 1;
+                if (frame.next.cluster[cell] == '╱' and frame.next.fg[cell] == ui.cell.packColor(filler)) filler_cells += 1;
             };
             try testing.expect(arrows > 0);
             // The content and revert margin share a zone delegate; both

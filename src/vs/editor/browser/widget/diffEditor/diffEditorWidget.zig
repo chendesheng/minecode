@@ -1448,7 +1448,7 @@ pub const DiffEditorWidget = struct {
                 .removed_line = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedLineBackground", .{ 75, 24, 24 }),
                 .removed_text = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedTextBackground", .{ 92, 30, 30 }),
                 .indicator = @import("../../../common/editorTheme.zig").resolveColor(colors, "editorGutter.deletedBackground", .{ 158, 93, 80 }),
-                .removed_gutter = @import("../../../common/editorTheme.zig").resolveColorOr(colors, "diffEditorGutter.removedLineBackground", @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedLineBackground", .{ 75, 24, 24 })),
+                .removed_gutter = @import("../../../common/editorTheme.zig").optionalColor(colors, "diffEditorGutter.removedLineBackground"),
                 .unchanged_region_background = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionBackground", .{ 45, 45, 48 }),
                 .unchanged_region_foreground = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionForeground", .{ 204, 204, 204 }),
             });
