@@ -23,6 +23,8 @@
 //! its document every frame therefore closes the list on the rebuild: `build`
 //! starts from the closed control, matching `InputBox`, whose focus state the
 //! host restores explicitly.
+//! Optional menu annotations follow VS Code's custom select box. The caller
+//! supplies cell-wrapped plain text for the details pane in place of HTML.
 //!
 //! Keyboard behavior follows the native select: Up/Down change the selection
 //! while the control is closed and fire `input`/`change`; Enter or Space opens
@@ -57,6 +59,8 @@ pub const Option = struct {
     label: []const u8,
     value: ?[]const u8 = null,
     disabled: bool = false,
+    description: []const u8 = "",
+    decorator_right: []const u8 = "",
 };
 
 const marker_glyph = "\u{25be}";
@@ -82,6 +86,9 @@ pub const Select = struct {
     first_visible: usize = 0,
     /// Number of option rows the popup can show at once.
     visible_rows: usize = 0,
+    detail_rows: usize = 0,
+    details_above: bool = false,
+    popup_width: usize = 0,
     width: usize = 0,
 
     /// Draw no border and occupy one terminal row. The focus cue is
@@ -208,10 +215,16 @@ pub const Select = struct {
             errdefer self.allocator.free(label);
             const option_value = if (option.value) |text| try self.allocator.dupe(u8, text) else null;
             errdefer if (option_value) |text| self.allocator.free(text);
+            const description = try self.allocator.dupe(u8, option.description);
+            errdefer self.allocator.free(description);
+            const decorator = try self.allocator.dupe(u8, option.decorator_right);
+            errdefer self.allocator.free(decorator);
             try self.items.append(self.allocator, .{
                 .label = label,
                 .value = option_value,
                 .disabled = option.disabled,
+                .description = description,
+                .decorator_right = decorator,
             });
         }
         self.closePopup();
@@ -388,6 +401,8 @@ pub const Select = struct {
         for (self.items.items) |option| {
             self.allocator.free(option.label);
             if (option.value) |text| self.allocator.free(text);
+            self.allocator.free(option.description);
+            self.allocator.free(option.decorator_right);
         }
         self.items.clearRetainingCapacity();
     }
@@ -653,13 +668,18 @@ pub const Select = struct {
 
         const width = @min(@max(rect.w.snap(), 1), cols);
         if (width <= 2 * border_cells) return false;
+        self.popup_width = width - 2 * border_cells;
         const left = @min(rect.x.snap(), cols -| width);
         const control_top = rect.y.snap();
         const control_height = @max(rect.h.snap(), 1);
         // A native select opens below and flips above when there is no room,
         // shrinking the list to the room on that side rather than covering the
         // control.
-        const needed = self.items.items.len + 2 * border_cells;
+        var max_details: usize = 0;
+        for (self.items.items) |item| {
+            if (item.description.len != 0) max_details = @max(max_details, 1 + std.mem.count(u8, item.description, "\n"));
+        }
+        const needed = self.items.items.len + max_details + 2 * border_cells;
         const space_below = rows -| (control_top + control_height);
         const space_above = control_top;
         var place_above = false;
@@ -673,12 +693,15 @@ pub const Select = struct {
                 available = space_above;
             }
         }
-        const visible = @min(self.items.items.len, available -| (2 * border_cells));
+        const room = available -| (2 * border_cells);
+        // Reserve a stable details area as the highlight moves. In a short
+        // window keep at least one selectable row.
+        self.detail_rows = @min(max_details, room -| 1);
+        self.details_above = place_above;
+        const visible = @min(self.items.items.len, room - self.detail_rows);
         if (visible == 0) return false;
         // `width`/`height` are the content box, so the border is added on top.
-        // The outer popup must match the control's outer width and be exactly
-        // one border ring taller than its visible rows.
-        const popup_height = visible + 2 * border_cells;
+        const popup_height = visible + self.detail_rows + 2 * border_cells;
         const top = if (place_above) control_top -| popup_height else control_top + control_height;
 
         self.visible_rows = visible;
@@ -701,8 +724,8 @@ pub const Select = struct {
             .z_index = std.math.maxInt(i32),
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = @floatFromInt(top) },
-            .width = .{ .cells = @floatFromInt(width - 2 * border_cells) },
-            .height = .{ .cells = @floatFromInt(visible) },
+            .width = .{ .cells = @floatFromInt(self.popup_width) },
+            .height = .{ .cells = @floatFromInt(visible + self.detail_rows) },
             .border = style_mod.EdgeDecl.all(border_cells),
             .border_color = self.popup_border_color,
             .background = self.popup_background,
@@ -745,6 +768,7 @@ pub const Select = struct {
         self.active = null;
         self.first_visible = 0;
         self.visible_rows = 0;
+        self.detail_rows = 0;
         self.open = false;
 
         if (self.currentPopup()) |popup| {
@@ -768,6 +792,7 @@ pub const Select = struct {
 
     fn populateRows(self: *Select, doc: *Document, popup: *Node) !void {
         self.releasePopupRows();
+        if (self.details_above) try self.appendDetails(popup);
         const end = @min(self.first_visible + self.visible_rows, self.items.items.len);
         var index = self.first_visible;
         while (index < end) : (index += 1) {
@@ -778,11 +803,38 @@ pub const Select = struct {
                     try row.setHoverStyle(.{ .background = background });
                 }
             }
-            _ = try row.appendText(self.items.items[index].label);
+            const item = self.items.items[index];
+            _ = try row.appendText(item.label);
+            if (item.decorator_right.len != 0) {
+                const width = self.popup_width -| 2;
+                const used = doc.measureText(item.label) + doc.measureText(item.decorator_right);
+                if (width > used) {
+                    const padding = try self.allocator.alloc(u8, width - used);
+                    defer self.allocator.free(padding);
+                    @memset(padding, ' ');
+                    _ = try row.appendText(padding);
+                    _ = try row.appendText(item.decorator_right);
+                }
+            }
             _ = try popup.appendChild(row);
             try self.popup_rows.append(self.allocator, row);
             _ = row.retain();
         }
+        if (!self.details_above) try self.appendDetails(popup);
+    }
+
+    fn appendDetails(self: *Select, popup: *Node) !void {
+        if (self.detail_rows == 0) return;
+        const details = try popup.document.createElement(.div);
+        try details.setStyle(.{
+            .height = .{ .cells = @floatFromInt(self.detail_rows) },
+            .padding = .{ .left = 1, .right = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .pointer = .default,
+        });
+        _ = try details.appendText(self.items.items[self.active.?].description);
+        _ = try popup.appendChild(details);
     }
 
     fn rowStyle(self: *const Select, index: usize) Style {
@@ -814,7 +866,11 @@ pub const Select = struct {
     }
 
     fn styleRows(self: *Select) void {
-        if (self.currentPopup() == null) return;
+        const popup = self.currentPopup() orelse return;
+        if (self.detail_rows != 0) {
+            const details = if (self.details_above) popup.first_child else popup.lastChild();
+            if (details) |node| node.setTextContent(self.items.items[self.active.?].description) catch {};
+        }
         for (self.popup_rows.items, 0..) |row, offset| {
             const index = self.first_visible + offset;
             if (index >= self.items.items.len) break;
@@ -849,7 +905,7 @@ pub const Select = struct {
         const top = rect.y.snap();
         const width = rect.w.snap();
         if (x <= left or x + 1 >= left + width) return null;
-        const rows_top = top + border_cells;
+        const rows_top = top + border_cells + (if (self.details_above) self.detail_rows else 0);
         if (y < rows_top or y >= rows_top + self.visible_rows) return null;
         const index = self.first_visible + (y - rows_top);
         if (index >= self.items.items.len) return null;

@@ -399,7 +399,12 @@ control is three terminal rows (one content row plus the frame); `borderless`
 draws a single-row control with no frame and uses `focus_background` as its
 focus cue. The popup flips above the control when there is no room below and
 windows tall option lists with the wheel. Hovering an enabled option moves the
-highlight, and a left click commits its value. `<optgroup>`, multiple selection and the `size > 1` list box
+highlight, and a left click commits its value. Options can include a right-hand
+annotation and a description. The popup reserves space for the longest
+description on the side away from the control, keeping at least one option
+visible. Keyboard and pointer focus update the description without committing
+the option. Callers supply cell-wrapped plain text in place of the browser
+select box's rendered Markdown. `<optgroup>`, multiple selection and the `size > 1` list box
 are represented in the DOM model but not rendered by the widget.
 
 ## 5. Layout tree

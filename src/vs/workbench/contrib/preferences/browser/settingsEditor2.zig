@@ -769,7 +769,7 @@ pub const SettingsEditor2 = struct {
                 return;
             },
             .enum_value => {
-                const select = try settingsTree.SettingEnumRenderer.render(self.render_arena.allocator(), parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
+                const select = try settingsTree.SettingEnumRenderer.render(self.render_arena.allocator(), self.io, parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
                 self.rendered_selects.append(self.allocator, select) catch |err| {
                     select.deinit();
                     return err;

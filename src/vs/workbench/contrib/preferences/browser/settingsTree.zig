@@ -2,6 +2,7 @@
 // `src/vs/workbench/contrib/preferences/browser/settingsTree.ts`.
 // Heights and wrapping use terminal cells. The same measured row determines
 // control placement, pointer hit testing and scroll bounds.
+// SelectBoxList option details use wrapped plain text in the terminal popup.
 const ui = @import("ui");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -47,7 +48,7 @@ pub const Row = struct {
         };
         row.boolean = setting.value_type == .boolean;
         const description_width = width -| row.descriptionInset();
-        row.description = try descriptionLines(arena, io, element.description, setting.description_is_markdown, description_width);
+        row.description = try descriptionLines(arena, io, element.description, setting.description_is_markdown, description_width, true);
         row.control_line = title_lines.len + if (row.boolean) @as(usize, 0) else row.description.len;
         row.height = title_lines.len + (if (row.boolean) @max(row.description.len, 1) else row.description.len + 1) + 1;
         row.items = try Items.fromSetting(arena, setting, element.value, element.default_value, element.is_configured);
@@ -60,7 +61,7 @@ pub const Row = struct {
         }
         if (setting.deprecation_message) |message| {
             if (message.len > 0) {
-                row.deprecation = try descriptionLines(arena, io, &.{message}, setting.deprecation_message_is_markdown, width -| 2);
+                row.deprecation = try descriptionLines(arena, io, &.{message}, setting.deprecation_message_is_markdown, width -| 2, true);
                 row.height += row.deprecation.len;
             }
         }
@@ -68,11 +69,11 @@ pub const Row = struct {
     }
 };
 
-fn descriptionLines(arena: std.mem.Allocator, io: std.Io, description: []const []const u8, is_markdown: bool, width: usize) ![]const []const markdown.Span {
+fn descriptionLines(arena: std.mem.Allocator, io: std.Io, description: []const []const u8, is_markdown: bool, width: usize, linkify: bool) ![]const []const markdown.Span {
     var lines: std.ArrayList([]const markdown.Span) = .empty;
     if (is_markdown and description.len > 0) {
         const source = try std.mem.join(arena, "\n", description);
-        var content = try markdown.parseDocument(arena, io, try fixSettingLinks(arena, source), .{});
+        var content = try markdown.parseDocument(arena, io, try fixSettingLinks(arena, source, linkify), .{});
         defer content.deinit();
         for (content.lines) |line| {
             const wrapped = try markdown.wrapLine(arena, line, width);
@@ -98,7 +99,7 @@ fn wrapText(arena: std.mem.Allocator, text: []const u8, width: usize) ![]const [
 }
 
 // Upstream fixSettingLinks recognizes a setting ID between quoted # markers.
-fn fixSettingLinks(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
+fn fixSettingLinks(arena: std.mem.Allocator, source: []const u8, linkify: bool) ![]const u8 {
     var result: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < source.len) {
@@ -110,7 +111,11 @@ fn fixSettingLinks(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
             if (end > start and end + 1 < source.len and source[end] == '#' and source[end + 1] == quote) {
                 const key = source[start..end];
                 const label = try models.settingKeyToDisplayFormat(arena, key, "", false);
-                try result.print(arena, "[{s}: {s}](#{s})", .{ label.category, label.label, key });
+                if (linkify) {
+                    try result.print(arena, "[{s}: {s}](#{s})", .{ label.category, label.label, key });
+                } else {
+                    try result.print(arena, "\"{s}: {s}\"", .{ label.category, label.label });
+                }
                 i = end + 2;
                 continue;
             }
@@ -189,7 +194,19 @@ pub const SettingEnumRenderer = struct {
     // Upstream's 320px control occupies approximately 40 monospace cells.
     pub const max_width = 40;
 
-    pub fn render(arena: std.mem.Allocator, parent: *ui.Node, row: Row, x: usize, y: usize, width: usize, fg: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*ui.Select {
+    fn optionDescription(arena: std.mem.Allocator, io: std.Io, setting: *const models.ISetting, index: usize, width: usize) ![]const u8 {
+        const descriptions = setting.enum_descriptions orelse return "";
+        if (index >= descriptions.len or descriptions[index].len == 0) return "";
+        const lines = try descriptionLines(arena, io, &.{descriptions[index]}, setting.enum_descriptions_are_markdown, width, false);
+        var text: std.ArrayList(u8) = .empty;
+        for (lines, 0..) |line, i| {
+            if (i != 0) try text.append(arena, '\n');
+            for (line) |span| try text.appendSlice(arena, span.text);
+        }
+        return text.items;
+    }
+
+    pub fn render(arena: std.mem.Allocator, io: std.Io, parent: *ui.Node, row: Row, x: usize, y: usize, width: usize, fg: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*ui.Select {
         const doc = parent.document;
         const setting = row.element.setting.?;
         const values = setting.enum_values orelse &.{};
@@ -202,10 +219,11 @@ pub const SettingEnumRenderer = struct {
         if (created_default) {
             try typed_values.append(arena, try configuration.cloneValue(arena, if (default) |item| item.* else .null));
             const text = try enumValueText(arena, default);
-            try options.append(arena, .{ .label = text, .value = text });
+            try options.append(arena, .{ .label = text, .value = text, .decorator_right = "default" });
         }
         var selected: usize = 0;
-        for (values) |value| {
+        const control_width = @max(1, @min(width, max_width) -| 2);
+        for (values, 0..) |value, index| {
             if (row.element.value) |current| {
                 if (configuration.jsonValuesEqual(value, current.*)) selected = options.items.len;
             }
@@ -213,6 +231,8 @@ pub const SettingEnumRenderer = struct {
             try options.append(arena, .{
                 .label = try enumLabel(arena, setting, value),
                 .value = try enumValueText(arena, &value),
+                .description = try optionDescription(arena, io, setting, index, @max(1, control_width -| 2)),
+                .decorator_right = if (default != null and configuration.jsonValuesEqual(value, default.?.*)) "default" else "",
             });
         }
         const control = try arena.create(ui.Select);
@@ -234,7 +254,7 @@ pub const SettingEnumRenderer = struct {
             fg;
         try control.setOptions(options.items);
         _ = control.select(selected);
-        const node = try control.build(doc, @max(1, @min(width, max_width) -| 2));
+        const node = try control.build(doc, control_width);
         try node.setAttribute("aria-label", setting.key);
         var style = node.style().*;
         style.position = .absolute;

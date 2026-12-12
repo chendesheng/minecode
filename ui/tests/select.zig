@@ -407,6 +407,61 @@ test "Select widget: popup navigation commits on Enter and cancels on Escape" {
     try std.testing.expect(!try gridContains(&surface, allocator, "Dark"));
 }
 
+test "Select widget: option details follow keyboard and pointer focus without committing" {
+    const a = std.testing.allocator;
+    var surface = try ui.Window.init(a, .{ .cols = 36, .rows = 15 });
+    defer surface.deinit();
+    var select = Select.init(a);
+    defer select.deinit();
+    try select.setOptions(&.{
+        .{ .label = "Auto", .description = "First line\nSecond line", .decorator_right = "default" },
+        .{ .label = "Fixed", .description = "Always fixed" },
+    });
+    const element = try buildScene(&surface, &select, 24);
+    const doc = surface.document();
+    try std.testing.expect(doc.focus(element));
+    try render(&surface);
+    _ = doc.dispatchKey(.enter, .{});
+    try render(&surface);
+    try std.testing.expect(try gridContains(&surface, a, "default"));
+    try std.testing.expect(try gridContains(&surface, a, "Second line"));
+    _ = doc.dispatchKey(.down, .{});
+    try render(&surface);
+    try std.testing.expect(try gridContains(&surface, a, "Always fixed"));
+    try std.testing.expect(!try gridContains(&surface, a, "Second line"));
+    const rect = select.popup_rows.items[0].boundingRect();
+    var move = ui.MouseEvent{ .kind = .move, .x = rect.x.snap() + 1, .y = rect.y.snap() };
+    doc.dispatchMouse((try surface.elementFromPoint(move.x, move.y)).?, &move);
+    try render(&surface);
+    try std.testing.expect(try gridContains(&surface, a, "First line"));
+    try std.testing.expectEqual(@as(?usize, 0), select.selectedIndex());
+    _ = doc.dispatchKey(.escape, .{});
+    try render(&surface);
+    try std.testing.expect(!try gridContains(&surface, a, "default"));
+}
+
+test "Select widget: flipped details do not shift the pointer target in a short window" {
+    const a = std.testing.allocator;
+    var surface = try ui.Window.init(a, .{ .cols = 34, .rows = 9 });
+    defer surface.deinit();
+    var select = Select.init(a);
+    defer select.deinit();
+    try select.setOptions(&.{
+        .{ .label = "Auto", .description = "Choose automatically" },
+        .{ .label = "Off", .description = "Disable" },
+    });
+    const element = try buildScene(&surface, &select, 22);
+    try element.parent.?.setStyleField(.top, .{ .cells = 6 });
+    try render(&surface);
+    try std.testing.expect(select.openPopup());
+    try render(&surface);
+    try std.testing.expect(select.details_above);
+    const rect = select.popup_rows.items[1].boundingRect();
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = rect.x.snap() + 1, .y = rect.y.snap() };
+    surface.document().dispatchMouse((try surface.elementFromPoint(press.x, press.y)).?, &press);
+    try std.testing.expectEqualStrings("Off", select.value());
+}
+
 test "Select widget: disabled options are skipped by navigation and typeahead" {
     const allocator = std.testing.allocator;
     var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
