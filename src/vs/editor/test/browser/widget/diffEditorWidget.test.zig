@@ -935,6 +935,63 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 80), without.original + without.modified + without.gutter);
         }
 
+        test "diffEditorWidget: combined overview matches the modified scrollbar at half-row edges" {
+            // 8 visible rows over 25 scrollable rows give a 2.56-row thumb.
+            const lines = "\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25";
+            try expectOverviewEdges("old" ++ lines, "new" ++ lines, 8);
+        }
+
+        test "diffEditorWidget: combined overview accounts for the horizontal scrollbar on first paint" {
+            // Only the modified editor reserves a row. Its thumb spans 49/19 rows.
+            const lines = "\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19";
+            try expectOverviewEdges("old" ++ lines, "a long modified line that overflows the right pane" ++ lines, 7);
+        }
+
+        fn expectOverviewEdges(original: []const u8, modified: []const u8, text_height: usize) !void {
+            const allocator = testing.allocator;
+            var win = try ui.Window.init(allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
+            const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
+                View.createHandle,
+                allocator,
+                testing.io,
+                "a.txt",
+                "b.txt",
+                original,
+                modified,
+                "Original",
+                "Modified",
+                80,
+                8,
+                .{ .diff_word_wrap = .off },
+            );
+            defer widget.destroy();
+            var frame = try ui.Frame.init(allocator, 80, 8);
+            defer frame.deinit();
+            try widget.mount(parent, 0, 0);
+            try widget.paint(&frame, 0, 0, 80, 8);
+
+            try testing.expectEqual(text_height, widget.modified_editor.textHeight());
+            // Grabbing the bottom half-row of the thumb must not jump the viewport.
+            for (77..80) |col| try testing.expectEqual(@as(u32, '▀'), frame.next.cluster[frame.next.index(col, 2)]);
+            var edge = ui.MouseEvent{ .kind = .move, .button = .left, .x = 79, .y = 2 };
+            try testing.expect(try widget.dispatchMouse(&edge));
+            try testing.expect(widget.overview.hovered);
+            edge.kind = .down;
+            try testing.expect(try widget.dispatchMouse(&edge));
+            try testing.expectEqual(@as(usize, 0), widget.modified_editor.scrollTop());
+            edge.kind = .move;
+            edge.y = 8;
+            try testing.expect(try widget.dispatchMouse(&edge));
+            edge.kind = .up;
+            try testing.expect(try widget.dispatchMouse(&edge));
+            try widget.paint(&frame, 0, 0, 80, 8);
+            for (77..80) |col| try testing.expectEqual(@as(u32, '▄'), frame.next.cluster[frame.next.index(col, text_height - 3)]);
+        }
+
         test "diffEditorWidget: read-only snapshot editors reject edits" {
             const allocator = testing.allocator;
             const io = std.testing.io;

@@ -2693,9 +2693,11 @@ Terminal substitutions and their reasons:
   Symbol breadcrumbs use shared terminal symbol glyphs and a chevron, with
   compact keyboard focus targets and the same outline-based reveal behavior.
 - **Combined overview ruler and sash.** The upstream ruler's original and
-  modified lanes occupy one terminal cell each; markers use the existing
-  overview renderer's half-cell projection and the viewport slider uses
-  scrollbar geometry and mouse events. The sash uses whole-cell geometry and
+  modified lanes occupy one terminal cell each. The slider uses the modified
+  editor's half-row geometry after line measurement reserves any horizontal
+  scrollbar row. Both lanes accept a drag on either painted half-row edge.
+  A marker can still show through the uncovered half of a cell.
+  The sash uses whole-cell geometry and
   two stationary primary clicks to reset to the configured ratio.
 - **Decoration change events.** Quick-diff/diff decorations change without
   a content edit. The model's decorations-changed event reaches the editor's

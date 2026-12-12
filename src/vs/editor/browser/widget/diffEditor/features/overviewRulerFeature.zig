@@ -1,8 +1,9 @@
 // Port of `src/vs/editor/browser/widget/diffEditor/features/overviewRulerFeature.ts`.
 // Terminal adaptation: the two canvas rulers occupy one cell each and are DOM
 // text/background nodes on the diff widget's retained chrome surface. Their
-// half-cell marker projection and viewport thumb reuse the editor's overview
-// renderer and ScrollbarState. Markers use the real model ranges converted
+// half-cell marker projection reuses the editor's overview renderer. The
+// viewport and its hit area share the modified scrollbar's half-row edges.
+// Markers use the real model ranges converted
 // to the actual vertical offsets, including the diff alignment zones.
 // The scrollbar pointer gesture captures the native window, as upstream
 // delegates to the editor's global scrollbar pointer monitor.
@@ -20,6 +21,8 @@ const diff_chrome = @import("../diffEditorChromeSurface.zig");
 const window_dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ruler = @import("../../../viewParts/overviewRuler/decorationsOverviewRuler.zig");
+const editor_scrollbar = @import("../../../viewParts/editorScrollbar/editorScrollbar.zig");
+const TerminalScrollbar = editor_scrollbar.TerminalScrollbar;
 const ScrollbarState = @import("../../../../../base/browser/ui/scrollbar/scrollbarState.zig").ScrollbarState;
 const ViewEventHandler = @import("../../../../common/viewEventHandler.zig").ViewEventHandler;
 const events = @import("../../../../common/viewEvents.zig");
@@ -91,7 +94,7 @@ pub const OverviewRulerFeature = struct {
             .x = input.x,
             .y = input.y,
         };
-        const handled = self.dispatchMouse(host.editor, &event, self.height);
+        const handled = self.dispatchMouse(host.editor, &event);
         if (handled) host.scrolled(host.context);
         return handled;
     }
@@ -176,12 +179,14 @@ pub const OverviewRulerFeature = struct {
         self.handler.onDidRender();
     }
 
-    fn scrollbar(editor: *Editor, height: usize) ScrollbarState {
-        return ScrollbarState.initWithMinimumSliderSize(0, width, 0, @floatFromInt(height), @floatFromInt(editor.scrollHeight()), @floatFromInt(editor.scrollTop()), 1);
+    fn glyph(vertical: ruler.Vertical) u21 {
+        return switch (vertical) {
+            .full => '█',
+            .upper => '▀',
+            .lower => '▄',
+        };
     }
 
-    /// Builds the two ruler lanes and the viewport thumb as DOM cells. The
-    /// marker projection and scrollbar state are the ported upstream ones.
     pub fn currentMarkers(self: *const OverviewRulerFeature) Markers {
         return self.markers_observable.get();
     }
@@ -191,31 +196,32 @@ pub const OverviewRulerFeature = struct {
     }
 
     pub fn renderDom(self: *const OverviewRulerFeature, canvas: *diff_chrome.Canvas, x: usize, y: usize, modified: *Editor, removed: ui.Color, inserted: ui.Color, thumb: ui.Color) !void {
-        const state = scrollbar(modified, self.height);
-        const first: usize = @intFromFloat(@max(0, state.getSliderPosition()));
-        const size: usize = @intFromFloat(@max(0, state.getSliderSize()));
+        const state = TerminalScrollbar.verticalState(modified.viewLayout());
+        const halves = editor_scrollbar.thumbHalfGeometry(state, modified.textHeight());
         _ = try canvas.part("diff-overview-ruler", x, y, width, self.height);
         if (self.background) |background| try canvas.background(0, 0, width, self.height, background);
+        const lanes = self.currentMarkers();
         for (0..self.height) |row| {
-            for ([_][]?ruler.Marker{ self.currentMarkers().original, self.currentMarkers().modified }, [_]ui.Color{ removed, inserted }, 0..) |markers, color, lane| {
-                const glyph: u21 = if (markers[row]) |marker| switch (marker.vertical) {
-                    .full => '█',
-                    .upper => '▀',
-                    .lower => '▄',
-                } else ' ';
-                try canvas.cell(lane, row, glyph, color, null, .default);
+            const part = halves.partAt(row);
+            for ([_][]?ruler.Marker{ lanes.original, lanes.modified }, [_]ui.Color{ removed, inserted }, 0..) |markers, color, lane| {
+                // The diffViewport covers markers. At a half-row edge the
+                // background can still show a marker in the uncovered half.
+                const marker = markers[row];
+                if (part == .full) {
+                    try canvas.cell(lane, row, ' ', thumb, thumb, .default);
+                } else if (part) |edge| {
+                    const behind = if (marker != null and marker.?.vertical != edge) color else null;
+                    try canvas.cell(lane, row, glyph(edge), thumb, behind, .default);
+                } else {
+                    try canvas.cell(lane, row, if (marker) |m| glyph(m.vertical) else ' ', color, null, .default);
+                }
             }
-        }
-        // Upstream `.diffViewport` (the thumb) has a higher z-index than the
-        // overview markers, so it paints last.
-        if (first < self.height and size > 0) {
-            try canvas.background(0, first, width, @min(size, self.height - first), thumb);
         }
     }
 
     /// Pointer-down and wheel are delegated to the modified editor's vertical
     /// scrollbar state, just like the upstream diff overview root.
-    pub fn dispatchMouse(self: *OverviewRulerFeature, editor: *Editor, event: *const ui.MouseEvent, height: usize) bool {
+    pub fn dispatchMouse(self: *OverviewRulerFeature, editor: *Editor, event: *const ui.MouseEvent) bool {
         switch (event.kind) {
             .wheel => {
                 _ = editor.scrollViewLines(event.delta_y);
@@ -223,12 +229,11 @@ pub const OverviewRulerFeature = struct {
             },
             .down => {
                 if (event.button != .left) return false;
-                var state = scrollbar(editor, height);
-                const offset: f64 = @floatFromInt(event.y);
-                const start = state.getSliderPosition();
-                if (offset < start or offset >= start + state.getSliderSize()) {
-                    setScroll(editor, state.getDesiredScrollPositionFromOffset(offset));
-                    state = scrollbar(editor, height);
+                var state = TerminalScrollbar.verticalState(editor.viewLayout());
+                if (!state.isNeeded()) return false;
+                if (editor_scrollbar.thumbHalfGeometry(state, editor.textHeight()).partAt(event.y) == null) {
+                    setScroll(editor, state.getDesiredScrollPositionFromOffset(@floatFromInt(event.y)));
+                    state = TerminalScrollbar.verticalState(editor.viewLayout());
                 }
                 self.drag = .{ .row = event.y, .state = state };
                 self.captureDragStart();
@@ -240,9 +245,8 @@ pub const OverviewRulerFeature = struct {
                     setScroll(editor, drag.state.getDesiredScrollPositionFromDelta(delta));
                     return true;
                 }
-                const state = scrollbar(editor, height);
-                const offset: f64 = @floatFromInt(event.y);
-                self.hovered = offset >= state.getSliderPosition() and offset < state.getSliderPosition() + state.getSliderSize();
+                const state = TerminalScrollbar.verticalState(editor.viewLayout());
+                self.hovered = editor_scrollbar.thumbHalfGeometry(state, editor.textHeight()).partAt(event.y) != null;
                 return true;
             },
             .up, .click, .dblclick => {

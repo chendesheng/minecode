@@ -2137,8 +2137,10 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   Model-content events debounce a new diff by 200 ms and computation-option
   changes schedule immediate work. Presentation-only changes retain the mounted
   views and models; obsolete results are detached, including on disposal.
-  The combined two-lane overview ruler uses two terminal cells and a draggable
-  viewport slider; the split sash supports double-click reset. `diffEditor.wordWrap`
+  The combined overview ruler uses one cell per lane. Its slider shares the
+  modified editor's viewport height, half-row edges and drag hit area, including
+  when a horizontal scrollbar occupies the last row. The split sash supports
+  double-click reset. `diffEditor.wordWrap`
   overrides the configured editor wrap mode, with the hidden original always
   unwrapped. The editor renderer supports layout whitespace, including scroll
   and hit-testing; diff-specific delegates and alignment use that same view
