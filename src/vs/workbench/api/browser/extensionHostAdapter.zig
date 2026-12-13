@@ -8354,8 +8354,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(modified.isFocused());
             try diff.modified_view.paint();
             const minus = Pump.findAction(widget.root.?, "decrease") orelse return error.ExpectedVerbosityButton;
-            try std.testing.expect(minus.document.focus(minus));
-            _ = minus.ownerDocument().dispatchKey(.enter, .{});
+            const document = minus.ownerDocument();
+            try std.testing.expect(document.focus(minus));
+            _ = document.dispatchKey(.enter, .{});
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-start", 3);
             try std.testing.expect((try Pump.call(extensions, arena, command, "fixture.releaseHover", "HoverModified")).bool);
             try Pump.waitForContent(extensions, modified, "semantic HoverModified verbosity 2 verbosity -1");
