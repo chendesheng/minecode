@@ -58,9 +58,9 @@ new file mode 100644
 +        bail!("cursor positions are 1-based");
 +    }
 +    let mut offset = 0usize;
-+    for (index, current) in text.split_inclusive('\n').enumerate() {
++    // Keep the empty line at EOF, including line 1 of an empty document.
++    for (index, line_bytes) in text.split('\n').enumerate() {
 +        if index + 1 == line {
-+            let line_bytes = current.strip_suffix('\n').unwrap_or(current);
 +            let byte_in_line = byte_column - 1;
 +            if byte_in_line > line_bytes.len() {
 +                bail!("cursor column {byte_column} is past line {line}");
@@ -70,7 +70,7 @@ new file mode 100644
 +            }
 +            return Ok(offset + byte_in_line);
 +        }
-+        offset += current.len();
++        offset += line_bytes.len() + 1;
 +    }
 +    bail!("cursor line {line} is past the end of the document")
 +}
@@ -469,7 +469,7 @@ new file mode 100644
 +        let keys = helix_keys(&tokens)?;
 +        let out_path = output_dir.join(path.file_name().context("cassette has no filename")?);
 +        let mut app = AppBuilder::default().build()?;
-+        seed_editor(&mut app, text, &cursors)?;
++        seed_editor(&mut app, text, &cursors).with_context(|| format!("seeding {case_name}"))?;
 +        // Match the replay harness viewport. The terminal also reserves a
 +        // command line and the editor a statusline, so the inner text height
 +        // is `height`; resize both the terminal and the current editor area so
