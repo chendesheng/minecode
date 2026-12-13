@@ -11,6 +11,7 @@
 // per-showing cancellation token still bounds stale work.
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const cancellation = @import("../../../base/common/cancellation.zig");
 const CancellationToken = cancellation.CancellationToken;
 const quick_input = @import("quickInput.zig");
@@ -82,7 +83,7 @@ pub const Registry = struct {
         }
         try self.providers.append(provider);
         // Longest prefix wins, so `ext install` beats `ext`.
-        std.mem.sort(Provider, self.providers.items, {}, struct {
+        support_sort.stable(Provider, self.providers.items, {}, struct {
             fn lessThan(_: void, a: Provider, b: Provider) bool {
                 return a.prefix.len > b.prefix.len;
             }

@@ -9,6 +9,7 @@
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -798,7 +799,7 @@ pub const WordHighlighter = struct {
             self.ranges.clearRetainingCapacity();
             self.decorations.clearRetainingCapacity();
         } else {
-            std.mem.sortUnstable(Range, self.ranges.items, {}, lessThanRange);
+            support_sort.unstable(Range, self.ranges.items, {}, lessThanRange);
         }
 
         if (had_decorations or self.decorations.items.len > 0) {

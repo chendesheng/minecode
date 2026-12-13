@@ -6,6 +6,7 @@
 // each attached model and updates the terminal margin and projected lines.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -328,7 +329,7 @@ pub const Controller = struct {
             });
         }
         if (ranges.items.len == 0) return;
-        std.mem.sort(FoldRange, ranges.items, {}, struct {
+        support_sort.stable(FoldRange, ranges.items, {}, struct {
             fn lessThan(_: void, a: FoldRange, b: FoldRange) bool {
                 return a.startLineNumber < b.startLineNumber;
             }

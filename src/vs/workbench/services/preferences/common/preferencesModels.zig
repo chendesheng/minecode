@@ -9,6 +9,7 @@
 // description splitting, enum/array/object metadata and scope rules follow the
 // upstream `parseProperties`/`parseSetting` implementation.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const registry_mod = @import("../../../../platform/configuration/common/configurationRegistry.zig");
@@ -259,7 +260,7 @@ pub const DefaultSettings = struct {
             try group.?.settings.append(setting);
         }
 
-        std.mem.sort(GroupBuilder, groups.items, {}, struct {
+        support_sort.stable(GroupBuilder, groups.items, {}, struct {
             fn lessThan(_: void, a: GroupBuilder, b: GroupBuilder) bool {
                 const a_order = a.order orelse std.math.maxInt(i64);
                 const b_order = b.order orelse std.math.maxInt(i64);
@@ -270,7 +271,7 @@ pub const DefaultSettings = struct {
 
         const final = try arena.alloc(ISettingsGroup, groups.items.len);
         for (groups.items, final) |*group, *out| {
-            std.mem.sortUnstable(ISetting, group.settings.items, {}, struct {
+            support_sort.unstable(ISetting, group.settings.items, {}, struct {
                 fn lessThan(_: void, a: ISetting, b: ISetting) bool {
                     return std.mem.lessThan(u8, a.key, b.key);
                 }

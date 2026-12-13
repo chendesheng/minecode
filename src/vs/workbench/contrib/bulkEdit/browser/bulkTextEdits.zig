@@ -5,6 +5,7 @@
 // reference to its initiating editor and rechecks model identity after the
 // asynchronous resource acquisition, as upstream does.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const languages = @import("../../../../editor/common/languages.zig");
 const model_types = @import("../../../../editor/common/model.zig");
@@ -90,7 +91,7 @@ pub const ModelEditTask = struct {
                 });
             }
         }
-        std.mem.sort(model_types.IdentifiedSingleEditOperation, operations.items, {}, struct {
+        support_sort.stable(model_types.IdentifiedSingleEditOperation, operations.items, {}, struct {
             fn less(_: void, left: model_types.IdentifiedSingleEditOperation, right: model_types.IdentifiedSingleEditOperation) bool {
                 return range_mod.compareRangesUsingStarts(&left.range, &right.range) < 0;
             }

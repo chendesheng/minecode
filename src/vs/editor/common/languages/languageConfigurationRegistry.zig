@@ -2,6 +2,7 @@
 // Catalog entries borrow compiled regexes owned by LanguageService. Replace
 // the borrowed contribution on the same change event that invalidates the cache.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const RegExp = @import("regexp").RegExp;
 const LanguageConfiguration = @import("./languageConfiguration.zig").LanguageConfiguration;
@@ -270,7 +271,7 @@ const ComposedLanguageConfiguration = struct {
         if (self.resolved) |resolved| return resolved;
         if (self.entries.items.len == 0) return null;
 
-        std.mem.sortUnstable(LanguageConfigurationContribution, self.entries.items, {}, contributionLessThan);
+        support_sort.unstable(LanguageConfigurationContribution, self.entries.items, {}, contributionLessThan);
 
         var configs = std.array_list.Managed(LanguageConfiguration).init(registry.allocator);
         defer configs.deinit();

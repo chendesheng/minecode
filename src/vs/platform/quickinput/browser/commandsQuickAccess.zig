@@ -12,6 +12,7 @@
 // command history is in-memory for the session (no storage service).
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const filters = @import("../../../base/common/filters.zig");
 const cancellation = @import("../../../base/common/cancellation.zig");
@@ -233,7 +234,7 @@ pub const CommandsQuickAccessProvider = struct {
             history: *const CommandsHistory,
             filter: []const u8,
         };
-        std.mem.sort(CommandPick, filtered.items, SortContext{ .history = &self.history, .filter = filter }, struct {
+        support_sort.stable(CommandPick, filtered.items, SortContext{ .history = &self.history, .filter = filter }, struct {
             fn lessThan(ctx: SortContext, a: CommandPick, b: CommandPick) bool {
                 const rank_a = ctx.history.rank(a.command_id);
                 const rank_b = ctx.history.rank(b.command_id);

@@ -6,6 +6,7 @@
 // observable transitions (`initializing`/`updating`/`upToDate`/`error`) and
 // `textChange`/`other` change reasons are unchanged.
 const std = @import("std");
+const support_sort = @import("../../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const base = @import("../../../../../base/common/observableInternal/base.zig");
 const observableValueModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
@@ -257,7 +258,7 @@ pub const TextModelDiffs = struct {
 
         const indices = try self.allocator.dupe(usize, diff_indices);
         defer self.allocator.free(indices);
-        std.mem.sortUnstable(usize, indices, {}, std.sort.asc(usize));
+        support_sort.unstable(usize, indices, {}, std.sort.asc(usize));
         var i: usize = 1;
         while (i < indices.len) : (i += 1) {
             if (indices[i] == indices[i - 1]) return error.BugIndicatingError;

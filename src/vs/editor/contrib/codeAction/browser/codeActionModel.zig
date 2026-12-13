@@ -2,6 +2,7 @@
 // Cursor/marker changes schedule the oracle through the native window queue;
 // provider and model changes cancel the old result before rebuilding it.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -475,7 +476,7 @@ const NearbyQuickFixQuery = struct {
             const entry = try seen.getOrPut(a, item.action.title);
             if (!entry.found_existing) try deduplicated.append(a, item);
         }
-        std.mem.sort(Item, deduplicated.items, {}, struct {
+        support_sort.stable(Item, deduplicated.items, {}, struct {
             fn lessThan(_: void, lhs: Item, rhs: Item) bool {
                 if (lhs.action.is_preferred != rhs.action.is_preferred) return lhs.action.is_preferred;
                 return !lhs.action.is_ai and rhs.action.is_ai;

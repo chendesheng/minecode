@@ -2,6 +2,7 @@
 // Providers return owned request-arena data and optional disposable cache
 // handles. Callback continuations replace the browser Promise.all.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const languages = @import("../../../common/languages.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -43,7 +44,7 @@ pub const CodeLensModel = struct {
     }
 
     pub fn sort(self: *CodeLensModel) void {
-        std.mem.sort(CodeLensItem, self.lenses.items, {}, struct {
+        support_sort.stable(CodeLensItem, self.lenses.items, {}, struct {
             fn lessThan(_: void, a: CodeLensItem, b: CodeLensItem) bool {
                 if (a.symbol.range.startLineNumber != b.symbol.range.startLineNumber) return a.symbol.range.startLineNumber < b.symbol.range.startLineNumber;
                 if (a.provider_rank != b.provider_rank) return a.provider_rank < b.provider_rank;

@@ -3,6 +3,7 @@
 // projects table/Markdown renderer data into the shared Markdown document;
 // access-consent telemetry and interactive browser elements are separate.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Descriptor = struct {
@@ -71,7 +72,7 @@ pub const Table = struct {
         return std.ascii.orderIgnoreCase(a[0], b[0]) == .lt;
     }
     pub fn sort(self: *Table) void {
-        std.mem.sort([]const []const u8, self.rows.items, {}, lessThan);
+        support_sort.stable([]const []const u8, self.rows.items, {}, lessThan);
     }
     pub fn markdown(self: *const Table, allocator: Allocator) ![]u8 {
         var output: std.Io.Writer.Allocating = .init(allocator);

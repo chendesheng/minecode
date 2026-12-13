@@ -6,6 +6,7 @@
 // suspend/resume behavior follow upstream.
 
 const std = @import("std");
+const support_sort = @import("../../../../../../support/sort.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -468,7 +469,7 @@ fn deduplicate(allocator: Allocator, io: Io, requests: []const WatchRequest, ign
     const arena = result.arena.allocator();
 
     const sorted = try arena.dupe(WatchRequest, requests);
-    std.mem.sort(WatchRequest, sorted, {}, struct {
+    support_sort.stable(WatchRequest, sorted, {}, struct {
         fn lessThan(_: void, a: WatchRequest, b: WatchRequest) bool {
             return a.path.len < b.path.len;
         }

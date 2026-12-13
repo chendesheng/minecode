@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/common/viewModel/overviewZoneManager.ts`
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -139,7 +140,7 @@ pub const OverviewZoneManager = struct {
     pub fn setZones(self: *OverviewZoneManager, newZones: []const OverviewRulerZone) !void {
         self._zones.clearRetainingCapacity();
         try self._zones.appendSlice(newZones);
-        std.mem.sort(OverviewRulerZone, self._zones.items, {}, zoneLessThan);
+        support_sort.stable(OverviewRulerZone, self._zones.items, {}, zoneLessThan);
     }
 
     fn zoneLessThan(_: void, a: OverviewRulerZone, b: OverviewRulerZone) bool {
@@ -260,7 +261,7 @@ pub const OverviewZoneManager = struct {
 
         self._colorZonesInvalid = false;
 
-        std.mem.sortUnstable(ColorZone, all_color_zones.items, {}, colorZoneLessThan);
+        support_sort.unstable(ColorZone, all_color_zones.items, {}, colorZoneLessThan);
         return all_color_zones.toOwnedSlice();
     }
 

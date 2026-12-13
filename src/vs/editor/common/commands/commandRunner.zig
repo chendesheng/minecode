@@ -11,6 +11,7 @@
 // forward edits. The model's decoration-backed tracked ranges are not used
 // because its decoration id migration (string vs. u64) is still incomplete.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -327,7 +328,7 @@ const CursorComputer = struct {
 
         for (groups) |*group| {
             // BuilderState assigns a unique minor index within each command.
-            std.mem.sortUnstable(ValidEditOperation, group.items, {}, struct {
+            support_sort.unstable(ValidEditOperation, group.items, {}, struct {
                 fn lessThan(_: void, a: ValidEditOperation, b: ValidEditOperation) bool {
                     const a_minor = if (a.identifier) |id| id.minor else 0;
                     const b_minor = if (b.identifier) |id| id.minor else 0;

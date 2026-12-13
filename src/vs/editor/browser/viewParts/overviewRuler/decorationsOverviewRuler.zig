@@ -17,6 +17,7 @@
 // `docs/terminal-ui.md`.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const events = @import("../../../common/viewEvents.zig");
@@ -133,7 +134,7 @@ pub const DecorationsOverviewRuler = struct {
                 .color = if (index == 0) self.cursor_color else self.secondary_cursor_color,
             };
         }
-        std.mem.sort(Cursor, cursors, {}, cursorLessThan);
+        support_sort.stable(Cursor, cursors, {}, cursorLessThan);
         const options = self.base.context.configuration.options;
         const lanes: usize = if (options) |computed|
             @intCast(std.math.clamp(computed.get(.overviewRulerLanes), 0, 3))
@@ -235,7 +236,7 @@ pub fn render(
 ) ![]?Marker {
     const sorted = try allocator.dupe(Decoration, decorations);
     defer allocator.free(sorted);
-    std.mem.sort(Decoration, sorted, {}, lessThan);
+    support_sort.stable(Decoration, sorted, {}, lessThan);
 
     return renderSorted(allocator, sorted, cursors, settings);
 }

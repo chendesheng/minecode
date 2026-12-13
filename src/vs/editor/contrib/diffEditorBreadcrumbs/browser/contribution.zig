@@ -2,6 +2,7 @@
 // The shared OutlineModelService supplies the cancellable provider request and
 // window deadline queue; its completion replaces the upstream observable model.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const feature = @import("../../../browser/widget/diffEditor/features/hideUnchangedRegionsFeature.zig");
 const outline = @import("../../documentSymbols/browser/outlineModel.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -128,7 +129,7 @@ pub const DiffEditorBreadcrumbsSource = struct {
             symbols[count] = symbol;
             count += 1;
         }
-        std.mem.sort(DocumentSymbol, symbols[0..count], {}, struct {
+        support_sort.stable(DocumentSymbol, symbols[0..count], {}, struct {
             fn lessThan(_: void, a: DocumentSymbol, b: DocumentSymbol) bool {
                 return a.range.endLineNumber - a.range.startLineNumber > b.range.endLineNumber - b.range.startLineNumber;
             }

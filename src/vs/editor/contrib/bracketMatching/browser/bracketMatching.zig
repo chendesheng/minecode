@@ -6,6 +6,7 @@
 // visual contribution.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -189,7 +190,7 @@ pub const BracketMatchingController = struct {
             if (selection.isEmpty()) try positions.append(self.allocator, selection.getStartPosition());
         }
         if (positions.items.len > 1) {
-            std.mem.sortUnstable(Position, positions.items, {}, struct {
+            support_sort.unstable(Position, positions.items, {}, struct {
                 fn lessThan(_: void, a: Position, b: Position) bool {
                     return Position.compare(a, b) < 0;
                 }

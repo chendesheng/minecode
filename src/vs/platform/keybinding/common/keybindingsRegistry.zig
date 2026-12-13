@@ -8,6 +8,7 @@
 //   the registration's group id.
 // - Decoded keybindings are owned by the registry items (`IKeybindingItem.deinit`).
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const key_codes = @import("../../../base/common/keyCodes.zig");
@@ -280,7 +281,7 @@ pub const KeybindingsRegistry = struct {
         errdefer result.deinit();
         for (self.items.items) |entry| try result.append(entry.item);
         for (self.extension_items.items) |item| try result.append(item);
-        std.mem.sort(*const IKeybindingItem, result.items, {}, itemLessThan);
+        support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
         return result.toOwnedSlice();
     }
 
@@ -328,7 +329,7 @@ pub const KeybindingsRegistry = struct {
             }
         }
 
-        std.mem.sort(IKeybindingItem, result.items, {}, itemValueLessThan);
+        support_sort.stable(IKeybindingItem, result.items, {}, itemValueLessThan);
         return result.toOwnedSlice();
     }
 };

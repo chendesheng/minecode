@@ -7,6 +7,7 @@
 // text glyphs and theme colors instead of browser HTML templates and CSS
 // selectors; the list's scrollbar column is reserved by `ScrollView`.
 const std = @import("std");
+const support_sort = @import("../../../../../../support/sort.zig");
 const ui = @import("ui");
 const preview = @import("bulkEditPreview.zig");
 const models = @import("../../../../../editor/common/services/modelService.zig").IModelService;
@@ -154,7 +155,7 @@ pub const BulkEditDataSource = struct {
 
     fn fileChildren(self: BulkEditDataSource, a: Allocator, operations: []*preview.BulkFileOperation, category: ?*preview.BulkCategory) ![]Tree.Element {
         const ordered = try a.dupe(*preview.BulkFileOperation, operations);
-        std.mem.sortUnstable(*preview.BulkFileOperation, ordered, {}, struct {
+        support_sort.unstable(*preview.BulkFileOperation, ordered, {}, struct {
             fn less(_: void, lhs: *preview.BulkFileOperation, rhs: *preview.BulkFileOperation) bool {
                 return std.mem.order(u8, lhs.key, rhs.key) == .lt;
             }
@@ -179,7 +180,7 @@ pub const BulkEditDataSource = struct {
 
     fn textChildren(self: BulkEditDataSource, a: Allocator, file: FileElement) ![]Tree.Element {
         const sorted = try a.dupe(preview.BulkTextEdit, file.operation.text_edits.items);
-        std.mem.sort(preview.BulkTextEdit, sorted, {}, struct {
+        support_sort.stable(preview.BulkTextEdit, sorted, {}, struct {
             fn less(_: void, lhs: preview.BulkTextEdit, rhs: preview.BulkTextEdit) bool {
                 const lhs_range = lhs.text_edit.range orelse return rhs.text_edit.range != null;
                 const rhs_range = rhs.text_edit.range orelse return false;

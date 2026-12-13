@@ -1,6 +1,7 @@
 // Port of `vscode-json-languageservice/src/utils/sort.ts`.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 const jsonc = @import("../../../jsonc-parser/src/main.zig");
 const types = @import("../jsonLanguageTypes.zig");
@@ -342,7 +343,7 @@ fn localeCompare(a: []const u8, b: []const u8) bool {
 }
 
 fn sortProperties(properties: []*PropertyTree) void {
-    std.mem.sort(*PropertyTree, properties, {}, struct {
+    support_sort.stable(*PropertyTree, properties, {}, struct {
         fn lessThan(_: void, a: *PropertyTree, b: *PropertyTree) bool {
             return localeCompare(a.property_name, b.property_name);
         }

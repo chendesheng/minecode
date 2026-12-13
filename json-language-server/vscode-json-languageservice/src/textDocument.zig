@@ -5,6 +5,7 @@
 // Position <-> byte-offset conversions.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 const types = @import("jsonLanguageTypes.zig");
 const Position = types.Position;
@@ -231,7 +232,7 @@ pub const TextDocument = struct {
                 .order = i,
             };
         }
-        std.mem.sortUnstable(IndexedEdit, indexed, {}, struct {
+        support_sort.unstable(IndexedEdit, indexed, {}, struct {
             fn lessThan(_: void, a: IndexedEdit, b: IndexedEdit) bool {
                 if (a.start != b.start) return a.start < b.start;
                 if (a.end != b.end) return a.end < b.end;

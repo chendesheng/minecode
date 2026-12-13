@@ -12,6 +12,7 @@
 //   links slice and the definition map.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 
 const config_mod = @import("../config.zig");
@@ -141,7 +142,7 @@ fn sortAndCompactRanges(context: *Context) void {
         context.inline_ranges_sorted = true;
         return;
     }
-    std.mem.sortUnstable(Range, items, {}, rangeStartLessThan);
+    support_sort.unstable(Range, items, {}, rangeStartLessThan);
     // Merge overlapping/nested ranges (e.g. an image inside a link) into
     // disjoint sorted intervals so binary search is exact in O(log L).
     var write: usize = 0;

@@ -1,6 +1,7 @@
 // Port of `src/vs/platform/accessibility/browser/accessibleViewRegistry.ts`.
 // Explicit, window-owned registration replaces the module singleton.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const api = @import("accessibleView.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const ServicesAccessor = @import("../../instantiation/common/instantiation.zig").ServicesAccessor;
@@ -25,7 +26,7 @@ pub const AccessibleViewRegistry = struct {
     }
     pub fn register(self: *AccessibleViewRegistry, implementation: IAccessibleViewImplementation) !void {
         try self.implementations.append(self.allocator, implementation);
-        std.mem.sort(IAccessibleViewImplementation, self.implementations.items, {}, struct {
+        support_sort.stable(IAccessibleViewImplementation, self.implementations.items, {}, struct {
             fn lt(_: void, a: IAccessibleViewImplementation, b: IAccessibleViewImplementation) bool {
                 return a.priority > b.priority;
             }

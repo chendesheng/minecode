@@ -1,6 +1,7 @@
 // Port of KeyedTaskIdentifier and TaskDefinition from
 // src/vs/workbench/contrib/tasks/common/tasks.ts.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
@@ -45,7 +46,7 @@ fn sortedStringify(a: Allocator, out: *std.ArrayList(u8), value: Value) !void {
         break :blk map;
     } else if (value == .object) value.object else return error.InvalidTaskDefinition;
     const keys = try a.dupe([]const u8, object.keys());
-    std.mem.sortUnstable([]const u8, keys, {}, struct {
+    support_sort.unstable([]const u8, keys, {}, struct {
         fn lessThan(_: void, lhs: []const u8, rhs: []const u8) bool {
             return std.mem.lessThan(u8, lhs, rhs);
         }

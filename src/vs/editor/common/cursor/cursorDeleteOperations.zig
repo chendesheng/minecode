@@ -1,4 +1,5 @@
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
 const Selection = @import("../core/selection.zig").Selection;
@@ -68,7 +69,7 @@ pub const DeleteOperations = struct {
         _ = config;
         const ordered = try allocator.dupe(Selection, selections);
         defer allocator.free(ordered);
-        std.mem.sort(Selection, ordered, {}, cutSelectionLessThan);
+        support_sort.stable(Selection, ordered, {}, cutSelectionLessThan);
 
         const commands = try allocator.alloc(?cursorCommon.ReplaceCommand, ordered.len);
         errdefer allocator.free(commands);

@@ -8,6 +8,7 @@
 // value inspection, scope/tag filters and TOC resolution are preserved. Text
 // ranges do not exist in the terminal catalog, so they are omitted.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const preferences = @import("../../../services/preferences/common/preferences.zig");
@@ -195,7 +196,7 @@ pub const SettingsTreeModel = struct {
             root.* = .{ .kind = .group, .id = "searchResultModel", .label = "" };
             const flat: ResolvedTOC = .{ .id = root.id, .label = "", .settings = ordered.values() };
             root.children = try self.buildChildren(storage, &flat, root, 1, filter);
-            if (filter) |scores| std.mem.sort(*SettingsTreeElement, root.children, scores, searchResultBefore);
+            if (filter) |scores| support_sort.stable(*SettingsTreeElement, root.children, scores, searchResultBefore);
             root.count = root.children.len;
             self.search_root = root;
         };
@@ -361,7 +362,7 @@ fn extensionTree(arena: Allocator, groups: []const ISettingsGroup) !?*ResolvedTO
             ext.settings = ext.children[0].settings;
             ext.children = &.{};
         } else {
-            std.mem.sort(*ResolvedTOC, ext.children, {}, struct {
+            support_sort.stable(*ResolvedTOC, ext.children, {}, struct {
                 fn less(_: void, a: *ResolvedTOC, b: *ResolvedTOC) bool {
                     return (a.order orelse std.math.maxInt(i64)) < (b.order orelse std.math.maxInt(i64));
                 }
@@ -376,7 +377,7 @@ fn extensionTree(arena: Allocator, groups: []const ISettingsGroup) !?*ResolvedTO
         }
     }
     const sorted = extensions.values();
-    std.mem.sort(*ResolvedTOC, sorted, {}, struct {
+    support_sort.stable(*ResolvedTOC, sorted, {}, struct {
         fn less(_: void, a: *ResolvedTOC, b: *ResolvedTOC) bool {
             return std.ascii.lessThanIgnoreCase(a.label, b.label);
         }
@@ -566,7 +567,7 @@ fn settingMatches(pattern: []const u8, key: []const u8) bool {
 }
 
 fn sortSettings(settings: []*const ISetting) void {
-    std.mem.sort(*const ISetting, settings, {}, struct {
+    support_sort.stable(*const ISetting, settings, {}, struct {
         fn lessThan(_: void, a: *const ISetting, b: *const ISetting) bool {
             const a_status = settingStatus(a);
             const b_status = settingStatus(b);

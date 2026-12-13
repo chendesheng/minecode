@@ -15,6 +15,7 @@
 // editor never imports the text-file or working-copy services.
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -3915,7 +3916,7 @@ pub const Editor = struct {
         const ordered = try allocator.alloc(Selection, selections.len);
         defer allocator.free(ordered);
         @memcpy(ordered, selections);
-        std.mem.sortUnstable(Selection, ordered, {}, struct {
+        support_sort.unstable(Selection, ordered, {}, struct {
             fn less(_: void, left: Selection, right: Selection) bool {
                 if (left.startLineNumber != right.startLineNumber) return left.startLineNumber < right.startLineNumber;
                 if (left.startColumn != right.startColumn) return left.startColumn < right.startColumn;
@@ -4011,7 +4012,7 @@ pub const Editor = struct {
         // `DeleteOperations.cut` sorts the selections; the cursor-state
         // computer needs the same order to map each command back to its
         // originating cursor.
-        std.mem.sort(Selection, selections, {}, struct {
+        support_sort.stable(Selection, selections, {}, struct {
             fn less(_: void, left: Selection, right: Selection) bool {
                 return Position.compare(left.getStartPosition(), right.getEndPosition()) < 0;
             }
@@ -4761,7 +4762,7 @@ pub const Editor = struct {
                 return Position.compare(context.edits[a].range.startPosition(), context.edits[b].range.startPosition()) < 0;
             }
         };
-        std.mem.sort(usize, order, SortContext{ .edits = edits }, SortContext.lessThan);
+        support_sort.stable(usize, order, SortContext{ .edits = edits }, SortContext.lessThan);
 
         const offsets = try self.allocator.alloc(struct { start: usize, end: usize }, edits.len);
         defer self.allocator.free(offsets);

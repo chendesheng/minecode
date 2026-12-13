@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/codeAction/browser/codeAction.ts`.
 // Promise.all is represented by cancellable native provider continuations.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const types = @import("../common/types.zig");
 const languages = @import("../../../common/languages.zig");
@@ -280,7 +281,7 @@ const Request = struct {
             for (slot.actions) |action| try items.append(a, .{ .action = action, .provider = slot.provider, .registration_time = slot.registration_time });
             if (slot.documentation) |doc| try docs.append(a, doc);
         }
-        std.mem.sort(CodeActionItem, items.items, {}, ManagedCodeActionSet.lessThan);
+        support_sort.stable(CodeActionItem, items.items, {}, ManagedCodeActionSet.lessThan);
         var valid: std.ArrayList(CodeActionItem) = .empty;
         for (items.items) |item| if (item.action.disabled == null) try valid.append(a, item);
         self.result.all_actions = items.items;

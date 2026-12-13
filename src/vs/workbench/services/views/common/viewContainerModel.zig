@@ -4,6 +4,7 @@
 // The workbench supplies the workspace storage location for these view states.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
@@ -235,7 +236,7 @@ pub const ViewContainerModel = struct {
     }
 
     pub fn move(self: *ViewContainerModel, from: []const u8, to: []const u8, position: DropPosition) void {
-        std.mem.sort(ViewDescriptor, self.views.items, {}, lessThan);
+        support_sort.stable(ViewDescriptor, self.views.items, {}, lessThan);
         var source: ?usize = null;
         var target: ?usize = null;
         for (self.views.items, 0..) |view, index| {

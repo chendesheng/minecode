@@ -4,6 +4,7 @@
 // UTF-8 byte counts.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 
 pub const scanner = @import("impl/scanner.zig");
@@ -320,7 +321,7 @@ pub fn freePath(allocator: Allocator, path: []const Segment) void {
 pub fn applyEdits(allocator: Allocator, text: []const u8, edits: []const Edit) EditError![]u8 {
     const sorted = try allocator.dupe(Edit, edits);
     defer allocator.free(sorted);
-    std.mem.sort(Edit, sorted, {}, struct {
+    support_sort.stable(Edit, sorted, {}, struct {
         fn lessThan(_: void, a: Edit, b: Edit) bool {
             if (a.offset != b.offset) return a.offset < b.offset;
             return a.length < b.length;

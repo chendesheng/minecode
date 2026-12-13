@@ -17,6 +17,7 @@
 // - positions are zero-based UTF-8 byte columns, not UTF-16 LSP columns.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 
 const document_link = @import("../../types/documentLink.zig");
@@ -97,7 +98,7 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
         }
 
         // Sort by range start to get the most specific (innermost) link.
-        std.mem.sort(*const MdLink, links_in_range.items, {}, linkStartDescending);
+        support_sort.stable(*const MdLink, links_in_range.items, {}, linkStartDescending);
 
         // Even though multiple links may be in the selection, we only
         // generate an action for the first link we find.

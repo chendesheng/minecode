@@ -20,6 +20,7 @@
 // trees. The tree behavior and data flow stay upstream-shaped.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const model_mod = @import("breadcrumbsModel.zig");
@@ -72,7 +73,7 @@ pub fn list(allocator: Allocator, io: Io, directory: []const u8) ![]Entry {
         });
     }
 
-    std.mem.sort(Entry, entries.items, {}, struct {
+    support_sort.stable(Entry, entries.items, {}, struct {
         fn lessThan(_: void, a: Entry, b: Entry) bool {
             if (a.is_dir != b.is_dir) return a.is_dir;
             return std.ascii.lessThanIgnoreCase(a.name, b.name);

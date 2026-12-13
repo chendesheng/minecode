@@ -18,6 +18,7 @@ const git_fixture = @import("gitTestFixture.zig");
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
 const std = @import("std");
+const support_sort = @import("../support/sort.zig");
 const ui = @import("ui");
 const build_options = @import("build_options");
 const Io = std.Io;
@@ -807,7 +808,7 @@ fn benchPeakRssBytes() usize {
 }
 
 fn benchPercentile(samples: []i64, p: usize) i64 {
-    std.mem.sortUnstable(i64, samples, {}, std.sort.asc(i64));
+    support_sort.unstable(i64, samples, {}, std.sort.asc(i64));
     return samples[(samples.len - 1) * p / 100];
 }
 

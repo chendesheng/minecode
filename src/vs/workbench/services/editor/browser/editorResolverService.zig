@@ -6,6 +6,7 @@
 // in the workbench opening/reopening boundary.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -538,7 +539,7 @@ pub const EditorResolverService = struct {
                 }
             }
         }
-        std.mem.sort(EditorAssociation, matched.items, {}, struct {
+        support_sort.stable(EditorAssociation, matched.items, {}, struct {
             fn lessThan(_: void, a: EditorAssociation, b: EditorAssociation) bool {
                 const a_len = if (a.filename_pattern) |p| p.len else 0;
                 const b_len = if (b.filename_pattern) |p| p.len else 0;
@@ -739,7 +740,7 @@ pub const EditorResolverService = struct {
                 return b_rank < a_rank;
             }
         };
-        std.mem.sort(RegisteredEditor, matching.items, SortCtx{ .assoc_type = association_type }, SortCtx.lessThan);
+        support_sort.stable(RegisteredEditor, matching.items, SortCtx{ .assoc_type = association_type }, SortCtx.lessThan);
         return matching.toOwnedSlice(arena);
     }
 

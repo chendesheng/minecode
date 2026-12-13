@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/folding/browser/syntaxRangeProvider.ts`.
 // The asynchronous providers deliver their result on the window dispatcher.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const languages = @import("../../../common/languages.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -18,7 +19,7 @@ pub const IFoldingRangeData = struct {
 const Collected = struct { range: FoldRange, level: usize };
 
 pub fn sanitizeRanges(allocator: Allocator, data: []IFoldingRangeData, reporter: *FoldingLimitReporter) !FoldingRegions {
-    std.mem.sort(IFoldingRangeData, data, {}, struct {
+    support_sort.stable(IFoldingRangeData, data, {}, struct {
         fn less(_: void, a: IFoldingRangeData, b: IFoldingRangeData) bool {
             if (a.range.start == b.range.start) return a.rank < b.rank;
             return a.range.start < b.range.start;

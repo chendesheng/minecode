@@ -4,6 +4,7 @@
 // workspace matches and any surrounding lines returned by the provider.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const tree = @import("../../search/browser/searchTreeModel/searchTreeCommon.zig");
 const compare = @import("../../search/browser/searchCompare.zig");
 const results_view = @import("../../search/browser/searchResultsView.zig");
@@ -116,7 +117,7 @@ fn fileMatchToSearchResultFormat(
     defer allocator.free(context_lines);
     var keys = file.contexts.keyIterator();
     for (context_lines) |*number| number.* = keys.next().?.*;
-    std.mem.sortUnstable(usize, context_lines, {}, std.sort.asc(usize));
+    support_sort.unstable(usize, context_lines, {}, std.sort.asc(usize));
     var context_index: usize = 0;
     var last_source_line: ?usize = null;
 

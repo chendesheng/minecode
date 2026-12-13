@@ -2,6 +2,7 @@
 // The immutable edit array is the identity source instead of JavaScript
 // object keys; category/file rows borrow indexed edits for the whole session.
 const std = @import("std");
+const support_sort = @import("../../../../../../support/sort.zig");
 const languages = @import("../../../../../editor/common/languages.zig");
 const files = @import("../../../../../platform/files/common/files.zig");
 const uri_util = @import("../../../../../base/common/stdUri.zig");
@@ -181,7 +182,7 @@ pub const BulkFileOperations = struct {
             }
             if (!allowed) for (operation.original_edits.items) |index| self.checked.updateChecked(index, false);
         }
-        std.mem.sort(*BulkCategory, self.categories.items, {}, struct {
+        support_sort.stable(*BulkCategory, self.categories.items, {}, struct {
             fn less(_: void, lhs: *BulkCategory, rhs: *BulkCategory) bool {
                 if (lhs.metadata.needs_confirmation != rhs.metadata.needs_confirmation) return lhs.metadata.needs_confirmation;
                 return std.mem.order(u8, lhs.metadata.label, rhs.metadata.label) == .lt;
@@ -227,7 +228,7 @@ pub const BulkFileOperations = struct {
                     try result.append(a, edit);
                 },
             };
-            std.mem.sort(languages.WorkspaceTextEdit, result.items, {}, struct {
+            support_sort.stable(languages.WorkspaceTextEdit, result.items, {}, struct {
                 fn less(_: void, lhs: languages.WorkspaceTextEdit, rhs: languages.WorkspaceTextEdit) bool {
                     if (lhs.range == null) return rhs.range != null;
                     if (rhs.range == null) return false;
@@ -461,7 +462,7 @@ pub const BulkEditPreviewProvider = struct {
         errdefer result.deinit(a);
         const sorted = try a.dupe(*BulkFileOperation, self.operations.file_operations.items);
         defer a.free(sorted);
-        std.mem.sortUnstable(*BulkFileOperation, sorted, {}, struct {
+        support_sort.unstable(*BulkFileOperation, sorted, {}, struct {
             fn less(_: void, left: *BulkFileOperation, right: *BulkFileOperation) bool {
                 return std.mem.order(u8, left.key, right.key) == .lt;
             }

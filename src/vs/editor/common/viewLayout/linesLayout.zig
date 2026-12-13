@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/common/viewLayout/linesLayout.ts`
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -371,7 +372,7 @@ pub const LinesLayout = struct {
         try applyRemoveAndChange(self.allocator, &to_remove, &to_change, self._arr.items, &result);
         try applyRemoveAndChange(self.allocator, &to_remove, &to_change, inserts, &result);
 
-        std.mem.sort(*EditorWhitespace, result.items, {}, lessThan);
+        support_sort.stable(*EditorWhitespace, result.items, {}, lessThan);
 
         self._arr.deinit(self.allocator);
         self._arr = result;

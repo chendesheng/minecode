@@ -3,6 +3,7 @@
 // is a ViewPart: each lane chooses the highest z-index, widgets win ties,
 // and the selected widget supplies one terminal cell instead of a DOM node.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const view_part = @import("../../view/viewPart.zig");
@@ -94,7 +95,7 @@ pub fn renderVisibleLineDecorations(
     if (decorations.len == 0) return output;
 
     // Sort decorations by class name, then by start line and then by end line.
-    std.mem.sort(DecorationToRender, decorations, {}, lessThan);
+    support_sort.stable(DecorationToRender, decorations, {}, lessThan);
 
     var previous_class_name: ?[]const u8 = null;
     var previous_end: usize = 0;

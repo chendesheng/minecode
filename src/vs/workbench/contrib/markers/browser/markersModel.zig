@@ -9,6 +9,7 @@
 // nodes are omitted.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
@@ -123,11 +124,11 @@ pub const MarkersModel = struct {
         }
 
         for (self.resources.items) |group| {
-            std.mem.sort(*markers.Marker, group.markers.items, {}, lessMarker);
+            support_sort.stable(*markers.Marker, group.markers.items, {}, lessMarker);
             try deduplicateMarkers(group, self.allocator);
             self._total += group.markers.items.len;
         }
-        std.mem.sort(*ResourceMarkers, self.resources.items, {}, lessResource);
+        support_sort.stable(*ResourceMarkers, self.resources.items, {}, lessResource);
     }
 
     pub fn resourceMarkers(self: *const MarkersModel) []*ResourceMarkers {

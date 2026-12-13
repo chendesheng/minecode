@@ -14,6 +14,7 @@
 //   upstream; JS loose equality is implemented for the scalar combinations the
 //   expressions use.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
@@ -334,7 +335,7 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
     }
     if (list.items.len == 1) return list.items[0];
 
-    std.mem.sort(*const Expr, list.items, {}, exprLessThan);
+    support_sort.stable(*const Expr, list.items, {}, exprLessThan);
     dedupe(&list);
     if (list.items.len == 1) return list.items[0];
 
@@ -363,7 +364,7 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
         const result = (try normalizeOr(allocator, distributed.items, is_finished)) orelse continue;
         if (std.meta.activeTag(result.*) == .False) return result;
         try list.append(allocator, result);
-        std.mem.sort(*const Expr, list.items, {}, exprLessThan);
+        support_sort.stable(*const Expr, list.items, {}, exprLessThan);
     }
     if (list.items.len == 1) return list.items[0];
 
@@ -384,7 +385,7 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
                 else => try flattened.append(allocator, expr),
             }
         }
-        std.mem.sort(*const Expr, flattened.items, {}, exprLessThan);
+        support_sort.stable(*const Expr, flattened.items, {}, exprLessThan);
         dedupe(&flattened);
         if (flattened.items.len == 1) return flattened.items[0];
         list.clearRetainingCapacity();
@@ -449,7 +450,7 @@ fn normalizeOr(allocator: Allocator, exprs: []const ?*const Expr, extra_redundan
     }
     if (list.items.len == 0) return null;
 
-    std.mem.sort(*const Expr, list.items, {}, exprLessThan);
+    support_sort.stable(*const Expr, list.items, {}, exprLessThan);
     if (list.items.len == 1) return list.items[0];
     dedupe(&list);
     if (list.items.len == 1) return list.items[0];

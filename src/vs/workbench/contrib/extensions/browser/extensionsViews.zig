@@ -7,6 +7,7 @@
 // Pages are fetched on scrolling. Search completions and some specialized
 // query types remain unported.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
@@ -1711,6 +1712,6 @@ fn filterExtensionsWithService(allocator: Allocator, local: []const IExtension, 
         if (!matchesText(extension, parsed.text)) continue;
         try result.append(extension);
     }
-    if (parsed.recently_updated or parsed.sort_update_date) std.mem.sort(*const IExtension, result.items, {}, newerExtension) else std.mem.sort(*const IExtension, result.items, {}, lessThanExtension);
+    if (parsed.recently_updated or parsed.sort_update_date) support_sort.stable(*const IExtension, result.items, {}, newerExtension) else support_sort.stable(*const IExtension, result.items, {}, lessThanExtension);
     return result.toOwnedSlice();
 }

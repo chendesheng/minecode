@@ -24,6 +24,7 @@
 //   No editor or clipboard state is mutated.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 
 const config_mod = @import("../config.zig");
@@ -402,7 +403,7 @@ pub const MdUpdatePastedLinksProvider = struct {
             if (!in_pasted_range) continue;
             try links_to_rewrite.append(link);
         }
-        std.mem.sort(*const MdLink, links_to_rewrite.items, {}, linkStartLessThan);
+        support_sort.stable(*const MdLink, links_to_rewrite.items, {}, linkStartLessThan);
 
         // Generate edits.
         var new_definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
@@ -468,7 +469,7 @@ pub const MdUpdatePastedLinksProvider = struct {
 
         // Sort rewrite edits by href range start so nested links (e.g.
         // `[![alt](img)](page)`) apply in monotonically increasing offset order.
-        std.mem.sort(TextEdit, rewrite_edits.items, {}, editStartLessThan);
+        support_sort.stable(TextEdit, rewrite_edits.items, {}, editStartLessThan);
 
         // Generate a minimal set of edits for the pastes.
         var out_edits = std.array_list.Managed(TextEdit).init(scratch);
@@ -639,7 +640,7 @@ fn sortPastes(allocator: Allocator, document: *const TextDocument, pastes: []con
     const order = try allocator.alloc(usize, pastes.len);
     defer allocator.free(order);
     for (order, 0..) |*slot, index| slot.* = index;
-    std.mem.sortUnstable(usize, order, SortPastesContext{ .document = document, .pastes = pastes }, pasteLessThan);
+    support_sort.unstable(usize, order, SortPastesContext{ .document = document, .pastes = pastes }, pasteLessThan);
 
     const sorted = try allocator.alloc(TextEdit, pastes.len);
     for (order, 0..) |paste_index, index| sorted[index] = pastes[paste_index];
@@ -651,7 +652,7 @@ fn previewEdits(allocator: Allocator, document: *const TextDocument, edits: []co
     const order = try allocator.alloc(usize, edits.len);
     defer allocator.free(order);
     for (order, 0..) |*slot, index| slot.* = index;
-    std.mem.sortUnstable(usize, order, edits, editLessThan);
+    support_sort.unstable(usize, order, edits, editLessThan);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);

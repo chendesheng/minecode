@@ -8,6 +8,7 @@
 // inline-decoration viewport data; decoration-change events are host-driven
 // (the event dispatcher is not ported).
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const view_model = @import("../viewModel.zig");
@@ -86,7 +87,7 @@ pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: I
         }
         try group.ranges.append(allocator, .{ .start_line_number = start, .end_line_number = @max(start, end), .color = color, .theme_id = ruler.theme_id, .lane = lane, .z_index = group.z_index });
     }
-    std.mem.sortUnstable(Group, groups.items, {}, Group.lessThan);
+    support_sort.unstable(Group, groups.items, {}, Group.lessThan);
     var result: std.ArrayList(view_model.OverviewDecoration) = .empty;
     defer result.deinit(allocator);
     for (groups.items) |group| try result.appendSlice(allocator, group.ranges.items);

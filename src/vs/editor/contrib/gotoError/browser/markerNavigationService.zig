@@ -2,6 +2,7 @@
 // Published marker lists own snapshots because the native marker service
 // retires replaced objects after its synchronous change event.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -105,7 +106,7 @@ pub const MarkerList = struct {
     fn updateMarkers(self: *MarkerList) !bool {
         const incoming = try self.marker_service.read(self.allocator, .{ .resource = self.resource_filter, .severities = Severity.Error | Severity.Warning | Severity.Info });
         defer self.allocator.free(incoming);
-        std.mem.sort(*Marker, incoming, self.sort_order, struct {
+        support_sort.stable(*Marker, incoming, self.sort_order, struct {
             fn less(order: SortOrder, a: *Marker, b: *Marker) bool {
                 return compareMarkers(order, a, b);
             }

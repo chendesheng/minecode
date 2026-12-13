@@ -1,4 +1,5 @@
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const Uri = std.Uri;
@@ -296,7 +297,7 @@ pub const LanguageService = struct {
                 if (aliases.len > 0) try result.append(.{ .languageName = aliases[0], .languageId = entry.id });
             }
         }
-        std.mem.sort(LanguageNameIdPair, result.items, {}, struct {
+        support_sort.stable(LanguageNameIdPair, result.items, {}, struct {
             fn lessThan(_: void, a: LanguageNameIdPair, b: LanguageNameIdPair) bool {
                 const length = @min(a.languageName.len, b.languageName.len);
                 var index: usize = 0;

@@ -16,6 +16,7 @@
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
@@ -314,7 +315,7 @@ pub const SCMHistoryViewPane = struct {
             try items.append(allocator, .{ .item = .{ .id = "auto", .label = "Auto", .description = "Current history item reference(s)" } });
 
             // Stable grouping preserves the provider's ordering within each category.
-            std.mem.sort(history.ISCMHistoryItemRef, refs, {}, categoryLessThan);
+            support_sort.stable(history.ISCMHistoryItemRef, refs, {}, categoryLessThan);
             switch (self.view.filter_kind) {
                 .all => try selected.append(allocator, "all"),
                 .auto => try selected.append(allocator, "auto"),

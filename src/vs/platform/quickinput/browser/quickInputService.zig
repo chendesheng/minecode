@@ -9,6 +9,7 @@
 // not ported.
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const filters = @import("../../../base/common/filters.zig");
 const comparers = @import("../../../base/common/comparers.zig");
@@ -448,7 +449,7 @@ pub const QuickInputService = struct {
         if (self.sort_by_label and filter.len > 0) {
             // Like QuickInputList.compareEntries, show label matches before
             // metadata matches. An empty query retains the original groups.
-            std.mem.sort(QuickPickItem, self.filtered.items, filter, struct {
+            support_sort.stable(QuickPickItem, self.filtered.items, filter, struct {
                 fn less(query: []const u8, left: QuickPickItem, right: QuickPickItem) bool {
                     if (left.item.highlights.label.len == 0) return false;
                     if (right.item.highlights.label.len == 0) return true;

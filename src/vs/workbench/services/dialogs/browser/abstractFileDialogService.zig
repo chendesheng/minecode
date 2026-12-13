@@ -4,6 +4,7 @@
 // Like simpleFileDialog.ts, only the latest directory read updates the picker,
 // and an accept received while it is busy runs after that update.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 
 pub const SaveConfirmHandler = struct {
@@ -142,7 +143,7 @@ const PathDialog = struct {
         const parent = std.fs.path.dirname(path) orelse path;
         try items.append(a, .{ .item = .{ .id = try withSlash(a, parent), .label = "..", .always_show = true } });
         const entries = self.services.files.readDirectory(a, .{ .scheme = "file", .path = .{ .raw = path } }) catch return items.items;
-        std.mem.sort(files.DirectoryEntry, entries, {}, struct {
+        support_sort.stable(files.DirectoryEntry, entries, {}, struct {
             fn less(_: void, left: files.DirectoryEntry, right: files.DirectoryEntry) bool {
                 const l = files.FileType.isDirectory(left.type);
                 const r = files.FileType.isDirectory(right.type);

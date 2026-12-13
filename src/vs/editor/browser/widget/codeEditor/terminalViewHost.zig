@@ -12,6 +12,7 @@
 // `ViewConfigurationChangedEvent`.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
@@ -913,7 +914,7 @@ pub const TerminalViewHost = struct {
                 max_line = @max(max_line, range.endLineNumber);
                 glyphs.appendAssumeCapacity(.{ .range = range, .lane = widget.preference.lane });
             }
-            std.mem.sort(Glyph, glyphs.items, {}, Glyph.lessThan);
+            support_sort.stable(Glyph, glyphs.items, {}, Glyph.lessThan);
             self.glyph_lanes.reset(max_line) catch return;
             for (glyphs.items) |glyph| self.glyph_lanes.push(glyph.lane, glyph.range, glyph.persist);
             self.glyph_margin_dirty = false;

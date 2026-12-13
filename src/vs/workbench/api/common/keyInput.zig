@@ -6,6 +6,7 @@
 // can register one handler and receive that stream in order. This is a
 // deliberate addition, not an upstream port.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const ui = @import("ui");
@@ -76,7 +77,7 @@ pub const KeyInputRegistry = struct {
         const id = self.next_id;
         self.next_id += 1;
         try self.entries.append(.{ .id = id, .handler = handler });
-        std.mem.sort(Entry, self.entries.items, {}, entryLessThan);
+        support_sort.stable(Entry, self.entries.items, {}, entryLessThan);
         const holder = try self.allocator.create(Registration);
         holder.* = .{ .registry = self, .id = id };
         return .{ .context = holder, .disposeFn = Registration.disposeFn };

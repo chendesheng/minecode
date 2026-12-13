@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/common/core/edits/lineEdit.ts`.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -348,7 +349,7 @@ pub const LineEdit = struct {
     pub fn createFromUnsorted(allocator: Allocator, replacements: []const LineReplacement) !Self {
         const sorted = try allocator.dupe(LineReplacement, replacements);
         defer allocator.free(sorted);
-        std.mem.sort(LineReplacement, sorted, {}, struct {
+        support_sort.stable(LineReplacement, sorted, {}, struct {
             fn lessThan(_: void, a: LineReplacement, b: LineReplacement) bool {
                 return a.lineRange.startLineNumber < b.lineRange.startLineNumber;
             }

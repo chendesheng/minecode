@@ -21,6 +21,7 @@
 // - `ScanResult` keeps the raw system/user scans for inventory reporting and
 //   the merged effective descriptions for contributions and host startup.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const util = @import("extensionManagementUtil.zig");
 const profiles = @import("extensionsProfileScannerService.zig");
@@ -153,7 +154,7 @@ pub fn scanExtensionsFromLocation(
     }
 
     // Make sure extensions are in the same order always, like upstream.
-    std.mem.sortUnstable(ScannedExtension, extensions.items, {}, lessThanLocation);
+    support_sort.unstable(ScannedExtension, extensions.items, {}, lessThanLocation);
     return extensions.toOwnedSlice(allocator);
 }
 
@@ -197,7 +198,7 @@ pub fn scanExtensionsFromRoots(
         }
     }
 
-    std.mem.sort(ScannedExtension, extensions.items, {}, lessThanLocation);
+    support_sort.stable(ScannedExtension, extensions.items, {}, lessThanLocation);
     return extensions.toOwnedSlice(allocator);
 }
 

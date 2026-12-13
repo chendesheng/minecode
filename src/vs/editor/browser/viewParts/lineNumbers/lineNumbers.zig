@@ -7,6 +7,7 @@
 // numbering, custom renderers, the final-newline handling, active-line and
 // `lineNumberClassName` decorations.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const dynamic_overlay = @import("../../view/dynamicViewOverlay.zig");
@@ -322,7 +323,7 @@ pub const LineNumbersOverlay = struct {
                 try line_no_decorations.append(decoration);
             }
         }
-        std.mem.sort(ViewModelDecoration, line_no_decorations.items, {}, struct {
+        support_sort.stable(ViewModelDecoration, line_no_decorations.items, {}, struct {
             fn lessThan(_: void, a: ViewModelDecoration, b: ViewModelDecoration) bool {
                 return range_mod.compareRangesUsingEnds(&a.range, &b.range) < 0;
             }

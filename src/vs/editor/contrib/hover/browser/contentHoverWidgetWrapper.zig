@@ -5,6 +5,7 @@
 // Async hover computation is synchronous in this port, so the "Loading..."
 // message path never produces a visible row.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const Range = @import("../../../common/core/range.zig").Range;
@@ -76,7 +77,7 @@ pub const ContentHoverWidgetWrapper = struct {
 
         const sorted = try allocator.dupe(IEditorHoverParticipant, participants);
         errdefer allocator.free(sorted);
-        std.mem.sort(IEditorHoverParticipant, sorted, {}, lessThanOrdinal);
+        support_sort.stable(IEditorHoverParticipant, sorted, {}, lessThanOrdinal);
 
         self.* = .{
             .allocator = allocator,
@@ -128,7 +129,7 @@ pub const ContentHoverWidgetWrapper = struct {
     pub fn attachModel(self: *ContentHoverWidgetWrapper, model: *TextModel, participants: []const IEditorHoverParticipant, host: HoverWidgetWrapperHost, sticky: bool) !void {
         std.debug.assert(!self.model_attached);
         const sorted = try self.allocator.dupe(IEditorHoverParticipant, participants);
-        std.mem.sort(IEditorHoverParticipant, sorted, {}, lessThanOrdinal);
+        support_sort.stable(IEditorHoverParticipant, sorted, {}, lessThanOrdinal);
         self.model = model;
         self.participants = sorted;
         self.host = host;

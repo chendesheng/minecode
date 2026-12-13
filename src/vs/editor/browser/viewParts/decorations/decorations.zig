@@ -12,6 +12,7 @@
 // the next line uses an unbounded end, clipped to the visible cell grid by
 // the terminal view host.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const dynamic_overlay = @import("../../view/dynamicViewOverlay.zig");
@@ -152,7 +153,7 @@ pub const DecorationsOverlay = struct {
         for (collected) |decoration| {
             if (decoration.options.className != null) decorations.append(decoration) catch return;
         }
-        std.mem.sort(ViewModelDecoration, decorations.items, {}, lessThan);
+        support_sort.stable(ViewModelDecoration, decorations.items, {}, lessThan);
 
         const line_count = visible_end - visible_start + 1;
         const output = self.allocator.alloc(LineDecorations, line_count) catch return;

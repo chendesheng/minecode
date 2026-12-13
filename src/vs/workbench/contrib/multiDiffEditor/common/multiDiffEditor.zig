@@ -2,6 +2,7 @@
 // The event-backed preferences replace browser observables, retaining
 // profile-scoped storage and window configuration semantics.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
@@ -159,7 +160,7 @@ pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, 
         const Entry = struct { item: T, path: []const u8, index: usize };
         const entries = try a.alloc(Entry, items.len);
         for (items, entries, 0..) |item, *entry, i| entry.* = .{ .item = item, .path = try std_uri.path(getUri(item), a), .index = i };
-        std.mem.sortUnstable(Entry, entries, {}, struct {
+        support_sort.unstable(Entry, entries, {}, struct {
             fn less(_: void, left: Entry, right: Entry) bool {
                 const order = comparers.comparePaths(left.path, right.path);
                 return order < 0 or (order == 0 and left.index < right.index);
@@ -190,7 +191,7 @@ pub fn sortMultiDiffEditorFileListItems(comptime T: type, allocator: Allocator, 
                 return comparers.compareFileNames(left.name, right.name) < 0;
             }
             fn collect(node: *Tree.NodeType, out: []T, offset: *usize) void {
-                std.mem.sort(*Tree.NodeType, node.children.items, {}, less);
+                support_sort.stable(*Tree.NodeType, node.children.items, {}, less);
                 for (node.children.items) |child| {
                     if (child.element) |bucket| {
                         @memcpy(out[offset.* .. offset.* + bucket.items.len], bucket.items);

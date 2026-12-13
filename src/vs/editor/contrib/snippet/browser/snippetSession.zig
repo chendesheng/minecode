@@ -11,6 +11,7 @@
 // path.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const editor_mod = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
@@ -452,7 +453,7 @@ pub const OneSnippet = struct {
             }
             if (!found) try unique.append(self.allocator, placeholder.index);
         }
-        std.mem.sortUnstable(f64, unique.items, {}, struct {
+        support_sort.unstable(f64, unique.items, {}, struct {
             fn lessThan(_: void, a: f64, b: f64) bool {
                 return a < b;
             }
@@ -501,7 +502,7 @@ pub const OneSnippet = struct {
                 try self.placeholder_groups.append(self.allocator, group);
             }
         }
-        std.mem.sortUnstable(std.ArrayListUnmanaged(*Marker), self.placeholder_groups.items, {}, struct {
+        support_sort.unstable(std.ArrayListUnmanaged(*Marker), self.placeholder_groups.items, {}, struct {
             fn lessThan(_: void, a: std.ArrayListUnmanaged(*Marker), b: std.ArrayListUnmanaged(*Marker)) bool {
                 return comparePlaceholders(a.items[0], b.items[0]) < 0;
             }
@@ -836,7 +837,7 @@ pub const SnippetSession = struct {
                     if (entry.ranges.len == 0) continue;
                     var sorted = try self.allocator.dupe(Range, entry.ranges);
                     defer self.allocator.free(sorted);
-                    std.mem.sortUnstable(Range, sorted, {}, rangeLessThan);
+                    support_sort.unstable(Range, sorted, {}, rangeLessThan);
                     for (selections_owned) |selection| {
                         const selection_range = rangeOfSelection(selection);
                         if (sorted[0].containsRange(&selection_range)) {
@@ -858,7 +859,7 @@ pub const SnippetSession = struct {
 
         const selections = try self.allocator.dupe(Selection, selections_owned);
         defer self.allocator.free(selections);
-        std.mem.sort(Selection, selections, {}, selectionLessThan);
+        support_sort.stable(Selection, selections, {}, selectionLessThan);
 
         var remove_keys = std.ArrayListUnmanaged(u64).empty;
         defer remove_keys.deinit(self.allocator);
@@ -869,7 +870,7 @@ pub const SnippetSession = struct {
                 try remove_keys.append(self.allocator, entry.key_ptr.*);
                 continue;
             }
-            std.mem.sortUnstable(Range, ranges.items, {}, rangeLessThan);
+            support_sort.unstable(Range, ranges.items, {}, rangeLessThan);
             var valid = true;
             for (ranges.items, 0..) |range, index| {
                 const selection_range = rangeOfSelection(selections[index]);
@@ -949,7 +950,7 @@ fn createEditsAndSnippetsFromEdits(
             return compareRangesUsingStarts(&context.edits[a].range, &context.edits[b].range) < 0;
         }
     };
-    std.mem.sort(usize, indexed, SortContext{ .edits = snippet_edits }, SortContext.lessThan);
+    support_sort.stable(usize, indexed, SortContext{ .edits = snippet_edits }, SortContext.lessThan);
 
     const edits = try allocator.alloc(TextEdit, snippet_edits.len);
     errdefer {
@@ -1063,7 +1064,7 @@ fn createEditsAndSnippetsFromSelections(
             return left.selectionStartColumn < right.selectionStartColumn;
         }
     };
-    std.mem.sort(usize, indexed, SortContext{ .selections = selections_owned }, SortContext.lessThan);
+    support_sort.stable(usize, indexed, SortContext{ .selections = selections_owned }, SortContext.lessThan);
 
     var edits = try allocator.alloc(TextEdit, selections_owned.len);
     errdefer {

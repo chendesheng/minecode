@@ -6,6 +6,7 @@
 // configuration-registry nodes are not ported.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 
@@ -268,7 +269,7 @@ pub const WorkspaceSymbolsRequest = struct {
     fn complete(self: *WorkspaceSymbolsRequest) void {
         // Upstream groups by name, kind, URI, intersecting range, and
         // container, preferring resolvable entries over unresolved duplicates.
-        std.mem.sort(WorkspaceSymbolItem, self.items.items, {}, lessThan);
+        support_sort.stable(WorkspaceSymbolItem, self.items.items, {}, lessThan);
         var count: usize = 0;
         for (self.items.items) |item| {
             if (count > 0 and compare(self.items.items[count - 1], item) == .eq) continue;

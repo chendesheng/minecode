@@ -10,6 +10,7 @@
 //  * `IFontTokenOptions` lives in `platform/theme/common/themeService.ts`
 //    upstream, which is not ported yet; it is declared here.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -108,7 +109,7 @@ fn resolveParsedTokenThemeRules(
     custom_token_colors: []const []const u8,
 ) !TokenTheme {
     // Sort rules lexicographically, and then by index if necessary
-    std.mem.sort(ParsedTokenThemeRule, parsed_theme_rules, {}, lessThanParsedRule);
+    support_sort.stable(ParsedTokenThemeRule, parsed_theme_rules, {}, lessThanParsedRule);
 
     // Determine defaults
     var default_font_style: ?FontStyle = null;

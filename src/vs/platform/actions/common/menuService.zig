@@ -11,6 +11,7 @@
 //   enablement and toggled state, which is the data the menu UI consumes.
 // - Actions own their backing structs in the returned `Menu` arena.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const ArrayList = std.array_list.Managed;
@@ -1981,7 +1982,7 @@ test "one-shot menu contexts observe changes to registered expressions" {
     const Contexts = struct {
         fn read(alloc: Allocator, svc: *MenuService, id: MenuId) ![]const []const u8 {
             const contexts = try svc.getMenuContexts(alloc, id);
-            std.mem.sort([]const u8, @constCast(contexts), {}, Sort.lessThan);
+            support_sort.stable([]const u8, @constCast(contexts), {}, Sort.lessThan);
             return contexts;
         }
     };

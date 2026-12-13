@@ -5,6 +5,7 @@
 // constructed by renderLines.zig. Native selection of deleted code captures
 // window pointer motion and clamps to the selected deleted block.
 const std = @import("std");
+const support_sort = @import("../../../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const window_dispatch = @import("../../../../../../base/common/windowDispatch.zig");
 
@@ -53,7 +54,7 @@ pub fn getAdditionalLineHeights(allocator: Allocator, editor: *Editor, ignored_z
         const model_line = if (whitespace.afterLineNumber == 0) 0 else editor.modelLineNumber(@min(whitespace.afterLineNumber, editor.viewLineCount()));
         try result.append(allocator, .{ .line_number = model_line, .height = @intFromFloat(whitespace.height) });
     }
-    std.mem.sortUnstable(AdditionalLineHeightInfo, result.items, {}, struct {
+    support_sort.unstable(AdditionalLineHeightInfo, result.items, {}, struct {
         fn lessThan(_: void, left: AdditionalLineHeightInfo, right: AdditionalLineHeightInfo) bool {
             return left.line_number < right.line_number;
         }

@@ -9,6 +9,7 @@
 // protection providers contributed through the Git extension API are not
 // bridged.
 const std = @import("std");
+const support_sort = @import("../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
 const git_mod = @import("git.zig");
@@ -1838,7 +1839,7 @@ pub const CommandContribution = struct {
                         for (changes.all_changes) |change| {
                             if (std.mem.eql(u8, change.provider_id, working)) try inverted.append(a, staging.invertLineChange(change.change));
                         }
-                        std.mem.sort(staging.LineChange, inverted.items, {}, staging.compareLineChanges);
+                        support_sort.stable(staging.LineChange, inverted.items, {}, staging.compareLineChanges);
                         const text = try staging.applyLineChanges(a, editor.model, changes.original_model, inverted.items);
                         try provider.stage(path, text, std.meta.stringToEnum(@import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding, editor.getEncoding()) orelse .utf8);
                     },

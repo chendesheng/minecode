@@ -15,6 +15,7 @@
 //  * Token indices and `linePos` are UTF-16 code units, matching the JS
 //    implementation. Only `OnigString` converts at the Oniguruma boundary.
 const std = @import("std");
+const support_sort = @import("../sort.zig");
 const onigLib = @import("../onigLib.zig");
 const rawGrammar = @import("../rawGrammar.zig");
 const matcher = @import("../matcher.zig");
@@ -369,7 +370,7 @@ pub const Grammar = struct {
         }
 
         for (result.items, 0..) |*injection, index| injection.order = index;
-        std.mem.sort(Injection, result.items, {}, struct {
+        support_sort.stable(Injection, result.items, {}, struct {
             fn lessThan(_: void, a: Injection, b: Injection) bool {
                 if (a.priority != b.priority) return a.priority < b.priority;
                 return a.order < b.order;

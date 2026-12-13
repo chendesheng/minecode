@@ -4,6 +4,7 @@
 // The TypeScript implementation builds a regular expression for embedded
 // languages. This port performs the equivalent longest-prefix match directly.
 const std = @import("std");
+const support_sort = @import("../sort.zig");
 const encoded = @import("../encodedTokenAttributes.zig");
 const utils = @import("../utils.zig");
 const Allocator = std.mem.Allocator;
@@ -31,7 +32,7 @@ pub const BasicScopeAttributesProvider = struct {
     ) !BasicScopeAttributesProvider {
         const sorted = try allocator.alloc(EmbeddedLanguage, embedded_languages.len);
         @memcpy(sorted, embedded_languages);
-        std.mem.sort(EmbeddedLanguage, sorted, {}, struct {
+        support_sort.stable(EmbeddedLanguage, sorted, {}, struct {
             fn lessThan(_: void, a: EmbeddedLanguage, b: EmbeddedLanguage) bool {
                 if (a.scope_name.len != b.scope_name.len) return a.scope_name.len > b.scope_name.len;
                 return utils.strcmp(a.scope_name, b.scope_name) > 0;

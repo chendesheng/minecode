@@ -15,6 +15,7 @@
 // ranges.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const filters = @import("../../../../base/common/filters.zig");
 const cancellation = @import("../../../../base/common/cancellation.zig");
@@ -242,7 +243,7 @@ pub const AnythingQuickAccessProvider = struct {
             }
         }
         const SortContext = struct {};
-        std.mem.sort(ScoredRecent, matches.items, SortContext{}, struct {
+        support_sort.stable(ScoredRecent, matches.items, SortContext{}, struct {
             fn lessThan(_: SortContext, a: ScoredRecent, b: ScoredRecent) bool {
                 if (a.score != b.score) return a.score > b.score;
                 if (a.file.label.len != b.file.label.len) return a.file.label.len < b.file.label.len;

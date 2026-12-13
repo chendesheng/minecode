@@ -3,6 +3,7 @@
 // built as absolute text nodes on the diff widget's retained chrome surface.
 // Each moved block owns a one-row model-anchored caption/Compare control.
 const std = @import("std");
+const support_sort = @import("../../../../../../support/sort.zig");
 const ui = @import("ui");
 const diff_chrome = @import("../diffEditorChromeSurface.zig");
 const diff_model = @import("../diffEditorViewModel.zig");
@@ -300,7 +301,7 @@ pub const MovedBlocksLinesFeature = struct {
         for (moves, result, 0..) |move, *connection, index| {
             connection.* = .{ .index = index, .from = midpoint(self.original.editor, move.lineRangeMapping.original), .to = midpoint(self.modified.editor, move.lineRangeMapping.modified) };
         }
-        std.mem.sort(Connection, result, {}, Connection.lessThan);
+        support_sort.stable(Connection, result, {}, Connection.lessThan);
         const ranges = try self.allocator.alloc(offsets.OffsetRange, result.len);
         defer self.allocator.free(ranges);
         for (result, ranges) |connection, *range| range.* = connection.range();

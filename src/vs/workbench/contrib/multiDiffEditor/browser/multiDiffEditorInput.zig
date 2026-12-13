@@ -4,6 +4,7 @@
 // save, revert and dirty events; resource-only/binary entries have no file
 // input. Resolution callbacks publish a complete document set atomically.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const editor_input = @import("../../../common/editor/editorInput.zig");
@@ -555,7 +556,7 @@ pub const MultiDiffEditorInput = struct {
                 .context_keys = entry.item.context_keys.entries,
             };
         }
-        std.mem.sortUnstable(ResolvedItem, values, {}, struct {
+        support_sort.unstable(ResolvedItem, values, {}, struct {
             fn less(_: void, left: ResolvedItem, right: ResolvedItem) bool {
                 return left.source_index < right.source_index;
             }

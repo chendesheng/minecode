@@ -9,6 +9,7 @@
 // highlighted, whether the content and/or gutter is highlighted, the
 // focus-only and empty-selection rules, and the word-wrap first pass.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const dynamic_overlay = @import("../../view/dynamicViewOverlay.zig");
@@ -123,7 +124,7 @@ pub const AbstractLineHighlightOverlay = struct {
             for (self.selections) |selection| {
                 line_numbers.append(self.allocator, selection.positionLineNumber) catch {};
             }
-            std.mem.sortUnstable(usize, line_numbers.items, {}, std.sort.asc(usize));
+            support_sort.unstable(usize, line_numbers.items, {}, std.sort.asc(usize));
             var unique_len: usize = 0;
             for (line_numbers.items) |line_number| {
                 if (unique_len == 0 or line_numbers.items[unique_len - 1] != line_number) {

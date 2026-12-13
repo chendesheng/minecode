@@ -4,6 +4,7 @@
 // The browser clipboard APIs and DOM event handling are not portable. This
 // module keeps the action IDs/copy metadata that the editor model needs.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 
 pub const ClipboardStoredMetadata = struct {
     version: u8 = 1,
@@ -103,7 +104,7 @@ fn runCopy(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sele
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
     defer allocator.free(selections);
-    std.mem.sortUnstable(Selection, selections, {}, lessThan);
+    support_sort.unstable(Selection, selections, {}, lessThan);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -173,7 +174,7 @@ fn runPaste(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sel
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
     defer allocator.free(selections);
-    std.mem.sortUnstable(Selection, selections, {}, lessThan);
+    support_sort.unstable(Selection, selections, {}, lessThan);
     const commands = try allocator.alloc(replace.ReplaceCommand, selections.len);
     defer allocator.free(commands);
     const preserves = try allocator.alloc(replace.ReplaceCommandThatPreservesSelection, selections.len);

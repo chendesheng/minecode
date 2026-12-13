@@ -3,6 +3,7 @@
 // replaced by spaces at the same byte positions. Edits operate on the original
 // text, so unchanged properties, comments and indentation stay untouched.
 const std = @import("std");
+const support_sort = @import("../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Span = struct { start: usize, end: usize };
@@ -105,7 +106,7 @@ pub fn findProperty(properties: []const Property, key: []const u8) ?Property {
 }
 
 pub fn applyEdits(allocator: Allocator, text: []const u8, edits: []Edit) ![]u8 {
-    std.mem.sort(Edit, edits, {}, struct {
+    support_sort.stable(Edit, edits, {}, struct {
         fn lt(_: void, a: Edit, b: Edit) bool {
             return a.span.start < b.span.start;
         }

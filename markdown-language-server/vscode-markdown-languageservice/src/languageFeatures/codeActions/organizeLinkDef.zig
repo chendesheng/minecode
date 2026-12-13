@@ -16,6 +16,7 @@
 // - positions are zero-based UTF-8 byte columns, not UTF-16 LSP columns.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 
 const document_link = @import("../../types/documentLink.zig");
@@ -106,7 +107,7 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
         const sorted_definitions = try allocator.alloc(*const MdLinkDefinition, definitions.items.len);
         defer allocator.free(sorted_definitions);
         @memcpy(sorted_definitions, definitions.items);
-        std.mem.sort(*const MdLinkDefinition, sorted_definitions, {}, definitionLessThan);
+        support_sort.stable(*const MdLinkDefinition, sorted_definitions, {}, definitionLessThan);
 
         var new_definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
         defer new_definitions.deinit(allocator);

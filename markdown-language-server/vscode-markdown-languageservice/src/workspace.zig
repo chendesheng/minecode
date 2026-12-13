@@ -9,6 +9,7 @@
 // exposing `IWorkspaceWithWatching.watchFile`.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 const config_mod = @import("config.zig");
 const LsConfiguration = config_mod.LsConfiguration;
@@ -172,7 +173,7 @@ fn collectDirectoryMarkdownDocuments(
     // Same recursion guard as the upstream recursive workspace scan.
     if (depth > 32) return;
     const entries = workspace.readDirectory(scratch, directory) catch return;
-    std.mem.sort(DirectoryEntry, entries, {}, directoryEntryLessThan);
+    support_sort.stable(DirectoryEntry, entries, {}, directoryEntryLessThan);
     for (entries) |entry| {
         if (entry.name.len == 0) continue;
         const child = uri_mod.joinPath(scratch, directory, entry.name) catch continue;

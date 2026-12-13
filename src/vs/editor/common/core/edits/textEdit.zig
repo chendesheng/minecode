@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/common/core/edits/textEdit.ts`.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -295,7 +296,7 @@ pub const TextEdit = struct {
     pub fn fromParallelReplacementsUnsorted(allocator: Allocator, replacements: []const TextReplacement) !Self {
         const sorted = try allocator.dupe(TextReplacement, replacements);
         defer allocator.free(sorted);
-        std.mem.sort(TextReplacement, sorted, {}, struct {
+        support_sort.stable(TextReplacement, sorted, {}, struct {
             fn lessThan(_: void, a: TextReplacement, b: TextReplacement) bool {
                 return range.compareRangesUsingStarts(&a.range, &b.range) < 0;
             }

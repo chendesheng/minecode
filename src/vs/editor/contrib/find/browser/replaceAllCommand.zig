@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/find/browser/replaceAllCommand.ts`.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const range_module = @import("../../../common/core/range.zig");
 const Range = range_module.Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -49,7 +50,7 @@ pub const ReplaceAllCommand = struct {
             for (self.ranges, 0..) |range, index| {
                 operations[index] = .{ .range = range, .text = self.replace_strings[index] };
             }
-            std.mem.sort(EditOperation, operations, {}, lessThanByStart);
+            support_sort.stable(EditOperation, operations, {}, lessThanByStart);
 
             // Adjacent ranges are non-overlapping and may be passed as separate
             // operations; merging them (as the browser command does) would need

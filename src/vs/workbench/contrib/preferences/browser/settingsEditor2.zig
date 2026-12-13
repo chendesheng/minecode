@@ -5,6 +5,7 @@
 // browsing as well as searching in the terminal. Structured values use terminal
 // list/object editors and default settings use a read-only JSONC pane.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
@@ -271,7 +272,7 @@ pub const SettingsEditor2 = struct {
                 const item = try std.mem.concat(arena, u8, &.{ if (language) "@lang:" else "@ext:", id.* });
                 if (std.ascii.startsWithIgnoreCase(item, token) and std.mem.indexOf(u8, query[0..start], item) == null) try matches.append(arena, item);
             }
-            std.mem.sortUnstable([]const u8, matches.items, {}, struct {
+            support_sort.unstable([]const u8, matches.items, {}, struct {
                 fn less(_: void, a: []const u8, b: []const u8) bool {
                     return std.mem.lessThan(u8, a, b);
                 }

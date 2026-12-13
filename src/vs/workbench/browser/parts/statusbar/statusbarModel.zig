@@ -12,6 +12,7 @@
 // browser behaviour when the label container is display:none.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
@@ -391,7 +392,7 @@ pub const StatusbarModel = struct {
             .entries = self.entries_list.items,
             .order = order.items,
         };
-        std.mem.sortUnstable(usize, numbered.items, sort_context, numberedLessThan);
+        support_sort.unstable(usize, numbered.items, sort_context, numberedLessThan);
 
         var sorted: std.ArrayList(Entry) = .empty;
         errdefer sorted.deinit(self.allocator);
@@ -423,7 +424,7 @@ pub const StatusbarModel = struct {
                     try remaining.append(self.allocator, index);
                 }
             }
-            std.mem.sort(usize, remaining.items, self.entries_list.items, relativeLessThan);
+            support_sort.stable(usize, remaining.items, self.entries_list.items, relativeLessThan);
             for (remaining.items) |index| try sorted.append(self.allocator, self.entries_list.items[index]);
         }
 
@@ -460,7 +461,7 @@ pub const StatusbarModel = struct {
             if (entry.priority.primary.location.alignment != alignment) continue;
             try selected.append(self.allocator, index);
         }
-        std.mem.sort(usize, selected.items, self.entries_list.items, relativeLessThan);
+        support_sort.stable(usize, selected.items, self.entries_list.items, relativeLessThan);
         for (selected.items) |index| try sorted.append(self.allocator, self.entries_list.items[index]);
     }
 

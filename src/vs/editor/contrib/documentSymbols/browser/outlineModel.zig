@@ -5,6 +5,7 @@
 // keep evicted or replaced models alive while a view still owns them.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const languages = @import("../../../common/languages.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -214,7 +215,7 @@ pub const OutlineModel = struct {
         const sorted = try allocator.alloc(OutlineMarker, markers.len);
         defer allocator.free(sorted);
         @memcpy(sorted, markers);
-        std.mem.sortUnstable(OutlineMarker, sorted, {}, struct {
+        support_sort.unstable(OutlineMarker, sorted, {}, struct {
             fn lessThan(_: void, a: OutlineMarker, b: OutlineMarker) bool {
                 return range_mod.compareRangesUsingStarts(&a.range, &b.range) < 0;
             }
@@ -234,7 +235,7 @@ pub const OutlineModel = struct {
         var roots = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
         errdefer roots.deinit();
         for (self.roots) |element| try roots.append(element.symbol);
-        std.mem.sort(languages.DocumentSymbol, roots.items, {}, struct {
+        support_sort.stable(languages.DocumentSymbol, roots.items, {}, struct {
             fn lessThan(_: void, a: languages.DocumentSymbol, b: languages.DocumentSymbol) bool {
                 return range_mod.compareRangesUsingStarts(&a.range, &b.range) < 0;
             }
@@ -247,7 +248,7 @@ pub const OutlineModel = struct {
         var bucket = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
         errdefer bucket.deinit();
         for (self.roots) |root| try flattenDocumentSymbols(&bucket, root, "");
-        std.mem.sort(languages.DocumentSymbol, bucket.items, {}, struct {
+        support_sort.stable(languages.DocumentSymbol, bucket.items, {}, struct {
             fn lessThan(_: void, a: languages.DocumentSymbol, b: languages.DocumentSymbol) bool {
                 const by_start = Position.compare(
                     Range.getStartPosition(&a.range),

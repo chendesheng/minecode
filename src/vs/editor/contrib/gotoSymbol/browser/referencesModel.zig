@@ -7,6 +7,7 @@
 //   the TUI reference picker obtains preview text from open editors instead;
 // - URI identity is compared through the canonical resource key string.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const strings = @import("../../../../base/common/strings.zig");
 const range_mod = @import("../../../common/core/range.zig");
@@ -60,7 +61,7 @@ pub const ReferencesModel = struct {
         const entries = try allocator.alloc(Entry, links.len);
         defer allocator.free(entries);
         for (links, 0..) |link, index| entries[index] = .{ .link = link, .original_index = index };
-        std.mem.sort(Entry, entries, {}, struct {
+        support_sort.stable(Entry, entries, {}, struct {
             fn lessThan(_: void, a: Entry, b: Entry) bool {
                 return compareLocations(a.link, b.link) < 0;
             }

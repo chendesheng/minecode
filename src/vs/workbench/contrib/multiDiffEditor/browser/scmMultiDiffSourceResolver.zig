@@ -3,6 +3,7 @@
 // The source's query is the upstream JSON object; URI serialization uses the
 // shared std.Uri encoder rather than concatenating raw query bytes.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const scm = @import("../../scm/common/scm.zig");
 const source = @import("multiDiffSourceResolverService.zig");
@@ -225,7 +226,7 @@ const ScmResolvedMultiDiffSource = struct {
         const a = next.allocator();
         const entries = if (self.group) |group| group.resources() else &.{};
         const sorted = try a.dupe(scm.ISCMResource, entries);
-        std.mem.sort(scm.ISCMResource, sorted, {}, struct {
+        support_sort.stable(scm.ISCMResource, sorted, {}, struct {
             fn less(_: void, left: scm.ISCMResource, right: scm.ISCMResource) bool {
                 return comparePaths(left.source_path, right.source_path) < 0;
             }

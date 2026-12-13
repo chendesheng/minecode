@@ -14,6 +14,7 @@
 //     wrapped-line blocking/filtering rules
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -1230,7 +1231,7 @@ fn normalizeLineRanges(allocator: Allocator, ranges: []const Range) ![]Range {
 
     const sorted = try allocator.dupe(Range, ranges);
     defer allocator.free(sorted);
-    std.mem.sortUnstable(Range, sorted, {}, rangeLess);
+    support_sort.unstable(Range, sorted, {}, rangeLess);
 
     var result: std.ArrayList(Range) = .empty;
     errdefer result.deinit(allocator);

@@ -6,6 +6,7 @@
 // or registering paste/drop providers is a host consumer.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const uri_mod = @import("../../util/uri.zig");
 const URI = uri_mod.URI;
@@ -167,7 +168,7 @@ pub fn createInsertUriListEdit(
     }
 
     const ordered_ranges = try arena.dupe(Range, ranges);
-    std.mem.sort(Range, ordered_ranges, {}, rangeLessThan);
+    support_sort.stable(Range, ordered_ranges, {}, rangeLessThan);
 
     var all_ranges_are_empty = true;
     for (ordered_ranges) |range| {

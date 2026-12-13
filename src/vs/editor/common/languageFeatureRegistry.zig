@@ -10,6 +10,7 @@
 // first matching exclusive selector taking over non-recursive queries.
 
 const std = @import("std");
+const support_sort = @import("../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const lifecycle = @import("../../base/common/lifecycle.zig");
 const IDisposable = lifecycle.IDisposable;
@@ -164,7 +165,7 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
                 }
             }
 
-            std.mem.sortUnstable(*Entry, self.entries.items, {}, struct {
+            support_sort.unstable(*Entry, self.entries.items, {}, struct {
                 fn lessThan(_: void, a: *Entry, b: *Entry) bool {
                     if (a.score != b.score) return a.score > b.score;
                     const a_builtin = selector_mod.isBuiltin(a.selector);

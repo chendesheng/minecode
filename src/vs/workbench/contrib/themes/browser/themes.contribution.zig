@@ -18,6 +18,7 @@
 // - The picker item ids for the "None" and "Default" pseudo entries are
 //   internal non-empty ids; upstream uses ''. Their labels and behavior match.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -395,7 +396,7 @@ const Picker = struct {
                 try builder.addPlainItem(NONE_FILE_ICON_ITEM_ID, "None", "Disable File Icons", .none_file_icon, &.{});
                 const available = try self.service.getFileIconThemes(a);
                 const sorted = try a.dupe(WorkbenchTheme, available);
-                std.mem.sort(WorkbenchTheme, sorted, {}, themeLessThan);
+                support_sort.stable(WorkbenchTheme, sorted, {}, themeLessThan);
                 for (sorted) |theme| try builder.addTheme(theme);
                 if (self.service.getFileIconTheme().settings_id) |id| {
                     self.current_setting = try a.dupe(u8, id);
@@ -411,7 +412,7 @@ const Picker = struct {
                 try builder.addPlainItem(DEFAULT_PRODUCT_ICON_ITEM_ID, "Default", "", .default_product_icon, &.{});
                 const available = try self.service.getProductIconThemes(a);
                 const sorted = try a.dupe(WorkbenchTheme, available);
-                std.mem.sort(WorkbenchTheme, sorted, {}, themeLessThan);
+                support_sort.stable(WorkbenchTheme, sorted, {}, themeLessThan);
                 for (sorted) |theme| try builder.addTheme(theme);
                 self.current_setting = null;
                 self.current_id = DEFAULT_PRODUCT_ICON_ITEM_ID;
@@ -636,9 +637,9 @@ fn appendColorGroups(builder: *ItemBuilder, allocator: Allocator, themes: []cons
         .DARK => try dark.append(allocator, theme),
         .HIGH_CONTRAST_DARK, .HIGH_CONTRAST_LIGHT => try high_contrast.append(allocator, theme),
     };
-    std.mem.sort(WorkbenchTheme, light.items, {}, themeLessThan);
-    std.mem.sort(WorkbenchTheme, dark.items, {}, themeLessThan);
-    std.mem.sort(WorkbenchTheme, high_contrast.items, {}, themeLessThan);
+    support_sort.stable(WorkbenchTheme, light.items, {}, themeLessThan);
+    support_sort.stable(WorkbenchTheme, dark.items, {}, themeLessThan);
+    support_sort.stable(WorkbenchTheme, high_contrast.items, {}, themeLessThan);
 
     const groups = [_]struct { themes: []const WorkbenchTheme, label: []const u8 }{
         .{ .themes = light.items, .label = "light themes" },
@@ -697,7 +698,7 @@ const DefaultThemesPicker = struct {
             try themes.append(a, theme);
         }
         const sorted = try a.dupe(WorkbenchTheme, themes.items);
-        std.mem.sort(WorkbenchTheme, sorted, {}, themeLessThan);
+        support_sort.stable(WorkbenchTheme, sorted, {}, themeLessThan);
         self.themes = sorted;
 
         var items: std.ArrayList(QuickPickItem) = .empty;
@@ -793,7 +794,7 @@ test "themes contribution: pinned color themes sort first" {
         .{ .id = ThemeSettingDefaults.COLOR_THEME_LIGHT, .label = "Light 2026", .theme_type = .LIGHT },
     };
     var sorted = themes;
-    std.mem.sort(WorkbenchTheme, &sorted, {}, themeLessThan);
+    support_sort.stable(WorkbenchTheme, &sorted, {}, themeLessThan);
     try std.testing.expectEqualStrings(ThemeSettingDefaults.COLOR_THEME_DARK, sorted[0].id);
     try std.testing.expectEqualStrings(ThemeSettingDefaults.COLOR_THEME_LIGHT, sorted[1].id);
     try std.testing.expectEqualStrings("Alpha", sorted[2].id);

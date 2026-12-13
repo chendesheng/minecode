@@ -2,6 +2,7 @@
 // Fragments own their provider results and chained-cache lifetimes. Native
 // cancellable callbacks replace Promise.all; items retain tracked anchors.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const languages = @import("../../../common/languages.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../common/core/position.zig").Position;
@@ -109,7 +110,7 @@ pub const InlayHintsFragments = struct {
                 items.append(a, .{ .hint = hint, .anchor = anchorAtPosition(self.model, hint.position), .provider = slot.provider }) catch break;
             }
         };
-        std.mem.sort(InlayHintItem, items.items, {}, struct {
+        support_sort.stable(InlayHintItem, items.items, {}, struct {
             fn lessThan(_: void, left: InlayHintItem, right: InlayHintItem) bool {
                 return left.hint.position.lineNumber < right.hint.position.lineNumber or (left.hint.position.lineNumber == right.hint.position.lineNumber and left.hint.position.column < right.hint.position.column);
             }

@@ -34,6 +34,7 @@
 // - Upstream logs a VSIX failure's JavaScript error object; Zig errors have no
 //   message, so the error name is formatted instead.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const scanner = @import("extensionsScannerService.zig");
 const git_package = @import("../node/gitExtensionPackage.zig");
@@ -153,7 +154,7 @@ pub const ExtensionManagementCLI = struct {
             try filtered.appendSlice(self.allocator, inventory.all);
         }
 
-        std.mem.sort(*const scanner.ScannedExtension, filtered.items, {}, lessThanIdentifier);
+        support_sort.stable(*const scanner.ScannedExtension, filtered.items, {}, lessThanIdentifier);
         var last_id: ?[]const u8 = null;
         for (filtered.items) |extension| {
             if (last_id) |previous| {

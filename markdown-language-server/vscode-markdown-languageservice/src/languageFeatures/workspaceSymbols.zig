@@ -5,6 +5,7 @@
 // request-local walk. Results are filtered with the same fuzzyContains helper.
 
 const std = @import("std");
+const support_sort = @import("language_support").sort;
 const Allocator = std.mem.Allocator;
 const config_mod = @import("../config.zig");
 const LsConfiguration = config_mod.LsConfiguration;
@@ -247,7 +248,7 @@ fn walk(
 ) !void {
     if (depth > 32) return;
     const entries = try workspace.readDirectory(scratch, directory);
-    std.mem.sort(workspace_mod.DirectoryEntry, entries, {}, directoryEntryLessThan);
+    support_sort.stable(workspace_mod.DirectoryEntry, entries, {}, directoryEntryLessThan);
     for (entries) |entry| {
         if (entry.name.len == 0) continue;
         const child = try uri_mod.joinPath(scratch, directory, entry.name);

@@ -6,6 +6,7 @@
 // add/remove/layout lifecycle and focus restoration stay view-part behavior.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
@@ -129,7 +130,7 @@ pub const ViewOverlayWidgets = struct {
                 .ordinal = if (widget.get_stack_ordinal) |get| (get(widget.context) orelse 0) else 0,
             };
         }
-        std.mem.sortUnstable(Ordered, order, {}, struct {
+        support_sort.unstable(Ordered, order, {}, struct {
             fn lessThan(_: void, a: Ordered, b: Ordered) bool {
                 if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
                 return a.index < b.index;

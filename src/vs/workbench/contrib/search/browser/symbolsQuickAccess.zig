@@ -2,6 +2,7 @@
 // The terminal picker renders labels, descriptions and fuzzy matches; typing
 // debounce and provider query/resolve cancellation use the window dispatcher.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const search = @import("../common/search.zig");
 const quick = @import("../../../../platform/quickinput/common/quickAccess.zig");
 const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
@@ -147,7 +148,7 @@ pub const SymbolsQuickAccessProvider = struct {
             if (query.len == 0) score = 0;
             try self.picks.append(self.allocator, .{ .item = item, .score = score });
         }
-        std.mem.sort(Pick, self.picks.items, {}, struct {
+        support_sort.stable(Pick, self.picks.items, {}, struct {
             fn less(_: void, x: Pick, y: Pick) bool {
                 if (x.score != y.score) return x.score > y.score;
                 return std.ascii.lessThanIgnoreCase(x.item.symbol.name, y.item.symbol.name);

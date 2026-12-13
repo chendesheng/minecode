@@ -1,5 +1,6 @@
 // Port of `src/vs/workbench/services/languageStatus/common/languageStatusService.ts`.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const registry = @import("../../../../editor/common/languageFeatureRegistry.zig");
 const selector = @import("../../../../editor/common/languageSelector.zig");
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
@@ -78,7 +79,7 @@ pub const LanguageStatusService = struct {
 
     pub fn getLanguageStatus(self: *LanguageStatusService, allocator: Allocator, model: *TextModel) ![]ILanguageStatus {
         const result = try self.provider.ordered(allocator, model, false);
-        std.mem.sort(ILanguageStatus, result, {}, lessThan);
+        support_sort.stable(ILanguageStatus, result, {}, lessThan);
         return result;
     }
 

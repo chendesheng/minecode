@@ -10,6 +10,7 @@
 //  * the accessible view and screen-reader announcements,
 //  * hover images (this participant uses alt text).
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -404,7 +405,7 @@ pub const MarkdownHoverParticipant = struct {
         const allocator = self.rendered_arena.allocator();
 
         const sorted = try allocator.dupe(IHoverPart, hover_parts);
-        std.mem.sort(IHoverPart, sorted, {}, lessThanOrdinal);
+        support_sort.stable(IHoverPart, sorted, {}, lessThanOrdinal);
 
         var rendered: std.ArrayList(IRenderedHoverPart) = .empty;
         errdefer rendered.deinit(allocator);

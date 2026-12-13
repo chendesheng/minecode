@@ -4,6 +4,7 @@
 // deterministic bytewise UTF-8 ordering, which matches the upstream tests for
 // ASCII text and avoids an ICU dependency.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -67,9 +68,9 @@ fn getSortData(allocator: Allocator, model: *TextModel, selection: Selection, de
     }
 
     if (descending) {
-        std.mem.sortUnstable([]const u8, data.sorted.items, {}, lessThanDescending);
+        support_sort.unstable([]const u8, data.sorted.items, {}, lessThanDescending);
     } else {
-        std.mem.sortUnstable([]const u8, data.sorted.items, {}, lessThanAscending);
+        support_sort.unstable([]const u8, data.sorted.items, {}, lessThanAscending);
     }
     return data;
 }

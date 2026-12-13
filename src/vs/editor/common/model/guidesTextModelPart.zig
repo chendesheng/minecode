@@ -9,6 +9,7 @@
 // service so blank-line guides follow the same rule as upstream.
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const TextModel = @import("./textModel.zig").TextModel;
 const TextModelPart = @import("./textModelPart.zig").TextModelPart;
@@ -437,7 +438,7 @@ pub const GuidesTextModelPart = struct {
         }
 
         for (result) |*line_guides| {
-            std.mem.sort(IndentGuide, line_guides.items, {}, struct {
+            support_sort.stable(IndentGuide, line_guides.items, {}, struct {
                 fn lessThan(_: void, a: IndentGuide, b: IndentGuide) bool {
                     return a.visibleColumn < b.visibleColumn;
                 }

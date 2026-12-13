@@ -3,6 +3,7 @@
 // and renders a DOM label overlay above the workbench. Editor word hints are
 // built from the same overlay but collect only the active editor area.
 const std = @import("std");
+const support_sort = @import("../support/sort.zig");
 const ui = @import("ui");
 const tree_css = @import("../vs/base/browser/ui/tree/media/tree_css.zig");
 
@@ -112,7 +113,7 @@ pub fn buildFlatTargets(allocator: std.mem.Allocator, doc: *ui.Document, viewpor
     var candidates = try collectCandidates(doc, allocator, viewport);
     defer candidates.deinit(allocator);
     if (candidates.items.len == 0) return &.{};
-    std.mem.sort(Candidate, candidates.items, {}, struct {
+    support_sort.stable(Candidate, candidates.items, {}, struct {
         fn lessThan(_: void, a: Candidate, b: Candidate) bool {
             const area_a = a.rect.floatW() * a.rect.floatH();
             const area_b = b.rect.floatW() * b.rect.floatH();

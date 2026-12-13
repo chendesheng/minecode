@@ -13,6 +13,7 @@
 //   primary/contributed and non-overlapping secondary changes, matching the
 //   upstream split.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const worker_service = @import("../../../../editor/browser/services/editorWorkerService.zig");
@@ -773,8 +774,8 @@ pub const QuickDiffModel = struct {
         }
 
         // Sort both lists by the visible change order used upstream.
-        std.mem.sort(QuickDiffChange, all_changes.items, {}, changeLessThan);
-        std.mem.sort(QuickDiffChange, visible_changes.items, {}, changeLessThan);
+        support_sort.stable(QuickDiffChange, all_changes.items, {}, changeLessThan);
+        support_sort.stable(QuickDiffChange, visible_changes.items, {}, changeLessThan);
 
         var by_provider = std.StringHashMap(std.ArrayList(usize)).init(self.allocator);
         errdefer {

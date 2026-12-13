@@ -5,6 +5,7 @@
 // through the watcher log when verbose logging is enabled.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const common = @import("../../common/watcher.zig");
 const WatchRequest = common.WatchRequest;
@@ -27,7 +28,7 @@ pub fn computeStats(
 
     const sorted = try allocator.dupe(WatchRequest, requests);
     defer allocator.free(sorted);
-    std.mem.sort(WatchRequest, sorted, {}, struct {
+    support_sort.stable(WatchRequest, sorted, {}, struct {
         fn less(_: void, a: WatchRequest, b: WatchRequest) bool {
             return std.mem.lessThan(u8, a.path, b.path);
         }
@@ -100,7 +101,7 @@ pub fn computeStats(
         const Instance = @TypeOf(watcher.instances.items[0]);
         const ordered = try allocator.dupe(Instance, watcher.instances.items);
         defer allocator.free(ordered);
-        std.mem.sort(Instance, ordered, {}, struct {
+        support_sort.stable(Instance, ordered, {}, struct {
             fn less(_: void, a: Instance, b: Instance) bool {
                 return std.mem.lessThan(u8, a.request.path, b.request.path);
             }

@@ -7,6 +7,7 @@
 //   under the upstream key, serialized as a JSON array.
 // - Provider matching and selectors use the actual text-model std.Uri.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const quick_diff = @import("./quickDiff.zig");
@@ -113,7 +114,7 @@ pub const QuickDiffService = struct {
         if (!present) {
             self.providers_list.appendAssumeCapacity(provider);
             self.sorted_providers.appendAssumeCapacity(provider);
-            std.mem.sort(*QuickDiffProvider, self.sorted_providers.items, {}, providerLessThan);
+            support_sort.stable(*QuickDiffProvider, self.sorted_providers.items, {}, providerLessThan);
         }
         self.on_did_change_providers.fire({}) catch {};
         return IDisposable.from(Registration, registration, Registration.dispose);
@@ -149,7 +150,7 @@ pub const QuickDiffService = struct {
         }
         // All surviving rooted providers are parents. Upstream sorts those by
         // kind before unrooted providers, whose registration order is retained.
-        std.mem.sort(*QuickDiffProvider, candidates.items, {}, struct {
+        support_sort.stable(*QuickDiffProvider, candidates.items, {}, struct {
             fn lessThan(_: void, a: *QuickDiffProvider, b: *QuickDiffProvider) bool {
                 if (a.root_uri == null) return false;
                 if (b.root_uri == null) return true;

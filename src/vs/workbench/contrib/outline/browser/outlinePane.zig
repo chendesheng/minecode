@@ -25,6 +25,7 @@
 // source.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const languages = @import("../../../../editor/common/languages.zig");
@@ -920,7 +921,7 @@ fn prepareElementsImpl(self: *OutlinePane, elements: []const TreeElement) ![]con
     if (self.outline) |outline| {
         if (outline.config.comparator) |_| {
             const context = SortContext{ .pane = self, .order = self.view_state.sort_by };
-            std.mem.sort(*const TreeElement, pointers, context, struct {
+            support_sort.stable(*const TreeElement, pointers, context, struct {
                 fn lessThan(ctx: SortContext, a: *const TreeElement, b: *const TreeElement) bool {
                     const comparator = ctx.pane.outline.?.config.comparator.?;
                     const order = switch (ctx.order) {

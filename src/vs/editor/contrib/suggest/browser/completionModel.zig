@@ -8,6 +8,7 @@
 
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const completion = @import("../../../common/languages/completion.zig");
 const Range = @import("../../../common/core/range.zig").Range;
@@ -98,7 +99,7 @@ pub const CompletionModel = struct {
     }
 
     fn sortFiltered(self: *CompletionModel, prefix: []const u8) void {
-        std.mem.sort(*const completion.CompletionItem, self.filtered.items, SortContext{ .prefix = prefix, .policy = self.snippet_policy }, lessThan);
+        support_sort.stable(*const completion.CompletionItem, self.filtered.items, SortContext{ .prefix = prefix, .policy = self.snippet_policy }, lessThan);
     }
 };
 

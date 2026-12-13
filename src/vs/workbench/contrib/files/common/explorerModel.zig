@@ -7,6 +7,7 @@
 // behavior and names follow upstream.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const files = @import("../../../../platform/files/common/files.zig");
@@ -234,7 +235,7 @@ pub const ExplorerItem = struct {
     }
 
     pub fn sortChildren(self: *ExplorerItem, sort_order: SortOrder) void {
-        std.mem.sort(*ExplorerItem, self.children.items, sort_order, lessThan);
+        support_sort.stable(*ExplorerItem, self.children.items, sort_order, lessThan);
     }
 
     fn lessThan(order: SortOrder, a: *ExplorerItem, b: *ExplorerItem) bool {

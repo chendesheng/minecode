@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/common/commands/trimTrailingWhitespaceCommand.ts`.
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -90,7 +91,7 @@ pub fn trimTrailingWhitespace(
     var sorted_cursors: std.ArrayList(Position) = .empty;
     defer sorted_cursors.deinit(allocator);
     try sorted_cursors.appendSlice(allocator, cursors);
-    std.mem.sortUnstable(Position, sorted_cursors.items, {}, lessThanPosition);
+    support_sort.unstable(Position, sorted_cursors.items, {}, lessThanPosition);
 
     // Reduce multiple cursors on the same line and only keep the last one on the
     // line.

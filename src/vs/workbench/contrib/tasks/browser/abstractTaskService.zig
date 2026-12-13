@@ -8,6 +8,7 @@
 // remaining provider timeout/caching details and the full quick-pick hierarchy
 // are documented task-system gaps.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const contracts = @import("../common/taskService.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const task_types = @import("../common/tasks.zig");
@@ -1262,7 +1263,7 @@ pub const AbstractTaskService = struct {
         var list: std.ArrayList(*ActiveTask) = .empty;
         var it = self.active.valueIterator();
         while (it.next()) |active| if (std.mem.eql(u8, active.*.id, id)) try list.append(a, active.*);
-        std.mem.sortUnstable(*ActiveTask, list.items, {}, struct {
+        support_sort.unstable(*ActiveTask, list.items, {}, struct {
             fn lessThan(_: void, lhs: *ActiveTask, rhs: *ActiveTask) bool {
                 return lhs.sequence < rhs.sequence;
             }

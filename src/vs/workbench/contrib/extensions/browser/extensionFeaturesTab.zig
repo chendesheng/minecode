@@ -3,6 +3,7 @@
 // document, while the feature list owns selection and renders in cell geometry.
 // Feature-access telemetry and interactive Web API access controls are unported.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const features = @import("../../../services/extensionManagement/common/extensionFeatures.zig");
 const extension_status = @import("../../../services/extensions/common/extensions.zig");
 pub const property = features.property;
@@ -47,7 +48,7 @@ pub const ExtensionFeaturesTab = struct {
         var available: std.ArrayList(features.Descriptor) = .empty;
         errdefer available.deinit(self.allocator);
         for (self.registry.getExtensionFeatures()) |descriptor| if (descriptor.should_render(manifest)) try available.append(self.allocator, descriptor);
-        std.mem.sort(features.Descriptor, available.items, {}, lessThan);
+        support_sort.stable(features.Descriptor, available.items, {}, lessThan);
         if (running) try available.insert(self.allocator, 0, runtime_feature);
         const next = try available.toOwnedSlice(self.allocator);
         self.allocator.free(self.available);

@@ -2,6 +2,7 @@
 // Model coordinates are one-based internally; the upstream staging algorithm
 // works in zero-based TextDocument coordinates and preserves each source EOL.
 const std = @import("std");
+const support_sort = @import("../../../support/sort.zig");
 const TextModel = @import("../../../vs/editor/common/model/textModel.zig").TextModel;
 const Range = @import("../../../vs/editor/common/core/range.zig").Range;
 pub const LineChange = @import("../../../vs/editor/common/diff/linesDiffComputer.zig").IChange;
@@ -55,7 +56,7 @@ pub fn toLineRanges(allocator: std.mem.Allocator, selections: []const Selection,
     defer ranges.deinit(allocator);
     for (selections) |s| try ranges.append(allocator, Range.init(s.startLineNumber, 1, s.endLineNumber, model.getLineMaxColumn(s.endLineNumber)));
     // Ranges with the same start intersect down to the shortest one.
-    std.mem.sortUnstable(Range, ranges.items, {}, startsBefore);
+    support_sort.unstable(Range, ranges.items, {}, startsBefore);
     var count: usize = 0;
     for (ranges.items) |range| {
         if (count > 0) {

@@ -26,6 +26,7 @@
 //   filtering and automatic reveal are unported.
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
@@ -988,7 +989,7 @@ pub const SCMViewPane = struct {
         if (children.len == 0) return;
         const sorted = try arena.alloc(*TreeNode, children.len);
         @memcpy(sorted, children);
-        std.mem.sort(*TreeNode, sorted, {}, treeChildLessThan);
+        support_sort.stable(*TreeNode, sorted, {}, treeChildLessThan);
 
         for (sorted) |child| {
             const is_folder = child.childrenCount() > 0;
@@ -1034,7 +1035,7 @@ pub const SCMViewPane = struct {
         const arena = self.arena.allocator();
         const order = try arena.alloc(usize, resources.len);
         for (order, 0..) |*value, index| value.* = index;
-        std.mem.sortUnstable(usize, order, SortContext{
+        support_sort.unstable(usize, order, SortContext{
             .key = self.effectiveSortKey(),
             .resources = resources,
         }, resourceLessThan);

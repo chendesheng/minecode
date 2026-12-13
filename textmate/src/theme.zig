@@ -10,6 +10,7 @@
 //  * A theme owns an arena for its trie, parsed rules and match cache; callers
 //    can release the raw theme immediately after creation.
 const std = @import("std");
+const support_sort = @import("./sort.zig");
 const rawGrammar = @import("rawGrammar.zig");
 const utils = @import("utils.zig");
 const Allocator = std.mem.Allocator;
@@ -521,7 +522,7 @@ pub const ThemeTrieElement = struct {
         errdefer rules.deinit(allocator);
         try rules.appendSlice(allocator, self.rules_with_parent_scopes.items);
         try rules.append(allocator, @constCast(&self.main_rule));
-        std.mem.sort(*ThemeTrieElementRule, rules.items, {}, cmpBySpecificity);
+        support_sort.stable(*ThemeTrieElementRule, rules.items, {}, cmpBySpecificity);
         return rules.toOwnedSlice(allocator);
     }
 
@@ -679,7 +680,7 @@ pub const Theme = struct {
         parsed_rules: []ParsedThemeRule,
         color_map_input: ?[]const []const u8,
     ) !void {
-        std.mem.sort(ParsedThemeRule, parsed_rules, {}, struct {
+        support_sort.stable(ParsedThemeRule, parsed_rules, {}, struct {
             fn lessThan(_: void, a: ParsedThemeRule, b: ParsedThemeRule) bool {
                 const scope_cmp = utils.strcmp(a.scope, b.scope);
                 if (scope_cmp != 0) return scope_cmp < 0;

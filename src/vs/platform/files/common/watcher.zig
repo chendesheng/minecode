@@ -6,6 +6,7 @@
 // `Event`/`IDisposable` pair).
 
 const std = @import("std");
+const support_sort = @import("../../../../support/sort.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const glob = @import("../../../base/common/glob.zig");
@@ -295,7 +296,7 @@ pub fn coalesceEventsWithCase(
         }
     }
 
-    std.mem.sort(FileChange, deleted.items, {}, struct {
+    support_sort.stable(FileChange, deleted.items, {}, struct {
         fn lessThan(_: void, a: FileChange, b: FileChange) bool {
             return a.resource.len < b.resource.len;
         }

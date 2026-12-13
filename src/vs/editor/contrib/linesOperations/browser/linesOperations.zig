@@ -4,6 +4,7 @@
 // The line move, copy, sort and duplicate actions resolve the focused or active
 // code editor. The edit implementations use the shared command runner.
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
@@ -134,7 +135,7 @@ pub fn copyLines(
     for (selections, 0..) |selection, index| {
         candidates[index] = .{ .selection = selection, .index = index };
     }
-    std.mem.sort(CopyCandidate, candidates, {}, copyCandidateLessThan);
+    support_sort.stable(CopyCandidate, candidates, {}, copyCandidateLessThan);
 
     var previous_index: usize = 0;
     var i: usize = 1;
@@ -319,7 +320,7 @@ fn deleteLines(editor: ICodeEditor) !void {
         .endLineNumber = if (s.startLineNumber < s.endLineNumber and s.endColumn == 1) s.endLineNumber - 1 else s.endLineNumber,
         .positionColumn = s.positionColumn,
     };
-    std.mem.sort(DeleteLinesOperation, operations, {}, DeleteLinesOperation.lessThan);
+    support_sort.stable(DeleteLinesOperation, operations, {}, DeleteLinesOperation.lessThan);
     var count: usize = 1;
     for (operations[1..]) |op| {
         const previous = &operations[count - 1];
@@ -499,7 +500,7 @@ fn deleteToBoundary(editor: ICodeEditor, right: bool) !void {
             r.* = Range.init(s.startLineNumber, 1, s.endLineNumber, s.endColumn);
         }
     }
-    std.mem.sortUnstable(Range, ranges, {}, rangeLessThan);
+    support_sort.unstable(Range, ranges, {}, rangeLessThan);
     var count: usize = 1;
     for (ranges[1..]) |r| {
         if (Range.intersectRanges(&ranges[count - 1], &r) != null) {
@@ -536,7 +537,7 @@ fn joinLines(editor: ICodeEditor) !void {
     defer allocator.free(selections);
     if (selections.len == 0) return;
     var primary = selections[0];
-    std.mem.sort(Selection, selections, {}, selectionLessThan);
+    support_sort.stable(Selection, selections, {}, selectionLessThan);
     var count: usize = 1;
     for (selections[1..]) |s| {
         const previous = &selections[count - 1];

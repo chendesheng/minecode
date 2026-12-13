@@ -12,6 +12,7 @@
 // provider because `SyntaxRangeProvider` may complete asynchronously.
 
 const std = @import("std");
+const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -179,7 +180,7 @@ fn stickyModelFromOutlineElement(
 }
 
 fn sortStickyElements(elements: []*StickyElement) void {
-    std.mem.sort(*StickyElement, elements, {}, struct {
+    support_sort.stable(*StickyElement, elements, {}, struct {
         fn lessThan(_: void, left: *StickyElement, right: *StickyElement) bool {
             const left_range = left.range orelse return false;
             const right_range = right.range orelse return true;
