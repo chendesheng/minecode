@@ -10,7 +10,9 @@
 // as the two editor views. The accessible viewer mounts there when opened.
 // True-inline text uses shared injected-text projection. The two sibling DOM
 // containers upstream share an owning window. The terminal supplies that
-// window’s dispatcher when constructing each inner editor.
+// window’s dispatcher when constructing each inner editor. Unlike the browser,
+// the terminal releases temporary inline mode when a smooth resize ends so
+// automatic layout follows the final column count in both directions.
 const ICodeEditor = @import("../../editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
@@ -120,25 +122,29 @@ const SmoothResize = struct {
                 if (!self.pointer_down) return;
                 self.pointer_down = false;
                 self.scheduler.schedule(null);
-                self.finish(milliTimestamp(self.scheduler.queue.?.io));
+                _ = self.finish(milliTimestamp(self.scheduler.queue.?.io));
             },
         }
     }
 
-    fn finish(self: *SmoothResize, now: i64) void {
+    fn finish(self: *SmoothResize, now: i64) bool {
         if (self.pointer_down) {
             self.schedule(now);
-            return;
+            return false;
         }
         self.start_width = null;
         self.window_resize_count = 0;
         self.was_pointer_driven = false;
+
+        const widget: *DiffEditorWidget = @fieldParentPtr("smooth_resize", self);
+        if (!widget.width_based_layout.temporaryInlineMode()) return false;
+        widget.resetWidthBasedLayout();
+        return true;
     }
 
     fn finishScheduled(context: *anyopaque, now: i64, _: bool) bool {
         const self: *SmoothResize = @ptrCast(@alignCast(context));
-        self.finish(now);
-        return false;
+        return self.finish(now);
     }
 
     fn widthChanged(self: *SmoothResize, previous: usize, width: usize) ?usize {

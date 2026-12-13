@@ -2241,9 +2241,15 @@ implementation and records remaining differences.
   `renderSideBySide: false` inserts original deleted code in view zones above
   the real modified model, with token and inner-character decorations. Both panes share editor input dispatch and own independent
   find, hover and other editor contribution controllers. Scrolling the focused
-  pane synchronizes the other pane. The default 900px side-by-side
-  breakpoint maps to 53 terminal cells using the workbench width scale;
-  narrower views switch to inline mode without hiding deleted text.
+  pane synchronizes the other pane. Minecode measures
+  `diffEditor.renderSideBySideInlineBreakpoint` in terminal columns. The
+  default is 80 columns. As in VS Code, automatic layout switches to inline
+  at or below the breakpoint and keeps deleted text visible.
+  VS Code's `DiffEditorOptions.setWidth` can retain a temporary inline
+  override after a continuous resize starts narrow and ends wide. Minecode
+  keeps that override only during the gesture. When the pointer is released
+  or the 200 ms resize timer expires, `DiffEditorWidget.resetWidthBasedLayout`
+  reapplies automatic layout at the final width.
   Diff line indicators and margin classes follow `renderIndicators`; line
   and character backgrounds use the active theme. The registered whole-line
   character variants highlight pure insertions and deletions, and multiline

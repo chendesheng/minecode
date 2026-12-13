@@ -2782,7 +2782,12 @@ Terminal substitutions and their reasons:
   results. The native worker receives owned text snapshots.
 
 Limitations are documented in `docs/design.md`.
-Both panes retain their real text models. The retained ViewZones part aligns
+Both panes retain their real text models. Automatic diff layout uses the
+diff editor's width in terminal columns. During a continuous resize from a
+narrow view, the widget keeps the diff inline until pointer release or
+200 ms of resize inactivity. It then clears the temporary inline override
+and requests a frame so a widened editor can show both panes.
+The retained ViewZones part aligns
 changed ranges, wrapped lines and other zone heights. Inline mode inserts
 deleted original code above the modified model, using the shared token and
 line-decoration rendering pipeline and building only visible zone rows. The

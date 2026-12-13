@@ -1,3 +1,5 @@
+// Port of `src/vs/editor/common/config/diffEditor.ts`.
+// The terminal uses an 80-column inline breakpoint in place of VS Code's 900px.
 const std = @import("std");
 
 pub const DiffAlgorithm = enum {
@@ -46,7 +48,7 @@ pub const ValidDiffEditorBaseOptions = struct {
     hideUnchangedRegions: DiffEditorHideUnchangedRegionsOptions = .{},
     isInEmbeddedEditor: bool = false,
     onlyShowAccessibleDiffViewer: bool = false,
-    renderSideBySideInlineBreakpoint: u32 = 900,
+    renderSideBySideInlineBreakpoint: u32 = 80,
     useInlineViewWhenSpaceIsLimited: bool = true,
     compactMode: bool = false,
     hideOriginalLineNumbers: bool = false,

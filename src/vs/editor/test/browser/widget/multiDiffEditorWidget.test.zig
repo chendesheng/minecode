@@ -705,7 +705,7 @@ pub fn Tests(comptime View: type) type {
             const deleted = try model.IDocumentDiffItem.create(testing.allocator, source(doc_a), null, .{});
             defer deleted.release();
             var f: Fixture = .{};
-            try f.init(&.{deleted}, .noCardsNonCompact, 80, 6);
+            try f.init(&.{deleted}, .noCardsNonCompact, 100, 6);
             defer f.deinit();
             const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             try testing.expectEqual(@as(usize, 10), binding.measured_height);
@@ -780,6 +780,8 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(control.currentOptions().render_side_by_side and control.currentOptions().use_inline_view_when_space_is_limited);
             try testing.expect(!control.sideBySide());
             try f.widget.layout(80, 10);
+            try testing.expect(!control.sideBySide());
+            try f.widget.layout(100, 10);
             try testing.expect(control.sideBySide());
             try testing.expectEqual(control, f.widget.activeControl().?);
         }

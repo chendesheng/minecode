@@ -1,7 +1,7 @@
 // Port of
 // `src/vs/editor/browser/widget/diffEditor/diffEditorOptions.ts`.
 //
-// The workbench projects the side-by-side breakpoint to terminal cells.
+// Both the editor width and the side-by-side breakpoint use terminal columns.
 // WidthBasedLayout holds the observable layout state. DiffEditorWidget
 // derives showMoves and useTrueInlineView from the effective layout.
 const std = @import("std");
@@ -11,7 +11,8 @@ const observableModule = @import("../../../../base/common/observableInternal/obs
 const doc_diff = @import("../../../common/diff/documentDiffProvider.zig");
 
 pub const DiffAlgorithmName = doc_diff.DiffAlgorithmName;
-pub const DiffWordWrap = @import("../../../common/config/diffEditor.zig").DiffWordWrap;
+const diff_config = @import("../../../common/config/diffEditor.zig");
+pub const DiffWordWrap = diff_config.DiffWordWrap;
 pub const max_safe_small_integer: usize = 1 << 30;
 
 /// Terminal projection of `IValidDiffEditorBaseOptions`.
@@ -44,8 +45,7 @@ pub const Options = struct {
     render_overview_ruler: bool = true,
     enable_split_view_resizing: bool = true,
     split_view_default_ratio: f64 = 0.5,
-    /// Terminal cell projection of the upstream width breakpoint (900px).
-    minimum_side_by_side_width: usize = 53,
+    minimum_side_by_side_width: usize = diff_config.diffEditorDefaultOptions.renderSideBySideInlineBreakpoint,
     use_inline_view_when_space_is_limited: bool = true,
 
     hide_unchanged_regions: bool = false,

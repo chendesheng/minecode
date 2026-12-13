@@ -58,8 +58,7 @@ pub fn computeConfigurationForResource(configuration_service: ?configuration_mod
         options.render_side_by_side = boolSetting(configuration, overrides, "diffEditor.renderSideBySide", true);
         options.use_inline_view_when_space_is_limited = boolSetting(configuration, overrides, "diffEditor.useInlineViewWhenSpaceIsLimited", true);
         const defaults = @import("../../../../editor/common/config/diffEditor.zig").diffEditorDefaultOptions;
-        const breakpoint = intSetting(configuration, overrides, "diffEditor.renderSideBySideInlineBreakpoint", defaults.renderSideBySideInlineBreakpoint);
-        options.minimum_side_by_side_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(breakpoint);
+        options.minimum_side_by_side_width = intSetting(configuration, overrides, "diffEditor.renderSideBySideInlineBreakpoint", defaults.renderSideBySideInlineBreakpoint);
         if (configuration.getValueWithOverrides("diffEditor.wordWrap", overrides)) |value| {
             if (value.* == .string) options.diff_word_wrap = std.meta.stringToEnum(@TypeOf(options.diff_word_wrap), value.string) orelse .inherit;
         }
