@@ -112,6 +112,7 @@ pub const LoadError = error{
     EmptyCassetteDirectory,
     UnsupportedSchema,
     InvalidCassette,
+    UseHelixMinusKeyName,
 };
 
 /// Loads every `*.json` cassette in `dir_path`, sorted by filename.
@@ -159,6 +160,14 @@ pub fn parseCase(allocator: std.mem.Allocator, name: []const u8, bytes: []const 
     }) catch return LoadError.InvalidCassette;
     if (case.schema != schema_version) return LoadError.UnsupportedSchema;
     if (case.keys.len == 0) return LoadError.InvalidCassette;
+    // helix-view/src/input.rs splits modifiers on '-'. A modified hyphen
+    // must be named "minus" even though the shared replay decoder accepts '-'.
+    if (std.mem.eql(u8, case.engine, "helix")) {
+        for (case.keys) |token| {
+            if (std.mem.eql(u8, token, "<A-->") or std.mem.eql(u8, token, "<C-->"))
+                return LoadError.UseHelixMinusKeyName;
+        }
+    }
     return .{
         .name = try allocator.dupe(u8, name),
         .case = case,
@@ -239,6 +248,19 @@ test "oracle cassette key tokens" {
     try std.testing.expectError(error.UnknownKeyToken, keyEvent("<Nope>"));
     try std.testing.expectError(error.MultiCharacterKeyToken, keyEvent("ab"));
     try std.testing.expectError(error.EmptyKeyToken, keyEvent(""));
+}
+
+test "Helix cassettes require the named minus key with modifiers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const prefix =
+        \\{"schema":2,"engine":"helix","reference":"helix","reference_version":"test",
+        \\"case":"minus","seed":{"buffers":[]},"states":[],"keys":[
+    ;
+    inline for (.{ "<A-->", "<C-->" }) |token| {
+        try std.testing.expectError(LoadError.UseHelixMinusKeyName, parseCase(arena.allocator(), "minus.json", prefix ++ "\"" ++ token ++ "\"]}"));
+    }
+    _ = try parseCase(arena.allocator(), "minus.json", prefix ++ "\"-\",\"<A-minus>\",\"<C-minus>\"]}");
 }
 
 test "oracle cassette parses a case" {
