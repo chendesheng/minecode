@@ -264,12 +264,13 @@ pub const ViewsExtensionPoint = struct {
             .context = action,
             .run = FocusAction.run,
         }, .{ .id = command, .title = try std.fmt.allocPrint(a, "Focus on {s} View", .{name}), .category = category }, .{});
-        if (self.commands.menus.getMenuItemPtr(actions.menu_ids.CommandPalette, command)) |menu| {
-            menu.when = when;
-            if (self.commands.registrations.getPtr(command)) |registration| {
-                if (registration.palette_registration) |*tracked| tracked.when = when;
+        if (self.commands.registrations.getPtr(command)) |registration| {
+            if (registration.palette_registration) |tracked| {
+                if (tracked.menuItemPtr()) |menu| {
+                    menu.when = when;
+                    self.commands.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
+                }
             }
-            self.commands.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
         }
         return command;
     }

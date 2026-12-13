@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const key_codes = @import("../../../base/common/keyCodes.zig");
 const key_bindings = @import("../../../base/common/keybindings.zig");
+const LinkedList = @import("../../../base/common/linkedList.zig").LinkedList;
 const platform = @import("../../../base/common/platform.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const commands = @import("../../commands/common/commands.zig");
@@ -83,31 +84,31 @@ pub const IExtensionKeybindingRule = struct {
 
 pub const Registration = struct {
     registry: *KeybindingsRegistry,
-    group: u64,
-    disposed: bool = false,
+    rule_node: ?*RuleList.Node = null,
 
     pub fn dispose(self: *Registration) void {
-        if (self.disposed) return;
-        self.disposed = true;
-        self.registry.unregisterGroup(self.group);
+        const node = self.rule_node orelse return;
+        self.rule_node = null;
+        self.registry.unregisterRuleNode(node);
     }
 };
 
 const ItemEntry = struct {
-    group: u64,
     item: *IKeybindingItem,
+    next_in_rule: ?*ItemList.Node = null,
 };
+const ItemList = LinkedList(ItemEntry);
 
 const RuleEntry = struct {
-    group: u64,
     rule: IKeybindingRule,
+    first_item: ?*ItemList.Node = null,
 };
+const RuleList = LinkedList(RuleEntry);
 
 pub const KeybindingsRegistry = struct {
     allocator: Allocator,
-    next_group: u64 = 0,
-    items: std.ArrayList(ItemEntry),
-    rules: std.ArrayList(RuleEntry),
+    items: ItemList = .empty,
+    rules: RuleList = .empty,
     extension_items: std.ArrayList(*IKeybindingItem),
     aliases: std.ArrayList(KeybindingAlias),
     commands: ?*commands.CommandRegistry = null,
@@ -115,15 +116,14 @@ pub const KeybindingsRegistry = struct {
     pub fn init(allocator: Allocator) KeybindingsRegistry {
         return .{
             .allocator = allocator,
-            .items = .empty,
-            .rules = .empty,
             .extension_items = .empty,
             .aliases = .empty,
         };
     }
 
     pub fn deinit(self: *KeybindingsRegistry) void {
-        for (self.items.items) |entry| {
+        var item_iter = self.items.iterator();
+        while (item_iter.next()) |entry| {
             entry.item.deinit(self.allocator);
             self.allocator.destroy(entry.item);
         }
@@ -137,13 +137,12 @@ pub const KeybindingsRegistry = struct {
         self.aliases.deinit(self.allocator);
     }
 
-    pub fn setCommandRegistry(self: *KeybindingsRegistry, registry: *commands.CommandRegistry) void {
-        self.commands = registry;
+    pub fn rulesIterator(self: *const KeybindingsRegistry) RuleList.Iterator {
+        return self.rules.iterator();
     }
 
-    fn nextGroup(self: *KeybindingsRegistry) u64 {
-        self.next_group += 1;
-        return self.next_group;
+    pub fn setCommandRegistry(self: *KeybindingsRegistry, registry: *commands.CommandRegistry) void {
+        self.commands = registry;
     }
 
     fn bindToPlatform(rule: IKeybindingRule, os: platform.OperatingSystem) struct { primary: ?u32, secondary: ?[]const u32 } {
@@ -161,13 +160,11 @@ pub const KeybindingsRegistry = struct {
     /// Registers the rule for the current platform (decoding primary and
     /// secondary bindings) and keeps the rule for other platforms.
     pub fn registerKeybindingRule(self: *KeybindingsRegistry, rule: IKeybindingRule) !Registration {
-        const group = self.nextGroup();
-        errdefer self.unregisterGroup(group);
+        const rule_node = try self.rules.push(self.allocator, .{ .rule = rule });
+        errdefer self.unregisterRuleNode(rule_node);
 
-        try self.registerRule(group, rule, platform.OS);
-
-        try self.rules.append(self.allocator, .{ .group = group, .rule = rule });
-        return .{ .registry = self, .group = group };
+        try self.registerRule(rule_node, rule, platform.OS);
+        return .{ .registry = self, .rule_node = rule_node };
     }
 
     pub fn registerCommandAndKeybindingRule(
@@ -186,25 +183,27 @@ pub const KeybindingsRegistry = struct {
         return registration;
     }
 
-    fn registerRule(self: *KeybindingsRegistry, group: u64, rule: IKeybindingRule, os: platform.OperatingSystem) !void {
+    fn registerRule(self: *KeybindingsRegistry, rule_node: *RuleList.Node, rule: IKeybindingRule, os: platform.OperatingSystem) !void {
         const actual = bindToPlatform(rule, os);
 
         if (actual.primary) |primary| {
             if (try key_bindings.decodeKeybinding(self.allocator, .{ .single = primary }, os)) |keybinding| {
-                try self.appendItem(group, keybinding, rule, 0);
+                errdefer key_bindings.freeChords(self.allocator, keybinding);
+                try self.appendItem(rule_node, keybinding, rule, 0);
             }
         }
 
         if (actual.secondary) |secondary| {
             for (secondary, 0..) |encoded, index| {
                 if (try key_bindings.decodeKeybinding(self.allocator, .{ .single = encoded }, os)) |keybinding| {
-                    try self.appendItem(group, keybinding, rule, -@as(i64, @intCast(index)) - 1);
+                    errdefer key_bindings.freeChords(self.allocator, keybinding);
+                    try self.appendItem(rule_node, keybinding, rule, -@as(i64, @intCast(index)) - 1);
                 }
             }
         }
     }
 
-    fn appendItem(self: *KeybindingsRegistry, group: u64, keybinding: Keybinding, rule: IKeybindingRule, weight2: i64) !void {
+    fn appendItem(self: *KeybindingsRegistry, rule_node: *RuleList.Node, keybinding: Keybinding, rule: IKeybindingRule, weight2: i64) !void {
         const item = try self.allocator.create(IKeybindingItem);
         errdefer self.allocator.destroy(item);
         item.* = .{
@@ -215,7 +214,11 @@ pub const KeybindingsRegistry = struct {
             .weight1 = rule.weight,
             .weight2 = weight2,
         };
-        try self.items.append(self.allocator, .{ .group = group, .item = item });
+        const item_node = try self.items.push(self.allocator, .{
+            .item = item,
+            .next_in_rule = rule_node.element.first_item,
+        });
+        rule_node.element.first_item = item_node;
     }
 
     /// Replaces the extension keybindings. The registry takes ownership of the
@@ -253,25 +256,16 @@ pub const KeybindingsRegistry = struct {
         return self.aliases.items;
     }
 
-    fn unregisterGroup(self: *KeybindingsRegistry, group: u64) void {
-        var index: usize = 0;
-        while (index < self.items.items.len) {
-            if (self.items.items[index].group == group) {
-                const entry = self.items.orderedRemove(index);
-                entry.item.deinit(self.allocator);
-                self.allocator.destroy(entry.item);
-            } else {
-                index += 1;
-            }
+    fn unregisterRuleNode(self: *KeybindingsRegistry, rule_node: *RuleList.Node) void {
+        var current = rule_node.element.first_item;
+        while (current) |item_node| {
+            const next = item_node.element.next_in_rule;
+            item_node.element.item.deinit(self.allocator);
+            self.allocator.destroy(item_node.element.item);
+            self.items.remove(self.allocator, item_node);
+            current = next;
         }
-        index = 0;
-        while (index < self.rules.items.len) {
-            if (self.rules.items[index].group == group) {
-                _ = self.rules.orderedRemove(index);
-            } else {
-                index += 1;
-            }
-        }
+        self.rules.remove(self.allocator, rule_node);
     }
 
     /// Returns the merged default keybindings sorted by weight/command.
@@ -279,7 +273,8 @@ pub const KeybindingsRegistry = struct {
     pub fn getDefaultKeybindings(self: *KeybindingsRegistry, allocator: Allocator) ![]const *const IKeybindingItem {
         var result = ArrayList(*const IKeybindingItem).init(allocator);
         errdefer result.deinit();
-        for (self.items.items) |entry| try result.append(entry.item);
+        var item_iter = self.items.iterator();
+        while (item_iter.next()) |entry| try result.append(entry.item);
         for (self.extension_items.items) |item| try result.append(item);
         support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
         return result.toOwnedSlice();
@@ -298,7 +293,8 @@ pub const KeybindingsRegistry = struct {
             result.deinit();
         }
 
-        for (self.rules.items) |entry| {
+        var rule_iter = self.rules.iterator();
+        while (rule_iter.next()) |entry| {
             const rule = entry.rule;
             const actual = bindToPlatform(rule, os);
             if (actual.primary) |primary| {
@@ -413,4 +409,33 @@ test "platform-specific binding overrides the generic one" {
         .key_code => |chord| key_codes.KeyCodeUtils.toString(chord.key_code),
         .scan_code => unreachable,
     });
+}
+
+test "disposing one keybinding rule preserves sibling rules and is idempotent" {
+    const allocator = std.testing.allocator;
+    var registry = KeybindingsRegistry.init(allocator);
+    defer registry.deinit();
+
+    var first = try registry.registerKeybindingRule(.{
+        .id = "cmd.first",
+        .weight = 100,
+        .bindings = .{
+            .primary = @backingInt(key_codes.KeyCode.KeyA),
+            .secondary = &.{@backingInt(key_codes.KeyCode.KeyB)},
+        },
+    });
+    var second = try registry.registerKeybindingRule(.{
+        .id = "cmd.second",
+        .weight = 100,
+        .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyC) },
+    });
+    defer second.dispose();
+
+    first.dispose();
+    first.dispose();
+
+    const remaining = try registry.getDefaultKeybindings(allocator);
+    defer allocator.free(remaining);
+    try std.testing.expectEqual(@as(usize, 1), remaining.len);
+    try std.testing.expectEqualStrings("cmd.second", remaining[0].command.?);
 }

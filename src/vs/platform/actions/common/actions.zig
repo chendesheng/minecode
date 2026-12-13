@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const LinkedList = @import("../../../base/common/linkedList.zig").LinkedList;
 const action = @import("../../action/common/action.zig");
 const commands = @import("../../commands/common/commands.zig");
 const keybindings_registry = @import("../../keybinding/common/keybindingsRegistry.zig");
@@ -331,12 +332,36 @@ pub const MenuChangeEvent = struct {
     menu: MenuId,
 };
 
+const MenuList = struct {
+    entries: LinkedList(MenuEntry) = .empty,
+    snapshot: std.ArrayList(MenuEntry) = .empty,
+
+    fn deinit(self: *MenuList, allocator: Allocator) void {
+        self.entries.deinit(allocator);
+        self.snapshot.deinit(allocator);
+    }
+
+    /// Rebuilds the per-menu slice from the linked list so in-place mutations
+    /// through `getMenuItemPtr` are always reflected, matching upstream
+    /// `[...this._menuItems.get(id)!]`.
+    fn items(self: *MenuList, allocator: Allocator) []const MenuEntry {
+        self.snapshot.clearRetainingCapacity();
+        self.snapshot.ensureTotalCapacity(allocator, self.entries.size()) catch {};
+        var iter = self.entries.iterator();
+        while (iter.next()) |entry| {
+            self.snapshot.append(allocator, entry) catch return self.snapshot.items;
+        }
+        return self.snapshot.items;
+    }
+};
+
 /// Upstream `MenuRegistry`.
 pub const MenuRegistry = struct {
     allocator: Allocator,
-    menus: std.StringHashMap(std.ArrayList(MenuEntry)),
-    groups: std.StringHashMap(std.StringHashMap(std.ArrayList([]const u8))),
-    commands: std.array_hash_map.String(ICommandAction) = .empty,
+    menus: std.StringHashMap(MenuList),
+    groups: std.StringHashMap(std.StringHashMap(LinkedList([]const u8))),
+    command_map: std.StringHashMapUnmanaged(*LinkedList(ICommandAction).Node) = .empty,
+    command_order: LinkedList(ICommandAction) = .empty,
     implicit_items: std.ArrayList(MenuEntry),
     get_menu_items_calls: std.StringHashMap(usize),
     on_did_change: Emitter(MenuChangeEvent),
@@ -344,8 +369,8 @@ pub const MenuRegistry = struct {
     pub fn init(allocator: Allocator) MenuRegistry {
         return .{
             .allocator = allocator,
-            .menus = std.StringHashMap(std.ArrayList(MenuEntry)).init(allocator),
-            .groups = std.StringHashMap(std.StringHashMap(std.ArrayList([]const u8))).init(allocator),
+            .menus = std.StringHashMap(MenuList).init(allocator),
+            .groups = std.StringHashMap(std.StringHashMap(LinkedList([]const u8))).init(allocator),
             .implicit_items = .empty,
             .get_menu_items_calls = std.StringHashMap(usize).init(allocator),
             .on_did_change = Emitter(MenuChangeEvent).init(allocator),
@@ -363,7 +388,8 @@ pub const MenuRegistry = struct {
             map.deinit();
         }
         self.groups.deinit();
-        self.commands.deinit(self.allocator);
+        self.command_map.deinit(self.allocator);
+        self.command_order.deinit(self.allocator);
         self.implicit_items.deinit(self.allocator);
         self.get_menu_items_calls.deinit();
         self.on_did_change.deinit();
@@ -377,23 +403,22 @@ pub const MenuRegistry = struct {
     pub fn appendMenuGroupTracked(self: *MenuRegistry, id: MenuId, group: []const u8, title: []const u8) !Registration {
         const entry = try self.groups.getOrPut(id.id);
         if (!entry.found_existing) {
-            entry.value_ptr.* = std.StringHashMap(std.ArrayList([]const u8)).init(self.allocator);
+            entry.value_ptr.* = std.StringHashMap(LinkedList([]const u8)).init(self.allocator);
         }
         const list = try entry.value_ptr.getOrPut(group);
         if (!list.found_existing) list.value_ptr.* = .empty;
-        try list.value_ptr.append(self.allocator, title);
+        const node = try list.value_ptr.push(self.allocator, title);
         try self.on_did_change.fire(.{ .menu = id });
-        return .{ .registry = self, .menu = id, .group = group, .group_title = title };
+        return .{ .registry = self, .menu = id, .kind = .{ .group = .{ .name = group, .node = node } } };
     }
 
     /// Mutable view of the newest command item for the id (test/authoring seam;
     /// upstream callers mutate the JS `IMenuItem` object directly).
     pub fn getMenuItemPtr(self: *MenuRegistry, id: MenuId, command_id: []const u8) ?*IMenuItem {
         const list = self.menus.getPtr(id.id) orelse return null;
-        var index = list.items.len;
-        while (index > 0) {
-            index -= 1;
-            switch (list.items[index]) {
+        var iter = list.entries.reverseIterator();
+        while (iter.nextPtr()) |entry| {
+            switch (entry.*) {
                 .command => |*item| {
                     if (std.mem.eql(u8, item.command.id, command_id)) return item;
                 },
@@ -410,116 +435,110 @@ pub const MenuRegistry = struct {
     pub fn getMenuGroupTitle(self: *MenuRegistry, id: MenuId, group: []const u8) ?[]const u8 {
         const groups = self.groups.getPtr(id.id) orelse return null;
         const list = groups.getPtr(group) orelse return null;
-        if (list.items.len == 0) return null;
-        return list.items[list.items.len - 1];
+        return list.peek();
     }
 
-    fn menuList(self: *MenuRegistry, id: MenuId) !*std.ArrayList(MenuEntry) {
+    fn menuList(self: *MenuRegistry, id: MenuId) !*MenuList {
         const entry = try self.menus.getOrPut(id.id);
         if (!entry.found_existing) {
-            entry.value_ptr.* = .empty;
+            entry.value_ptr.* = .{};
         }
         return entry.value_ptr;
     }
 
     pub fn appendMenuItem(self: *MenuRegistry, id: MenuId, item: IMenuItem) !void {
-        const list = try self.menuList(id);
-        try list.append(self.allocator, .{ .command = item });
-        // The registration is committed before listeners run.
-        self.on_did_change.fire(.{ .menu = id }) catch |err| std.log.err("Menu listener failed: {s}", .{@errorName(err)});
+        _ = try self.appendMenuItemTracked(id, item);
     }
 
     pub const Registration = struct {
         registry: *MenuRegistry,
         menu: MenuId,
-        command_id: ?[]const u8 = null,
-        submenu: ?MenuId = null,
-        when: ?*const contextkey.Expr = null,
-        group: ?[]const u8 = null,
-        group_title: ?[]const u8 = null,
-        implicit_command: bool = false,
+        kind: Kind,
+
+        const Kind = union(enum) {
+            entry: *LinkedList(MenuEntry).Node,
+            group: struct { name: []const u8, node: *LinkedList([]const u8).Node },
+            implicit_command: []const u8,
+        };
 
         pub fn dispose(self: Registration) void {
-            if (self.group) |group| {
-                self.registry.removeMenuGroup(self.menu, group, self.group_title orelse return);
-                return;
+            switch (self.kind) {
+                .entry => |node| self.registry.removeMenuEntry(self.menu, node),
+                .group => |group| self.registry.removeMenuGroup(self.menu, group.name, group.node),
+                .implicit_command => |command_id| self.registry.removeCommand(command_id),
             }
-            if (self.implicit_command) {
-                self.registry.removeCommand(self.command_id.?);
-                return;
-            }
-            self.registry.removeRegistration(self);
+        }
+
+        pub fn menuItemPtr(self: Registration) ?*IMenuItem {
+            return switch (self.kind) {
+                .entry => |node| switch (node.element) {
+                    .command => |*item| item,
+                    else => null,
+                },
+                else => null,
+            };
         }
     };
 
     pub fn appendMenuItemTracked(self: *MenuRegistry, id: MenuId, item: IMenuItem) !Registration {
-        try self.appendMenuItem(id, item);
-        return .{ .registry = self, .menu = id, .command_id = item.command.id, .when = item.when };
+        const list = try self.menuList(id);
+        const node = try list.entries.push(self.allocator, .{ .command = item });
+        // The registration is committed before listeners run.
+        self.on_did_change.fire(.{ .menu = id }) catch |err| std.log.err("Menu listener failed: {s}", .{@errorName(err)});
+        return .{ .registry = self, .menu = id, .kind = .{ .entry = node } };
     }
 
     pub fn appendSubmenuItemTracked(self: *MenuRegistry, id: MenuId, item: ISubmenuItem) !Registration {
-        try self.appendSubmenuItem(id, item);
-        return .{ .registry = self, .menu = id, .submenu = item.submenu, .when = item.when };
+        const list = try self.menuList(id);
+        const node = try list.entries.push(self.allocator, .{ .submenu = item });
+        try self.on_did_change.fire(.{ .menu = id });
+        return .{ .registry = self, .menu = id, .kind = .{ .entry = node } };
     }
 
-    fn removeMenuGroup(self: *MenuRegistry, id: MenuId, group: []const u8, title: []const u8) void {
+    fn removeMenuGroup(self: *MenuRegistry, id: MenuId, group: []const u8, node: *LinkedList([]const u8).Node) void {
         const groups = self.groups.getPtr(id.id) orelse return;
         const list = groups.getPtr(group) orelse return;
-        var index = list.items.len;
-        while (index > 0) {
-            index -= 1;
-            if (std.mem.eql(u8, list.items[index], title)) {
-                _ = list.orderedRemove(index);
-                break;
-            }
-        }
+        list.remove(self.allocator, node);
         self.on_did_change.fire(.{ .menu = id }) catch {};
     }
 
-    fn removeRegistration(self: *MenuRegistry, registration: Registration) void {
-        const list = self.menus.getPtr(registration.menu.id) orelse return;
-        var index = list.items.len;
-        while (index > 0) {
-            index -= 1;
-            const matches = if (registration.command_id) |command_id| switch (list.items[index]) {
-                .command => |item| std.mem.eql(u8, item.command.id, command_id) and item.when == registration.when,
-                else => false,
-            } else if (registration.submenu) |submenu| switch (list.items[index]) {
-                .submenu => |item| MenuId.eql(item.submenu, submenu) and item.when == registration.when,
-                else => false,
-            } else false;
-            if (matches) {
-                _ = list.orderedRemove(index);
-                break;
-            }
-        }
-        self.on_did_change.fire(.{ .menu = registration.menu }) catch {};
+    fn removeMenuEntry(self: *MenuRegistry, id: MenuId, node: *LinkedList(MenuEntry).Node) void {
+        const list = self.menus.getPtr(id.id) orelse return;
+        list.entries.remove(self.allocator, node);
+        self.on_did_change.fire(.{ .menu = id }) catch {};
     }
 
     pub fn appendSubmenuItem(self: *MenuRegistry, id: MenuId, item: ISubmenuItem) !void {
-        const list = try self.menuList(id);
-        try list.append(self.allocator, .{ .submenu = item });
-        try self.on_did_change.fire(.{ .menu = id });
+        _ = try self.appendSubmenuItemTracked(id, item);
     }
 
     /// Registers a command for implicit command-palette visibility.
     pub fn addCommand(self: *MenuRegistry, command: ICommandAction) !void {
-        try self.commands.put(self.allocator, command.id, command);
+        if (self.command_map.getEntry(command.id)) |existing| {
+            existing.key_ptr.* = command.id;
+            existing.value_ptr.*.element = command;
+        } else {
+            try self.command_map.ensureUnusedCapacity(self.allocator, 1);
+            const node = try self.command_order.push(self.allocator, command);
+            self.command_map.putAssumeCapacityNoClobber(command.id, node);
+        }
         self.on_did_change.fire(.{ .menu = menu_ids.CommandPalette }) catch |err| std.log.err("Menu listener failed: {s}", .{@errorName(err)});
     }
 
     pub fn addCommandTracked(self: *MenuRegistry, command: ICommandAction) !Registration {
         try self.addCommand(command);
-        return .{ .registry = self, .menu = menu_ids.CommandPalette, .command_id = command.id, .implicit_command = true };
+        return .{ .registry = self, .menu = menu_ids.CommandPalette, .kind = .{ .implicit_command = command.id } };
     }
 
     pub fn removeCommand(self: *MenuRegistry, id: []const u8) void {
-        _ = self.commands.orderedRemove(id);
+        const removed = self.command_map.fetchRemove(id) orelse return;
+        self.command_order.remove(self.allocator, removed.value);
         self.on_did_change.fire(.{ .menu = menu_ids.CommandPalette }) catch {};
     }
 
     pub fn getCommand(self: *MenuRegistry, id: []const u8) ?ICommandAction {
-        return self.commands.get(id);
+        const node = self.command_map.get(id) orelse return null;
+        return node.element;
     }
 
     /// Items are returned in insertion order; the menu service applies
@@ -533,11 +552,17 @@ pub const MenuRegistry = struct {
         counter.value_ptr.* += 1;
         const list = self.menus.getPtr(id.id);
         if (!MenuId.eql(id, menu_ids.CommandPalette)) {
-            return if (list) |entries| entries.items else &.{};
+            return if (list) |entries| entries.items(self.allocator) else &.{};
         }
 
         self.implicit_items.clearRetainingCapacity();
-        if (list) |entries| self.implicit_items.appendSlice(self.allocator, entries.items) catch return &.{};
+        if (list) |entries| {
+            self.implicit_items.ensureTotalCapacity(self.allocator, entries.entries.size() + self.command_order.size()) catch {};
+            var entry_iter = entries.entries.iterator();
+            while (entry_iter.next()) |entry| {
+                self.implicit_items.append(self.allocator, entry) catch return &.{};
+            }
+        }
 
         var explicit = std.StringHashMap(void).init(self.allocator);
         defer explicit.deinit();
@@ -547,10 +572,10 @@ pub const MenuRegistry = struct {
                 if (entry.command.alt) |alt| explicit.put(alt.id, {}) catch {};
             }
         }
-        var iterator = self.commands.iterator();
-        while (iterator.next()) |entry| {
-            if (explicit.contains(entry.key_ptr.*)) continue;
-            self.implicit_items.append(self.allocator, .{ .command = .{ .command = entry.value_ptr.* } }) catch return self.implicit_items.items;
+        var iterator = self.command_order.iterator();
+        while (iterator.next()) |command| {
+            if (explicit.contains(command.id)) continue;
+            self.implicit_items.append(self.allocator, .{ .command = .{ .command = command } }) catch return self.implicit_items.items;
         }
         return self.implicit_items.items;
     }
@@ -840,4 +865,34 @@ test "command palette shows implicit commands once" {
     try std.testing.expectEqual(@as(usize, 2), items.len);
     try std.testing.expectEqualStrings("Explicit A", items[0].command.command.title);
     try std.testing.expectEqualStrings("b", items[1].command.command.id);
+}
+
+test "menu registry tracked removal preserves order and reflects in-place mutation" {
+    const allocator = std.testing.allocator;
+    var registry = MenuRegistry.init(allocator);
+    defer registry.deinit();
+
+    const a = try registry.appendMenuItemTracked(menu_ids.EditorTitle, .{ .command = .{ .id = "a", .title = "A" } });
+    const b = try registry.appendMenuItemTracked(menu_ids.EditorTitle, .{ .command = .{ .id = "b", .title = "B" } });
+    const c = try registry.appendMenuItemTracked(menu_ids.EditorTitle, .{ .command = .{ .id = "c", .title = "C" } });
+    defer a.dispose();
+    defer c.dispose();
+
+    // Populate snapshot before mutating through getMenuItemPtr.
+    try std.testing.expectEqual(@as(usize, 3), registry.getMenuItems(menu_ids.EditorTitle).len);
+    registry.getMenuItemPtr(menu_ids.EditorTitle, "c").?.command.title = "C2";
+    b.dispose();
+
+    const after = registry.getMenuItems(menu_ids.EditorTitle);
+    try std.testing.expectEqual(@as(usize, 2), after.len);
+    try std.testing.expectEqualStrings("a", after[0].command.command.id);
+    try std.testing.expectEqualStrings("C2", after[1].command.command.title);
+
+    const g1 = try registry.appendMenuGroupTracked(menu_ids.EditorTitle, "navigation", "First");
+    const g2 = try registry.appendMenuGroupTracked(menu_ids.EditorTitle, "navigation", "Second");
+    try std.testing.expectEqualStrings("Second", registry.getMenuGroupTitle(menu_ids.EditorTitle, "navigation").?);
+    g2.dispose();
+    try std.testing.expectEqualStrings("First", registry.getMenuGroupTitle(menu_ids.EditorTitle, "navigation").?);
+    g1.dispose();
+    try std.testing.expect(registry.getMenuGroupTitle(menu_ids.EditorTitle, "navigation") == null);
 }

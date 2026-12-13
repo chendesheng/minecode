@@ -9680,7 +9680,8 @@ test "command palette preserves registration order, metadata and editor precondi
     defer snapshot.deinit();
     var empty_index: usize = 0;
     var editing_index: usize = 0;
-    for (workbench.commands.platform.commands.items) |command| {
+    var commands_iter = workbench.commands.platform.iterator();
+    while (commands_iter.next()) |command| {
         const registration = workbench.commands.getRegistration(command.id) orelse continue;
         const descriptor = registration.descriptor;
         if (descriptor.category) |category| {

@@ -82,11 +82,11 @@ pub const KeybindingService = struct {
         var registry = registry_module.KeybindingsRegistry.init(allocator);
         defer registry.deinit();
         for (options.rules) |rule| {
-            var registration = try registry.registerKeybindingRule(rule);
-            registration.disposed = true;
+            _ = try registry.registerKeybindingRule(rule);
         }
         if (options.contributions) |contributions| {
-            for (contributions.rules.items) |entry| _ = try registry.registerKeybindingRule(entry.rule);
+            var rules_iter = contributions.rulesIterator();
+            while (rules_iter.next()) |entry| _ = try registry.registerKeybindingRule(entry.rule);
         }
         // Decode the rules for the terminal's modifier model, not the host
         // GUI's. `getDefaultKeybindingsForOS` re-decodes the registered rules

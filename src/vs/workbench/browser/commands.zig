@@ -102,7 +102,6 @@ pub const CommandRegistry = struct {
     pub fn registerCommand(self: *CommandRegistry, command: platform_commands.Command, descriptor: actions.ICommandAction, options: CommandOptions) !void {
         if (!std.mem.eql(u8, command.id, descriptor.id)) return error.CommandIdMismatch;
         try self.registrations.ensureUnusedCapacity(self.allocator, 1);
-        try self.platform.commands.ensureUnusedCapacity(self.platform.allocator, 1);
         const previous_command = self.platform.get(command.id);
         try self.platform.register(command);
         errdefer if (previous_command) |old| self.platform.register(old) catch unreachable else self.platform.unregister(command.id);
@@ -115,24 +114,26 @@ pub const CommandRegistry = struct {
             _ = self.registrations.remove(command.id);
             if (previous) |old| self.registrations.putAssumeCapacity(old.key, old.value);
         }
-        const was_visible = if (previous) |old| old.value.isInPalette() else false;
+        const existing_palette: ?actions.MenuRegistry.Registration = if (previous) |old|
+            if (old.value.action_registration) |action| action.palette_item else old.value.palette_registration
+        else
+            null;
         if (options.show_in_palette) {
-            if (was_visible) {
-                const item = self.menus.getMenuItemPtr(palette, command.id).?;
+            if (existing_palette) |existing| {
+                const item = existing.menuItemPtr().?;
                 item.command = descriptor;
                 item.when = null;
-                registration.palette_registration = .{ .registry = &self.menus, .menu = palette, .command_id = command.id };
+                registration.palette_registration = existing;
                 self.menus.on_did_change.fire(.{ .menu = palette }) catch {};
             } else {
                 registration.palette_registration = try self.menus.appendMenuItemTracked(palette, .{ .command = descriptor });
             }
-        } else if (was_visible) {
-            const item = self.menus.getMenuItemPtr(palette, command.id).?;
-            (actions.MenuRegistry.Registration{ .registry = &self.menus, .menu = palette, .command_id = command.id, .when = item.when }).dispose();
+        } else if (existing_palette) |existing| {
+            existing.dispose();
         }
         if (previous) |old| if (old.value.action_registration) |action| {
-            // The explicit palette row is now owned by the extension
-            // registration; dispose the previous action's other contributions.
+            // The explicit palette row was either transferred to the new
+            // registration or disposed above; dispose the remaining parts.
             action.palette_item = null;
             action.dispose();
         };
@@ -301,8 +302,9 @@ test "extension commands use registry metadata and live palette preconditions" {
     }
     enabled.set(.{ .boolean = true });
     try registry.registerCommand(.{ .id = id, .context = &replacement, .run = State.run }, .{ .id = id, .title = "Replacement", .precondition = &condition }, .{});
-    try std.testing.expectEqual(@as(usize, 2), registry.platform.commands.items.len);
-    try std.testing.expectEqualStrings(id, registry.platform.commands.items[0].id);
+    try std.testing.expectEqual(@as(usize, 2), registry.platform.count());
+    var iter = registry.platform.iterator();
+    try std.testing.expectEqualStrings(id, iter.next().?.id);
     {
         const picks = try source.get_picks(source.context, allocator);
         defer allocator.free(picks);

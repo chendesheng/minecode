@@ -253,12 +253,13 @@ pub const CommandsExtensionPoint = struct {
         }, .{ .show_in_palette = valid and palette.valid });
         errdefer self.registry.unregister(binding.id);
         if (palette.when) |when| {
-            if (self.registry.menus.getMenuItemPtr(actions.menu_ids.CommandPalette, binding.id)) |menu| {
-                menu.when = when;
-                if (self.registry.registrations.getPtr(binding.id)) |registration| {
-                    if (registration.palette_registration) |*tracked| tracked.when = when;
+            if (self.registry.registrations.getPtr(binding.id)) |registration| {
+                if (registration.palette_registration) |tracked| {
+                    if (tracked.menuItemPtr()) |menu| {
+                        menu.when = when;
+                        self.registry.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
+                    }
                 }
-                self.registry.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
             }
         }
         self.declarations.putAssumeCapacityNoClobber(binding.id, binding);

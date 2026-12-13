@@ -269,7 +269,8 @@ pub const MainThreadCommands = struct {
         }
         if (std.mem.eql(u8, method, "$getCommands")) {
             var list = std.json.Array.init(arena);
-            for (self.registry.platform.commands.items) |command| {
+            var commands_iter = self.registry.platform.iterator();
+            while (commands_iter.next()) |command| {
                 if (!self.registrations.contains(command.id)) try list.append(.{ .string = try arena.dupe(u8, command.id) });
             }
             var iterator = self.registrations.keyIterator();

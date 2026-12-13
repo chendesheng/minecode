@@ -102,6 +102,8 @@ comptime {
     _ = @import("./vs/base/common/filters.zig");
     _ = @import("./vs/base/test/common/filters.test.zig");
     _ = @import("./vs/base/common/errorMessage.zig");
+    _ = @import("./vs/base/common/linkedList.zig");
+    _ = @import("./vs/base/test/common/linkedList.test.zig");
     _ = @import("./vs/base/common/linkedText.zig");
     _ = @import("./vs/base/common/fuzzyScorer.zig");
     _ = @import("./vs/base/test/common/fuzzyScorer.test.zig");

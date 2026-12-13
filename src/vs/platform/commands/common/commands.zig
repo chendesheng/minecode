@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const LinkedList = @import("../../../base/common/linkedList.zig").LinkedList;
 
 /// A synchronously borrowed command argument, corresponding to the upstream
 /// variadic JS command arguments. The terminal passes a typed object without
@@ -45,27 +46,37 @@ pub const Command = struct {
 
 pub const CommandRegistry = struct {
     allocator: Allocator,
-    commands: std.ArrayList(Command),
+    by_id: std.StringHashMapUnmanaged(*LinkedList(Command).Node) = .empty,
+    order: LinkedList(Command) = .empty,
 
     pub fn init(allocator: Allocator) CommandRegistry {
         return .{
             .allocator = allocator,
-            .commands = .empty,
         };
     }
 
     pub fn deinit(self: *CommandRegistry) void {
-        self.commands.deinit(self.allocator);
+        self.by_id.deinit(self.allocator);
+        self.order.deinit(self.allocator);
+    }
+
+    pub fn count(self: *const CommandRegistry) usize {
+        return self.order.size();
+    }
+
+    pub fn iterator(self: *const CommandRegistry) LinkedList(Command).Iterator {
+        return self.order.iterator();
     }
 
     pub fn register(self: *CommandRegistry, command: Command) !void {
-        for (self.commands.items, 0..) |existing, index| {
-            if (std.mem.eql(u8, existing.id, command.id)) {
-                self.commands.items[index] = command;
-                return;
-            }
+        if (self.by_id.getEntry(command.id)) |existing| {
+            existing.key_ptr.* = command.id;
+            existing.value_ptr.*.element = command;
+            return;
         }
-        try self.commands.append(self.allocator, command);
+        try self.by_id.ensureUnusedCapacity(self.allocator, 1);
+        const node = try self.order.push(self.allocator, command);
+        self.by_id.putAssumeCapacityNoClobber(command.id, node);
     }
 
     /// Upstream CommandsRegistry.registerCommandAlias. Static Zig command
@@ -91,21 +102,15 @@ pub const CommandRegistry = struct {
     }
 
     pub fn get(self: *const CommandRegistry, id: []const u8) ?Command {
-        for (self.commands.items) |command| {
-            if (std.mem.eql(u8, command.id, id)) return command;
-        }
-        return null;
+        const node = self.by_id.get(id) orelse return null;
+        return node.element;
     }
 
     /// Removes a command registration. Used by built-in extension disposal;
-    /// command ids are unique, so a single match is removed.
+    /// command ids are unique, so a single match is removed in O(1).
     pub fn unregister(self: *CommandRegistry, id: []const u8) void {
-        for (self.commands.items, 0..) |command, index| {
-            if (std.mem.eql(u8, command.id, id)) {
-                _ = self.commands.orderedRemove(index);
-                return;
-            }
-        }
+        const removed = self.by_id.fetchRemove(id) orelse return;
+        self.order.remove(self.allocator, removed.value);
     }
 
     /// Runs the command with `id`; returns false when it is not registered.
@@ -140,7 +145,7 @@ test "commands: register, replace and execute" {
 
     // Registering the same id replaces the handler instead of duplicating it.
     try registry.register(.{ .id = "test.run", .context = &state, .run = State.run });
-    try std.testing.expectEqual(@as(usize, 1), registry.commands.items.len);
+    try std.testing.expectEqual(@as(usize, 1), registry.count());
     try std.testing.expect(try registry.execute("test.run"));
     try std.testing.expectEqual(@as(usize, 2), state.hits);
 
@@ -170,4 +175,38 @@ test "commands: forwards borrowed typed argument to registered handler" {
     try std.testing.expect(try registry.execute("test.alias"));
     const wrong: u8 = 1;
     try std.testing.expectError(error.InvalidArgument, registry.executeWithArgument("test.context", .from(u8, &wrong)));
+}
+
+test "commands: replacement and unregister preserve insertion order" {
+    const State = struct {
+        value: usize = 0,
+        fn run(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.value += 1;
+        }
+    };
+    var first = State{};
+    var second = State{};
+    var registry = CommandRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+
+    try registry.register(.{ .id = "cmd.a", .context = &first, .run = State.run });
+    try registry.register(.{ .id = "cmd.b", .context = &first, .run = State.run });
+    try registry.register(.{ .id = "cmd.c", .context = &first, .run = State.run });
+
+    // Replacing cmd.b updates the handler without changing insertion order.
+    try registry.register(.{ .id = "cmd.b", .context = &second, .run = State.run });
+    try std.testing.expectEqual(@as(usize, 3), registry.count());
+    try std.testing.expect(try registry.execute("cmd.b"));
+    try std.testing.expectEqual(@as(usize, 0), first.value);
+    try std.testing.expectEqual(@as(usize, 1), second.value);
+
+    // Unregistering cmd.b preserves [cmd.a, cmd.c].
+    registry.unregister("cmd.b");
+    try std.testing.expectEqual(@as(usize, 2), registry.count());
+    try std.testing.expect(registry.get("cmd.b") == null);
+    var iter = registry.iterator();
+    try std.testing.expectEqualStrings("cmd.a", iter.next().?.id);
+    try std.testing.expectEqualStrings("cmd.c", iter.next().?.id);
+    try std.testing.expect(iter.next() == null);
 }
