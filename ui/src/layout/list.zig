@@ -13,6 +13,12 @@ pub fn integer(attribute: ?[]const u8) ?i32 {
     return std.fmt.parseInt(i32, value[0..end], 10) catch null;
 }
 
+pub const Ordinal = struct {
+    number: ?i32,
+    depth: usize,
+    gutter: usize,
+};
+
 pub const Counter = struct {
     current: i32,
     reversed: bool,

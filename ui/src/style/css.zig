@@ -113,7 +113,13 @@ pub fn resolveElementStyleMasked(
     mask: style_mod.StyleMask,
     default_display: style_mod.Display,
 ) ComputedStyle {
-    var result = ComputedStyle.initialFromParent(parent, default_display);
+    const initial = ComputedStyle.initialFromParent(parent, default_display);
+    return applyElementStyle(initial, table, classes, inline_style, mask);
+}
+
+/// Cascade authored styles over the user-agent defaults for an element.
+pub fn applyElementStyle(initial: ComputedStyle, table: *const StyleTable, classes: anytype, inline_style: ?*const Style, mask: style_mod.StyleMask) ComputedStyle {
+    var result = initial;
     for (classes) |class| {
         const id = classId(class);
         if (table.get(id)) |declaration| declaration.applyTo(&result);

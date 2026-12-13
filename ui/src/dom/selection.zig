@@ -550,7 +550,7 @@ pub fn markRow(node: *dom.Node) !void {
 
 const Rows = struct {
     fn collect(node: *dom.Node, allocator: std.mem.Allocator, rows: *std.ArrayList(*dom.Node)) !void {
-        if (node.computedStyle().user_select == .none) return;
+        if (node.hiddenByDisclosure() or node.computedStyle().user_select == .none) return;
         if (node.isSelectableTextRow()) {
             try rows.append(allocator, node);
             return;
@@ -568,7 +568,7 @@ pub fn apply(root: *dom.Node, selection: Selection) void {
 }
 
 fn applyRows(node: *dom.Node, selection: Selection, index: *usize) void {
-    if (node.computedStyle().user_select == .none and selection.nonempty()) return;
+    if (selection.nonempty() and (node.hiddenByDisclosure() or node.computedStyle().user_select == .none)) return;
     if (node.isSelectableTextRow()) {
         node.setTextSelection(if (selection.rowRange(index.*)) |range| .{ .range = range } else null);
         index.* += 1;
@@ -581,6 +581,7 @@ fn applyRows(node: *dom.Node, selection: Selection, index: *usize) void {
 /// A generated list marker belongs to the rendered selection but is absent
 /// from textContent. Use the same prefix for hits, word selection and copy.
 fn renderedRowText(row: *dom.Node, allocator: std.mem.Allocator) ![]u8 {
+    if (row.projectedText()) |text| return allocator.dupe(u8, text);
     const value = try row.textContentAlloc(allocator);
     const marker = row.listMarker();
     if (marker.len == 0) return value;
@@ -601,6 +602,10 @@ pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator)
         const value = try renderedRowText(row, allocator);
         defer allocator.free(value);
         const selected = try slice(value, range);
+        if (row.projectedText() != null) {
+            try out.appendSlice(allocator, selected);
+            continue;
+        }
         const start = @intFromPtr(selected.ptr) - @intFromPtr(value.ptr);
         var offset = row.listMarker().len;
         if (start < offset) try out.appendSlice(allocator, value[start..@min(offset, start + selected.len)]);
@@ -663,7 +668,8 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     const x = Unit.fromUsize(event.x);
     const y = Unit.fromUsize(event.y);
     var closest: ?usize = null;
-    var distance: i64 = std.math.maxInt(i64);
+    var vertical: i64 = std.math.maxInt(i64);
+    var horizontal: i64 = std.math.maxInt(i64);
     for (rows.items, 0..) |row, index| {
         const rect = row.boundingRect();
         const dy: i64 = if (y.raw < rect.y.raw)
@@ -672,10 +678,20 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
             @as(i64, y.raw) - @as(i64, rect.bottom().raw) + Unit.scale
         else
             0;
-        if (event.kind == .down and (dy != 0 or x.raw < rect.x.raw or x.raw >= rect.right().raw)) continue;
-        if (dy < distance) {
+        // Like WebKit's RenderBox::positionForPoint, prefer a containing
+        // child, then the nearest box. Keep terminal row order primary and
+        // distinguish side-by-side cells even while dragging outside one.
+        const dx: i64 = if (x.raw < rect.x.raw)
+            @as(i64, rect.x.raw) - @as(i64, x.raw)
+        else if (x.raw >= rect.right().raw)
+            @as(i64, x.raw) - @as(i64, rect.right().raw) + Unit.scale
+        else
+            0;
+        if (event.kind == .down and (dy != 0 or dx != 0)) continue;
+        if (dy < vertical or (dy == vertical and dx < horizontal)) {
             closest = index;
-            distance = dy;
+            vertical = dy;
+            horizontal = dx;
         }
     }
     const index = closest orelse {
@@ -860,7 +876,7 @@ pub const Controller = struct {
     }
 
     fn applyFlashRows(self: *Controller, node: *dom.Node, index: *usize) void {
-        if (self.flash.effect.active() and node.computedStyle().user_select == .none) return;
+        if (self.flash.effect.active() and (node.hiddenByDisclosure() or node.computedStyle().user_select == .none)) return;
         if (node.selectableTextRowInfo()) |info| {
             node.setTextFlash(self.flash.paint(index.*, info, 0, std.math.maxInt(usize)));
             index.* += 1;
@@ -893,7 +909,7 @@ pub const Controller = struct {
         while (child) |next| : (child = next.nextSibling()) {
             if (!next.isElement()) continue;
             const display = next.computedStyle().display;
-            if (display == .block or display == .list_item) {
+            if (display == .block or display == .list_item or display == .table or display == .table_row_group or display == .table_row or display == .table_cell) {
                 has_block_child = true;
                 try markImplicitRows(next);
             }

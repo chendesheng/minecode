@@ -196,6 +196,7 @@ test "DOM select: input and change events bubble in order" {
             self.sequence[self.len] = switch (event.kind) {
                 .input => 'i',
                 .change => 'c',
+                .toggle => 't',
             };
             self.phases[self.len] = event.phase;
             self.len += 1;

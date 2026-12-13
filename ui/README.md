@@ -69,6 +69,12 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   attached box tree; boxes carry `needs_layout`, and the tree carries
   `needs_rebuild` / `needs_layout`. There is no document-level revision or
   dirty flag.
+- Native `table` elements share columns across `thead`, `tbody` and `tfoot`.
+  Rows grow with wrapped cells. The solver supports automatic layout with
+  one cell per column and a shared terminal grid. Virtual rows can reuse
+  the widths from `ui.table.project`. Headings, paragraphs, quotes,
+  definition lists, rules, code, keycaps and inline formatting have typed
+  DOM tags. Clicking a `summary` toggles its enclosing `details`.
 - A fixed-point CSS layout pass with the box model: content `width`/`height`,
   margin, padding and border widths, box-drawing borders with an optional
   cell-border protocol path (the host probes the terminal; unsupported
@@ -97,7 +103,7 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   Bare text in a flex container becomes an anonymous flex item. `order` sorts
   the derived box children, so layout, paint order and hit testing agree.
   `min_width`/`max_width` clamp content-box widths; there is no
-  `min-height`/`max-height`, grid or table layout. Inline line boxes follow CSS
+  `min-height`/`max-height` or grid layout. Inline line boxes follow CSS
   text flow and wrap at UAX #14 opportunities. See the limitations below.
 - A reusable two-axis `ScrollView` for content that can overflow: a clipped
   viewport, whole-cell translated content, optional vertical and horizontal
@@ -638,7 +644,7 @@ min-content floor, so shrunk items can overlap unless `overflow` clips them;
 percentages are supported for sizes, `min_width`/`max_width` and `flex_basis`,
 not gaps; baseline alignment uses the first text row and falls back to
 flex-start under `wrap-reverse`; `position: fixed` resolves like `absolute`;
-and there is no grid, table layout or z-index compositing. Text inside flex
+and there is no grid or z-index compositing. Text inside flex
 items wraps at the item's resolved content width.
 
 Scrolling is opt-in: `ui.ScrollView` handles arbitrary content on both axes

@@ -305,6 +305,14 @@ fn paintBoxContent(
 
             const child_clip = state.clip;
 
+            // Table rules, horizontal rules and disclosure markers belong to
+            // the element's box, outside its selectable text children.
+            if (visible and current.text_fragments.len != 0) {
+                var decoration = own;
+                if (style.border_color) |color| decoration.fg = cell.packColor(color);
+                for (current.text_fragments) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip);
+            }
+
             if (visible and style.display == .list_item) if (borders.tree.list_markers.get(current)) |marker| {
                 drawSelectableText(doc, current, grid, .{
                     .text = marker.text,

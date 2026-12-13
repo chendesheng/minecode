@@ -31,7 +31,6 @@
 //! is kept for the future incremental pass.
 
 const std = @import("std");
-const css = @import("../style/css.zig");
 const dom = @import("../dom/dom.zig");
 const list = @import("list.zig");
 const image_loader = @import("../image/loader.zig");
@@ -724,14 +723,7 @@ fn elementStyle(
     node: *dom.Node,
     element: *dom.Element,
 ) style_mod.ComputedStyle {
-    var computed = css.resolveElementStyleMasked(
-        inherited,
-        &node.document.class_styles,
-        node.classList(),
-        element.inline_style,
-        element.style_mask,
-        dom.defaultDisplay(element.tag),
-    );
+    var computed = node.resolveStyle(inherited, element);
     // CSS Display blockifies out-of-flow boxes: an absolutely positioned span
     // establishes a block formatting context for its inline content, so its
     // text children form one inline run instead of one block per text node.
@@ -932,16 +924,21 @@ fn deriveListMarkers(tree: *BoxTree, parent: *LayoutBox) !void {
     for (parent.children.items) |child| {
         if (child.style.display != .list_item) continue;
         const item = child.owner.?;
-        const number = if (ordered) counter.next(list.integer(item.getAttribute("value"))) else null;
-        const label = try list.marker(allocator, number, depth);
+        const ordinal = item.listOrdinal() orelse list.Ordinal{
+            .number = if (ordered) counter.next(list.integer(item.getAttribute("value"))) else null,
+            .depth = depth,
+            .gutter = 0,
+        };
+        const label = try list.marker(allocator, ordinal.number, ordinal.depth);
         const width = item.document.measureText(label);
         try tree.list_markers.put(allocator, child, .{ .text = label, .width = Unit.fromUsize(width) });
-        gutter = @max(gutter, width);
+        gutter = @max(gutter, width, ordinal.gutter);
     }
     for (parent.children.items) |child| {
         const marker = tree.list_markers.getPtr(child) orelse continue;
-        marker.text = try list.alignMarker(allocator, marker.text, marker.width.snap(), gutter);
-        marker.width = Unit.fromUsize(gutter);
+        const item_gutter = if (child.owner.?.listOrdinal()) |o| @max(o.gutter, marker.width.snap()) else gutter;
+        marker.text = try list.alignMarker(allocator, marker.text, marker.width.snap(), item_gutter);
+        marker.width = Unit.fromUsize(item_gutter);
         child.style.padding.left = child.style.padding.left.add(marker.width);
     }
 }
@@ -965,6 +962,7 @@ fn collectChildren(
 
     var child = dom_parent.first_child;
     while (child) |node| : (child = node.next) {
+        if (node.hiddenByDisclosure()) continue;
         switch (node.kind) {
             .text => {
                 const box = try createTextBox(tree, parent, node, node.asText(), inherited, paint_delta);
@@ -1002,7 +1000,7 @@ fn collectChildren(
                             try populateBox(tree, box, node, element, &computed, paint_delta);
                         }
                     },
-                    .block, .list_item, .flex => {
+                    .block, .list_item, .table, .table_row_group, .table_row, .table_cell, .flex => {
                         if (computed.display == .list_item) has_list_items = true;
                         try flushRun(tree, parent, run, inherited);
                         const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
@@ -1043,9 +1041,16 @@ fn populateBox(
         if (alt.len > 0) try appendAltTextBox(tree, box, alt, computed, paint_delta);
         return;
     }
-    if (node.first_child == null) return;
+    if (element.tag == .br) {
+        var newline = computed.*;
+        newline.white_space = .pre_wrap;
+        try appendAltTextBox(tree, box, "\n", &newline, paint_delta);
+        return;
+    }
+    if (element.tag == .q and node.quoteEdges().start) try appendAltTextBox(tree, box, dom.open_quote, computed, paint_delta);
     var sub_run: std.ArrayList(*LayoutBox) = .empty;
-    try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+    if (node.first_child != null) try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+    if (element.tag == .q and node.quoteEdges().end) try appendAltTextBox(tree, box, dom.close_quote, computed, paint_delta);
 }
 
 /// The alt-text fallback has no DOM node of its own (browsers do not expose alt

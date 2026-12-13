@@ -40,7 +40,65 @@ pub const FocusDirection = event.FocusDirection;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
 
-pub const Tag = enum { div, span, generic, footer, img, button, input, select, option, ul, ol, li };
+pub fn disclosure(open: bool) []const u8 {
+    return if (open) "▾ " else "▸ ";
+}
+pub const quote_prefix = "│ ";
+pub const keycap_padding = " ";
+pub const QuoteEdges = struct { start: bool = true, end: bool = true };
+pub const open_quote = "“";
+pub const close_quote = "”";
+
+pub const Tag = enum {
+    div,
+    span,
+    generic,
+    footer,
+    img,
+    button,
+    input,
+    select,
+    option,
+    ul,
+    ol,
+    li,
+    table,
+    thead,
+    tbody,
+    tfoot,
+    tr,
+    th,
+    td,
+    caption,
+    p,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    blockquote,
+    hr,
+    br,
+    pre,
+    code,
+    kbd,
+    q,
+    a,
+    strong,
+    em,
+    del,
+    u,
+    mark,
+    small,
+    sup,
+    sub,
+    dl,
+    dt,
+    dd,
+    details,
+    summary,
+};
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
 /// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
@@ -115,6 +173,7 @@ pub const NodeRareData = struct {
     image: ?Image = null,
     tag_data: ?Element.TagData = null,
     selectable_text_row: ?@import("selection.zig").RowInfo = null,
+    projected_text: ?[]u8 = null,
     text_flash: ?@import("selection.zig").Paint = null,
     text_selection: ?@import("selection.zig").Paint = null,
 
@@ -126,11 +185,14 @@ pub const NodeRareData = struct {
         }
         if (self.tag_data) |data| {
             if (data == .image_key) alloc.free(data.image_key);
+            if (data == .table_row) alloc.free(data.table_row.widths);
         }
         self.hover_style = null;
         self.image = null;
         self.tag_data = null;
         self.selectable_text_row = null;
+        if (self.projected_text) |text| alloc.free(text);
+        self.projected_text = null;
         if (self.text_flash != null) doc.selected_text_rows -= 1;
         self.text_flash = null;
         if (self.text_selection != null) doc.selected_text_rows -= 1;
@@ -164,7 +226,9 @@ pub const NodeRareData = struct {
         }
         if (self.tag_data) |data| {
             if (data == .image_key) allocator.free(data.image_key);
+            if (data == .table_row) allocator.free(data.table_row.widths);
         }
+        if (self.projected_text) |text| allocator.free(text);
         self.listeners.deinit(allocator);
         self.attributes.deinit(allocator);
         self.extra_classes.deinit(allocator);
@@ -172,11 +236,22 @@ pub const NodeRareData = struct {
     }
 };
 
+/// Geometry of one visible line from a measured table. Only virtual views
+/// need this, ordinary tr elements participate in the enclosing table.
+pub const TableRow = struct {
+    kind: enum { top, middle, bottom, header, body },
+    widths: []const usize,
+};
+
 pub const Element = struct {
-    /// Only checkbox inputs and images with a source need this rare data.
+    /// Tag-specific data lives outside the common node allocation.
     const TagData = union(enum) {
         checkbox: CheckboxState,
         image_key: []u8,
+        table_row: TableRow,
+        quote_edges: QuoteEdges,
+        summary_marker,
+        list_marker: @import("../layout/list.zig").Ordinal,
     };
 
     /// Out-of-line pooled inline style declaration (null when unset/empty).
@@ -400,14 +475,7 @@ pub const Document = struct {
         return switch (node.kind) {
             .element => blk: {
                 const element = node.asElementConst();
-                break :blk css.resolveElementStyleMasked(
-                    &parent_style,
-                    &self.class_styles,
-                    node.classList(),
-                    element.inline_style,
-                    element.style_mask,
-                    defaultDisplay(element.tag),
-                );
+                break :blk node.resolveStyle(&parent_style, element);
             },
             .text => parent_style,
         };
@@ -600,7 +668,7 @@ pub const Document = struct {
                 .document = self,
                 .kind = .element,
             },
-            .element = .{ .tag = tag },
+            .element = .{ .tag = tag, .focusable = tag == .summary },
         };
         self.live_node_count += 1;
         return &wrapper.node;
@@ -986,6 +1054,20 @@ pub const Node = struct {
         (try self.ensureRare()).selectable_text_row = info;
     }
 
+    /// Virtual rows can include generated columns absent from textContent.
+    /// Retain the logical row for hit testing and selection until recycled.
+    pub fn setProjectedText(self: *Node, value: []const u8) !void {
+        const rare = try self.ensureRare();
+        const allocator = self.document.allocator;
+        const owned = try allocator.dupe(u8, value);
+        if (rare.projected_text) |old| allocator.free(old);
+        rare.projected_text = owned;
+    }
+
+    pub fn projectedText(self: *const Node) ?[]const u8 {
+        return if (self.rare) |rare| rare.projected_text else null;
+    }
+
     pub fn isSelectableTextRow(self: *const Node) bool {
         return self.selectableTextRowInfo() != null;
     }
@@ -1046,6 +1128,59 @@ pub const Node = struct {
 
     /// The computed style for this node and its ancestor declarations. Walks
     /// to the root, so prefer box styles inside layout/paint hot paths.
+    /// Terminal user-agent defaults, applied before authored classes and
+    /// inline declarations. WebKit html.css lengths map to whole cells.
+    pub fn resolveStyle(self: *const Node, parent_style: *const style_mod.ComputedStyle, element: *const Element) style_mod.ComputedStyle {
+        var result = style_mod.ComputedStyle.initialFromParent(parent_style, defaultDisplay(element.tag));
+        switch (element.tag) {
+            .h1, .h2, .h3, .h4, .h5, .h6, .strong, .dt => result.bold = true,
+            .th, .td => {
+                if (element.tag == .th) result.bold = true;
+                result.padding.left = style_mod.LayoutUnit.one;
+                result.padding.right = style_mod.LayoutUnit.one;
+            },
+            .em => result.italic = true,
+            .u => result.underline = true,
+            .del => result.strikethrough = true,
+            .small => result.dim = true,
+            .pre => result.white_space = .pre,
+            .caption => result.text_align = .center,
+            .blockquote, .dd => result.padding.left = style_mod.LayoutUnit.fromUsize(2),
+
+            .kbd => {
+                result.padding.left = style_mod.LayoutUnit.fromUsize(keycap_padding.len);
+                result.padding.right = result.padding.left;
+            },
+            .hr => result.height = .{ .cells = style_mod.LayoutUnit.one },
+            else => {},
+        }
+        if (self.isSummary() or self.hasSummaryMarker()) {
+            result.padding.left = style_mod.LayoutUnit.fromUsize(2);
+            result.pointer = .pointer;
+        }
+        return css.applyElementStyle(result, &self.document.class_styles, self.classList(), element.inline_style, element.style_mask);
+    }
+
+    pub fn isTag(self: *const Node, tag: Tag) bool {
+        return self.isElement() and self.asElementConst().tag == tag;
+    }
+
+    pub fn hiddenByDisclosure(self: *const Node) bool {
+        const parent_node = self.parent orelse return false;
+        return parent_node.isTag(.details) and parent_node.getAttribute("open") == null and !self.isSummary();
+    }
+
+    pub fn isSummary(self: *const Node) bool {
+        if (!self.isTag(.summary)) return false;
+        const parent_node = self.parent orelse return false;
+        if (!parent_node.isTag(.details)) return false;
+        var child = parent_node.firstChild();
+        while (child) |node| : (child = node.nextSibling()) {
+            if (node.isTag(.summary)) return node == self;
+        }
+        return false;
+    }
+
     pub fn computedStyle(self: *const Node) style_mod.ComputedStyle {
         return self.document.computedStyle(self);
     }
@@ -1228,6 +1363,73 @@ pub const Node = struct {
             .element => {},
         }
         self.document.notifyMutation(self, .style);
+    }
+
+    /// The ordinal is supplied by a virtual list whose siblings may be offscreen.
+    pub fn setListOrdinal(self: *Node, ordinal: @import("../layout/list.zig").Ordinal) !void {
+        const rare = try self.ensureRare();
+        std.debug.assert(rare.tag_data == null or rare.tag_data.? == .list_marker);
+        rare.tag_data = .{ .list_marker = ordinal };
+        self.document.notifyMutation(self, .style);
+    }
+
+    pub fn listOrdinal(self: *const Node) ?@import("../layout/list.zig").Ordinal {
+        const rare = self.rare orelse return null;
+        const data = rare.tag_data orelse return null;
+        return if (data == .list_marker) data.list_marker else null;
+    }
+
+    /// A virtual summary uses display:contents and projects its marker
+    /// onto the first visible line only when that line starts the summary.
+    pub fn setSummaryMarker(self: *Node) !void {
+        const rare = try self.ensureRare();
+        std.debug.assert(rare.tag_data == null or rare.tag_data.? == .summary_marker);
+        rare.tag_data = .summary_marker;
+        self.document.notifyMutation(self, .style);
+    }
+
+    fn hasSummaryMarker(self: *const Node) bool {
+        const rare = self.rare orelse return false;
+        const data = rare.tag_data orelse return false;
+        return data == .summary_marker;
+    }
+
+    pub fn summaryOwner(self: *const Node) ?*const Node {
+        if (self.isSummary()) return self.parent;
+        if (!self.hasSummaryMarker()) return null;
+        var parent_node = self.parent;
+        while (parent_node) |node| : (parent_node = node.parent) {
+            if (node.isSummary()) return node.parent;
+        }
+        return null;
+    }
+
+    /// Virtualized inline fragments only generate quotes at their true ends.
+    pub fn setQuoteEdges(self: *Node, edges: QuoteEdges) !void {
+        std.debug.assert(self.isTag(.q));
+        (try self.ensureRare()).tag_data = .{ .quote_edges = edges };
+        self.document.notifyMutation(self, .style);
+    }
+
+    pub fn quoteEdges(self: *const Node) QuoteEdges {
+        const rare = self.rare orelse return .{};
+        const data = rare.tag_data orelse return .{};
+        return if (data == .quote_edges) data.quote_edges else .{};
+    }
+
+    pub fn setTableRow(self: *Node, row: TableRow) !void {
+        std.debug.assert(self.isTag(.tr));
+        const rare = try self.ensureRare();
+        const widths = try self.document.allocator.dupe(usize, row.widths);
+        if (self.tableRow()) |old| self.document.allocator.free(old.widths);
+        rare.tag_data = .{ .table_row = .{ .kind = row.kind, .widths = widths } };
+        self.document.notifyMutation(self, .style);
+    }
+
+    pub fn tableRow(self: *const Node) ?TableRow {
+        const rare = self.rare orelse return null;
+        const data = rare.tag_data orelse return null;
+        return if (data == .table_row) data.table_row else null;
     }
 
     pub fn imageKey(self: *const Node) ?[]const u8 {
@@ -2019,9 +2221,13 @@ fn hasClassId(items: []const u16, id: u16) bool {
 /// keeps them out of layout and a widget renders the list.
 pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
-        .div, .generic, .footer, .ul, .ol => .block,
+        .div, .generic, .footer, .ul, .ol, .p, .h1, .h2, .h3, .h4, .h5, .h6, .blockquote, .hr, .pre, .dl, .dt, .dd, .details, .summary, .caption => .block,
+        .table => .table,
+        .thead, .tbody, .tfoot => .table_row_group,
+        .tr => .table_row,
+        .th, .td => .table_cell,
         .li => .list_item,
-        .span, .img => .inline_,
+        .span, .img, .a, .strong, .em, .del, .u, .mark, .small, .sup, .sub, .code, .kbd, .q, .br => .inline_,
         .button, .input, .select => .inline_block,
         .option => .none,
     };

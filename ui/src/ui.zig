@@ -28,6 +28,7 @@ pub const input = @import("terminal/input.zig");
 pub const inputbox = @import("widgets/inputbox.zig");
 pub const layout = @import("layout/layout.zig");
 pub const linebreak = @import("layout/linebreak.zig");
+pub const table = @import("layout/table.zig");
 pub const list = @import("layout/list.zig");
 pub const paint = @import("render/paint.zig");
 pub const pointer = @import("terminal/pointer.zig");

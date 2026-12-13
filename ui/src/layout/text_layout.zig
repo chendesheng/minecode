@@ -61,7 +61,7 @@ pub const AtomicLeaf = struct {
 /// horizontal margin/padding/border to the line and lets layout.zig build the
 /// element's per-line fragments.
 pub const EdgeLeaf = struct {
-    box: *box.LayoutBox,
+    box: ?*box.LayoutBox = null,
     margin: Unit = Unit.zero,
     border: Unit = Unit.zero,
     padding: Unit = Unit.zero,

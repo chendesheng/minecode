@@ -130,7 +130,7 @@ pub const Pointer = enum {
 };
 
 pub const Position = enum { static, relative, absolute, fixed };
-pub const Display = enum { block, list_item, inline_, inline_block, flex, inline_flex, contents, none };
+pub const Display = enum { block, list_item, table, table_row_group, table_row, table_cell, inline_, inline_block, flex, inline_flex, contents, none };
 pub const Overflow = enum { visible, hidden, clip };
 /// CSS text-overflow affects only the painting of horizontally overflowing inline content.
 pub const TextOverflow = enum { clip, ellipsis };

@@ -38,10 +38,18 @@ An explicit `false` clears an inherited paint attribute. `background` is never
 inherited.
 
 Initial values are the previous `Style` defaults. The default `display`
-depends on the tag. `div`, `generic`, `ul` and `ol` use `.block`, `li` uses
-`.list_item`, and `span` and `img` are inline. Setting an item to `.block`
-suppresses its generated marker. The terminal default for `border_style`
-is `single` (a deviation from CSS `none`).
+depends on the tag. Headings, paragraphs, preformatted blocks, lists,
+blockquotes, rules and disclosures use `.block`. Each `li` uses `.list_item`.
+Setting it to `.block` suppresses its generated marker. Table, section, row
+and cell elements use `.table`, `.table_row_group`, `.table_row` and
+`.table_cell`. Text formatting tags, anchors, images and `br` remain inline.
+`Node.resolveStyle` applies terminal user-agent defaults before authored
+classes and inline declarations. These include bold headings and header
+cells, preserved whitespace in `pre`, and horizontal padding in `kbd`,
+`th` and `td`. The first `summary` in a `details` reserves two cells for its
+triangle and spacing. The box tree skips the other children while the
+`open` attribute is absent. Their DOM nodes and authored styles are retained.
+The terminal default for `border_style` is `single` (a deviation from CSS `none`).
 
 CSS Display blockification follows the box derivation: an inline-level child of
 a flex container, and an absolutely positioned inline box, is laid out as a

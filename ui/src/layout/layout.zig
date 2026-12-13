@@ -27,6 +27,7 @@
 
 const std = @import("std");
 const box = @import("box.zig");
+const table = @import("table.zig");
 const dom = @import("../dom/dom.zig");
 const image_mod = @import("../terminal/image.zig");
 const linebreak = @import("linebreak.zig");
@@ -1082,7 +1083,22 @@ fn layoutElement(
     if (style.display == .list_item) {
         if (ctx.list_markers.getPtr(current)) |marker| marker.line_offset = Unit.zero;
     }
-    if (isFlexContainer(style)) {
+    if (style.display == .table) {
+        const grid = try table.Grid.solve(ctx.allocator, ctx.doc, current, content_width.snap(), style.width != .auto or forced.width != null);
+        if (style.width == .auto and forced.width == null) {
+            content_width = Unit.fromUsize(grid.width);
+            current.rect.w = content_width.add(extra_width);
+            current.padding_rect = current.rect.inset(border);
+            current.content_rect = current.padding_rect.inset(padding);
+        }
+        const used_height = try layoutTable(ctx, current, grid, null);
+        if (height_auto) content_height = used_height;
+    } else if (style.display == .table_row and current.owner != null and current.owner.?.tableRow() != null) {
+        const fragment = current.owner.?.tableRow().?;
+        const grid = try table.Grid.single(ctx.allocator, current, fragment);
+        const used_height = try layoutTable(ctx, current, grid, fragment);
+        if (height_auto) content_height = used_height;
+    } else if (isFlexContainer(style)) {
         const used_height = try layoutFlex(
             ctx,
             current,
@@ -1108,7 +1124,105 @@ fn layoutElement(
         current.content_rect = current.padding_rect.inset(padding);
     }
 
+    if (current.owner) |node| {
+        if (node.isTag(.hr) and current.content_rect.w.raw > 0) {
+            const width = current.content_rect.w;
+            current.text_fragments = try ctx.allocator.dupe(box.TextFragment, &.{.{
+                .x = current.content_rect.x,
+                .y = current.content_rect.y,
+                .width = width,
+                .text = try table.horizontalRule(ctx.allocator, width.snap()),
+            }});
+        } else if (node.isTag(.blockquote) or node.summaryOwner() != null) {
+            const quote = node.isTag(.blockquote);
+            const count = if (quote) content_height.snap() else @min(1, content_height.snap());
+            const glyph = std.mem.trimEnd(u8, if (quote) dom.quote_prefix else dom.disclosure(node.summaryOwner().?.getAttribute("open") != null), " ");
+            const fragments = try ctx.allocator.alloc(box.TextFragment, count);
+            for (fragments, 0..) |*fragment, i| fragment.* = .{
+                .text = glyph,
+                .x = current.padding_rect.x,
+                .y = current.content_rect.y.add(Unit.fromUsize(i)),
+                .width = Unit.one,
+            };
+            current.text_fragments = fragments;
+        }
+    }
     return .{ .width = content_width.add(extra_width), .height = content_height.add(extra_height) };
+}
+
+fn setTableRect(current: *LayoutBox, rect: Rect) void {
+    current.rect = rect;
+    current.padding_rect = rect;
+    current.content_rect = rect;
+}
+
+fn layoutTable(ctx: *LayoutContext, current: *LayoutBox, grid: table.Grid, fragment: ?dom.TableRow) LayoutError!Unit {
+    current.text_fragments = &.{};
+    const origin = current.content_rect;
+    const width = Unit.fromUsize(grid.width);
+    if (fragment) |piece| switch (piece.kind) {
+        .top, .middle, .bottom => {
+            const line = try grid.rule(ctx.allocator, switch (piece.kind) {
+                .top => .top,
+                .middle => .middle,
+                else => .bottom,
+            });
+            current.text_fragments = try ctx.allocator.dupe(box.TextFragment, &.{.{ .x = origin.x, .y = origin.y, .width = width, .text = line }});
+            return Unit.one;
+        },
+        else => {},
+    };
+    if (grid.rows.len == 0) return Unit.zero;
+    var y = origin.y;
+    var borders: std.ArrayList(box.TextFragment) = .empty;
+    for (current.children.items) |group| {
+        if (group.style.display == .table_row_group) setTableRect(group, .{});
+    }
+    for (grid.rows, 0..) |row, index| {
+        if (fragment == null and (index == 0 or (grid.rows[index - 1].header and !row.header))) {
+            try borders.append(ctx.allocator, .{
+                .x = origin.x,
+                .y = y,
+                .width = width,
+                .text = try grid.rule(ctx.allocator, if (index == 0) .top else .middle),
+            });
+            y = y.add(Unit.one);
+        }
+        var height = Unit.one;
+        var x = origin.x;
+        const count = @min(grid.widths.len, row.cells.len);
+        for (grid.widths[0..count], row.cells[0..count]) |w, cell| {
+            const span = Unit.fromUsize(w);
+            // The cell owns both insets. A drag starting just past its last
+            // glyph must still hit that cell, including in the last column.
+            const size = try layoutElement(ctx, cell, x.add(Unit.one), y, .{ .width = span, .owner_width = span, .width_sizing = .definite }, .{ .width = span });
+            height = height.max(size.height);
+            x = x.add(Unit.fromUsize(w + 3));
+        }
+        for (row.cells) |cell| {
+            cell.rect.h = height;
+            cell.padding_rect.h = height;
+            cell.content_rect.h = height;
+        }
+        if (fragment == null) setTableRect(row.node, .{ .x = origin.x, .y = y, .w = width, .h = height });
+        if (row.group) |group| setTableRect(group, Rect.unite(group.rect, row.node.rect));
+        for (0..height.snap()) |offset| {
+            const line = y.add(Unit.fromUsize(offset));
+            x = origin.x;
+            try borders.append(ctx.allocator, .{ .x = x, .y = line, .width = Unit.one, .text = "│" });
+            for (grid.widths) |w| {
+                x = x.add(Unit.fromUsize(w + 3));
+                try borders.append(ctx.allocator, .{ .x = x, .y = line, .width = Unit.one, .text = "│" });
+            }
+        }
+        y = y.add(height);
+    }
+    if (fragment == null) {
+        try borders.append(ctx.allocator, .{ .x = origin.x, .y = y, .width = width, .text = try grid.rule(ctx.allocator, .bottom) });
+        y = y.add(Unit.one);
+    }
+    current.text_fragments = borders.items;
+    return y.sub(origin.y);
 }
 
 const FlexItem = struct {

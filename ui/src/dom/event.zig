@@ -359,10 +359,10 @@ pub const FocusEvent = struct {
     }
 };
 
-pub const UiEventKind = enum { input, change };
+pub const UiEventKind = enum { input, change, toggle };
 
-/// A bubbling value-change event, the small subset of the DOM `Event` used by
-/// form controls. A user changing a select's selection dispatches `input` and
+/// Value-change events bubble. A disclosure toggle only captures and
+/// runs at the target. A user changing a select's selection dispatches `input` and
 /// then `change` on the select element, both of which bubble like their DOM
 /// counterparts; programmatic `selectedIndex`/`value` changes do not fire.
 pub const UiEvent = struct {
@@ -513,6 +513,7 @@ pub const Listener = struct {
     focus_out: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
     input: ?*const fn (context: ?*anyopaque, event: *UiEvent) void = null,
     change: ?*const fn (context: ?*anyopaque, event: *UiEvent) void = null,
+    toggle: ?*const fn (context: ?*anyopaque, event: *UiEvent) void = null,
 
     /// DOM `removeEventListener` identity: same callback, context and phase.
     pub fn eql(a: Listener, b: Listener) bool {
@@ -530,7 +531,8 @@ pub const Listener = struct {
             a.focus_in == b.focus_in and
             a.focus_out == b.focus_out and
             a.input == b.input and
-            a.change == b.change;
+            a.change == b.change and
+            a.toggle == b.toggle;
     }
 };
 
@@ -591,7 +593,7 @@ pub fn dispatchEvent(document: *dom.Document, event: *KeyEvent) void {
     _ = dispatchEventInFocusScope(document, event, null);
 }
 
-/// Dispatches one bubbling `input` or `change` event at `target`.
+/// Dispatch a control event at its target.
 pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
     const lifetime = target.document.currentGeneration();
     _ = target.retain();
@@ -607,7 +609,7 @@ pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
     if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchUiAtTarget(target, &event);
     if (!lifetime.isCurrent()) return;
-    if (!event.propagation_stopped) dispatchUiBubble(target, &event);
+    if (!event.propagation_stopped and kind != .toggle) dispatchUiBubble(target, &event);
 }
 
 /// The user changed a form control's value: fire `input` and then `change`,
@@ -680,6 +682,7 @@ fn invokeUiListener(listener: Listener, event: *UiEvent) void {
     const handler = switch (event.kind) {
         .input => listener.input,
         .change => listener.change,
+        .toggle => listener.toggle,
     } orelse return;
     handler(listener.context, event);
 }
@@ -793,8 +796,9 @@ fn invokeKeyListeners(node: *dom.Node, event: *KeyEvent, capture: bool) void {
 fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node) bool {
     if (event.mods.ctrl or event.mods.alt) return false;
     if (event.target) |target| {
-        if (target.isCheckbox() and !target.isDisabled()) {
+        if ((target.isCheckbox() and !target.isDisabled()) or target.isSummary()) {
             const space = switch (event.key) {
+                .enter => target.isSummary(),
                 .char => |ch| ch == ' ',
                 .text => |text| std.mem.eql(u8, text, " "),
                 else => false,
@@ -861,6 +865,23 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
             if (event.default_prevented) input.setChecked(previous) else if (input.isChecked() != previous) dispatchInputChange(input);
         }
     } else if (!event.default_prevented) {
+        if (event.kind == .click and event.button == .left) {
+            var current: ?*dom.Node = target;
+            while (current) |node| : (current = node.parent) {
+                if (node.isTag(.a) or node.isTag(.button) or node.isTag(.input)) break;
+                if (!node.isSummary() or !node.asElement().focusable) continue;
+                const details = node.parent.?;
+                if (details.getAttribute("open") != null) details.removeAttribute("open") else details.setAttribute("open", "") catch return;
+                // The terminal dispatches the toggle after the default action,
+                // without the browser's deferred toggle task queue.
+                if (document.text_selection.scope) |scope| {
+                    if (commonInclusiveAncestor(scope, details) == scope) document.text_selection.clear();
+                }
+                dispatchUiEvent(details, .toggle);
+                if (!lifetime.isCurrent()) return;
+                break;
+            }
+        }
         // Complete the press focus action first: a non-focusable text
         // element may use its enclosing focusable container.
         runMouseDefaultAction(document, event);
@@ -1100,12 +1121,14 @@ pub fn clearDetachedFocus(document: *dom.Document) void {
 pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     if (!node.isElement()) return false;
     if (!node.asElementConst().focusable or (node.isCheckbox() and node.isDisabled())) return false;
+    if (node.isTag(.summary) and !node.isSummary()) return false;
     const root = document.root orelse return false;
 
     var visibility: ?style_mod.Visibility = null;
     var connected = false;
     var current: ?*const dom.Node = node;
     while (current) |candidate| : (current = candidate.parent) {
+        if (candidate.hiddenByDisclosure()) return false;
         if (candidate == root) connected = true;
         if (candidate.isElement()) {
             const element = candidate.asElementConst();
@@ -1266,7 +1289,7 @@ const FocusSearch = struct {
     dom_chosen_order: usize = 0,
 
     fn walk(self: *FocusSearch, node: *dom.Node, inherited_hidden: bool, inherited_visibility: style_mod.Visibility) void {
-        var hidden = inherited_hidden;
+        var hidden = inherited_hidden or node.hiddenByDisclosure();
         var visibility = inherited_visibility;
         if (node.isElement()) {
             const element = node.asElementConst();
@@ -1289,7 +1312,9 @@ const FocusSearch = struct {
                     )) |own_vis| {
                         visibility = own_vis;
                     }
-                    if (element.focusable and element.tab_index >= 0 and visibility == .visible) {
+                    if (element.focusable and element.tab_index >= 0 and visibility == .visible and
+                        (element.tag != .summary or node.isSummary()))
+                    {
                         self.consider(node, element.tab_index, current_order);
                     }
                 }
