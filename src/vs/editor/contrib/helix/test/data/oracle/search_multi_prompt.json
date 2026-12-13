@@ -1,0 +1,99 @@
+{
+  "case": "search_multi_prompt",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "%",
+    "s",
+    "a",
+    "b",
+    "<CR>",
+    "/",
+    "y",
+    "y",
+    "<CR>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "ab xx ab yy ab\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            11
+          ],
+          "cursors": [
+            [
+              1,
+              8
+            ],
+            [
+              1,
+              11
+            ],
+            [
+              1,
+              14
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 3,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                7
+              ],
+              "head": [
+                1,
+                9
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                10
+              ],
+              "head": [
+                1,
+                12
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                13
+              ],
+              "head": [
+                1,
+                15
+              ]
+            }
+          ],
+          "text": "ab xx ab yy ab\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

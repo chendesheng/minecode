@@ -477,7 +477,7 @@ test "Helix: Ctrl-o, Ctrl-i and Ctrl-s use the history service" {
     try std.testing.expectEqual(@as(usize, 1), h.history.records);
 }
 
-test "Helix: Alt-* sets a raw regex search" {
+test "Helix: Alt-* sets the search pattern without word boundaries" {
     const h = try Harness.init(std.testing.allocator, "foo");
     defer h.deinit();
     try h.sendChar('%');
@@ -552,12 +552,12 @@ test "Helix: Shift-Tab inserts a tab in insert mode" {
     try h.expectValue("\tabc");
 }
 
-test "Helix: Alt-* keeps the selection as a raw regex" {
+test "Helix: Alt-* escapes regex metacharacters in the search pattern" {
     const h = try Harness.init(std.testing.allocator, "a.c");
     defer h.deinit();
     try h.sendChar('%');
     try h.sendAlt('*');
-    try std.testing.expectEqualStrings("a.c", h.engine.last_search.items);
+    try std.testing.expectEqualStrings("a\\.c", h.engine.last_search.items);
 }
 
 test "Helix: tree-sitter-only text objects report a message" {

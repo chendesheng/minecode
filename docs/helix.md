@@ -89,8 +89,10 @@ projection belong to the editor:
   matches while the prompt is edited: the selection moves to the match (or,
   in select mode, is extended with it) and every match is highlighted with the
   Ctrl+F find-match colors. `Enter` commits and `Esc` restores the prompt-start
-  selections and the previous pattern's highlights; `n`/`N` keep the current
-  match emphasized. `ITextEditor` is the only editor surface the engine sees.
+  selections and the previous pattern's highlights. Searches start at the
+  end of the primary selection for forward matches and its start for backward
+  matches. They preserve its direction and keep the other selections.
+  `ITextEditor` is the only editor surface the engine sees.
 
 There is no Helix-owned undo history. The engine owns the canonical selection
 set; the editor stores only its rendered projection, and the engine reconciles
@@ -196,8 +198,12 @@ Changes:
   not centered. Escape, Tab or scrolling closes the hints and restores the
   editor cursor.
 - `"` selects a register; `Q` starts/stops macro recording and `q` replays.
-- `/`, `?` (incremental, with match highlighting), `n`, `N`, `*`
-  (word-boundary search), `Alt-*` (raw selection regex).
+- `/` searches forward and `?` searches backward with live highlighting.
+  `n` always moves forward and `N` always moves backward. In Select mode
+  each step adds a match, including every step of a counted search.
+- `*` and `Alt-*` set a literal search pattern from the selections without
+  jumping to another match. `*` adds word boundaries where the selected
+  text starts or ends at one. `Alt-*` also matches inside words.
 
 Unavailable commands report a status message instead of silently diverging:
 `Alt-u`/`Alt-U` (history tree), shell pipe/insert keys (`|`, `!`, `$`,

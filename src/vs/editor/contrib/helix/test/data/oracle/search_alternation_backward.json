@@ -1,0 +1,92 @@
+{
+  "case": "search_alternation_backward",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "7",
+    "l",
+    "<Esc>",
+    "s",
+    "r",
+    "e",
+    "d",
+    "|",
+    "b",
+    "l",
+    "u",
+    "e",
+    "<CR>",
+    "*",
+    "N"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "red blue green blue red\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            23
+          ],
+          "cursors": [
+            [
+              1,
+              8
+            ],
+            [
+              1,
+              23
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 2,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                1,
+                9
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                21
+              ],
+              "head": [
+                1,
+                24
+              ]
+            }
+          ],
+          "text": "red blue green blue red\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

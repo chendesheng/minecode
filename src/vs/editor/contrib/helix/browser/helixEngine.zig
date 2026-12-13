@@ -239,7 +239,6 @@ pub const HelixEngine = struct {
     search_buffer: std.ArrayList(u8),
     regex_buffer: std.ArrayList(u8),
     last_search: std.ArrayList(u8),
-    search_forward: bool = true,
     search_is_regex: bool = true,
     case_mode: CaseMode = .smart,
     last_search_match: ?Range = null,
@@ -772,10 +771,6 @@ pub const HelixEngine = struct {
             } else break;
         }
         return Position.init(line, column);
-    }
-
-    fn positionBefore(self: *HelixEngine, position: Position) !Position {
-        return self.leftPosition(position, 1);
     }
 
     fn positionAfter(self: *HelixEngine, position: Position) !Position {
@@ -1532,9 +1527,9 @@ pub const HelixEngine = struct {
             },
             '/' => try self.beginSearch(true),
             '?' => try self.beginSearch(false),
-            'n' => try self.searchAgain(self.takeCount(), self.search_forward),
-            'N' => try self.searchAgain(self.takeCount(), !self.search_forward),
-            '*' => try self.searchSelection(true, false, true),
+            'n' => try self.searchAgain(self.takeCount(), true),
+            'N' => try self.searchAgain(self.takeCount(), false),
+            '*' => try self.searchSelection(true),
             's' => {
                 self.regex_buffer.clearRetainingCapacity();
                 self.prompt_select = self.extendMode();
@@ -1660,7 +1655,7 @@ pub const HelixEngine = struct {
             's' => try self.splitSelectionsOnNewlines(),
             '-' => try self.mergeSelections(false),
             '_' => try self.mergeSelections(true),
-            '*' => try self.searchSelection(false, true, true),
+            '*' => try self.searchSelection(false),
             '`' => try self.switchCase(.upper),
             else => {},
         }
@@ -3432,117 +3427,102 @@ pub const HelixEngine = struct {
         };
     }
 
-    fn searchSelection(self: *HelixEngine, word_boundary: bool, raw_regex: bool, forward: bool) !void {
+    /// Helix search_selection_impl sets the search pattern without moving.
+    /// Both * and Alt-* escape literal text. Only * adds word boundaries.
+    fn searchSelection(self: *HelixEngine, word_boundary: bool) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
-        var pattern: std.ArrayList(u8) = .empty;
-        defer pattern.deinit(self.allocator);
+        if (selections.len == 0) return;
 
-        var selected_text: ?[]u8 = null;
-        defer if (selected_text) |text| self.allocator.free(text);
-        if (selections.len > 0 and !selections[0].isEmpty()) {
-            selected_text = try self.rangeText(Range.init(
-                selections[0].startLineNumber,
-                selections[0].startColumn,
-                selections[0].endLineNumber,
-                selections[0].endColumn,
-            ));
-        }
-        if (selected_text == null or selected_text.?.len == 0) {
-            const head = if (selections.len > 0) selections[0].getPosition() else Position.init(1, 1);
+        // A bare editor point has no Helix block selection. Keep the editor's
+        // word-under-cursor behavior for that entry path.
+        if (selections.len == 1 and selections[0].isEmpty()) {
+            const head = selections[0].getPosition();
             const content = try self.editor.model.getLineContent(head.lineNumber);
             defer content.deinit();
-            const column = @min(head.column - 1, content.items.len);
-            if (column >= content.items.len) return;
+            const column = head.column - 1;
             const current = wordClassAt(content.items, column);
             if (current == 0) return;
             var start = column;
             while (start > 0 and wordClassAt(content.items, start - 1) == current) start -= 1;
             var end = column;
             while (end < content.items.len and wordClassAt(content.items, end) == current) end += 1;
-            if (selected_text) |old| self.allocator.free(old);
-            selected_text = try self.allocator.dupe(u8, content.items[start..end]);
+            selections[0] = Selection.init(head.lineNumber, start + 1, head.lineNumber, end + 1);
+            try self.setSelections(selections);
         }
-        const text = selected_text orelse return;
-        if (raw_regex) {
-            try pattern.appendSlice(self.allocator, text);
-        } else if (word_boundary and text.len > 0 and isWordByte(text[0]) and isWordByte(text[text.len - 1])) {
-            try pattern.appendSlice(self.allocator, "\\b");
-            try appendRegexEscaped(self.allocator, &pattern, text);
-            try pattern.appendSlice(self.allocator, "\\b");
-        } else {
-            try appendRegexEscaped(self.allocator, &pattern, text);
+
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        var pattern: std.ArrayList(u8) = .empty;
+        var reader = try TextReader.init(self.editor.model);
+        defer reader.deinit();
+        for (selections) |selection| {
+            const range = self.selectionRange(selection);
+            if (range.isEmpty()) continue;
+            const text = try self.editor.model.getValueInRange(Range.fromPositions(selection.getStartPosition(), selection.getEndPosition()), .LF);
+            defer text.deinit();
+            var part: std.ArrayList(u8) = .empty;
+            if (word_boundary and isWordByte(text.items[0]) and
+                (range.from() == 0 or !isWordByte(try reader.byteAt(range.from() - 1))))
+            {
+                try part.appendSlice(allocator, "\\b");
+            }
+            try appendRegexEscaped(allocator, &part, text.items);
+            if (word_boundary and isWordByte(text.items[text.items.len - 1]) and
+                range.upper() < reader.len and !isWordByte(try reader.byteAt(range.upper())))
+            {
+                try part.appendSlice(allocator, "\\b");
+            }
+            if ((try seen.getOrPut(allocator, part.items)).found_existing) continue;
+            if (pattern.items.len > 0) try pattern.append(allocator, '|');
+            try pattern.appendSlice(allocator, part.items);
         }
         self.last_search.clearRetainingCapacity();
         try self.last_search.appendSlice(self.allocator, pattern.items);
         self.search_is_regex = true;
-        self.search_forward = forward;
         self.last_search_match = null;
-        try self.searchAgain(1, forward);
+        try self.refreshCommittedHighlight();
     }
 
     fn searchAgain(self: *HelixEngine, count: usize, forward: bool) !void {
-        if (self.last_search.items.len == 0) return;
+        const pattern = self.last_search.items;
+        if (pattern.len == 0) return;
+        for (0..@max(count, 1)) |_| {
+            const range = try self.searchFrom(self.selections.items, pattern, forward, self.extendMode()) orelse break;
+            self.last_search_match = range;
+        }
+        try self.refreshCommittedHighlight();
+    }
+
+    /// Helix search_impl starts at the primary range's exclusive end or
+    /// ordered start. The model matcher already wraps around the document.
+    fn searchFrom(self: *HelixEngine, origin: []const Selection, pattern: []const u8, forward: bool, extend: bool) !?Range {
+        if (origin.len == 0) return null;
+        const primary = origin[0];
         const model = self.editor.model;
-        const selections = try self.getSelections();
-        defer self.allocator.free(selections);
-        const head = if (selections.len > 0) selections[0].getPosition() else Position.init(1, 1);
-        var from = head;
-        if (self.last_search_match) |last| {
-            if (last.containsPosition(&head) or self.extendMode()) {
-                from = if (forward) try self.positionAfter(last.endPosition()) else try self.positionBefore(last.startPosition());
-            }
-        }
-        const match_case = self.matchCase(self.last_search.items);
-        var found: ?Range = null;
-        var remaining = @max(count, 1);
-        while (remaining > 0) : (remaining -= 1) {
-            var match = if (forward)
-                try model.findNextMatch(self.last_search.items, from, self.search_is_regex, match_case, null, false)
-            else
-                try model.findPreviousMatch(self.last_search.items, from, self.search_is_regex, match_case, null, false);
-            if (match == null) {
-                const wrap = if (forward)
-                    Position.init(1, 1)
-                else
-                    Position.init(model.getLineCount(), model.getLineMaxColumn(model.getLineCount()));
-                match = if (forward)
-                    try model.findNextMatch(self.last_search.items, wrap, self.search_is_regex, match_case, null, false)
-                else
-                    try model.findPreviousMatch(self.last_search.items, wrap, self.search_is_regex, match_case, null, false);
-            }
-            const found_match = match orelse return;
-            found = found_match.range;
-            if (forward) {
-                const end = found_match.range.endPosition();
-                const next = try self.positionAfter(end);
-                from = if (next.equals(end)) Position.init(end.lineNumber, @min(end.column + 1, model.getLineMaxColumn(end.lineNumber))) else next;
-            } else {
-                const start = found_match.range.startPosition();
-                const previous = try self.positionBefore(start);
-                from = if (previous.equals(start)) start else previous;
-            }
-        }
-        const range = found orelse return;
-        self.last_search_match = range;
-        if (self.extendMode()) {
-            var combined: std.ArrayList(Selection) = .empty;
-            defer combined.deinit(self.allocator);
-            // Helix Selection::push makes the new match primary. The
-            // engine stores that selection first, even after normalization.
-            try combined.append(self.allocator, Selection.fromPositions(range.startPosition(), range.endPosition()));
-            try combined.appendSlice(self.allocator, selections);
-            try self.setNormalizedSelections(combined.items);
-        } else {
-            try self.setSelections(&[_]Selection{Selection.init(
-                range.startLineNumber,
-                range.startColumn,
-                range.endLineNumber,
-                range.endColumn,
-            )});
-        }
+        const match_case = self.matchCase(pattern);
+        const match = if (forward)
+            try model.findNextMatch(pattern, primary.getEndPosition(), self.search_is_regex, match_case, null, false)
+        else
+            try model.findPreviousMatch(pattern, primary.getStartPosition(), self.search_is_regex, match_case, null, false);
+        const range = (match orelse return null).range;
+        if (range.endLineNumber == 1 and range.endColumn == 1) return null;
+
+        // Replace just the primary range or push a new primary in Select
+        // mode. Each counted step must see the preceding selection change.
+        const others = if (extend) origin else origin[1..];
+        const updated = try self.allocator.alloc(Selection, others.len + 1);
+        defer self.allocator.free(updated);
+        updated[0] = if (primary.getDirection() == .RTL)
+            Selection.fromPositions(range.endPosition(), range.startPosition())
+        else
+            Selection.fromPositions(range.startPosition(), range.endPosition());
+        @memcpy(updated[1..], others);
+        try self.setNormalizedSelections(updated);
         self.editor.revealRange(range);
-        try self.refreshSearchHighlights(self.last_search.items, range);
+        return range;
     }
 
     fn regexSelection(self: *HelixEngine, pattern: []const u8, split: bool) !void {
@@ -3726,7 +3706,6 @@ pub const HelixEngine = struct {
         self.search_origin = try self.getSelections();
         self.search_buffer.clearRetainingCapacity();
         self.prompt_select = self.extendMode();
-        self.search_forward = forward;
         self.mode = if (forward) .search_forward else .search_backward;
     }
 
@@ -3751,50 +3730,13 @@ pub const HelixEngine = struct {
             return;
         }
 
-        const model = self.editor.model;
-        const forward = self.mode == .search_forward;
         const pattern = self.search_buffer.items;
-        const match_case = self.matchCase(pattern);
-        const head = if (origin.len > 0) origin[0].getPosition() else Position.init(1, 1);
-
-        var match = if (forward)
-            try model.findNextMatch(pattern, head, self.search_is_regex, match_case, null, false)
-        else
-            try model.findPreviousMatch(pattern, head, self.search_is_regex, match_case, null, false);
-        if (match == null) {
-            const wrap = if (forward)
-                Position.init(1, 1)
-            else
-                Position.init(model.getLineCount(), model.getLineMaxColumn(model.getLineCount()));
-            match = if (forward)
-                try model.findNextMatch(pattern, wrap, self.search_is_regex, match_case, null, false)
-            else
-                try model.findPreviousMatch(pattern, wrap, self.search_is_regex, match_case, null, false);
-        }
-
-        const found = match orelse {
+        const range = try self.searchFrom(origin, pattern, self.mode == .search_forward, self.prompt_select) orelse {
             try self.setSelections(origin);
             self.editor.setSearchHighlights(&.{}, null);
             return;
         };
-
-        const selection = Selection.init(
-            found.range.startLineNumber,
-            found.range.startColumn,
-            found.range.endLineNumber,
-            found.range.endColumn,
-        );
-        if (self.prompt_select) {
-            var combined: std.ArrayList(Selection) = .empty;
-            defer combined.deinit(self.allocator);
-            try combined.append(self.allocator, selection);
-            try combined.appendSlice(self.allocator, origin);
-            try self.setNormalizedSelections(combined.items);
-        } else {
-            try self.setSelections(&[_]Selection{selection});
-        }
-        self.editor.revealRange(found.range);
-        try self.refreshSearchHighlights(pattern, found.range);
+        try self.refreshSearchHighlights(pattern, range);
     }
 
     /// Repaints the highlights for the committed pattern and current match.

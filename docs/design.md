@@ -384,6 +384,12 @@ uses the line of the preceding grapheme even at an empty EOF point.
 Joins map the original selection offsets before changing the document.
 `Alt-J` selects each space inserted by the join.
 
+Helix prompt previews, committed searches and repeats use the same match
+selection logic. The ordered edges of the primary selection determine
+where to start, and the editor model handles wraparound. The direction of
+`/` or `?` applies only to that prompt. Each `n` or `N` step replaces the
+primary selection in Normal mode or adds a new primary in Select mode.
+
 Helix and Vim key sequences are tested primarily through reference cassettes.
 Native Helix tests cover editor integration such as bare cursor positions,
 fresh undo history, clipboard state, wrapped lines, comment tokens and
