@@ -132,7 +132,7 @@ jobs:
       - name: Build minecode
         shell: bash
         run: |
-          zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
+          zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Dstrip=true -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
       - name: Install the Node host runtime
         shell: bash
         run: |

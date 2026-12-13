@@ -8,6 +8,7 @@ const std = @import("std");
 /// for the imported packages and the fast-development build loses most of its
 /// speedup.
 const CodegenOptions = struct {
+    optimize: ?std.builtin.Optimize = null,
     strip: ?bool = null,
     error_tracing: ?bool = null,
     unwind_tables: ?std.builtin.UnwindTables = null,
@@ -16,6 +17,9 @@ const CodegenOptions = struct {
 };
 
 fn applyCodegen(module: *std.Build.Module, options: CodegenOptions) void {
+    if (options.optimize) |value| {
+        if (module.optimize == null) module.optimize = value;
+    }
     if (options.strip) |value| module.strip = value;
     if (options.error_tracing) |value| module.error_tracing = value;
     if (options.unwind_tables) |value| module.unwind_tables = value;
@@ -132,6 +136,7 @@ pub fn build(b: *std.Build) void {
     const skip_boundaries = b.option(bool, "skip-boundaries", "Skip check-workbench when running `zig build test`") orelse false;
     const magickwand = b.option(bool, "magickwand", "Link ImageMagick and LunaSVG (disable for text-only fast dev builds)") orelse !watcher_only;
     const codegen = CodegenOptions{
+        .optimize = optimize,
         .strip = if (strip) true else null,
         .error_tracing = if (fast_dev) false else null,
         .unwind_tables = if (fast_dev) .none else null,
