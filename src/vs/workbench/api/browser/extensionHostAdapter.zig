@@ -1512,7 +1512,7 @@ pub const Extensions = struct {
         if (std.mem.eql(u8, method, "$executeCommand") and args.len > 1 and args[0] == .json and args[0].json == .string and std.mem.eql(u8, args[0].json.string, "_minecode.git.state")) {
             if (args[1] != .json or args[1].json != .array) return error.InvalidArguments;
             const actor = if (self.git_actor) |*actor| actor else return error.NoGit;
-            return .{ .json = try actor.invoke(arena, args[1].json.array.items) };
+            return actor.invoke(arena, args[1].json.array.items);
         }
         if (std.mem.eql(u8, method, "$executeCommand") and args.len > 1 and args[0] == .json and args[0].json == .string and std.mem.eql(u8, args[0].json.string, "_executeCodeLensProvider")) {
             if (args[1] != .json or args[1].json != .array or args[1].json.array.items.len == 0) return error.InvalidArguments;

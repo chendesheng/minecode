@@ -14,7 +14,7 @@ exports.activate = async context => {
     const read = (...args) => vscode.commands.executeCommand('_minecode.git.state', ...args);
     const key = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
     const api = {
-        git: {}, repositories: [], state: 'uninitialized', onDidChangeState: initialized.event,
+        git: { env: Object.freeze({}) }, repositories: [], state: 'uninitialized', onDidChangeState: initialized.event,
         onDidOpenRepository: opened.event, onDidCloseRepository: closed.event,
         getRepository(uri) {
             const file = key(uri.fsPath);
@@ -36,30 +36,111 @@ exports.activate = async context => {
         async getGitPath() { return api.git.path; },
         async getRepositories() { return api.repositories; }
     };
+    const ref = value => ({
+        type: { head: 0, remote_head: 1, tag: 2 }[value.ref_type],
+        name: value.name ?? undefined, commit: value.commit ?? undefined, remote: value.remote ?? undefined
+    });
+    const branch = value => value ? {
+        ...ref(value.ref), ahead: value.ahead ?? undefined, behind: value.behind ?? undefined,
+        upstream: value.upstream ?? undefined
+    } : undefined;
+    const date = seconds => seconds == null ? undefined : new Date(seconds * 1000);
+    const commit = value => ({
+        hash: value.hash, message: value.message, parents: value.parents,
+        authorName: value.author_name, authorEmail: value.author_email,
+        authorDate: date(value.author_date), commitDate: date(value.commit_date),
+        shortStat: value.short_stat ?? undefined
+    });
+    function change(root, value) {
+        const file = name => vscode.Uri.file(path.join(root, name));
+        return {
+            status: value.status, uri: file(value.path), originalUri: file(value.original ?? value.path),
+            renameUri: value.original ? file(value.path) : undefined,
+            ...(value.insertions === undefined ? {} : { insertions: value.insertions, deletions: value.deletions })
+        };
+    }
+    function repository(root, changed) {
+        const invoke = (method, options) => read(root, method, options);
+        const run = (action, options) => invoke('operation', { ...options, action });
+        const relative = name => name && path.relative(root, path.resolve(root, name)).split(path.sep).join('/');
+        const diff = async (method, ref, other, file) => {
+            const value = await invoke(method, { ref, other, path: relative(file) });
+            return Array.isArray(value) ? value.map(entry => change(root, entry)) : value;
+        };
+        const refs = async (method, query = {}, token) => {
+            if (token?.isCancellationRequested) throw new vscode.CancellationError();
+            const { pattern, ...opts } = query;
+            const values = await invoke(method, { ...opts, patterns: pattern ? [pattern].flat() : [] });
+            if (token?.isCancellationRequested) throw new vscode.CancellationError();
+            return values.map(ref);
+        };
+        return {
+            rootUri: vscode.Uri.file(root), state: { refs: [], onDidChange: changed.event },
+            isUsingVirtualFileSystem: false,
+            async status() { await read(root); },
+            getRefs: (query, token) => refs('getRefs', query, token),
+            getBranches: (query, token) => refs('getBranches', query, token),
+            async getBranch(ref) { return branch(await invoke('getBranch', { ref })); },
+            async getBranchBase(ref) { return branch(await invoke('getBranchBase', { ref })); },
+            async getMergeBase(ref, other) { return (await invoke('getMergeBase', { ref, other })) ?? undefined; },
+            async getCommit(ref) { return commit(await invoke('getCommit', { ref })); },
+            async log(opts = {}) { return (await invoke('log', { ...opts, path: relative(opts.path) })).map(commit); },
+            async buffer(ref, file) { return Buffer.from(await invoke('buffer', { ref, path: relative(file) }), 'base64'); },
+            async show(ref, file) { return Buffer.from(await invoke('show', { ref, path: relative(file) }), 'base64').toString(); },
+            checkout: ref => run('checkout', { ref }),
+            createBranch: (name, checkout, ref) => run('createBranch', { name, checkout, ref }),
+            createStash: options => run('createStash', options),
+            applyStash: index => run('applyStash', { index }),
+            popStash: index => run('popStash', { index }),
+            dropStash: index => run('dropStash', { index }),
+            commit: (message, options) => run('commit', { ...options, message }),
+            hashObject: data => invoke('hashObject', { data }),
+            async add(paths) { await invoke('add', { paths: paths.map(relative) }); },
+            async revert(paths) { await invoke('revert', { paths: paths.map(relative) }); },
+            diff: cached => invoke('diff', { cached }),
+            diffWithHEAD: file => diff('diffWith', 'HEAD', undefined, file),
+            diffWith: (ref, file) => diff('diffWith', ref, undefined, file),
+            diffIndexWithHEAD: file => diff('diffIndexWith', 'HEAD', undefined, file),
+            diffIndexWith: (ref, file) => diff('diffIndexWith', ref, undefined, file),
+            diffWithHEADShortStats: file => diff('diffWithHEADShortStats', undefined, undefined, file),
+            diffIndexWithHEADShortStats: file => diff('diffIndexWithHEADShortStats', undefined, undefined, file),
+            diffBlobs: (ref, other) => diff('diffBlobs', ref, other),
+            diffBetween: (ref, other, file) => diff('diffBetween', ref, other, file),
+            diffBetweenPatch: (ref, other, file) => diff('diffBetweenPatch', ref, other, file),
+            diffBetweenWithStats: (ref, other, file) => diff('diffBetweenWithStats', ref, other, file),
+            diffBetweenWithStats2: (ref, file) => diff('diffBetweenWithStats2', ref, undefined, file)
+        };
+    }
     function update(data) {
         const id = key(data.root);
         let item = repos.get(id);
         const fresh = !item;
         if (!item) {
             const change = new vscode.EventEmitter();
-            const repo = {
-                rootUri: vscode.Uri.file(data.root),
-                state: { onDidChange: change.event },
-                isUsingVirtualFileSystem: false,
-                async status() { await read(data.root); }
+            const repo = repository(data.root, change);
+            const committed = new vscode.EventEmitter(), checkedOut = new vscode.EventEmitter();
+            repo.onDidCommit = committed.event;
+            repo.onDidCheckout = checkedOut.event;
+            item = { repo, change, committed, checkedOut, dispose() {
+                change.dispose();
+                committed.dispose();
+                checkedOut.dispose();
+            } };
+            repo.inputBox = {
+                get value() { return item.input; },
+                set value(data) {
+                    item.input = data;
+                    read(repo.rootUri.fsPath, 'setInput', { data }).catch(err => console.error(err));
+                }
             };
-            item = { repo, change };
             repos.set(id, item);
             api.repositories.push(repo);
         }
-        const file = name => vscode.Uri.file(path.join(data.root, name));
-        const changes = values => values.map(value => ({
-            status: value.status, uri: file(value.path), originalUri: file(value.original ?? value.path),
-            renameUri: value.original ? file(value.path) : undefined
-        }));
-        const head = data.HEAD;
+        const changes = values => values.map(entry => change(data.root, entry));
+        item.input = data.input;
+        item.repo.kind = data.isWorktree ? 'worktree' : 'repository';
         Object.assign(item.repo.state, {
-            HEAD: head ? { ...head.ref, type: 0, ahead: head.ahead, behind: head.behind, upstream: head.upstream ?? undefined } : undefined,
+            HEAD: branch(data.HEAD),
             remotes: data.remotes.map(r => ({ name: r.name, fetchUrl: r.fetch_url, pushUrl: r.push_url, isReadOnly: r.is_read_only })),
             submodules: data.submodules, worktrees: data.worktrees,
             indexChanges: changes(data.indexChanges), workingTreeChanges: changes(data.workingTreeChanges),
@@ -81,7 +162,7 @@ exports.activate = async context => {
             repos.delete(id);
             api.repositories.splice(api.repositories.indexOf(item.repo), 1);
             closed.fire(item.repo);
-            item.change.dispose();
+            item.dispose();
         }
         for (const repo of data.repositories) if (!repos.has(key(repo.root))) update(repo);
         if (api.state === 'uninitialized') {
@@ -90,7 +171,15 @@ exports.activate = async context => {
         }
     }
     context.subscriptions.push(vscode.commands.registerCommand('_minecode.git.changed', accept),
-        new vscode.Disposable(() => { for (const item of repos.values()) item.change.dispose(); }));
+        vscode.commands.registerCommand('_minecode.git.input', (root, value) => {
+            const item = repos.get(key(root));
+            if (item) item.input = value;
+        }),
+        vscode.commands.registerCommand('_minecode.git.operation', (root, kind) => {
+            const item = repos.get(key(root));
+            if (item) (kind === 'commit' ? item.committed : item.checkedOut).fire();
+        }),
+        new vscode.Disposable(() => { for (const item of repos.values()) item.dispose(); }));
     accept(await read());
     return extension;
 };

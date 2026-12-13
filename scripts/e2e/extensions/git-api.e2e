@@ -3,22 +3,26 @@ file lib/probe.rb "before\n"
 sh <<SETUP
     set -e
     git init -q
+    git config core.autocrlf false
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config commit.gpgsign false
     git add -- lib/probe.rb
     git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm Seed
 SETUP
 file lib/probe.rb "after\n"
-settings {"scm.alwaysShowActions":true}
+settings {"fixture.exerciseGitApi":true,"scm.alwaysShowActions":true}
 launch lib/probe.rb --cols 180 --rows 48
 expect extension-host() ready
 type Ctrl+P ">Verify real Git API repository"
 click .picker, text="Verify real Git API repository"
-expect screen(.status) "Git API 1/0"
+expect screen(.status) "Verified Git API 1/0"
 type Ctrl+P ">Show Source Control"
 click .picker, text="Show Source Control"
 click .sidepanel.scm.changes, on-row="probe.rb", text="+"
 expect-all
     expect screen(.sidepanel.scm.staged) "probe.rb" --count 1
-    expect screen(.status) "Git API 1/1"
+    expect screen(.status) "Verified Git API 1/1"
 end
 type Ctrl+P ">Restart Extension Host"
 click .picker, text="Restart Extension Host"
@@ -26,6 +30,19 @@ expect log("main.log") contains "extension host restarted"
 type Ctrl+P ">Verify real Git API repository"
 click .picker, text="Verify real Git API repository"
 expect-all
-    expect screen(.status) "Git API 1/1"
+    expect screen(.status) "Verified Git API 1/1"
     expect screen(.sidepanel.scm.staged) "probe.rb" --count 1
+end
+expect screen(.sidepanel.scm.input) "ApiDraft"
+click .sidepanel.scm.input, text="ApiDraft"
+type Home Delete Delete Delete Delete Delete Delete Delete Delete "UserEdit"
+expect screen(.sidepanel.scm.input) "UserEdit"
+type Ctrl+P ">Verify Git API operations"
+click .picker, text="Verify Git API operations"
+expect-all
+    expect screen(.status) "API events received"
+    expect screen(.status) "fromapi"
+    expect screen(.sidepanel.scm.graph) "UserEdit"
+    expect-not screen(.sidepanel.scm.input) "UserEdit"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
 end

@@ -5,6 +5,11 @@
   "engines": { "vscode": "^1.147.0" },
   "main": "./extension.js",
   "extensionDependencies": ["vscode.git"],
-  "activationEvents": ["onCommand:fixture.git.repository"],
-  "contributes": { "commands": [{ "command": "fixture.git.repository", "title": "Verify real Git API repository" }] }
+  "activationEvents": ["onCommand:fixture.git.repository", "onCommand:fixture.git.operations"],
+  "contributes": {
+    "commands": [
+      { "command": "fixture.git.repository", "title": "Verify real Git API repository" },
+      { "command": "fixture.git.operations", "title": "Verify Git API operations" }
+    ]
+  }
 }

@@ -145,10 +145,11 @@ pub const OperationRequest = union(enum) {
     },
     checkout_remote: struct { remote_ref: []const u8 },
     checkout_detached: struct { treeish: []const u8 },
-    create_branch: struct { name: []const u8, ref: ?[]const u8 },
+    create_branch: struct { name: []const u8, ref: ?[]const u8, checkout: bool = true },
     stash: struct { include_untracked: bool, staged: bool = false, message: ?[]const u8 = null },
-    stash_apply_latest,
-    stash_pop_latest,
+    stash_apply: ?usize,
+    stash_pop: ?usize,
+    stash_drop: ?usize,
     discard_working_changes,
     commit: struct {
         message: []const u8,
@@ -190,6 +191,7 @@ fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
         .checkout_detached => |value| .{ .checkout_detached = .{ .treeish = try arena.dupe(u8, value.treeish) } },
         .create_branch => |value| .{ .create_branch = .{
             .name = try arena.dupe(u8, value.name),
+            .checkout = value.checkout,
             .ref = if (value.ref) |ref| try arena.dupe(u8, ref) else null,
         } },
         .stash => |value| .{ .stash = .{
@@ -197,8 +199,7 @@ fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
             .staged = value.staged,
             .message = if (value.message) |message| try arena.dupe(u8, message) else null,
         } },
-        .stash_apply_latest => .stash_apply_latest,
-        .stash_pop_latest => .stash_pop_latest,
+        .stash_apply, .stash_pop, .stash_drop => request,
         .discard_working_changes => .discard_working_changes,
         .commit => |value| blk: {
             const cloned_files = try arena.alloc([]const u8, value.files.len);
@@ -333,10 +334,11 @@ const OperationJob = struct {
                 }
             },
             .checkout_detached => |value| try git.checkout(root, value.treeish, .{ .detached = true }),
-            .create_branch => |value| try git.createBranch(root, value.name, true, value.ref),
+            .create_branch => |value| try git.createBranch(root, value.name, value.checkout, value.ref),
             .stash => |value| try git.createStash(root, value.message, value.include_untracked, value.staged),
-            .stash_apply_latest => try git.applyStash(root, null),
-            .stash_pop_latest => try git.popStash(root, null),
+            .stash_apply => |index| try git.applyStash(root, index),
+            .stash_pop => |index| try git.popStash(root, index),
+            .stash_drop => |index| try git.dropStash(root, index),
             .discard_working_changes => try discardWorkingChanges(git, job.io, job.owner.allocator, root),
             .commit => |value| try git.commitFiles(root, value.files, value.message, value.options),
             .remote => |value| try git.runRemoteAction(root, value.action, value.remote_name),
@@ -528,6 +530,9 @@ pub const Repository = struct {
     on_resources: Emitter(void),
     on_change: Emitter(void),
     on_did_run_git_status: Emitter(void),
+    on_did_run_operation: Emitter(operation_mod.Kind),
+    on_did_change_input: Emitter(void),
+    input_subscription: ?@import("../../../vs/base/common/event.zig").SignalSubscription = null,
     on_did_change_original_resource: Emitter(std.Uri),
     input_placeholder_buffer: [160]u8 = undefined,
     configuration_service: ?*ConfigurationService = null,
@@ -596,6 +601,8 @@ pub const Repository = struct {
             .on_resources = Emitter(void).init(allocator),
             .on_change = Emitter(void).init(allocator),
             .on_did_run_git_status = Emitter(void).init(allocator),
+            .on_did_run_operation = Emitter(operation_mod.Kind).init(allocator),
+            .on_did_change_input = Emitter(void).init(allocator),
             .on_did_change_original_resource = Emitter(std.Uri).init(allocator),
             .on_groups = Emitter(void).init(allocator),
             .primary_quick_diff = undefined,
@@ -605,6 +612,8 @@ pub const Repository = struct {
             self.on_resources.deinit();
             self.on_change.deinit();
             self.on_did_run_git_status.deinit();
+            self.on_did_run_operation.deinit();
+            self.on_did_change_input.deinit();
             self.on_did_change_original_resource.deinit();
             self.on_groups.deinit();
             self.branch_protection.deinit();
@@ -741,6 +750,22 @@ pub const Repository = struct {
         if (target) |path| self.upstream_watcher = service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }) catch null;
     }
 
+    pub fn attachInput(self: *Repository, input: scm.ISCMInput) !void {
+        self.input_subscription = try input.on_did_change.listenDisposable(self, inputChanged);
+        self.input = input;
+        self.on_did_change_input.fire({}) catch {};
+    }
+
+    fn inputChanged(_: void, self: *Repository) !void {
+        try self.on_did_change_input.fire({});
+    }
+
+    pub fn detachInput(self: *Repository) void {
+        if (self.input_subscription) |sub| sub.dispose();
+        self.input_subscription = null;
+        self.input = null;
+    }
+
     pub fn attachWindow(self: *Repository, window: *dispatch.Queue) void {
         self.operation_window = window;
         self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
@@ -783,7 +808,7 @@ pub const Repository = struct {
                 .commit, .remote, .sync_check, .sync_transfer, .checkout => if (self.configuration_service) |config| config.getBool("git.useIntegratedAskPass", true) else true,
                 else => false,
             };
-            const directory = if (queued.request == .commit and queued.request.commit.message.len == 0 and !queued.request.commit.options.amend)
+            const directory = if (queued.request == .commit and queued.request.commit.options.use_editor)
                 (self.dot_git orelse return error.NoGit).path
             else
                 null;
@@ -825,6 +850,7 @@ pub const Repository = struct {
         // The handler can suspend here while joining a watcher status request.
         queued.handler.complete(queued.handler.context, result);
         self.operations.end(queued.operation);
+        self.on_did_run_operation.fire(queued.operation.kind) catch {};
         self.operation_job = null;
         std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
@@ -1022,6 +1048,7 @@ pub const Repository = struct {
     }
 
     pub fn destroy(self: *Repository) void {
+        self.detachInput();
         const allocator = self.allocator;
         self.status_timer.detach();
         if (self.operation_window) |window| {
@@ -1053,6 +1080,8 @@ pub const Repository = struct {
         self.on_resources.deinit();
         self.on_change.deinit();
         self.on_did_run_git_status.deinit();
+        self.on_did_run_operation.deinit();
+        self.on_did_change_input.deinit();
         self.on_did_change_original_resource.deinit();
         self.on_groups.deinit();
         self.branch_protection.deinit();

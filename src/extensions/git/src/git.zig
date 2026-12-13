@@ -921,6 +921,10 @@ pub const Git = struct {
         try self.restoreStash(root, "apply", index);
     }
 
+    pub fn dropStash(self: *Git, root: []const u8, index: ?usize) !void {
+        try self.restoreStash(root, "drop", index);
+    }
+
     fn restoreStash(self: *Git, root: []const u8, action: []const u8, index: ?usize) !void {
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(self.allocator);
@@ -1445,6 +1449,48 @@ pub const Git = struct {
         return refs;
     }
 
+    pub const DiffOptions = struct {
+        cached: bool = false,
+        ref: ?[]const u8 = null,
+        other: ?[]const u8 = null,
+        path: ?[]const u8 = null,
+        format: enum { patch, shortstat, changes } = .patch,
+    };
+
+    /// Git.diff, diffFiles, diffBlobs and diffShortStat share the same
+    /// revision and literal path handling. The caller owns the output.
+    pub fn diff(self: *Git, root: []const u8, options: DiffOptions) ![]u8 {
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "--literal-pathspecs", "diff" });
+        if (options.cached) try argv.append(self.allocator, "--cached");
+        switch (options.format) {
+            .patch => {},
+            .shortstat => try argv.append(self.allocator, "--shortstat"),
+            .changes => try argv.appendSlice(self.allocator, &.{ "--raw", "--numstat", "--diff-filter=ADMR", "--find-renames=50%", "-z" }),
+        }
+        for ([_]?[]const u8{ options.ref, options.other }) |maybe| {
+            const ref = maybe orelse continue;
+            if (ref.len == 0 or ref[0] == '-' or std.mem.indexOfScalar(u8, ref, 0) != null) return error.InvalidGitReference;
+            try argv.append(self.allocator, ref);
+        }
+        try argv.append(self.allocator, "--");
+        if (options.path) |path| try argv.append(self.allocator, path);
+        const result = try self.run(argv.items, root, diff_output_limit);
+        defer self.allocator.free(result.stderr);
+        errdefer self.allocator.free(result.stdout);
+        if (!result.term.success()) return error.GitFailed;
+        return result.stdout;
+    }
+
+    pub fn hashObject(self: *Git, root: []const u8, data: []const u8) ![]u8 {
+        const result = try self.runWithInput(&.{ self.exe, "hash-object", "--stdin" }, root, data);
+        defer self.allocator.free(result.stderr);
+        defer self.allocator.free(result.stdout);
+        if (!result.term.success()) return error.GitFailed;
+        return self.allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \r\n"));
+    }
+
     /// `git diff --numstat` between two refs (three-dot, like the upstream
     /// repository). Result strings are owned by `allocator`.
     pub fn diffBetweenWithStats(
@@ -1478,26 +1524,9 @@ pub const Git = struct {
         refspec: []const u8,
         path: ?[]const u8,
     ) ![]GitDiffChange {
-        if (self.disabled) return error.NoGit;
-        if (!self.directoryExists(root)) return error.NoGit;
-        var argv: std.ArrayList([]const u8) = .empty;
-        defer argv.deinit(self.allocator);
-        try argv.appendSlice(self.allocator, &.{ self.exe, "diff", "--raw", "--numstat", "--diff-filter=ADMR", "--find-renames=50%", "-z", refspec });
-        if (path) |p| {
-            try argv.append(self.allocator, "--");
-            try argv.append(self.allocator, p);
-        }
-
-        var result = self.run(argv.items, root, diff_output_limit) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Timeout => return error.Timeout,
-            error.NoGit => return error.NoGit,
-            error.OutputTooLarge, error.GitFailed => return error.GitFailed,
-        };
-        defer self.allocator.free(result.stdout);
-        defer self.allocator.free(result.stderr);
-        if (!result.term.success()) return error.GitFailed;
-        return parseGitChangesRaw(allocator, result.stdout);
+        const bytes = try self.diff(root, .{ .ref = refspec, .path = path, .format = .changes });
+        defer self.allocator.free(bytes);
+        return parseGitChangesRaw(allocator, bytes);
     }
 
     /// Stages `files` (including deleted paths) and commits the index. This is
@@ -1525,13 +1554,17 @@ pub const Git = struct {
             try self.runResourceAction(root, .stage, files);
         }
 
-        try argv.appendSlice(self.allocator, &.{ self.exe, "commit" });
+        try argv.append(self.allocator, self.exe);
+        if (options.require_user_config) try argv.appendSlice(self.allocator, &.{ "-c", "user.useConfigOnly=true" });
+        try argv.appendSlice(self.allocator, &.{ "commit", "--quiet" });
+        if (options.verbose) try argv.append(self.allocator, "--verbose");
         if (options.amend) try argv.append(self.allocator, "--amend");
-        if (options.amend and message.len == 0) {
+        if (!options.use_editor and options.amend and message.len == 0) {
             try argv.append(self.allocator, "--no-edit");
-        } else if (message.len > 0 or self.environ_map == null or self.environ_map.?.get("GIT_EDITOR") == null) {
+        } else if (message.len > 0 or !options.use_editor) {
             try argv.appendSlice(self.allocator, &.{ "-m", message });
         }
+        if (!options.use_editor) try argv.append(self.allocator, "--allow-empty-message");
         if (options.no_verify orelse false) try argv.append(self.allocator, "--no-verify");
         if (options.sign_off) try argv.append(self.allocator, "--signoff");
         if (options.allow_empty) try argv.append(self.allocator, "--allow-empty");
@@ -1699,6 +1732,8 @@ pub const Git = struct {
             try argv.append(self.allocator, "--shortstat");
             if (self.hasGitVersionAtLeast(2, 31)) try argv.append(self.allocator, "--diff-merges=first-parent");
         }
+        if (options.reverse) try argv.appendSlice(self.allocator, &.{ "--reverse", "--ancestry-path" });
+        if (options.sort_by_author_date) try argv.append(self.allocator, "--author-date-order");
         if (options.range) |range| {
             try argv.append(self.allocator, range);
         } else {
@@ -1739,6 +1774,7 @@ pub const Git = struct {
             try argv.appendSlice(self.allocator, ref_names);
         }
 
+        if (options.path) |path| try argv.appendSlice(self.allocator, &.{ "--", path });
         var result = self.run(argv.items, root, log_output_limit) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Timeout => return error.Timeout,
@@ -2506,7 +2542,7 @@ fn isNothingToCommit(stderr: []const u8) bool {
         std.mem.indexOf(u8, stderr, "nothing added to commit") != null;
 }
 
-fn isSafeRelativePath(path: []const u8) bool {
+pub fn isSafeRelativePath(path: []const u8) bool {
     if (path.len == 0) return false;
     if (std.mem.indexOfScalar(u8, path, 0) != null) return false;
     if (std.fs.path.isAbsolute(path)) return false;

@@ -164,6 +164,9 @@ pub fn freeGitCommits(allocator: Allocator, commits: []GitCommit) void {
 /// Port of the extension `LogOptions`: `refNames` is nullable and may be empty,
 /// `range` is the upstream `range` shorthand, `maxParents` filters roots.
 pub const GitLogOptions = struct {
+    path: ?[]const u8 = null,
+    reverse: bool = false,
+    sort_by_author_date: bool = false,
     ref_names: ?[]const []const u8 = null,
     range: ?[]const u8 = null,
     max_entries: ?usize = null,
@@ -219,6 +222,9 @@ pub const GitUpstreamRef = struct {
 };
 
 pub const GitCommitOptions = struct {
+    verbose: bool = false,
+    require_user_config: bool = true,
+    use_editor: bool = false,
     amend: bool = false,
     /// Skips the pre-commit and commit-msg hooks.
     no_verify: ?bool = null,

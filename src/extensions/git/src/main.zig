@@ -160,7 +160,8 @@ pub const GitExtension = struct {
         provider.base.is_hidden = !self.workspace.hasWorkspaceData();
         const quick = provider.quickDiffProviders();
         try self.scm.registerProvider(provider.interface(), if (provider.base.is_hidden) &.{} else &quick);
-        if (self.scm.service_api.?.getRepository(provider.id)) |registered| provider.input = registered.input;
+        errdefer self.scm.unregisterProvider(provider.interface());
+        if (self.scm.service_api.?.getRepository(provider.id)) |registered| try provider.attachInput(registered.input);
         provider.watch(self.file_service) catch |err| std.log.warn("Git repository watch failed: {s}", .{@errorName(err)});
     }
 
@@ -173,7 +174,7 @@ pub const GitExtension = struct {
     fn close(context: *anyopaque, provider: *Repository) void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
         self.provider.detachSingleRepository(provider);
-        provider.input = null;
+        provider.detachInput();
         self.scm.unregisterProvider(provider.interface());
         self.model.closeRepository(provider);
     }

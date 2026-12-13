@@ -683,8 +683,14 @@ failed hook or canceled confirmation leaves the message available.
 
 Optional JavaScript dependents load small API adapters. The Git adapter
 gets repository snapshots and events from `MainThreadGitExtensionService`.
-It supports repository lookup, status and change events. Other Git API
-methods and the full upstream command set remain incomplete. Git Base
+The adapter revives URIs, dates, buffers and events. Git queries for refs,
+branches, commits, blobs, history, patches and statistics run in Zig.
+Extensions can edit the SCM input and stage or unstage files. Branch
+creation, checkout, stash operations and commits use the repository queue.
+The API sends a deferred reply after refreshing status. Host shutdown
+detaches outstanding replies while the native queue retains ownership of
+its operations. Remote and worktree management, configuration, and some
+API options and commands remain incomplete. Git Base
 remote-source callbacks run in the JavaScript host. SSH prompts, integrated
 terminal Git helpers, third-party history, artifact UI, input validation,
 timeline and file decorations remain incomplete.

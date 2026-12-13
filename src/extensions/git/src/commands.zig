@@ -780,6 +780,9 @@ pub const CommandContribution = struct {
             }
         }
         const options = git_mod.GitCommitOptions{
+            .use_editor = message.len == 0 and action != .amend,
+            .verbose = self.configBool("git.verboseCommit", false),
+            .require_user_config = self.configBool("git.requireGitUserConfig", true),
             .amend = action == .amend,
             .sign_commit = request.sign_commit,
             .sign_off = request.sign_off,
@@ -1304,7 +1307,7 @@ pub const CommandContribution = struct {
                 if (self.pop_after_checkout) {
                     self.pop_after_checkout = false;
                     if (self.contribution.statusHandler(self.root, "Stash pop failed", null)) |handler| {
-                        self.contribution.scheduleOperation(self.root, operation_mod.stash, .stash_pop_latest, handler);
+                        self.contribution.scheduleOperation(self.root, operation_mod.stash, .{ .stash_pop = null }, handler);
                     }
                 }
                 return;
@@ -2184,7 +2187,7 @@ pub const CommandContribution = struct {
     fn restoreLatest(self: *CommandContribution, pop: bool) !void {
         const provider = self.model.repository orelse return;
         const handler = self.statusHandler(provider.root, if (pop) "Pop stash failed" else "Apply stash failed", null) orelse return error.OutOfMemory;
-        self.scheduleOperation(provider.root, operation_mod.stash, if (pop) .stash_pop_latest else .stash_apply_latest, handler);
+        self.scheduleOperation(provider.root, operation_mod.stash, if (pop) .{ .stash_pop = null } else .{ .stash_apply = null }, handler);
     }
 
     pub fn stashActions(self: *CommandContribution) [5]platform_actions.Action2 {
