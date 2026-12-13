@@ -34,6 +34,7 @@ const processes = @import("../../../vs/base/node/processes.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const WorkerIo = @import("ui").WorkerIo;
+const util = @import("util.zig");
 
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
@@ -519,12 +520,13 @@ pub const Git = struct {
         return .{ .term = term, .stdout = stdout_slice, .stderr = stderr_slice };
     }
 
-    fn runRevParse(self: *Git, start: []const u8, argument: []const u8, stdout_limit: usize) !?[]u8 {
+    fn runRevParse(self: *Git, start: []const u8, arguments: []const []const u8) !?[]u8 {
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(self.allocator);
-        try argv.appendSlice(self.allocator, &.{ self.exe, "-C", start, "rev-parse", argument });
+        try argv.appendSlice(self.allocator, &.{ self.exe, "rev-parse" });
+        try argv.appendSlice(self.allocator, arguments);
 
-        var result = self.run(argv.items, start, stdout_limit) catch |err| switch (err) {
+        var result = self.run(argv.items, start, discovery_output_limit) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return null,
         };
@@ -583,13 +585,9 @@ pub const Git = struct {
             start = parent;
         }
 
-        if (try self.runRevParse(start, "--show-toplevel", discovery_output_limit)) |top| {
-            defer self.allocator.free(top);
-            const root = try self.absoluteRoot(start, top);
-            return normalizeRoot(root, builtin.os.tag == .windows);
-        }
+        if (try self.getRepositoryRoot(start)) |root| return root;
 
-        if (try self.runRevParse(start, "--git-common-dir", discovery_output_limit)) |common| {
+        if (try self.runRevParse(start, &.{"--git-common-dir"})) |common| {
             defer self.allocator.free(common);
             const root = try self.rootFromCommonDir(start, common);
             return normalizeRoot(root, builtin.os.tag == .windows);
@@ -597,6 +595,30 @@ pub const Git = struct {
 
         if (!self.disabled) self.reportNoRepository();
         return null;
+    }
+
+    fn getRepositoryRoot(self: *Git, start: []const u8) !?[]u8 {
+        const a = self.allocator;
+        const top = try self.runRevParse(start, &.{"--show-toplevel"}) orelse return null;
+        defer a.free(top);
+        const root = normalizeRoot(try self.absoluteRoot(start, top), builtin.os.tag == .windows);
+        errdefer a.free(root);
+
+        // Git can expand a symlink, a mapped drive or a Windows short name.
+        // Resolve its relative answer against the path the workspace opened.
+        if (try util.pathEquals(a, start, root) or
+            try util.isDescendant(a, root, start) or
+            try util.isDescendant(a, start, root) or
+            !self.hasGitVersionAtLeast(2, 31)) return root;
+
+        const relative = try self.runRevParse(start, &.{ "--path-format=relative", "--show-toplevel" }) orelse {
+            a.free(root);
+            return null;
+        };
+        defer a.free(relative);
+        const resolved = try self.absoluteRoot(start, relative);
+        a.free(root);
+        return resolved;
     }
 
     /// Compares cached repository roots with a caller's spelling. Windows
@@ -3484,6 +3506,33 @@ test "discover: non-repository and disabled provider do not crash" {
     defer missing.deinit();
     try std.testing.expect((try missing.discover(root)) == null);
     try std.testing.expect(missing.isDisabled());
+}
+
+test "discover: preserve the workspace alias when Git returns a different absolute root" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "repo/child");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    if (!try gitOk(a, root, &.{ "init", "repo" })) return error.SkipZigTest;
+    const git = try Git.init(a, .{ .io = io });
+    defer git.deinit();
+    if (!git.hasGitVersionAtLeast(2, 31)) return error.SkipZigTest;
+    tmp.dir.symLink(io, "repo", "alias", .{ .is_directory = true }) catch |err| {
+        if (builtin.os.tag == .windows) return error.SkipZigTest;
+        return err;
+    };
+    const alias = try std.fs.path.join(a, &.{ root, "alias" });
+    defer a.free(alias);
+    const child = try std.fs.path.join(a, &.{ alias, "child" });
+    defer a.free(child);
+    for ([_][]const u8{ alias, child }) |path| {
+        const discovered = (try git.discover(path)) orelse return error.TestExpectedRepository;
+        defer a.free(discovered);
+        try std.testing.expectEqualStrings(alias, discovered);
+    }
 }
 
 test "discover: git roots are normalized to native separators" {
