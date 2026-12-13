@@ -16695,6 +16695,13 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         if (!empty_window) {
             try wb.setWorkspaceFolders(&roots);
             try git_fixture.init(wb);
+            // Workspace scans can finish in either order. Start with the same
+            // visible order and focus as sequential Git URI discovery below.
+            const service = wb.scm.service_api.?;
+            const first_repo = service.getRepository(wb.git_model.repositoryForRoot(roots[0]).?.id).?;
+            const second_repo = service.getRepository(wb.git_model.repositoryForRoot(roots[1]).?.id).?;
+            try wb.scm.view_service.?.setVisibleRepositories(&.{ first_repo.*, second_repo.* });
+            wb.scm.view_service_api.?.focus(first_repo);
         } else {
             try git_fixture.enableUriDiscovery(wb);
             try std.testing.expectEqual(@as(usize, 0), wb.git_model.repositories().len);

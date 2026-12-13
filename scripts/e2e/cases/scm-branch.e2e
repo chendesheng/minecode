@@ -29,9 +29,13 @@ expect-all
 end
 type Ctrl+P ">Git: Checkout to..."
 click .picker, text="Git: Checkout to..."
+expect screen() "Select a branch or tag to checkout"
 expect screen(.picker) "main"
 type Escape
-expect screen(.status) "feature-e2e"
+expect-all
+    expect-not screen() "Select a branch or tag to checkout"
+    expect screen(.status) "feature-e2e"
+end
 type Ctrl+P ">Git: Checkout to..."
 click .picker, text="Git: Checkout to..."
 click .picker, text="main"
