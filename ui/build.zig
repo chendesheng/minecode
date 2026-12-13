@@ -147,6 +147,11 @@ pub fn build(b: *std.Build) void {
         "Image URL loaded by example-image (default: the scene's built-in URL)",
     ) orelse "";
 
+    // Same pinned GFM parser as the editor. Keep it out of the UI module.
+    const parser = b.dependency("markdown_zig", .{ .target = target, .optimize = optimize });
+    const markdown = b.createModule(.{ .root_source_file = parser.path("src/root.zig"), .target = target, .optimize = optimize });
+    markdown.addImport("entities", b.createModule(.{ .root_source_file = parser.path("src/entities.zig"), .target = target, .optimize = optimize }));
+
     const examples = [_]struct {
         step: []const u8,
         path: []const u8,
@@ -193,6 +198,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         exe.root_module.addImport("ui", ui);
+        if (std.mem.eql(u8, example.step, "example-markdown")) exe.root_module.addImport("markdown", markdown);
 
         const run = b.addRunArtifact(exe);
         // `-Durl=<url>` selects the internet image for `example-image`.
@@ -215,6 +221,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{.{ .name = "ui", .module = ui }},
         }) });
+        if (comptime std.mem.eql(u8, name, "markdown")) example_tests.root_module.addImport("markdown", markdown);
         const run_example_tests = b.addRunArtifact(example_tests);
         b.step("test-" ++ name ++ "-example", "Test the " ++ name ++ " example layout").dependOn(&run_example_tests.step);
         test_step.dependOn(&run_example_tests.step);
@@ -232,6 +239,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     gallery_exe.root_module.addImport("ui", ui);
+    gallery_exe.root_module.addImport("markdown", markdown);
     const run_gallery = b.addRunArtifact(gallery_exe);
     all_examples.dependOn(&run_gallery.step);
     test_step.dependOn(&gallery_exe.step);

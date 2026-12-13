@@ -1184,6 +1184,10 @@ to avoid painting markers a second time.
 `zig build ui-example-markdown` shows the Quick Open shortcuts with local
 SVG icons, link labels and inline code. Task rows pair a disabled
 `input type="checkbox"` with a selectable label. The gallery hosts the same scene.
+The example embeds Full-Markdown.md in an initially open disclosure. Both
+the standalone runner and gallery use the Markdown parser with GFM enabled.
+The example uses alt text for remote images and displays unsupported HTML
+as text. The editor preview also has an HTML fragment parser.
 Both runners derive cell size from the terminal's pixel and grid dimensions
 on startup and resize. The document's measured height sets the scroll range.
 Without graphics support the platform names and shortcuts remain visible.

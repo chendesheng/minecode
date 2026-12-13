@@ -217,7 +217,7 @@ zig build ui-example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
 zig build ui-example-wrap    # normal/nowrap/pre text flow, clipping vs ellipsis, alignment
 zig build ui-example-borders  # margin, padding and border boxes, nested absolute child
 zig build ui-example-table    # bordered table with aligned columns
-zig build ui-example-markdown # selectable Markdown with inline icons, shortcuts, task checkboxes and a table
+zig build ui-example-markdown # Quick Open and a collapsible Full-Markdown.md
 zig build ui-example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
 zig build ui-example-image -Durl=https://example.com/pic.png # pick the downloaded image
 zig build ui-example-tree     # box-drawing file tree
@@ -267,6 +267,16 @@ and wrapped lines. Double-click a word or triple-click a paragraph. Ctrl+C
 and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
 writes. Task rows use disabled checkbox inputs with selectable labels.
 The same gestures work in the gallery.
+
+The Markdown example embeds [Full-Markdown.md by allysonsilva](https://gist.githubusercontent.com/allysonsilva/85fff14a22bbdf55485be947566cc09e/raw/fa8048a906ebed3c445d08b20c9173afd1b4a1e5/Full-Markdown.md)
+and parses the local copy with GFM enabled. Click the triangle or filename
+to collapse or expand it. Drag to select text and press Ctrl+C to copy.
+The sample runs offline, uses alt text for remote images and displays
+unsupported HTML as text. Only the example and gallery need the parser.
+
+To make a disclosure, put a `.summary` and the body inside a `.details`
+element. The first summary toggles the `open` attribute. A `.toggle` listener
+on the parent can react to the new state, for example to resize a scroll view.
 
 For a list, append `.li` children to a `.ul` or `.ol` node. The library
 reserves space for the widest marker and aligns wrapped text automatically.

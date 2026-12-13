@@ -453,7 +453,7 @@ the checkout's `.zig-cache/`, including in a fresh worktree.
 ```sh
 zig build ui-examples           # interactive gallery
 zig build ui-example-hello      # one example
-zig build ui-example-markdown   # selectable text, inline icons and task checkboxes
+zig build ui-example-markdown   # Quick Open and a collapsible Full-Markdown.md
 zig build ui-test               # standalone UI suite
 zig build textmate-test         # tokenizer and baseline tests
 zig build minimist-test         # argument parser tests

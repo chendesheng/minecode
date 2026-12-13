@@ -1,11 +1,13 @@
 //! Markdown: headings, inline images, links, shortcuts, lists, block quotes, code,
-//! thematic breaks and a GFM table rendered with the `ui` cell primitives.
+//! thematic breaks and a GFM table built from UI DOM elements. Click the
+//! Full-Markdown.md summary to collapse or reopen the embedded document.
 //! Scroll with the wheel. The scrollbar tracks the laid-out document height.
 //!
 //! Run with `zig build ui-example-markdown` from the checkout root.
 
 const std = @import("std");
 const ui = @import("ui");
+const markdown = @import("markdown");
 const common = @import("common.zig");
 
 const background = common.rgb(18, 18, 24);
@@ -20,7 +22,6 @@ const rule_color = common.rgb(90, 90, 90);
 const scrollbar_track_color = common.rgb(34, 36, 46);
 const scrollbar_thumb_color = common.rgb(96, 102, 128);
 
-const rule_text = "────────────────────────────────────────────────────";
 const key_style = ui.Style{ .color = text_color, .background = common.rgb(48, 53, 62) };
 
 // These small SVGs are local to the example. The pixel dimensions belong to
@@ -61,6 +62,17 @@ const Scene = struct {
     io: ?std.Io = null,
     scroll_view: ui.ScrollView = undefined,
     initialized: bool = false,
+    expanded: bool = true,
+
+    fn toggled(context: ?*anyopaque, event: *ui.UiEvent) void {
+        const scene: *Scene = @ptrCast(@alignCast(context orelse return));
+        const details = event.target orelse return;
+        scene.expanded = details.getAttribute("open") != null;
+        const content = details.parent orelse return;
+        const window = details.document.defaultView() orelse return;
+        window.ensureLayout() catch return;
+        scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), content.boundingRect().h.snap());
+    }
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -124,6 +136,7 @@ fn build(
         .width = panel_width,
         .height = panel_height,
         // Reserve the scrollbar before measuring the wrapping document.
+        .content_width = ui.ScrollView.contentWidth(panel_width, panel_height, panel_height + 1),
         .content_height = panel_height + 1,
         .background = panel_background,
         .track_color = scrollbar_track_color,
@@ -137,16 +150,16 @@ fn build(
         .user_select = .text,
         .pointer = .text,
     });
-    try addContent(scene, doc, content, scene.scroll_view.viewportWidth() -| 2);
+    try addContent(scene, doc, content);
     try doc.defaultView().?.ensureLayout();
     scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), content.boundingRect().h.snap());
     _ = scene.scroll_view.scrollTo(previous_scroll);
 }
 
 fn addQuickOpen(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
-    const heading = try addRow(doc, content, 1);
+    const heading = try addRow(content, 1);
     try addRun(heading, "Launch ", .{});
-    try addRun(heading, "Quick Open", .{ .italic = true });
+    try addRun(try element(heading, .em, 0), "Quick Open", .{ .italic = true });
 
     const platforms = try addList(content, .ul, 1);
     for (shortcuts) |shortcut| {
@@ -157,19 +170,25 @@ fn addQuickOpen(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
             if (scene.io) |io| try icon.setSrc(shortcut.src, io);
             _ = try row.appendChild(icon);
         }
-        try addRun(row, shortcut.label, .{ .color = link_color, .underline = true });
+        try addRun(try element(row, .a, 0), shortcut.label, .{ .color = link_color, .underline = true });
         try addRun(row, " ", .{});
-        try addRun(row, shortcut.key, key_style);
+        try addRun(try element(row, .code, 0), shortcut.key, key_style);
     }
 
-    const hint = try addRow(doc, content, 1);
+    const hint = try addRow(content, 1);
     try addRun(hint, "Type a file name and press ", .{});
-    try addRun(hint, "Enter", key_style);
+    try addRun(try element(hint, .code, 0), "Enter", key_style);
     try addRun(hint, ".", .{});
 }
 
-fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node, row_width: usize) !void {
-    var row = try addRow(doc, content, 0);
+fn element(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
+    const node = try parent.document.createElement(tag);
+    if (gap > 0) try node.setStyle(.{ .margin = .{ .top = .{ .cells = @floatFromInt(gap) } } });
+    return parent.appendChild(node);
+}
+
+fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
+    var row = try element(content, .h1, 0);
     try addRun(row, "Terminal Markdown", .{
         .color = heading_color,
         .bold = true,
@@ -178,85 +197,83 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node, row_width: us
 
     try addQuickOpen(scene, doc, content);
 
-    row = try addRow(doc, content, 1);
-    try addRun(row, "Hover contents render as ", .{ .color = text_color });
-    try addRun(row, "bold", .{ .color = text_color, .bold = true });
-    try addRun(row, ", ", .{ .color = text_color });
-    try addRun(row, "italic", .{ .color = text_color, .italic = true });
-    try addRun(row, ", ", .{ .color = text_color });
-    try addRun(row, "code", .{ .color = code_color });
-    try addRun(row, " and ", .{ .color = text_color });
-    try addRun(row, "links", .{ .color = link_color, .underline = true });
+    const details = try element(content, .details, 1);
+    if (scene.expanded) try details.setAttribute("open", "");
+    try details.addEventListener(.{ .context = scene, .toggle = Scene.toggled });
+    const summary = try element(details, .summary, 0);
+    try addRun(summary, "Full-Markdown.md", .{ .bold = true, .color = link_color });
+    try FullMarkdown.append(scene.allocator, details);
 
-    row = try addRow(doc, content, 0);
+    row = try addRow(content, 1);
+    try addRun(row, "Hover contents render as ", .{ .color = text_color });
+    try addRun(try element(row, .strong, 0), "bold", .{ .color = text_color, .bold = true });
+    try addRun(row, ", ", .{ .color = text_color });
+    try addRun(try element(row, .em, 0), "italic", .{ .color = text_color, .italic = true });
+    try addRun(row, ", ", .{ .color = text_color });
+    try addRun(try element(row, .code, 0), "code", .{ .color = code_color });
+    try addRun(row, " and ", .{ .color = text_color });
+    try addRun(try element(row, .a, 0), "links", .{ .color = link_color, .underline = true });
+
+    row = try addRow(content, 0);
     try addRun(row, "see ", .{ .color = text_color });
-    try addRun(row, "docs", .{ .color = link_color, .underline = true });
+    try addRun(try element(row, .a, 0), "docs", .{ .color = link_color, .underline = true });
     try addRun(row, " (https://example.com)", .{ .color = link_color, .dim = true });
 
     const items = try addList(content, .ul, 1);
     const first = try addItem(items);
-    try addTextRow(doc, first, 0, "first item", .{ .color = text_color });
+    try addTextRow(first, 0, "first item", .{ .color = text_color });
     const nested = try addList(first, .ul, 0);
     try addRun(try addItem(nested), "nested item", .{});
     const tasks = try addList(content, .ul, 0);
     try addTaskRow(doc, tasks, true, "done");
     try addTaskRow(doc, tasks, false, "todo");
 
-    row = try addRow(doc, content, 1);
-    try addRun(row, "│ ", .{ .color = rule_color, .dim = true });
-    try addRun(row, "Quoted text", .{ .color = text_color });
+    const quote = try element(content, .blockquote, 1);
+    try quote.setStyleField(.border_color, rule_color);
+    try addRun(quote, "Quoted text", .{ .color = text_color });
 
-    try addCodeRow(doc, content, 1, "  const answer = 42;");
-    try addCodeRow(doc, content, 0, "  render(markdown);");
+    try addCodeRow(content, 1, "const answer = 42;");
+    try addCodeRow(content, 0, "render(markdown);");
 
-    row = try addRow(doc, content, 1);
-    const rule_bytes = @min(rule_text.len, row_width * "─".len);
-    try addRun(row, rule_text[0..rule_bytes], .{ .color = rule_color });
+    const rule = try element(content, .hr, 1);
+    try rule.setStyleField(.color, rule_color);
+    const table = try element(content, .table, 1);
+    try table.setStyleField(.border_color, rule_color);
+    for ([_][2][]const u8{ .{ "name", "value" }, .{ "alpha", "1" } }, 0..) |values, index| {
+        const group = try element(table, if (index == 0) .thead else .tbody, 0);
+        const tr = try element(group, .tr, 0);
+        for (values) |value| {
+            const cell = try element(tr, if (index == 0) .th else .td, 0);
+            try addRun(cell, value, .{ .color = if (index == 0) heading_color else text_color });
+        }
+    }
 
-    try addTextRow(doc, content, 1, "┌───────┬───────┐", .{ .color = rule_color });
-    row = try addRow(doc, content, 0);
-    try addRun(row, "│ ", .{ .color = rule_color });
-    try addRun(row, "name", .{ .color = heading_color, .bold = true });
-    try addRun(row, "  │ ", .{ .color = rule_color });
-    try addRun(row, "value", .{ .color = heading_color, .bold = true });
-    try addRun(row, " │", .{ .color = rule_color });
-    try addTextRow(doc, content, 0, "├───────┼───────┤", .{ .color = rule_color });
-    row = try addRow(doc, content, 0);
-    try addRun(row, "│ ", .{ .color = rule_color });
-    try addRun(row, "alpha", .{ .color = text_color });
-    try addRun(row, " │ ", .{ .color = rule_color });
-    try addRun(row, "1", .{ .color = text_color });
-    try addRun(row, "     │", .{ .color = rule_color });
-    try addTextRow(doc, content, 0, "└───────┴───────┘", .{ .color = rule_color });
-
-    row = try addRow(doc, content, 1);
+    row = try element(content, .h2, 1);
     try addRun(row, "More Markdown", .{ .color = heading_color, .bold = true });
 
-    try addTextRow(doc, content, 0, "Scroll with the wheel to read the rest.", .{ .color = dim });
+    try addTextRow(content, 0, "Scroll with the wheel to read the rest.", .{ .color = dim });
     const topics = try addList(content, .ol, 0);
     for ([_][]const u8{ "headings", "lists", "tables" }) |topic| {
         try addRun(try addItem(topics), topic, .{});
     }
-    try addCodeRow(doc, content, 1, "  const scroll = true;");
-    try addCodeRow(doc, content, 0, "  reveal(more);");
+    try addCodeRow(content, 1, "const scroll = true;");
+    try addCodeRow(content, 0, "reveal(more);");
 
-    row = try addRow(doc, content, 1);
-    try addRun(row, "│ ", .{ .color = rule_color, .dim = true });
-    try addRun(row, "The scrollbar tracks", .{ .color = text_color });
-    row = try addRow(doc, content, 0);
-    try addRun(row, "│ ", .{ .color = rule_color, .dim = true });
-    try addRun(row, "wrapped content.", .{ .color = text_color });
-    try addTextRow(doc, content, 1, "End of document.", .{ .color = dim });
+    const note = try element(content, .blockquote, 1);
+    try note.setStyleField(.border_color, rule_color);
+    try addRun(note, "The scrollbar tracks", .{ .color = text_color });
+    _ = try element(note, .br, 0);
+    try addRun(note, "wrapped content.", .{ .color = text_color });
+    try addTextRow(content, 1, "End of document.", .{ .color = dim });
 }
 
 // Block flow lets each row grow around its inline content. Keep literal
-// spaces in the table and code samples, and wrap prose in narrow galleries.
-fn addRow(doc: *ui.Document, parent: *ui.Node, gap: usize) !*ui.Node {
-    return common.addBox(doc, parent, .{
-        .margin = .{ .top = .{ .cells = @floatFromInt(gap) } },
-        .white_space = .pre_wrap,
-        .overflow = .clip,
-    });
+// spaces in code samples and wrap prose in narrow galleries.
+fn addRow(parent: *ui.Node, gap: usize) !*ui.Node {
+    const node = try element(parent, .p, gap);
+    try node.setStyleField(.white_space, .pre_wrap);
+    try node.setStyleField(.overflow, .clip);
+    return node;
 }
 
 fn addRun(row: *ui.Node, text: []const u8, style: ui.Style) !void {
@@ -264,8 +281,8 @@ fn addRun(row: *ui.Node, text: []const u8, style: ui.Style) !void {
     try run.setStyle(style);
 }
 
-fn addTextRow(doc: *ui.Document, parent: *ui.Node, gap: usize, text: []const u8, style: ui.Style) !void {
-    const row = try addRow(doc, parent, gap);
+fn addTextRow(parent: *ui.Node, gap: usize, text: []const u8, style: ui.Style) !void {
+    const row = try addRow(parent, gap);
     try addRun(row, text, style);
 }
 
@@ -285,6 +302,11 @@ fn addItem(list: *ui.Node) !*ui.Node {
 
 fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const u8) !void {
     const row = try addItem(parent);
+    try addCheckbox(doc, row, checked);
+    try addRun(row, label, .{ .color = if (checked) text_color else dim });
+}
+
+fn addCheckbox(doc: *ui.Document, row: *ui.Node, checked: bool) !void {
     // The checkbox takes the place of the generated bullet.
     try row.setStyle(.{ .display = .block });
     const color = if (checked) text_color else dim;
@@ -300,16 +322,161 @@ fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const
         .pointer = .default,
     });
     _ = try row.appendChild(input);
-    try addRun(row, label, .{ .color = color });
 }
 
-fn addCodeRow(doc: *ui.Document, parent: *ui.Node, gap: usize, text: []const u8) !void {
-    const row = try addRow(doc, parent, gap);
-    var style = row.style().*;
-    style.background = code_background;
-    try row.setStyle(style);
-    try addRun(row, text, .{ .color = code_color });
+fn addCodeRow(parent: *ui.Node, gap: usize, text: []const u8) !void {
+    const row = try element(parent, .pre, gap);
+    try row.setStyleField(.background, code_background);
+    try row.setStyleField(.padding, .{ .left = 2 });
+    try row.setStyleField(.white_space, .pre_wrap);
+    try addRun(try element(row, .code, 0), text, .{ .color = code_color });
 }
+
+/// Offline example of a CommonMark/GFM tree mounted on the standalone UI.
+/// The pinned source is allysonsilva's Full-Markdown.md, revision
+/// fa8048a906ebed3c445d08b20c9173afd1b4a1e5. The example has no editor
+/// services or HTML engine. Raw HTML stays readable and remote images
+/// use their alt text without making requests from the gallery.
+const FullMarkdown = struct {
+    definitions: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    fn append(allocator: std.mem.Allocator, parent: *ui.Node) !void {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const scratch = arena.allocator();
+        const root = try markdown.parse(scratch, @embedFile("Full-Markdown.md"), .{ .gfm = true });
+        var sample: FullMarkdown = .{};
+        try sample.collect(scratch, root);
+        try sample.children(parent, root);
+    }
+
+    fn collect(self: *FullMarkdown, allocator: std.mem.Allocator, node: *const markdown.Node) !void {
+        if (node.data == .definition) {
+            const def = node.data.definition;
+            const entry = try self.definitions.getOrPut(allocator, def.identifier);
+            if (!entry.found_existing) entry.value_ptr.* = def.url;
+        }
+        var child = node.first_child;
+        while (child) |item| : (child = item.next) try self.collect(allocator, item);
+    }
+
+    fn children(self: *const FullMarkdown, parent: *ui.Node, node: *const markdown.Node) anyerror!void {
+        var child = node.first_child;
+        var dest = parent;
+        while (child) |item| : (child = item.next) {
+            if (item.data == .html) {
+                const raw = item.data.html;
+                if (std.ascii.eqlIgnoreCase(raw, "<del>")) {
+                    dest = try element(parent, .del, 0);
+                } else if (std.ascii.eqlIgnoreCase(raw, "</del>")) {
+                    dest = parent;
+                } else if (node.data == .root) {
+                    try addCodeRow(parent, 1, std.mem.trimEnd(u8, raw, "\n"));
+                } else try addRun(parent, raw, .{ .color = code_color });
+                continue;
+            }
+            try self.render(dest, item);
+        }
+    }
+
+    fn render(self: *const FullMarkdown, parent: *ui.Node, node: *const markdown.Node) !void {
+        const gap: usize = if (node.parent.?.data == .root or (node.data == .paragraph and node.prev != null)) 1 else 0;
+        const target = switch (node.data) {
+            .heading => |heading| blk: {
+                const tags = [_]ui.dom.Tag{ .h1, .h2, .h3, .h4, .h5, .h6 };
+                const title = try element(parent, tags[heading.depth - 1], gap);
+                try title.setStyleField(.color, heading_color);
+                if (heading.depth <= 2) try title.setStyleField(.underline, true);
+                break :blk title;
+            },
+            .paragraph => try element(parent, .p, gap),
+            .text => |value| return addRun(parent, value, .{}),
+            .emphasis => try element(parent, .em, 0),
+            .strong => try element(parent, .strong, 0),
+            .delete => try element(parent, .del, 0),
+            .break_ => try element(parent, .br, 0),
+            .inline_code => |value| return addRun(try element(parent, .code, 0), value, key_style),
+            .code => |code| return addCodeRow(parent, gap, code.value),
+            .blockquote, .thematic_break => blk: {
+                const block = try element(parent, if (node.data == .blockquote) .blockquote else .hr, gap);
+                try block.setStyleField(.border_color, rule_color);
+                break :blk block;
+            },
+            .list => |list| blk: {
+                const group = try addList(parent, if (list.ordered) .ol else .ul, gap);
+                var buffer: [24]u8 = undefined;
+                if (list.start) |start| try group.setAttribute("start", try std.fmt.bufPrint(&buffer, "{d}", .{start}));
+                break :blk group;
+            },
+            .list_item => |item| blk: {
+                const li = try addItem(parent);
+                if (item.checked) |checked| {
+                    try addCheckbox(parent.document, li, checked);
+                    if (node.first_child) |first| {
+                        if (first.data == .paragraph) {
+                            try self.children(li, first);
+                            var rest = first.next;
+                            while (rest) |block| : (rest = block.next) try self.render(li, block);
+                            return;
+                        }
+                    }
+                }
+                break :blk li;
+            },
+            .link, .link_reference => blk: {
+                const href = if (node.data == .link) node.data.link.url else self.definitions.get(node.data.link_reference.identifier) orelse "";
+                const link = try element(parent, .a, 0);
+                try link.setAttribute("href", href);
+                try link.setStyle(.{ .color = link_color, .underline = true });
+                break :blk link;
+            },
+            .image, .image_reference => {
+                const image = try element(parent, .img, 0);
+                const alt = if (node.data == .image) node.data.image.alt else node.data.image_reference.alt;
+                try image.setAttribute("alt", alt);
+                return;
+            },
+            .footnote_definition, .footnote_reference => blk: {
+                const definition = node.data == .footnote_definition;
+                const label = if (definition) node.data.footnote_definition.label else node.data.footnote_reference.label;
+                const host = if (definition) try element(parent, .div, gap) else parent;
+                const sup = try element(host, .sup, 0);
+                try sup.setStyle(.{ .color = link_color });
+                _ = try sup.appendText("[");
+                _ = try sup.appendText(label);
+                _ = try sup.appendText("]");
+                break :blk host;
+            },
+            .table => |table| {
+                const grid = try element(parent, .table, gap);
+                try grid.setStyleField(.border_color, rule_color);
+                const head = try element(grid, .thead, 0);
+                const body = try element(grid, .tbody, 0);
+                var row = node.first_child;
+                while (row) |item| : (row = item.next) {
+                    const header = item == node.first_child;
+                    const tr = try element(if (header) head else body, .tr, 0);
+                    var column: usize = 0;
+                    var cell = item.first_child;
+                    while (cell) |value| : (cell = value.next) {
+                        const td = try element(tr, if (header) .th else .td, 0);
+                        const align_ = if (column < table.align_.len) table.align_[column] else .none;
+                        try td.setStyleField(.text_align, switch (align_) {
+                            .center => .center,
+                            .right => .right,
+                            else => .left,
+                        });
+                        try self.children(td, value);
+                        column += 1;
+                    }
+                }
+                return;
+            },
+            else => return,
+        };
+        try self.children(target, node);
+    }
+};
 
 test "Quick Open icons stay inline with their labels and keys as cell size changes" {
     if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
@@ -381,6 +548,8 @@ test "Markdown tasks use disabled checkbox inputs with selectable labels" {
     const allocator = std.testing.allocator;
     const example = try markdownExample(allocator);
     defer example.deinit.?(example.context);
+    const scene: *Scene = @ptrCast(@alignCast(example.context.?));
+    scene.expanded = false;
     var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 26 });
     defer window.deinit();
     const doc = window.document();
@@ -417,4 +586,74 @@ test "Markdown selection spans styled runs, wrapped text and separate paragraphs
     // "Type a file name and" wraps before "press Enter." on this viewport.
     try expectDrag(&window, 10, 10, 3, 9, "Type a file name and press E");
     try expectDrag(&window, 12, 1, 20, 3, "Markdown\nLaunch Quick Open");
+}
+
+test "Markdown table selection stays in the column under the pointer" {
+    const allocator = std.testing.allocator;
+    const example = try markdownExample(allocator);
+    defer example.deinit.?(example.context);
+    var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 26 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    try example.build(example.context, doc, root, .{ .width = doc.cols, .height = doc.rows });
+    const scene: *Scene = @ptrCast(@alignCast(example.context.?));
+    _ = scene.scroll_view.scrollTo(std.math.maxInt(usize));
+    try window.paintFrame();
+
+    const grid = window.grid();
+    const heading = std.mem.indexOf(u32, grid.cluster, &.{ 'v', 'a', 'l', 'u', 'e' }) orelse return error.MissingTable;
+    const x = heading % grid.cols;
+    const y = heading / grid.cols;
+    try expectDrag(&window, x, y, x + 5, y, "value");
+    try expectDrag(&window, x + 5, y, x, y, "value");
+    try expectDrag(&window, x, y + 2, x + 1, y + 2, "1");
+}
+
+fn clickSummary(window: *ui.Window, x: usize, y: usize) !void {
+    var router = common.MouseRouter{};
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y };
+    try router.dispatch(window, &down);
+    try router.dispatch(window, &up);
+    try window.paintFrame();
+}
+
+test "Full-Markdown disclosure reflows the scrollbar, retains state and keeps the sample selectable" {
+    const t = std.testing;
+    const example = try markdownExample(t.allocator);
+    defer example.deinit.?(example.context);
+    const scene: *Scene = @ptrCast(@alignCast(example.context.?));
+    var window = try ui.Window.init(t.allocator, .{ .cols = 60, .rows = 26 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    try example.build(example.context, doc, root, .{ .width = doc.cols, .height = doc.rows });
+    try window.paintFrame();
+    const grid = window.grid();
+    const marker = std.mem.indexOfScalar(u32, grid.cluster, '▾') orelse return error.MissingDisclosure;
+    const x = marker % grid.cols;
+    const y = marker / grid.cols;
+    const expanded = scene.scroll_view.maxScroll();
+    try t.expect(expanded > 300);
+    const body = try root.textContentAlloc(t.allocator);
+    defer t.allocator.free(body);
+    for ([_][]const u8{ "Headers", "Finish my changes", "Tables", "YouTube Videos" }) |label| try t.expect(std.mem.indexOf(u8, body, label) != null);
+    try expectDrag(&window, x, y + 2, x + 7, y + 2, "Headers");
+    try clickSummary(&window, x + 4, y);
+    try t.expect(!scene.expanded);
+    try t.expect(scene.scroll_view.maxScroll() < 50);
+    try t.expectEqual(@as(u32, '▸'), window.grid().cluster[marker]);
+    doc.clear();
+    const fresh = try doc.createElement(.div);
+    doc.setRoot(fresh);
+    try example.build(example.context, doc, fresh, .{ .width = doc.cols, .height = doc.rows });
+    try window.paintFrame();
+    try t.expectEqual(@as(u32, '▸'), window.grid().cluster[marker]);
+    try clickSummary(&window, x, y);
+    try t.expect(scene.expanded);
+    try t.expectEqual(expanded, scene.scroll_view.maxScroll());
+    try expectDrag(&window, x, y + 2, x + 7, y + 2, "Headers");
 }
