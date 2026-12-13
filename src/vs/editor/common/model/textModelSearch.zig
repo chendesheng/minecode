@@ -225,13 +225,17 @@ pub const TextModelSearch = struct {
         var params = searchParams;
         if (try params.parseSearchRequest(allocator)) |searchData| {
             defer searchData.regex.deinit();
-            if (searchData.multiline) {
-                return _doFindMatchesMultiline(model, searchRange, Searcher.init(searchData.wordSeparators, &searchData.regex, "", 0), captureMatches, limitResultCount);
-            }
-            return _doFindMatchesLineByLine(model, searchRange, searchData, captureMatches, limitResultCount);
+            return findMatchesWithData(model, searchData, searchRange, captureMatches, limitResultCount);
         }
 
         return .empty;
+    }
+
+    pub fn findMatchesWithData(model: *TextModel, searchData: SearchData, searchRange: Range, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
+        if (searchData.multiline) {
+            return _doFindMatchesMultiline(model, searchRange, Searcher.init(searchData.wordSeparators, &searchData.regex, "", 0), captureMatches, limitResultCount);
+        }
+        return _doFindMatchesLineByLine(model, searchRange, searchData, captureMatches, limitResultCount);
     }
 
     // Multiline search always executes on the lines concatenated with \n.

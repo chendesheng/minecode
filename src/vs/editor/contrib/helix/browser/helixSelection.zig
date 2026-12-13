@@ -16,8 +16,11 @@
 // they can resolve a trailing line break without reading the document.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const grapheme = @import("../../../../base/common/graphemeBreak.zig");
+const Position = @import("../../../common/core/position.zig").Position;
 const Selection = @import("../../../common/core/selection.zig").Selection;
+const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 
 pub const LineRange = struct { first: usize, last: usize };
 
@@ -236,6 +239,227 @@ pub fn mapRange(changes: []const Change, range: Range) Range {
     };
 }
 
+/// Precomputed prefix-shift index for mapping many offsets or ranges through
+/// sorted non-overlapping `changes` in O(M + N log M) instead of O(N * M).
+/// Matches `mapOffset`/`mapRange` identically for all inputs.
+pub const OffsetMapper = struct {
+    changes: []const Change,
+    shifts: []i64,
+
+    pub fn init(allocator: Allocator, changes: []const Change) !OffsetMapper {
+        const shifts = try allocator.alloc(i64, changes.len + 1);
+        var shift: i64 = 0;
+        shifts[0] = 0;
+        for (changes, 0..) |change, i| {
+            const replaced: i64 = @intCast(change.end - change.start);
+            const inserted: i64 = @intCast(change.inserted_len);
+            shift += inserted - replaced;
+            shifts[i + 1] = shift;
+        }
+        return .{ .changes = changes, .shifts = shifts };
+    }
+
+    pub fn deinit(self: *OffsetMapper, allocator: Allocator) void {
+        allocator.free(self.shifts);
+    }
+
+    pub fn mapOffset(self: *const OffsetMapper, offset: usize, assoc: Assoc) usize {
+        var low: usize = 0;
+        var high: usize = self.changes.len;
+        while (low < high) {
+            const mid = low + (high - low) / 2;
+            if (self.changes[mid].start < offset) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        const first_ge = low;
+
+        if (first_ge > 0) {
+            const prev = self.changes[first_ge - 1];
+            if (offset < prev.end) {
+                return @intCast(@as(i64, @intCast(prev.start)) + self.shifts[first_ge - 1]);
+            }
+            if (offset == prev.end) {
+                return @intCast(@as(i64, @intCast(prev.start)) + self.shifts[first_ge - 1] + @as(i64, @intCast(prev.inserted_len)));
+            }
+        }
+
+        if (first_ge < self.changes.len) {
+            const cur = self.changes[first_ge];
+            if (cur.start == offset) {
+                if (cur.start == cur.end) {
+                    const at: i64 = @as(i64, @intCast(cur.start)) + self.shifts[first_ge] +
+                        (if (assoc == .after) @as(i64, @intCast(cur.inserted_len)) else 0);
+                    return @intCast(at);
+                }
+                return @intCast(@as(i64, @intCast(cur.start)) + self.shifts[first_ge]);
+            }
+        }
+
+        return @intCast(@as(i64, @intCast(offset)) + self.shifts[first_ge]);
+    }
+
+    pub fn mapRange(self: *const OffsetMapper, range: Range) Range {
+        if (range.anchor == range.head) {
+            const mapped = self.mapOffset(range.anchor, .after);
+            return Range.point(mapped);
+        }
+        if (range.anchor < range.head) {
+            return .{
+                .anchor = self.mapOffset(range.anchor, .after),
+                .head = self.mapOffset(range.head, .before),
+            };
+        }
+        return .{
+            .anchor = self.mapOffset(range.anchor, .before),
+            .head = self.mapOffset(range.head, .after),
+        };
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Position-native Helix grapheme and selection primitives
+// ---------------------------------------------------------------------------
+// Because LF and CRLF are always UAX #29 grapheme breaks and TextModel splits
+// lines on line endings, every grapheme boundary query stays within a single
+// line or steps across one line break `(line, maxCol) <-> (line + 1, 1)`.
+// Operating directly on `(lineNumber, column)` avoids PieceTree offset/position
+// round-trips and works identically on LF and CRLF without flattening the text.
+
+pub fn clampPosition(model: *TextModel, pos: Position) Position {
+    const line_count = model.getLineCount();
+    const line = std.math.clamp(pos.lineNumber, 1, line_count);
+    const max_col = model.getLineMaxColumn(line);
+    return Position.init(line, std.math.clamp(pos.column, 1, max_col));
+}
+
+/// Previous grapheme boundary from a valid `Position` in `model`.
+pub fn prevGraphemePosition(model: *TextModel, pos: Position) !Position {
+    if (pos.column > 1) {
+        if (!model.mightContainNonBasicASCII()) {
+            return Position.init(pos.lineNumber, pos.column - 1);
+        }
+        const content = try model.getLineContent(pos.lineNumber);
+        defer content.deinit();
+        const local = @min(pos.column - 1, content.items.len);
+        if (local > 0) {
+            return Position.init(pos.lineNumber, prevGraphemeBoundary(content.items, local) + 1);
+        }
+    }
+    if (pos.lineNumber <= 1) return Position.init(1, 1);
+    return Position.init(pos.lineNumber - 1, model.getLineMaxColumn(pos.lineNumber - 1));
+}
+
+/// Next grapheme boundary from a valid `Position` in `model`.
+pub fn nextGraphemePosition(model: *TextModel, pos: Position) !Position {
+    const line_count = model.getLineCount();
+    const line = @min(@max(pos.lineNumber, 1), line_count);
+    if (!model.mightContainNonBasicASCII()) {
+        const max_col = model.getLineMaxColumn(line);
+        const col = @min(@max(pos.column, 1), max_col);
+        if (col < max_col) return Position.init(line, col + 1);
+        if (line < line_count) return Position.init(line + 1, 1);
+        return Position.init(line, max_col);
+    }
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    const local = @min(pos.column -| 1, content.items.len);
+    if (local < content.items.len) {
+        return Position.init(line, nextGraphemeBoundary(content.items, local) + 1);
+    }
+    if (line < line_count) return Position.init(line + 1, 1);
+    return Position.init(line, content.items.len + 1);
+}
+
+pub fn isGraphemeBoundaryPosition(model: *TextModel, pos: Position) !bool {
+    if (pos.column <= 1) return true;
+    if (!model.mightContainNonBasicASCII()) return true;
+    const line = std.math.clamp(pos.lineNumber, 1, model.getLineCount());
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    const local = pos.column - 1;
+    if (local >= content.items.len) return true;
+    return isGraphemeBoundary(content.items, local);
+}
+
+fn alignedPosition(model: *TextModel, pos: Position, next: bool) !Position {
+    if (try isGraphemeBoundaryPosition(model, pos)) return pos;
+    return if (next) nextGraphemePosition(model, pos) else prevGraphemePosition(model, pos);
+}
+
+/// Helix `Range::cursor` in `(lineNumber, column)` coordinates.
+pub fn cursorPosition(model: *TextModel, selection: Selection) !Position {
+    const anchor = selection.getSelectionStart();
+    const head = selection.getPosition();
+    if (Position.compare(head, anchor) > 0) return prevGraphemePosition(model, head);
+    return head;
+}
+
+/// Helix `Selection::ensure_invariants` directly in `(lineNumber, column)` space.
+pub fn ensureSelectionInvariants(model: *TextModel, selection: Selection) !Selection {
+    const anchor = clampPosition(model, selection.getSelectionStart());
+    var head = clampPosition(model, selection.getPosition());
+    if (anchor.equals(head)) {
+        head = try nextGraphemePosition(model, head);
+    }
+    if (!model.mightContainNonBasicASCII()) {
+        return Selection.init(anchor.lineNumber, anchor.column, head.lineNumber, head.column);
+    }
+    if (anchor.equals(head)) {
+        const aligned = try alignedPosition(model, anchor, false);
+        return Selection.init(aligned.lineNumber, aligned.column, aligned.lineNumber, aligned.column);
+    }
+    const cmp = Position.compare(anchor, head);
+    const aligned_anchor = try alignedPosition(model, anchor, cmp > 0);
+    const aligned_head = try alignedPosition(model, head, cmp < 0);
+    return Selection.init(aligned_anchor.lineNumber, aligned_anchor.column, aligned_head.lineNumber, aligned_head.column);
+}
+
+/// Helix `Range::put_cursor` directly in `(lineNumber, column)` space.
+pub fn putCursorPosition(model: *TextModel, selection: Selection, target: Position, extend: bool) !Selection {
+    const clamped = clampPosition(model, target);
+    if (!extend) return Selection.init(clamped.lineNumber, clamped.column, clamped.lineNumber, clamped.column);
+    var anchor = clampPosition(model, selection.getSelectionStart());
+    const head = clampPosition(model, selection.getPosition());
+    if (Position.compare(head, anchor) >= 0 and Position.compare(clamped, anchor) < 0) {
+        anchor = try nextGraphemePosition(model, anchor);
+    } else if (Position.compare(head, anchor) < 0 and Position.compare(clamped, anchor) >= 0) {
+        anchor = try prevGraphemePosition(model, anchor);
+    }
+    if (Position.compare(anchor, clamped) <= 0) {
+        const next_head = try nextGraphemePosition(model, clamped);
+        return Selection.init(anchor.lineNumber, anchor.column, next_head.lineNumber, next_head.column);
+    }
+    return Selection.init(anchor.lineNumber, anchor.column, clamped.lineNumber, clamped.column);
+}
+
+/// Helix `Range::overlaps` on `Selection` endpoints without offset conversion.
+pub fn selectionOverlaps(a: Selection, b: Selection) bool {
+    const a_from = a.getStartPosition();
+    const a_to = a.getEndPosition();
+    const b_from = b.getStartPosition();
+    const b_to = b.getEndPosition();
+    return a_from.equals(b_from) or (Position.compare(a_to, b_from) > 0 and Position.compare(b_to, a_from) > 0);
+}
+
+/// Helix `Range::merge` on `Selection` endpoints without offset conversion.
+pub fn selectionMerge(a: Selection, b: Selection) Selection {
+    const a_rtl = Position.compare(a.getSelectionStart(), a.getPosition()) > 0;
+    const b_rtl = Position.compare(b.getSelectionStart(), b.getPosition()) > 0;
+    const a_from = a.getStartPosition();
+    const b_from = b.getStartPosition();
+    const a_to = a.getEndPosition();
+    const b_to = b.getEndPosition();
+    const min_from = if (Position.compare(a_from, b_from) <= 0) a_from else b_from;
+    const max_to = if (Position.compare(a_to, b_to) >= 0) a_to else b_to;
+    if (a_rtl and b_rtl) {
+        return Selection.init(max_to.lineNumber, max_to.column, min_from.lineNumber, min_from.column);
+    }
+    return Selection.init(min_from.lineNumber, min_from.column, max_to.lineNumber, max_to.column);
+}
+
 test "grapheme boundaries walk ASCII, multibyte and combining text" {
     const ascii = "abc\n";
     try std.testing.expectEqual(@as(usize, 0), prevGraphemeBoundary(ascii, 0));
@@ -372,4 +596,91 @@ pub fn readerPutCursor(text: *TextReader, range: Range, target: usize, extend: b
         anchor = try readerPrevBoundary(text, range.anchor);
     }
     return .{ .anchor = anchor, .head = if (anchor <= char_idx) try readerNextBoundary(text, char_idx) else char_idx };
+}
+
+test "OffsetMapper matches linear mapOffset and mapRange across edge cases" {
+    const allocator = std.testing.allocator;
+    const cases = [_][]const Change{
+        &.{},
+        &.{.{ .start = 3, .end = 3, .inserted_len = 2 }},
+        &.{.{ .start = 0, .end = 1, .inserted_len = 1 }},
+        &.{.{ .start = 0, .end = 1, .inserted_len = 0 }},
+        &.{
+            .{ .start = 0, .end = 2, .inserted_len = 1 },
+            .{ .start = 2, .end = 2, .inserted_len = 3 },
+            .{ .start = 5, .end = 8, .inserted_len = 0 },
+            .{ .start = 10, .end = 10, .inserted_len = 4 },
+            .{ .start = 12, .end = 15, .inserted_len = 7 },
+        },
+        &.{
+            .{ .start = 2, .end = 2, .inserted_len = 3 },
+            .{ .start = 2, .end = 4, .inserted_len = 0 },
+        },
+    };
+    for (cases) |changes| {
+        var mapper = try OffsetMapper.init(allocator, changes);
+        defer mapper.deinit(allocator);
+        for (0..20) |offset| {
+            try std.testing.expectEqual(mapOffset(changes, offset, .before), mapper.mapOffset(offset, .before));
+            try std.testing.expectEqual(mapOffset(changes, offset, .after), mapper.mapOffset(offset, .after));
+        }
+        for (0..18) |anchor| {
+            for (0..18) |head| {
+                const r = Range{ .anchor = anchor, .head = head };
+                try std.testing.expectEqual(mapRange(changes, r), mapper.mapRange(r));
+            }
+        }
+    }
+}
+
+test "Position-native grapheme primitives match offset primitives on LF, CRLF, and UTF-8" {
+    const allocator = std.testing.allocator;
+    const test_support = @import("../../../test/common/port/testSupport.zig");
+    const texts = [_][]const u8{
+        "",
+        "abc\n",
+        "abc\r\ndef\r\n",
+        "a\u{0301}b\n\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x\r\n",
+    };
+    for (texts) |raw| {
+        var tm = try test_support.TestModel.init(allocator, raw, "plaintext");
+        defer tm.deinit();
+        const model = tm.model;
+        var native = try model.getValue(null, false);
+        defer native.deinit();
+        const bytes = native.items;
+
+        var line: usize = 1;
+        while (line <= model.getLineCount()) : (line += 1) {
+            const max_col = model.getLineMaxColumn(line);
+            var col: usize = 1;
+            while (col <= max_col) : (col += 1) {
+                const pos = Position.init(line, col);
+                const off = model.getOffsetAt(pos);
+                try std.testing.expectEqual(
+                    isGraphemeBoundary(bytes, off),
+                    try isGraphemeBoundaryPosition(model, pos),
+                );
+                try std.testing.expectEqual(
+                    model.getPositionAt(prevGraphemeBoundary(bytes, off)),
+                    try prevGraphemePosition(model, pos),
+                );
+                try std.testing.expectEqual(
+                    model.getPositionAt(nextGraphemeBoundary(bytes, off)),
+                    try nextGraphemePosition(model, pos),
+                );
+                const ensured_off = ensureInvariants(bytes, Range.point(off));
+                const expected_sel = Selection.init(
+                    model.getPositionAt(ensured_off.anchor).lineNumber,
+                    model.getPositionAt(ensured_off.anchor).column,
+                    model.getPositionAt(ensured_off.head).lineNumber,
+                    model.getPositionAt(ensured_off.head).column,
+                );
+                try std.testing.expectEqual(
+                    expected_sel,
+                    try ensureSelectionInvariants(model, Selection.init(line, col, line, col)),
+                );
+            }
+        }
+    }
 }

@@ -1218,3 +1218,80 @@ test "Helix: g. jumps to the last edit position from undo history" {
     try empty.sendChar('.');
     try std.testing.expectEqual(Position.init(1, 3), empty.cursor());
 }
+
+test "Helix: 1,000-cursor motions, regex select, edits, and insert typing" {
+    const allocator = std.testing.allocator;
+    const count: usize = 1000;
+    const line_lf = "alpha beta gamma\n";
+    const line_crlf = "alpha beta gamma\r\n";
+
+    // Build 1,000-line LF and CRLF buffers.
+    const text_lf = try allocator.alloc(u8, line_lf.len * count);
+    defer allocator.free(text_lf);
+    for (0..count) |i| @memcpy(text_lf[i * line_lf.len ..][0..line_lf.len], line_lf);
+
+    const text_crlf = try allocator.alloc(u8, line_crlf.len * count);
+    defer allocator.free(text_crlf);
+    for (0..count) |i| @memcpy(text_crlf[i * line_crlf.len ..][0..line_crlf.len], line_crlf);
+
+    // 1. %s/alpha produces 1,000 selections on both LF and CRLF.
+    for ([_][]const u8{ text_lf, text_crlf }) |doc| {
+        const h = try Harness.init(allocator, doc);
+        defer h.deinit();
+        try h.sendChar('%');
+        try h.sendChar('s');
+        try h.sendText("alpha");
+        try h.send(.enter);
+        try std.testing.expectEqual(count, try h.selectionCount());
+    }
+
+    // 2. 999C, motions, K filter, >, r, d, and insert-mode typing + Esc.
+    {
+        const h = try Harness.init(allocator, text_lf);
+        defer h.deinit();
+        for ("999") |d| try h.sendChar(d);
+        try h.sendChar('C');
+        try std.testing.expectEqual(count, try h.selectionCount());
+
+        // Motions preserve all 1,000 cursors.
+        try h.sendChar('l');
+        try h.sendChar('w');
+        try h.sendChar('b');
+        try h.sendChar('g');
+        try h.sendChar('h');
+        try std.testing.expectEqual(count, try h.selectionCount());
+
+        // Select full lines via Alt-s and filter with K.
+        try h.sendChar('%');
+        try h.sendAlt('s');
+        try std.testing.expectEqual(count, try h.selectionCount());
+        try h.sendChar('K');
+        try h.sendText("beta");
+        try h.send(.enter);
+        try std.testing.expectEqual(count, try h.selectionCount());
+
+        // Indent all 1,000 lines, then go to line start and replace first char.
+        try h.sendChar('>');
+        try h.sendChar('g');
+        try h.sendChar('h');
+        try h.sendChar('r');
+        try h.sendChar('!');
+        try h.sendChar('d');
+
+        // Enter insert mode, type "xy", and return to normal mode.
+        try h.sendChar('i');
+        try h.sendChar('x');
+        try h.sendChar('y');
+        try h.send(.escape);
+        try std.testing.expectEqual(count, try h.selectionCount());
+
+        // Verify first and last lines received the exact edits (indent 4 spaces, replace col 1 ' '->'!', delete '!', insert "xy").
+        const expected_line = "xy   alpha beta gamma";
+        const first_line = try h.editor.model.getLineContent(1);
+        defer first_line.deinit();
+        try std.testing.expectEqualStrings(expected_line, first_line.items);
+        const last_line = try h.editor.model.getLineContent(count);
+        defer last_line.deinit();
+        try std.testing.expectEqualStrings(expected_line, last_line.items);
+    }
+}

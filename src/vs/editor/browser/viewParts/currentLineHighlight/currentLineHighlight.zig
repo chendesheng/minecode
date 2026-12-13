@@ -115,21 +115,24 @@ pub const AbstractLineHighlightOverlay = struct {
     fn readFromSelections(self: *AbstractLineHighlightOverlay) bool {
         var has_changed = false;
 
-        // Unique, sorted cursor view line numbers.
+        // Unique, sorted cursor view line numbers (upstream uses Set + sort).
         var line_numbers: std.ArrayList(usize) = .empty;
         defer line_numbers.deinit(self.allocator);
-        for (self.selections) |selection| {
-            const line_number = selection.positionLineNumber;
-            var found = false;
-            for (line_numbers.items) |existing| {
-                if (existing == line_number) {
-                    found = true;
-                    break;
+        if (self.selections.len > 0) {
+            line_numbers.ensureTotalCapacity(self.allocator, self.selections.len) catch {};
+            for (self.selections) |selection| {
+                line_numbers.append(self.allocator, selection.positionLineNumber) catch {};
+            }
+            std.mem.sortUnstable(usize, line_numbers.items, {}, std.sort.asc(usize));
+            var unique_len: usize = 0;
+            for (line_numbers.items) |line_number| {
+                if (unique_len == 0 or line_numbers.items[unique_len - 1] != line_number) {
+                    line_numbers.items[unique_len] = line_number;
+                    unique_len += 1;
                 }
             }
-            if (!found) line_numbers.append(self.allocator, line_number) catch {};
+            line_numbers.shrinkRetainingCapacity(unique_len);
         }
-        std.mem.sortUnstable(usize, line_numbers.items, {}, std.sort.asc(usize));
         if (!std.mem.eql(usize, self.cursor_line_numbers.items, line_numbers.items)) {
             self.cursor_line_numbers.clearRetainingCapacity();
             self.cursor_line_numbers.appendSlice(self.allocator, line_numbers.items) catch {};
@@ -598,4 +601,25 @@ test "current line highlight: wrapped lines are highlighted without being exact"
     try testing.expect(!harness.overlay.renderedLine(3).?.exact);
     try testing.expect(harness.overlay.renderedLine(4).?.in_content);
     try testing.expect(!harness.overlay.renderedLine(4).?.exact);
+}
+
+test "currentLineHighlight: deduplicates and sorts 1,000 selections" {
+    const allocator = testing.allocator;
+    const total: usize = 1000;
+    const selections = try allocator.alloc(Selection, total);
+    defer allocator.free(selections);
+    for (selections, 0..) |*sel, i| {
+        // Out-of-order with duplicates across 500 distinct lines.
+        const line = 500 - (i % 500);
+        sel.* = Selection.init(line, 1, line, 1);
+    }
+
+    var harness: Harness = undefined;
+    try harness.init(allocator, .content, 500, selections, null);
+    defer harness.deinit();
+
+    try testing.expectEqual(@as(usize, 500), harness.overlay.cursor_line_numbers.items.len);
+    for (harness.overlay.cursor_line_numbers.items, 0..) |line, i| {
+        try testing.expectEqual(i + 1, line);
+    }
 }

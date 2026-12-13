@@ -154,32 +154,107 @@ fn trackSelection(context: *anyopaque, selection: Selection) u64 {
     return @intCast(index);
 }
 
-fn mapPosition(edit: *const TextEdit, position: Position, stick_before: bool, inside_end: bool) Position {
-    if (!stick_before) {
-        // A tracked marker that does not stick to the previous character moves
-        // after text inserted exactly at its position.
-        for (edit.replacements) |replacement| {
-            const start_position = replacement.range.getStartPosition();
-            if (replacement.range.isEmpty() and start_position.equals(position)) {
-                return TextLength.ofText(replacement.text).addToPosition(position);
+const MappedEditIndex = struct {
+    const State = struct {
+        line_delta: isize = 0,
+        current_line: usize = 0,
+        column_delta_in_current_line: isize = 0,
+    };
+
+    replacements: []const TextReplacement,
+    lengths: []const TextLength,
+    states: []const State,
+
+    fn init(allocator: Allocator, edit: *const TextEdit) !MappedEditIndex {
+        const replacements = edit.replacements;
+        const lengths = try allocator.alloc(TextLength, replacements.len);
+        const states = try allocator.alloc(State, replacements.len + 1);
+        var st = State{};
+        states[0] = st;
+        for (replacements, 0..) |replacement, i| {
+            const start = replacement.range.getStartPosition();
+            const end = replacement.range.getEndPosition();
+            const len = TextLength.ofText(replacement.text);
+            lengths[i] = len;
+
+            if (@as(isize, @intCast(start.lineNumber)) + st.line_delta != @as(isize, @intCast(st.current_line))) {
+                st.column_delta_in_current_line = 0;
             }
+            st.line_delta += @as(isize, @intCast(len.lineCount)) - @as(isize, @intCast(replacement.range.endLineNumber - replacement.range.startLineNumber));
+            if (len.lineCount == 0) {
+                if (end.lineNumber != start.lineNumber) {
+                    st.column_delta_in_current_line += @as(isize, @intCast(len.columnCount)) - @as(isize, @intCast(end.column - 1));
+                } else {
+                    st.column_delta_in_current_line += @as(isize, @intCast(len.columnCount)) - @as(isize, @intCast(end.column - start.column));
+                }
+            } else {
+                st.column_delta_in_current_line = @intCast(len.columnCount);
+            }
+            st.current_line = @intCast(@as(isize, @intCast(end.lineNumber)) + st.line_delta);
+            states[i + 1] = st;
         }
+        return .{ .replacements = replacements, .lengths = lengths, .states = states };
     }
 
-    return switch (edit.mapPosition(position)) {
-        .position => |mapped| mapped,
-        .range => |mapped| if (inside_end) blk: {
-            const end = mapped.getEndPosition();
-            // A marker that sticks to the previous character stays on the
-            // character before a replaced range's end.
-            if (end.column > 1) break :blk Position.init(end.lineNumber, end.column - 1);
-            break :blk end;
-        } else mapped.getStartPosition(),
-    };
-}
+    fn applyState(st: State, position: Position) Position {
+        const final_line_signed = @as(isize, @intCast(position.lineNumber)) + st.line_delta;
+        return Position.init(
+            @intCast(final_line_signed),
+            @intCast(@as(isize, @intCast(position.column)) +
+                if (final_line_signed == @as(isize, @intCast(st.current_line))) st.column_delta_in_current_line else 0),
+        );
+    }
+
+    fn mapPosition(self: *const MappedEditIndex, position: Position, stick_before: bool, inside_end: bool) Position {
+        // First replacement whose start is >= position (replacements are sorted ascending).
+        var low: usize = 0;
+        var high: usize = self.replacements.len;
+        while (low < high) {
+            const mid = low + (high - low) / 2;
+            if (self.replacements[mid].range.getStartPosition().isBefore(position)) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        const idx = low;
+
+        if (!stick_before) {
+            // A tracked marker that does not stick to the previous character moves
+            // after text inserted exactly at its position.
+            var scan = idx;
+            while (scan < self.replacements.len) : (scan += 1) {
+                const replacement = self.replacements[scan];
+                const start_position = replacement.range.getStartPosition();
+                if (!start_position.equals(position)) break;
+                if (replacement.range.isEmpty()) {
+                    const mapped_start = applyState(self.states[scan], position);
+                    return self.lengths[scan].addToPosition(mapped_start);
+                }
+            }
+        }
+
+        if (idx > 0) {
+            const prev = self.replacements[idx - 1];
+            if (position.isBefore(prev.range.getEndPosition())) {
+                const start_pos = applyState(self.states[idx - 1], prev.range.getStartPosition());
+                const end_pos = self.lengths[idx - 1].addToPosition(start_pos);
+                if (inside_end) {
+                    // A marker that sticks to the previous character stays on the
+                    // character before a replaced range's end.
+                    if (end_pos.column > 1) return Position.init(end_pos.lineNumber, end_pos.column - 1);
+                    return end_pos;
+                }
+                return start_pos;
+            }
+        }
+
+        return applyState(self.states[idx], position);
+    }
+};
 
 const Helper = struct {
-    edit: ?*const TextEdit,
+    edit_index: ?*const MappedEditIndex,
     tracked: []const TrackedSelection,
     inverse: []const ValidEditOperation,
 
@@ -196,15 +271,13 @@ const Helper = struct {
         }
 
         const tracked = self.tracked[index];
-        const edit = self.edit orelse return tracked.original;
-        const start = mapPosition(
-            edit,
+        const edit_index = self.edit_index orelse return tracked.original;
+        const start = edit_index.mapPosition(
             tracked.original.getStartPosition(),
             tracked.start_stick_before,
             tracked.start_inside_end,
         );
-        const end = mapPosition(
-            edit,
+        const end = edit_index.mapPosition(
             tracked.original.getEndPosition(),
             tracked.end_stick_before,
             tracked.end_inside_end,
@@ -232,7 +305,7 @@ const CursorComputer = struct {
     model: *TextModel,
     runs: []const CommandRun,
     before: []const Selection,
-    edit: ?*const TextEdit,
+    edit_index: ?*const MappedEditIndex,
 
     fn compute(context: *anyopaque, inverse_operations: []ValidEditOperation) ?[]Selection {
         const self: *CursorComputer = @ptrCast(@alignCast(context));
@@ -271,7 +344,7 @@ const CursorComputer = struct {
             }
 
             var helper = Helper{
-                .edit = self.edit,
+                .edit_index = self.edit_index,
                 .tracked = run.tracked.items,
                 .inverse = groups[i].items,
             };
@@ -366,14 +439,16 @@ pub fn executeCommands(
         }
     }
 
-    var text_edit: ?TextEdit = null;
+    var edit_index: ?MappedEditIndex = null;
     if (has_tracked) {
         var replacements = ArrayList(TextReplacement).init(arena);
+        try replacements.ensureTotalCapacity(operations.items.len);
         for (operations.items) |op| {
             const text = if (op.text) |value| value.items else "";
-            try replacements.append(TextReplacement.init(op.range, text));
+            replacements.appendAssumeCapacity(TextReplacement.init(op.range, text));
         }
-        text_edit = try TextEdit.fromParallelReplacementsUnsorted(arena, replacements.items);
+        const text_edit = try TextEdit.fromParallelReplacementsUnsorted(arena, replacements.items);
+        edit_index = try MappedEditIndex.init(arena, &text_edit);
     }
 
     const before = try allocator.dupe(Selection, before_selections);
@@ -384,7 +459,58 @@ pub fn executeCommands(
         .model = model,
         .runs = runs.items,
         .before = before,
-        .edit = if (text_edit) |*edit| edit else null,
+        .edit_index = if (edit_index) |*idx| idx else null,
     };
     return try model.pushEditOperations(before, operations.items, computer.interface(), null);
+}
+
+test "MappedEditIndex matches TextEdit.mapPosition across multi-cursor and multiline edits" {
+    const allocator = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // Mixed empty insertions, single-line replacements, and multiline edits.
+    const reps = [_]TextReplacement{
+        TextReplacement.init(Range.init(1, 2, 1, 2), "XX"),
+        TextReplacement.init(Range.init(1, 5, 1, 8), "y"),
+        TextReplacement.init(Range.init(2, 1, 3, 3), "a\nb\nc"),
+        TextReplacement.init(Range.init(5, 4, 5, 4), "Z"),
+    };
+    const text_edit = try TextEdit.fromParallelReplacementsUnsorted(arena, &reps);
+    const index = try MappedEditIndex.init(arena, &text_edit);
+
+    // Every position with stick_before = true matches TextEdit.mapPosition directly.
+    for (1..7) |line| {
+        for (1..10) |col| {
+            const pos = Position.init(line, col);
+            for ([_]bool{ false, true }) |inside_end| {
+                const expected = switch (text_edit.mapPosition(pos)) {
+                    .position => |mapped| mapped,
+                    .range => |mapped| if (inside_end) blk: {
+                        const end = mapped.getEndPosition();
+                        if (end.column > 1) break :blk Position.init(end.lineNumber, end.column - 1);
+                        break :blk end;
+                    } else mapped.getStartPosition(),
+                };
+                try std.testing.expectEqual(expected, index.mapPosition(pos, true, inside_end));
+            }
+        }
+    }
+
+    // Empty insertion at exact position with stick_before = false advances past inserted text,
+    // including cumulative line delta from earlier multiline edits.
+    try std.testing.expectEqual(Position.init(1, 4), index.mapPosition(Position.init(1, 2), false, false));
+    try std.testing.expectEqual(Position.init(6, 5), index.mapPosition(Position.init(5, 4), false, false));
+
+    // 1,000 parallel insertions on 1,000 lines.
+    const many = try arena.alloc(TextReplacement, 1000);
+    for (many, 0..) |*rep, i| {
+        rep.* = TextReplacement.init(Range.init(i + 1, 3, i + 1, 3), "ab");
+    }
+    const big_edit = try TextEdit.fromParallelReplacementsUnsorted(arena, many);
+    const big_index = try MappedEditIndex.init(arena, &big_edit);
+    try std.testing.expectEqual(Position.init(1, 5), big_index.mapPosition(Position.init(1, 3), false, false));
+    try std.testing.expectEqual(Position.init(1000, 5), big_index.mapPosition(Position.init(1000, 3), false, false));
+    try std.testing.expectEqual(Position.init(500, 7), big_index.mapPosition(Position.init(500, 5), true, false));
 }

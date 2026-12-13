@@ -1194,6 +1194,199 @@ test "benchmark: helix multi-cursor" {
     }
 }
 
+test "benchmark: helix 1000-cursor" {
+    if (!enabled()) return error.SkipZigTest;
+    const helix = @import("../vs/editor/contrib/helix/test/browser/helixTestHarness.zig");
+    const EditorView = @import("./editorView.zig").View;
+    const io = std.testing.io;
+
+    var backing: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }) = .{};
+    defer _ = backing.deinit();
+    const a = backing.allocator();
+    const line_lf = "line 0000 alpha beta gamma delta epsilon zeta eta theta\n";
+    const line_crlf = "line 0000 alpha beta gamma delta epsilon zeta eta theta\r\n";
+    const line_count: usize = 1000;
+
+    const fill = struct {
+        fn lines(allocator: Allocator, pattern: []const u8, count: usize) ![]u8 {
+            const text = try allocator.alloc(u8, pattern.len * count);
+            for (0..count) |index| @memcpy(text[index * pattern.len ..][0..pattern.len], pattern);
+            return text;
+        }
+    }.lines;
+
+    const text_lf = try fill(a, line_lf, line_count);
+    defer a.free(text_lf);
+    const text_crlf = try fill(a, line_crlf, line_count);
+    defer a.free(text_crlf);
+
+    // 1. 999C counted copy -> 1,000 selections + 10 incremental C presses.
+    {
+        const h = try helix.Harness.initWithSize(a, text_lf, 120, 40);
+        defer h.deinit();
+        const t0 = nowUs(io);
+        for ("999") |digit| try h.sendChar(digit);
+        try h.sendChar('C');
+        const counted_us = nowUs(io) - t0;
+        const count_after = try h.selectionCount();
+        try std.testing.expectEqual(line_count, count_after);
+        std.debug.print("[helix-1000] 999C selections={d} total={d}us\n", .{ count_after, counted_us });
+    }
+    {
+        const h = try helix.Harness.initWithSize(a, text_lf, 120, 40);
+        defer h.deinit();
+        for ("980") |digit| try h.sendChar(digit);
+        try h.sendChar('C');
+        const t0 = nowUs(io);
+        for (0..10) |_| try h.sendChar('C');
+        std.debug.print("[helix-1000] 10xC-at-980 selections={d} total={d}us\n", .{ try h.selectionCount(), nowUs(io) - t0 });
+    }
+
+    // 2. %s/line on 1,000 lines (LF and CRLF).
+    for ([_][]const u8{ text_lf, text_crlf }, [_][]const u8{ "lf", "crlf" }) |doc, label| {
+        const h = try helix.Harness.initWithSize(a, doc, 120, 40);
+        defer h.deinit();
+        const t0 = nowUs(io);
+        try h.sendChar('%');
+        try h.sendChar('s');
+        try h.sendText("line");
+        try h.send(.enter);
+        const sel_count = try h.selectionCount();
+        try std.testing.expectEqual(line_count, sel_count);
+        std.debug.print("[helix-1000] select-regex({s}) selections={d} total={d}us\n", .{ label, sel_count, nowUs(io) - t0 });
+    }
+
+    // 3. % + Alt-s -> 1,000 selections, then motions, filter, edits, and insert typing.
+    {
+        const h = try helix.Harness.initWithSize(a, text_lf, 120, 40);
+        defer h.deinit();
+        var t0 = nowUs(io);
+        try h.sendChar('%');
+        try h.sendAlt('s');
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+        std.debug.print("[helix-1000] alt-s total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar(';');
+        std.debug.print("[helix-1000] collapse(;) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        for (0..10) |_| {
+            try h.sendChar('l');
+            try h.sendChar('h');
+        }
+        std.debug.print("[helix-1000] 20x-lh total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        for (0..10) |_| {
+            try h.sendChar('j');
+            try h.sendChar('k');
+        }
+        std.debug.print("[helix-1000] 20x-jk total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        for (0..10) |_| {
+            try h.sendChar('w');
+            try h.sendChar('b');
+        }
+        std.debug.print("[helix-1000] 20x-wb total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('x');
+        std.debug.print("[helix-1000] select-line(x) total={d}us\n", .{nowUs(io) - t0});
+
+        const before_k = try h.selectionCount();
+        t0 = nowUs(io);
+        try h.sendChar('K');
+        try h.sendText("alpha");
+        try h.send(.enter);
+        try std.testing.expectEqual(before_k, try h.selectionCount());
+        std.debug.print("[helix-1000] keep-regex(K) selections={d} total={d}us\n", .{ before_k, nowUs(io) - t0 });
+
+        t0 = nowUs(io);
+        try h.sendChar('>');
+        std.debug.print("[helix-1000] indent(>) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar(';');
+        try h.sendChar('r');
+        try h.sendChar('Z');
+        std.debug.print("[helix-1000] replace(r) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('d');
+        std.debug.print("[helix-1000] delete(d) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('i');
+        for ("abcde") |ch| try h.sendChar(ch);
+        try h.send(.escape);
+        std.debug.print("[helix-1000] insert-5chars+Esc total={d}us\n", .{nowUs(io) - t0});
+    }
+
+    // 3b. Clean 1,000-line multi-cursor edits & insert (cursors stay on 1,000 distinct lines).
+    {
+        const h = try helix.Harness.initWithSize(a, text_lf, 120, 40);
+        defer h.deinit();
+        try h.sendChar('%');
+        try h.sendAlt('s');
+        try h.sendChar('g');
+        try h.sendChar('h');
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+
+        var t0 = nowUs(io);
+        try h.sendChar('>');
+        std.debug.print("[helix-1000-multiline] indent(>) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('r');
+        try h.sendChar('Z');
+        std.debug.print("[helix-1000-multiline] replace(r) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('d');
+        std.debug.print("[helix-1000-multiline] delete(d) total={d}us\n", .{nowUs(io) - t0});
+
+        t0 = nowUs(io);
+        try h.sendChar('i');
+        for ("abcde") |ch| try h.sendChar(ch);
+        try h.send(.escape);
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+        std.debug.print("[helix-1000-multiline] insert-5chars+Esc total={d}us\n", .{nowUs(io) - t0});
+    }
+
+    // 4. Full editor + EditorView (currentLineHighlight, ViewCursors, SelectionsOverlay, OverviewRuler, paint).
+    {
+        const h = try helix.Harness.initWithSize(a, text_lf, 120, 40);
+        defer h.deinit();
+        var view = try EditorView.init(a, h.editor);
+        defer view.deinit();
+        try view.setStatusBarVisible(false);
+        try view.refresh();
+        try view.paint();
+
+        try h.sendChar('%');
+        try h.sendAlt('s');
+        try std.testing.expectEqual(line_count, try h.selectionCount());
+
+        const t_frame = nowUs(io);
+        try view.refresh();
+        try view.paint();
+        const first_frame_us = nowUs(io) - t_frame;
+
+        const t_move = nowUs(io);
+        for (0..10) |_| {
+            try h.sendChar('l');
+            try view.refresh();
+            try view.paint();
+        }
+        std.debug.print("[helix-1000] view-first-frame={d}us view-10x(l+refresh+paint)={d}us\n", .{
+            first_frame_us,
+            nowUs(io) - t_move,
+        });
+    }
+}
+
 test "benchmark: startup" {
     if (!enabled()) return error.SkipZigTest;
     const io = std.testing.io;

@@ -3791,6 +3791,11 @@ pub const Editor = struct {
             });
         }
         if (operations.items.len == 0) return;
+        // Upstream ReplaceCommand uses addTrackedEditOperation (`cursor.ts`),
+        // which marks the batch tracked so PieceTreeTextBuffer._reduceOperations
+        // does not collapse >=1,000 per-cursor edits into one edit and break
+        // per-cursor inverse-operation tracking.
+        operations.items[0]._isTracked = true;
 
         const scratch = try self.allocator.alloc(Selection, before_selections.len);
         defer self.allocator.free(scratch);
@@ -4694,27 +4699,33 @@ pub const Editor = struct {
         try self.executeCommands(&[_]?ICommand{command.interface()});
     }
 
+    fn pushTextEdits(self: *Editor, edits: []const TextEdit, options: TextEditApplyOptions) !void {
+        if (options.undo_stop_before) self.closeTypingGroup() else self.prev_edit_operation_type = .Other;
+        const before = try self.getSelectionsCopy();
+        defer self.allocator.free(before);
+
+        var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
+        defer operations.deinit();
+        try operations.ensureTotalCapacity(edits.len);
+        for (edits) |edit| {
+            operations.appendAssumeCapacity(IdentifiedSingleEditOperation.init(
+                edit.range,
+                if (edit.text.len == 0) null else String.initBorrowed(edit.text),
+            ));
+        }
+
+        _ = try self.model.pushEditOperations(before, operations.items, null, options.undo_group);
+        try self.afterEdit();
+    }
+
     /// Applies several edits atomically and places one cursor at each supplied
     /// position. Used by completion acceptance for additional text edits and
     /// multi-cursor inserts.
     pub fn applyTextEdits(self: *Editor, edits: []const TextEdit, cursors: []const Position) !void {
         if (self.read_only) return error.ReadOnly;
-        if (edits.len == 0) {
-            if (cursors.len > 0) {
-                const selections = try self.allocator.alloc(Selection, cursors.len);
-                defer self.allocator.free(selections);
-                for (cursors, 0..) |position, index| {
-                    selections[index] = Selection.init(position.lineNumber, position.column, position.lineNumber, position.column);
-                }
-                try self.updateSelections(selections);
-                self.ensureCursorVisible();
-            }
-            return;
+        if (edits.len > 0) {
+            try self.pushTextEdits(edits, .{});
         }
-
-        const applied = try self.applyTextEditsWithPositions(edits);
-        defer self.allocator.free(applied);
-
         if (cursors.len > 0) {
             const selections = try self.allocator.alloc(Selection, cursors.len);
             defer self.allocator.free(selections);
@@ -4723,7 +4734,7 @@ pub const Editor = struct {
             }
             try self.updateSelections(selections);
         }
-        self.ensureCursorVisible();
+        if (edits.len > 0 or cursors.len > 0) self.ensureCursorVisible();
     }
 
     /// Applies a batch of edits and returns where each edit landed. The
@@ -4744,16 +4755,13 @@ pub const Editor = struct {
         defer self.allocator.free(order);
         for (order, 0..) |*slot, index| slot.* = index;
         const SortContext = struct {
-            editor: *Editor,
             edits: []const TextEdit,
 
             pub fn lessThan(context: @This(), a: usize, b: usize) bool {
-                const a_start = context.editor.model.getOffsetAt(context.edits[a].range.startPosition());
-                const b_start = context.editor.model.getOffsetAt(context.edits[b].range.startPosition());
-                return a_start < b_start;
+                return Position.compare(context.edits[a].range.startPosition(), context.edits[b].range.startPosition()) < 0;
             }
         };
-        std.mem.sort(usize, order, SortContext{ .editor = self, .edits = edits }, SortContext.lessThan);
+        std.mem.sort(usize, order, SortContext{ .edits = edits }, SortContext.lessThan);
 
         const offsets = try self.allocator.alloc(struct { start: usize, end: usize }, edits.len);
         defer self.allocator.free(offsets);
@@ -4768,21 +4776,7 @@ pub const Editor = struct {
             delta += @as(isize, @intCast(edit.text.len)) - @as(isize, @intCast(end - start));
         }
 
-        if (options.undo_stop_before) self.closeTypingGroup() else self.prev_edit_operation_type = .Other;
-        const before = try self.getSelectionsCopy();
-        defer self.allocator.free(before);
-
-        var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer operations.deinit();
-        for (edits) |edit| {
-            try operations.append(IdentifiedSingleEditOperation.init(
-                edit.range,
-                if (edit.text.len == 0) null else String.initBorrowed(edit.text),
-            ));
-        }
-
-        _ = try self.model.pushEditOperations(before, operations.items, null, options.undo_group);
-        try self.afterEdit();
+        try self.pushTextEdits(edits, options);
         for (offsets, 0..) |offset, index| {
             result[index] = .{
                 .start = self.model.getPositionAt(offset.start),

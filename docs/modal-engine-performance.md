@@ -59,6 +59,27 @@ from 13.06 s to 0.837 s in the Debug build; the full profile, microbenchmarks,
 and the now-native CRLF offsets are in
 [perf/2026-12-11/README.md](perf/2026-12-11/README.md).
 
+## Position-native Helix selections and 1,000-cursor bottlenecks (2026-12-13)
+
+At 1,000 cursors, residual latency came from bouncing selections between
+`(line, col)` and byte offsets repeatedly per keystroke plus five super-linear
+hotspots (`currentLineHighlight.readFromSelections` O(N²), `applyEditBatch`
+`finalPosition` O(N × file_size), `helixSelection.mapOffset` O(N²),
+`commandRunner.mapPosition` O(N²), and per-match regex recompilation in
+`%s`/`%S`/`K`/`Alt-K`), alongside duplicate cursor validation in
+`CursorsController.setSelections`. Helix grapheme/invariant/normalization/
+projection primitives now operate directly in `(line, col)` coordinates with
+an ASCII fast path (`!model.mightContainNonBasicASCII()`), batch offset mapping
+uses a binary-searched prefix-shift index (`OffsetMapper`), `applyEditBatch`
+computes post-edit positions in one O(N) delta pass, regex commands compile
+`SearchData` once, and `Editor.executeReplaceCommandsFor` marks its batch
+`_isTracked = true` (matching upstream `cursor.ts`) so typing at ≥1,000 cursors
+is not collapsed by `PieceTreeTextBuffer._reduceOperations`. In ReleaseFast at
+1,000 cursors, `%s/line` drops from 35.9 ms to 1.47 ms (24×), motions (`lh`/
+`jk`/`wb`) run in ~0.26–0.29 ms/key, normal edits (`>`/`r`/`d`) take 2.2–5.4 ms,
+and `l + refresh + paint` runs in 0.48 ms/frame. Full measurements are in
+[perf/2026-12-13/README.md](perf/2026-12-13/README.md).
+
 ## Matched results
 
 Apple Silicon macOS, Zig 0.17.0, ReleaseFast, system Oniguruma (the vendored

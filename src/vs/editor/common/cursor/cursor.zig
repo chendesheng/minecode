@@ -56,12 +56,10 @@ pub const CursorsController = struct {
 
     pub fn setSelections(self: *CursorsController, allocator: Allocator, selections: []const Selection) !void {
         try self.cursors.setSelections(allocator, selections);
-        try self.cursors.ensureValidState();
     }
 
     pub fn setStates(self: *CursorsController, states: []const PartialCursorState) !void {
         try self.cursors.setStates(states);
-        try self.cursors.ensureValidState();
     }
 
     pub fn killSecondaryCursors(self: *CursorsController) !void {

@@ -1206,7 +1206,7 @@ pub const TextModel = struct {
             return false;
         }
 
-        if (validationType == StringOffsetValidationType.Strict) {
+        if (validationType == StringOffsetValidationType.Strict and self.mightContainNonBasicASCII()) {
             // !!At this point, column > 1
             const rangeBefore = self._buffer.getLineCodepointRange(lineNumber, column - 2);
             return rangeBefore[1] < column;

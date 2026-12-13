@@ -319,6 +319,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn applyRawChanges(self: *ProjectedViewModelLines, event: *const ModelRawContentChangedEvent) !void {
+        var last_replaced_line: ?usize = null;
         for (event.changes.items) |change| {
             switch (change) {
                 .flush => {
@@ -326,9 +327,19 @@ pub const ProjectedViewModelLines = struct {
                     try self.rebuildAll();
                     return;
                 },
-                .linesDeleted => |deleted| self.removeLines(deleted.fromLineNumber, deleted.toLineNumber),
-                .linesInserted => |inserted| try self.insertLines(inserted.fromLineNumber, inserted.toLineNumber),
-                .lineChanged => |changed| try self.replaceLine(changed.lineNumber),
+                .linesDeleted => |deleted| {
+                    last_replaced_line = null;
+                    self.removeLines(deleted.fromLineNumber, deleted.toLineNumber);
+                },
+                .linesInserted => |inserted| {
+                    last_replaced_line = null;
+                    try self.insertLines(inserted.fromLineNumber, inserted.toLineNumber);
+                },
+                .lineChanged => |changed| {
+                    if (last_replaced_line == changed.lineNumber) continue;
+                    last_replaced_line = changed.lineNumber;
+                    try self.replaceLine(changed.lineNumber);
+                },
                 .eolChanged => {},
             }
         }
@@ -362,11 +373,18 @@ pub const ProjectedViewModelLines = struct {
     fn removeLines(self: *ProjectedViewModelLines, from_line: usize, to_line: usize) void {
         const start_index = from_line - 1;
         const count = to_line - from_line + 1;
-        var i: usize = 0;
-        while (i < count) : (i += 1) {
-            var projection = self.projections.orderedRemove(start_index);
+        for (self.projections.items[start_index .. start_index + count]) |*projection| {
             projection.deinit();
         }
+        const tail_start = start_index + count;
+        if (tail_start < self.projections.items.len) {
+            std.mem.copyForwards(
+                ModelLineProjection,
+                self.projections.items[start_index .. self.projections.items.len - count],
+                self.projections.items[tail_start..],
+            );
+        }
+        self.projections.shrinkRetainingCapacity(self.projections.items.len - count);
         self.prefix.removeValues(start_index, count);
     }
 
