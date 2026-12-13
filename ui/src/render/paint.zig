@@ -305,6 +305,15 @@ fn paintBoxContent(
 
             const child_clip = state.clip;
 
+            if (visible and style.display == .list_item) if (borders.tree.list_markers.get(current)) |marker| {
+                drawSelectableText(doc, current, grid, .{
+                    .text = marker.text,
+                    .x = current.content_rect.x.sub(marker.width),
+                    .y = current.content_rect.y.add(marker.line_offset),
+                    .width = marker.width,
+                }, own, true, child_clip);
+            };
+
             // A replaced box paints its image content instead of children.
             // Source-loaded images upload lazily here and declare the terminal
             // placement for the box's rendered cell grid, the way a browser

@@ -578,6 +578,16 @@ fn applyRows(node: *dom.Node, selection: Selection, index: *usize) void {
     while (child) |next| : (child = next.nextSibling()) applyRows(next, selection, index);
 }
 
+/// A generated list marker belongs to the rendered selection but is absent
+/// from textContent. Use the same prefix for hits, word selection and copy.
+fn renderedRowText(row: *dom.Node, allocator: std.mem.Allocator) ![]u8 {
+    const value = try row.textContentAlloc(allocator);
+    const marker = row.listMarker();
+    if (marker.len == 0) return value;
+    defer allocator.free(value);
+    return std.mem.concat(allocator, u8, &.{ marker, value });
+}
+
 pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator) ![]u8 {
     var rows: std.ArrayList(*dom.Node) = .empty;
     defer rows.deinit(allocator);
@@ -588,11 +598,12 @@ pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator)
         const info = row.selectableTextRowInfo().?;
         const range = selection.copiedRowRange(index, info) orelse continue;
         if (index != @min(selection.anchor.?.row, selection.head.?.row)) try out.appendSlice(allocator, info.join.text());
-        const value = try row.textContentAlloc(allocator);
+        const value = try renderedRowText(row, allocator);
         defer allocator.free(value);
         const selected = try slice(value, range);
         const start = @intFromPtr(selected.ptr) - @intFromPtr(value.ptr);
-        var offset: usize = 0;
+        var offset = row.listMarker().len;
+        if (start < offset) try out.appendSlice(allocator, value[start..@min(offset, start + selected.len)]);
         try appendOptedText(row, allocator, &out, &offset, start, start + selected.len);
     }
     return out.toOwnedSlice(allocator);
@@ -630,7 +641,7 @@ const NodeRowSource = struct {
         const self: *const NodeRowSource = @ptrCast(@alignCast(context));
         const node = self.rows[index];
         return .{
-            .text = try node.textContentAlloc(allocator),
+            .text = try renderedRowText(node, allocator),
             .info = node.selectableTextRowInfo() orelse .{},
         };
     }
@@ -676,7 +687,7 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
         return false;
     };
     const row = rows.items[index];
-    const value = try row.textContentAlloc(allocator);
+    const value = try renderedRowText(row, allocator);
     defer allocator.free(value);
     const text_column = if (row.selectableTextRowInfo().?.inline_flow) row.textColumnAt(event.x, event.y) else null;
     const col: usize = text_column orelse @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
@@ -880,7 +891,9 @@ pub const Controller = struct {
         var has_block_child = false;
         var child = node.firstChild();
         while (child) |next| : (child = next.nextSibling()) {
-            if (next.isElement() and next.computedStyle().display == .block) {
+            if (!next.isElement()) continue;
+            const display = next.computedStyle().display;
+            if (display == .block or display == .list_item) {
                 has_block_child = true;
                 try markImplicitRows(next);
             }

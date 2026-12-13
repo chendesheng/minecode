@@ -37,9 +37,11 @@ color on an ancestor still reaches a child that did not declare its own color.
 An explicit `false` clears an inherited paint attribute. `background` is never
 inherited.
 
-Initial values are the previous `Style` defaults. `display` defaults per tag:
-`div`/`generic` are block, `span` and `img` are inline. `border_style` keeps the
-terminal initial value `single` (a deviation from CSS `none`).
+Initial values are the previous `Style` defaults. The default `display`
+depends on the tag. `div`, `generic`, `ul` and `ol` use `.block`, `li` uses
+`.list_item`, and `span` and `img` are inline. Setting an item to `.block`
+suppresses its generated marker. The terminal default for `border_style`
+is `single` (a deviation from CSS `none`).
 
 CSS Display blockification follows the box derivation: an inline-level child of
 a flex container, and an absolutely positioned inline box, is laid out as a

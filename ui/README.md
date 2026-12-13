@@ -261,6 +261,23 @@ and wrapped lines. Double-click a word or triple-click a paragraph. Ctrl+C
 and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
 writes. Task rows use disabled checkbox inputs with selectable labels.
 The same gestures work in the gallery.
+
+For a list, append `.li` children to a `.ul` or `.ol` node. The library
+reserves space for the widest marker and aligns wrapped text automatically.
+Nest another list inside an item to add a level. The Markdown example uses
+`.display = .block` on task items so the checkbox occupies the bullet's place.
+
+```zig
+const list = try doc.createElement(.ol);
+try list.setAttribute("start", "9");
+_ = try parent.appendChild(list);
+for ([_][]const u8{ "Install", "Launch" }) |label| {
+    const item = try doc.createElement(.li);
+    _ = try item.appendText(label);
+    _ = try list.appendChild(item);
+}
+```
+
 `example-image` demonstrates the DOM `img` element. The block image is
 downloaded from the internet by the ui image store (`Node.setSrc` with the
 runner's `ui.WorkerIo`); the caption reports the decoded size, and

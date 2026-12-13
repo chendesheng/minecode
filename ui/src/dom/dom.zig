@@ -40,7 +40,7 @@ pub const FocusDirection = event.FocusDirection;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
 
-pub const Tag = enum { div, span, generic, footer, img, button, input, select, option };
+pub const Tag = enum { div, span, generic, footer, img, button, input, select, option, ul, ol, li };
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
 /// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
@@ -234,6 +234,7 @@ pub const GeometryProvider = struct {
     bounding_rect: *const fn (context: *anyopaque, node: *const Node) Rect,
     element_from_point: ?*const fn (*anyopaque, usize, usize) ?*Node = null,
     text_column_at: ?*const fn (*anyopaque, *const Node, usize, usize) ?usize = null,
+    list_marker: ?*const fn (*anyopaque, *const Node) []const u8 = null,
 };
 
 const ElementPool = pool.IntrusiveSlabPool(ElementNode, 32, 2048, elementPoolNext, elementPoolSetNext);
@@ -797,6 +798,13 @@ pub const Node = struct {
         const provider = self.document.geometry_provider orelse return null;
         const hit = provider.text_column_at orelse return null;
         return hit(provider.context, self, col, row);
+    }
+
+    /// Generated marker from the last layout, separate from DOM textContent.
+    pub fn listMarker(self: *const Node) []const u8 {
+        const provider = self.document.geometry_provider orelse return "";
+        const get = provider.list_marker orelse return "";
+        return get(provider.context, self);
     }
 
     /// An independent strong reference, valid until the document resets.
@@ -2011,7 +2019,8 @@ fn hasClassId(items: []const u16, id: u16) bool {
 /// keeps them out of layout and a widget renders the list.
 pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
-        .div, .generic, .footer => .block,
+        .div, .generic, .footer, .ul, .ol => .block,
+        .li => .list_item,
         .span, .img => .inline_,
         .button, .input, .select => .inline_block,
         .option => .none,

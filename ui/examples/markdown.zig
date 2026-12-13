@@ -148,9 +148,9 @@ fn addQuickOpen(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
     try addRun(heading, "Launch ", .{});
     try addRun(heading, "Quick Open", .{ .italic = true });
 
-    for (shortcuts, 0..) |shortcut, index| {
-        const row = try addRow(doc, content, @intFromBool(index == 0));
-        try addRun(row, "• ", .{});
+    const platforms = try addList(content, .ul, 1);
+    for (shortcuts) |shortcut| {
+        const row = try addItem(platforms);
         if (scene.images.enabled()) {
             const icon = try doc.createElement(.img);
             try icon.setStyle(.{ .margin = .{ .right = .{ .cells = 1 } } });
@@ -193,10 +193,14 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node, row_width: us
     try addRun(row, "docs", .{ .color = link_color, .underline = true });
     try addRun(row, " (https://example.com)", .{ .color = link_color, .dim = true });
 
-    try addTextRow(doc, content, 1, "• first item", .{ .color = text_color });
-    try addTextRow(doc, content, 0, "  • nested item", .{ .color = text_color });
-    try addTaskRow(doc, content, true, "done");
-    try addTaskRow(doc, content, false, "todo");
+    const items = try addList(content, .ul, 1);
+    const first = try addItem(items);
+    try addTextRow(doc, first, 0, "first item", .{ .color = text_color });
+    const nested = try addList(first, .ul, 0);
+    try addRun(try addItem(nested), "nested item", .{});
+    const tasks = try addList(content, .ul, 0);
+    try addTaskRow(doc, tasks, true, "done");
+    try addTaskRow(doc, tasks, false, "todo");
 
     row = try addRow(doc, content, 1);
     try addRun(row, "│ ", .{ .color = rule_color, .dim = true });
@@ -229,9 +233,10 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node, row_width: us
     try addRun(row, "More Markdown", .{ .color = heading_color, .bold = true });
 
     try addTextRow(doc, content, 0, "Scroll with the wheel to read the rest.", .{ .color = dim });
-    try addTextRow(doc, content, 0, "• headings", .{ .color = text_color });
-    try addTextRow(doc, content, 0, "• lists", .{ .color = text_color });
-    try addTextRow(doc, content, 0, "• tables", .{ .color = text_color });
+    const topics = try addList(content, .ol, 0);
+    for ([_][]const u8{ "headings", "lists", "tables" }) |topic| {
+        try addRun(try addItem(topics), topic, .{});
+    }
     try addCodeRow(doc, content, 1, "  const scroll = true;");
     try addCodeRow(doc, content, 0, "  reveal(more);");
 
@@ -264,8 +269,24 @@ fn addTextRow(doc: *ui.Document, parent: *ui.Node, gap: usize, text: []const u8,
     try addRun(row, text, style);
 }
 
+fn addList(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
+    const list = try parent.document.createElement(tag);
+    try list.setStyle(.{
+        .margin = .{ .top = .{ .cells = @floatFromInt(gap) } },
+        .white_space = .pre_wrap,
+        .overflow = .clip,
+    });
+    return parent.appendChild(list);
+}
+
+fn addItem(list: *ui.Node) !*ui.Node {
+    return list.appendChild(try list.document.createElement(.li));
+}
+
 fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const u8) !void {
-    const row = try addRow(doc, parent, 0);
+    const row = try addItem(parent);
+    // The checkbox takes the place of the generated bullet.
+    try row.setStyle(.{ .display = .block });
     const color = if (checked) text_color else dim;
     const input = try doc.createElement(.input);
     try input.setAttribute("type", "checkbox");
@@ -334,6 +355,9 @@ test "Quick Open icons stay inline with their labels and keys as cell size chang
         try std.testing.expectEqual(selected, grid.bg[grid.index(x, y)]);
         try std.testing.expectEqual(selected, grid.bg[grid.index(x + 4, y)]);
         try std.testing.expect(grid.bg[grid.index(x + 5, y)] != selected);
+        const bullet_x = first % grid.cols - 2;
+        const windows_y = first / grid.cols + shortcuts.len * size.rows - 1;
+        try expectDrag(&window, bullet_x, y, x + "Windows Ctrl+P".len, windows_y, "• Linux Ctrl+P\n• macOS ⌘P\n• Windows Ctrl+P");
     }
 }
 

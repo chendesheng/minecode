@@ -17,6 +17,9 @@
 //! image and lays out atomically with the image's intrinsic size. Without an
 //! image it instead holds one ownerless text box for the element's `alt`
 //! attribute, mirroring a browser's alt-text fallback for a broken image.
+//! List items carry generated markers outside their inline content. The
+//! terminal reserves a shared gutter in the item boxes, so a marker is
+//! hit-testable without inserting a text node into the DOM.
 //!
 //! `display: none` generates nothing; `display: contents` generates no box of
 //! its own and its children join the parent's formatting context while still
@@ -30,6 +33,7 @@
 const std = @import("std");
 const css = @import("../style/css.zig");
 const dom = @import("../dom/dom.zig");
+const list = @import("list.zig");
 const image_loader = @import("../image/loader.zig");
 const style_mod = @import("../style/style.zig");
 
@@ -81,6 +85,14 @@ pub const LineEllipsis = struct {
 /// `text-overflow: ellipsis`. Backed by `BoxTree.scratch` so scenes without
 /// ellipsis keep zero per-box overhead and zero map allocations.
 pub const LineEllipsisMap = std.AutoHashMapUnmanaged(*const LayoutBox, []LineEllipsis);
+
+pub const ListMarkerMap = std.AutoHashMapUnmanaged(*const LayoutBox, ListMarker);
+
+pub const ListMarker = struct {
+    text: []const u8,
+    width: Unit,
+    line_offset: Unit = Unit.zero,
+};
 
 pub const LayoutBox = struct {
     kind: Kind,
@@ -177,6 +189,8 @@ pub const BoxTree = struct {
     node_boxes: std.AutoHashMapUnmanaged(*dom.Node, *LayoutBox) = .empty,
     /// Sparse overflow ellipsis records for inline runs, backed by `scratch`.
     line_ellipses: LineEllipsisMap = .empty,
+    /// Rare generated content, owned by the derived tree's arena.
+    list_markers: ListMarkerMap = .empty,
     paint_children: std.AutoHashMapUnmanaged(*const LayoutBox, []*LayoutBox) = .empty,
 
     /// A structure, style or text change needs the boxes rebuilt from the DOM.
@@ -295,7 +309,14 @@ pub const BoxTree = struct {
     /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
     /// before destroying this tree, as `Surface.deinit` does.
     pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
-        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt };
+        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt, .list_marker = listMarker };
+    }
+
+    fn listMarker(context: *anyopaque, node: *const dom.Node) []const u8 {
+        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return "";
+        const current = self.node_boxes.get(@constCast(node)) orelse return "";
+        return if (self.list_markers.get(current)) |marker| marker.text else "";
     }
 
     // Like WebKit's RenderText::positionForPoint, pick the nearest line
@@ -324,6 +345,11 @@ pub const BoxTree = struct {
         const self: *const BoxTree = @ptrCast(@alignCast(context));
         if (!self.node_generation.isCurrent()) return null;
         const current = self.node_boxes.get(@constCast(row)) orelse return null;
+        if (self.list_markers.get(current)) |marker| {
+            const local = Unit.fromUsize(col).sub(current.content_rect.x);
+            if (local.raw < 0 and line == current.content_rect.y.add(marker.line_offset).snap())
+                return local.add(marker.width).snap();
+        }
         var hit = TextHit{};
         hit.visit(current, Unit.fromUsize(col), Unit.fromUsize(line));
         return hit.column;
@@ -458,6 +484,7 @@ pub const BoxTree = struct {
             },
         };
         try parent_box.children.append(allocator, box);
+        if (box.style.display == .list_item) self.markFullRebuild();
         try self.updatePaintOrder(parent_box);
         if (box.kind == .element) {
             box.needs_layout = true;
@@ -472,6 +499,7 @@ pub const BoxTree = struct {
     /// unaffected, so this does not need a layout pass.
     pub fn removeSubtree(self: *BoxTree, node: *dom.Node) void {
         const box = self.node_boxes.get(node) orelse return;
+        if (box.style.display == .list_item) self.markFullRebuild();
         if (box.parent) |parent| {
             for (parent.children.items, 0..) |child, index| {
                 if (child == box) {
@@ -505,6 +533,7 @@ pub const BoxTree = struct {
             const default_inherited = style_mod.ComputedStyle{};
             const inherited = if (box.parent) |parent| &parent.style else &default_inherited;
             const computed = elementStyle(inherited, node, node.asElement());
+            if (box.style.display == .list_item or computed.display == .list_item) self.markFullRebuild();
             if (computed.pointer != box.pointer) resolvePointers(box, computed.pointer);
             box.style = computed;
             box.pointer = computed.pointer;
@@ -566,6 +595,7 @@ pub const BoxTree = struct {
         self.releaseNodeMappings();
         self.node_generation = doc.currentGeneration();
         self.line_ellipses = .empty;
+        self.list_markers = .empty;
         self.paint_children = .empty;
         _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
@@ -591,6 +621,7 @@ pub const BoxTree = struct {
                     const element_box = try createElementBox(self, root, dom_root, element, &computed, .{});
                     try root.children.append(allocator, element_box);
                     try populateBox(self, element_box, dom_root, element, &computed, .{});
+                    if (computed.display == .list_item) try deriveListMarkers(self, root);
                 },
             }
         }
@@ -736,6 +767,7 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
         }
     }
     if (tree.paint_children.count() != 0) _ = tree.paint_children.remove(box);
+    if (box.style.display == .list_item) _ = tree.list_markers.remove(box);
     if (tree.line_ellipses.count() > 0) _ = tree.line_ellipses.remove(box);
     for (box.children.items) |child| removeBoxMappings(tree, child);
 }
@@ -875,6 +907,45 @@ fn parentIsFlex(parent: *const LayoutBox) bool {
     return parent.style.display == .flex or parent.style.display == .inline_flex;
 }
 
+/// Derive counters in tree order before flex ordering. Hidden items have
+/// no box. Nested lists resolve independently when their children are built.
+fn deriveListMarkers(tree: *BoxTree, parent: *LayoutBox) !void {
+    const allocator = tree.arena.allocator();
+    const owner = parent.owner;
+    const ordered = owner != null and owner.?.asElementConst().tag == .ol;
+    const reversed = ordered and owner.?.getAttribute("reversed") != null;
+    var depth: usize = 0;
+    var ancestor = parent.parent;
+    while (ancestor) |outer| : (ancestor = outer.parent) {
+        if (outer.owner) |node| switch (node.asElementConst().tag) {
+            .ul, .ol => depth += 1,
+            else => {},
+        };
+    }
+    var count: usize = 0;
+    if (reversed) {
+        for (parent.children.items) |child| count += @intFromBool(child.style.display == .list_item);
+    }
+    const start = if (ordered) list.integer(owner.?.getAttribute("start")) else null;
+    var counter = list.Counter.init(start, reversed, count);
+    var gutter: usize = 0;
+    for (parent.children.items) |child| {
+        if (child.style.display != .list_item) continue;
+        const item = child.owner.?;
+        const number = if (ordered) counter.next(list.integer(item.getAttribute("value"))) else null;
+        const label = try list.marker(allocator, number, depth);
+        const width = item.document.measureText(label);
+        try tree.list_markers.put(allocator, child, .{ .text = label, .width = Unit.fromUsize(width) });
+        gutter = @max(gutter, width);
+    }
+    for (parent.children.items) |child| {
+        const marker = tree.list_markers.getPtr(child) orelse continue;
+        marker.text = try list.alignMarker(allocator, marker.text, marker.width.snap(), gutter);
+        marker.width = Unit.fromUsize(gutter);
+        child.style.padding.left = child.style.padding.left.add(marker.width);
+    }
+}
+
 fn collectChildren(
     tree: *BoxTree,
     parent: *LayoutBox,
@@ -886,6 +957,7 @@ fn collectChildren(
 ) std.mem.Allocator.Error!void {
     const allocator = tree.arena.allocator();
     const flex = parentIsFlex(parent);
+    var has_list_items = false;
     // An inline element (`display: inline`) already participates in its
     // enclosing inline formatting context; its inline/text children do not
     // need an extra `anonymous_inline` wrapper.
@@ -930,7 +1002,8 @@ fn collectChildren(
                             try populateBox(tree, box, node, element, &computed, paint_delta);
                         }
                     },
-                    .block, .flex => {
+                    .block, .list_item, .flex => {
+                        if (computed.display == .list_item) has_list_items = true;
                         try flushRun(tree, parent, run, inherited);
                         const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
                         try parent.children.append(allocator, box);
@@ -942,6 +1015,8 @@ fn collectChildren(
     }
 
     if (flush_at_end) try flushRun(tree, parent, run, inherited);
+    if (flush_at_end and (has_list_items or dom_parent.asElementConst().tag == .ul or dom_parent.asElementConst().tag == .ol))
+        try deriveListMarkers(tree, parent);
 
     // CSS `order` reorders flex items for layout, painting and hit testing.
     // The sort is stable, so equal orders keep document order.

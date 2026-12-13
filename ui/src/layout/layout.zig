@@ -65,6 +65,7 @@ pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
         .doc = doc,
         .allocator = tree.scratch.allocator(),
         .line_ellipses = &tree.line_ellipses,
+        .list_markers = &tree.list_markers,
         .tables = try linebreak.LineBreakTables.init(tree.scratch.allocator()),
         .intrinsic_epoch = tree.intrinsic_epoch,
     };
@@ -92,6 +93,7 @@ pub fn layoutSubtree(tree: *BoxTree, doc: *dom.Document, target: *LayoutBox) Lay
         .doc = doc,
         .allocator = tree.scratch.allocator(),
         .line_ellipses = &tree.line_ellipses,
+        .list_markers = &tree.list_markers,
         .tables = linebreak.LineBreakTables.value(),
         .intrinsic_epoch = tree.intrinsic_epoch,
     };
@@ -146,6 +148,7 @@ const LayoutContext = struct {
     doc: *dom.Document,
     allocator: std.mem.Allocator,
     line_ellipses: *box.LineEllipsisMap,
+    list_markers: *box.ListMarkerMap,
     tables: linebreak.LineBreakTables,
     /// Must match `BoxTree.intrinsic_epoch`; a box cache entry from another
     /// epoch is recomputed on demand.
@@ -615,6 +618,15 @@ fn applyWrapped(
     }
 
     var text_column = Unit.zero;
+    if (run.parent) |parent| {
+        if (parent.style.display == .list_item) if (ctx.list_markers.getPtr(parent)) |marker| {
+            text_column = marker.width;
+            if (wrapped.lines.len > 0 and parent.children.items[0] == run) {
+                const first = wrapped.lines[0];
+                marker.line_offset = first.y.add(first.text_top).sub(parent.content_rect.y);
+            }
+        };
+    }
     for (wrapped.lines) |line| {
         for (line.segments) |segment| {
             switch (segment.kind) {
@@ -1067,6 +1079,9 @@ fn layoutElement(
     current.padding_rect = current.rect.inset(border);
     current.content_rect = current.padding_rect.inset(padding);
 
+    if (style.display == .list_item) {
+        if (ctx.list_markers.getPtr(current)) |marker| marker.line_offset = Unit.zero;
+    }
     if (isFlexContainer(style)) {
         const used_height = try layoutFlex(
             ctx,
@@ -1086,6 +1101,8 @@ fn layoutElement(
     }
 
     if (height_auto) {
+        // Even an empty item has the line occupied by its outside marker.
+        if (style.display == .list_item) content_height = content_height.max(Unit.one);
         current.rect.h = content_height.add(extra_height);
         current.padding_rect = current.rect.inset(border);
         current.content_rect = current.padding_rect.inset(padding);

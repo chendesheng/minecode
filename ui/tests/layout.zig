@@ -11,6 +11,82 @@ fn boxRect(tree: *const BoxTree, node: *dom.Node) ui.Rect {
     return if (tree.find(node)) |layout_box| layout_box.rect else .{};
 }
 
+fn expectListRow(window: *ui.Window, row: usize, expected: []const u8) !void {
+    // rowText omits untouched cells. Check the actual hanging indent.
+    const grid = window.grid();
+    var offset: usize = 0;
+    for (0..grid.cols) |col| {
+        const actual = grid.cluster[grid.index(col, row)];
+        const cp = if (offset < expected.len) blk: {
+            const decoded = dom.decodeAt(expected, offset);
+            offset += decoded.len;
+            break :blk decoded.cp;
+        } else ' ';
+        try std.testing.expectEqual(@as(u32, cp), if (actual == 0) @as(u32, ' ') else actual);
+    }
+    try std.testing.expectEqual(expected.len, offset);
+}
+
+test "layout: ordered lists align, wrap and renumber after attribute and tree changes" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 10, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
+    const list = try doc.createElement(.ol);
+    doc.setRoot(list);
+    try list.setAttribute("start", "9");
+    const first = try doc.createElement(.li);
+    _ = try first.appendText("one two");
+    _ = try list.appendChild(first);
+    const second = try doc.createElement(.li);
+    _ = try second.appendText("end");
+    _ = try list.appendChild(second);
+    try window.paintFrame();
+    try expectListRow(&window, 0, " 9. one");
+    try expectListRow(&window, 1, "    two");
+    try expectListRow(&window, 2, "10. end");
+    try std.testing.expectEqual(first, (try window.elementFromPoint(1, 0)).?);
+    const text = try first.textContentAlloc(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("one two", text);
+
+    list.removeAttribute("start");
+    try list.setAttribute("reversed", "");
+    try window.paintFrame();
+    try expectListRow(&window, 0, "2. one two");
+    try expectListRow(&window, 1, "1. end");
+    try first.setAttribute("value", "0");
+    try window.paintFrame();
+    try expectListRow(&window, 2, "-1. end");
+    first.remove();
+    try window.paintFrame();
+    try expectListRow(&window, 0, "1. end");
+}
+
+test "layout: nested lists have independent markers and empty items keep a row" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 20, .rows = 6 });
+    defer window.deinit();
+    const doc = window.document();
+    const outer = try doc.createElement(.ul);
+    doc.setRoot(outer);
+    const item = try doc.createElement(.li);
+    _ = try outer.appendChild(item);
+    _ = try item.appendText("parent");
+    const inner = try doc.createElement(.ul);
+    _ = try item.appendChild(inner);
+    const nested = try doc.createElement(.li);
+    _ = try inner.appendChild(nested);
+    _ = try nested.appendText("child");
+    _ = try outer.appendChild(try doc.createElement(.li));
+    const last = try doc.createElement(.li);
+    _ = try outer.appendChild(last);
+    _ = try last.appendText("last");
+    try window.paintFrame();
+    try expectListRow(&window, 0, "• parent");
+    try expectListRow(&window, 1, "  ◦ child");
+    try expectListRow(&window, 2, "•");
+    try expectListRow(&window, 3, "• last");
+}
+
 test "layout: absolute boxes and percentages" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
