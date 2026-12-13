@@ -1555,3 +1555,79 @@ test "positioned siblings use the same stacking order for painting and hit testi
     front.remove();
     try std.testing.expectEqual(back, (try window.elementFromPoint(0, 0)).?);
 }
+
+test "paint: hover applies across display:contents, anonymous runs, paintElement and overflow:visible spill" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+
+    const base_bg = ui.Color{ .r = 10, .g = 10, .b = 10 };
+    const hover_bg = ui.Color{ .r = 50, .g = 70, .b = 90 };
+    const hover_fg = ui.Color{ .r = 250, .g = 210, .b = 80 };
+    const spill_bg = ui.Color{ .r = 20, .g = 120, .b = 40 };
+
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .background = base_bg,
+    });
+    doc.setRoot(root);
+
+    // 1. Hovered parent whose text is wrapped in anonymous_inline via display:contents.
+    const row = try root.appendChild(try doc.createElement(.div));
+    try row.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 6 },
+        .height = .{ .cells = 1 },
+    });
+    try row.setHoverStyle(.{ .background = hover_bg, .color = hover_fg });
+    const contents = try row.appendChild(try doc.createElement(.span));
+    try contents.setStyle(.{ .display = .contents });
+    const inner = try contents.appendChild(try doc.createElement(.span));
+    try inner.setHoverStyle(.{ .bold = true });
+    _ = try inner.appendText("ok");
+
+    // 2. overflow:visible container positioned above the viewport whose child spills into row 2.
+    const offscreen_parent = try root.appendChild(try doc.createElement(.div));
+    try offscreen_parent.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = -2 },
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 1 },
+        .overflow = .visible,
+    });
+    const spill_child = try offscreen_parent.appendChild(try doc.createElement(.div));
+    try spill_child.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 4 },
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 1 },
+        .background = spill_bg,
+    });
+
+    try std.testing.expect(try window.updateHoverAt(0, 0));
+    try std.testing.expectEqual(inner, doc.hoverTarget().?);
+    try window.paintFrame();
+    const grid = window.grid();
+    try std.testing.expectEqual(ui.cell.packColor(hover_bg), grid.bg[grid.index(0, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(hover_fg), grid.fg[grid.index(0, 0)]);
+    try std.testing.expect((grid.attrs[grid.index(0, 0)] & ui.cell.Attr.bold) != 0);
+    // Spilling child from off-screen overflow:visible parent must NOT be clip-culled.
+    try std.testing.expectEqual(ui.cell.packColor(spill_bg), grid.bg[grid.index(1, 2)]);
+
+    // 3. paintElementInto preserves ancestor hover styles.
+    var overlay_grid = try ui.cell.CellGrid.init(allocator, 12, 4);
+    defer overlay_grid.deinit();
+    try window.paintElementInto(inner, &overlay_grid);
+    try std.testing.expectEqual(ui.cell.packColor(hover_fg), overlay_grid.fg[overlay_grid.index(0, 0)]);
+    try std.testing.expect((overlay_grid.attrs[overlay_grid.index(0, 0)] & ui.cell.Attr.bold) != 0);
+}

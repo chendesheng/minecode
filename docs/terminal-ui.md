@@ -204,7 +204,7 @@ pub const Node = struct {
     parent: ?*Node = null,
     next: ?*Node = null,
     prev: ?*Node = null,
-    bits: NodeBits = .{}, // 64-bit packed: refs (u24), awaiting_insertion, in_use, kind, has_rare, payload (u36)
+    bits: NodeBits = .{}, // 64-bit packed: refs (u21), awaiting_insertion, in_use, kind, has_rare, is_hovered, has_listeners, has_hover_style, payload (u36)
 };
 
 pub const Element = struct {
@@ -474,9 +474,14 @@ WebKit's split between `Layout::ElementBox` and `Layout::InlineTextBox`:
   `LayoutBox.bits`.
 
 Cold box payloads (`image`, `display: contents` `paint_delta`, `cell_border`
-edges, and element decoration fragments for `<table>`/`<hr>`/`<blockquote>`/
-`<summary>`) live in sparse `BoxTree` maps gated by 1-bit presence flags in
-`LayoutBox.bits`. `node_boxes` maps DOM nodes to principal/text boxes.
+edges, element decoration fragments for `<table>`/`<hr>`/`<blockquote>`/
+`<summary>`, and visual `overflow_bounds` for boxes whose descendants extend
+beyond `rect`) live in sparse `BoxTree` maps gated by 1-bit presence flags in
+`LayoutBox.bits` (alongside `has_paint_order`, `has_line_ellipses`, and
+`has_list_marker` bits). `BoxTree` also maintains a lazy hit-test cache
+(`last_hit` plus a reusable viewport `HitGrid` populated after repeated distinct
+cell misses on an unchanged layout, invalidated on any layout/box/`pointer_events`
+mutation). `node_boxes` maps DOM nodes to principal/text boxes.
 `display: none` nodes have no box; `display: contents` elements have no box of
 their own, and their children are promoted into the parent's formatting context.
 

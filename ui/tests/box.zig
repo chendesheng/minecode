@@ -422,3 +422,417 @@ test "BoxTree: inline element children attach directly and repeated rebuilds sta
         try std.testing.expectEqual(ui.box.Kind.element, outer_box.childAt(1).?.kind());
     }
 }
+
+test "BoxTree: rebuildSubtree recycles dropped boxes without growing arena" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const line = try doc.createElement(.div);
+    _ = try root.appendChild(line);
+    const t1 = try doc.createText("prefix ");
+    const t2 = try doc.createText("body");
+    _ = try line.appendChild(t1);
+    _ = try line.appendChild(t2);
+
+    var tree = try BoxTree.init(allocator);
+    defer tree.deinit();
+    try tree.rebuild(&doc);
+    const capacity_before = tree.arena.queryCapacity();
+
+    for (0..200) |_| {
+        _ = try tree.rebuildSubtree(line);
+    }
+    try std.testing.expectEqual(capacity_before, tree.arena.queryCapacity());
+    try std.testing.expect(tree.find(t1) != null);
+    try std.testing.expect(tree.find(t2) != null);
+}
+
+fn refRectContains(rect: style_mod.Rect, x: ui.LayoutUnit, y: ui.LayoutUnit) bool {
+    return x.floor() >= rect.x.round() and x.floor() < rect.right().round() and
+        y.floor() >= rect.y.round() and y.floor() < rect.bottom().round();
+}
+
+fn refHitTestBox(tree: *const BoxTree, current: *const ui.LayoutBox, x: ui.LayoutUnit, y: ui.LayoutUnit, clip: style_mod.Rect) ?*const ui.LayoutBox {
+    switch (current.kind()) {
+        .text => {
+            if (current.owner == null) return null;
+            if (!refRectContains(clip, x, y)) return null;
+            if (current.bits.has_text_layout) {
+                for (current.asTextConst().text_fragments) |fragment| {
+                    if (refRectContains(.{ .x = fragment.x, .y = fragment.y, .w = fragment.width, .h = ui.LayoutUnit.one }, x, y)) return current;
+                }
+                return null;
+            }
+            if (!refRectContains(current.rect, x, y)) return null;
+            return current;
+        },
+        .initial_containing_block, .element, .anonymous_inline, .anonymous_flex_item => {
+            const elem = current.asElementConst();
+            if (current.kind() == .element and elem.style.display == .none) return null;
+            if (!refRectContains(clip, x, y)) return null;
+            const child_clip = switch (elem.style.overflow) {
+                .visible => clip,
+                .hidden, .clip => style_mod.Rect.intersect(clip, elem.padding_rect),
+            };
+            if (!child_clip.isEmpty() and refRectContains(child_clip, x, y)) {
+                if (tree.paintOrderOverride(current)) |order| {
+                    var index = order.len;
+                    while (index > 0) {
+                        index -= 1;
+                        if (refHitTestBox(tree, order[index], x, y, child_clip)) |hit| return hit;
+                    }
+                } else {
+                    var child = current.lastChild();
+                    while (child) |c| : (child = c.previousSibling()) {
+                        if (refHitTestBox(tree, c, x, y, child_clip)) |hit| return hit;
+                    }
+                }
+            }
+            if (current.owner) |owner| {
+                if (current.kind() == .element and owner.pointerEvents()) {
+                    if (elem.inline_fragments.len > 0) {
+                        for (elem.inline_fragments) |fragment| {
+                            if (refRectContains(.{ .x = fragment.x, .y = fragment.y, .w = fragment.w, .h = fragment.h }, x, y)) return current;
+                        }
+                    } else if (refRectContains(current.rect, x, y)) {
+                        return current;
+                    }
+                }
+            }
+            return null;
+        },
+    }
+}
+
+fn refElementForBox(hit: ?*const ui.LayoutBox) ?*dom.Node {
+    const b = hit orelse return null;
+    var current: ?*dom.Node = b.owner;
+    while (current) |candidate| : (current = candidate.parent) {
+        if (candidate.isElement()) return candidate;
+    }
+    return null;
+}
+
+fn expectWindowHitParity(window: *ui.Window) !void {
+    try window.ensureLayout();
+    const cols = window.doc.cols;
+    const rows = window.doc.rows;
+    // Two full passes ensure both uncached/last-hit and any lazy grid cache are exercised.
+    for (0..2) |_| {
+        for (0..rows) |row| {
+            for (0..cols) |col| {
+                const x = ui.LayoutUnit.fromUsize(col).add(ui.LayoutUnit.half);
+                const y = ui.LayoutUnit.fromUsize(row).add(ui.LayoutUnit.half);
+                const expected_box = refHitTestBox(window.box_tree, window.box_tree.root, x, y, window.box_tree.root.rect);
+                const expected_el = refElementForBox(expected_box);
+                const expected_ptr: ?style_mod.Pointer = if (expected_box) |b| b.pointer() else null;
+
+                try std.testing.expectEqual(expected_el, try window.elementFromPoint(col, row));
+                try std.testing.expectEqual(expected_ptr, try window.pointerAt(col, row));
+            }
+        }
+    }
+}
+
+test "BoxTree: hit test parity across overflow, z-index, pointer-events, inline fragments, contents and img alt-text" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .pointer = .default,
+    });
+    doc.setRoot(root);
+
+    // 1. Bordered overflow:hidden box whose child spills beyond padding_rect.
+    const clipped = try doc.createElement(.div);
+    try clipped.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 6 },
+        .height = .{ .cells = 3 },
+        .border = style_mod.EdgeDecl.all(1),
+        .border_style = .single,
+        .overflow = .hidden,
+        .pointer = .cell,
+    });
+    const clipped_child = try doc.createElement(.div);
+    try clipped_child.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 4 },
+        .pointer = .pointer,
+    });
+    _ = try clipped.appendChild(clipped_child);
+    _ = try root.appendChild(clipped);
+
+    // 2. overflow:visible box with a spilling child and a 0x0 box with an absolute child.
+    const vis_parent = try doc.createElement(.div);
+    try vis_parent.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 8 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 2 },
+        .height = .{ .cells = 1 },
+        .overflow = .visible,
+        .pointer = .grab,
+    });
+    const vis_spill = try doc.createElement(.div);
+    try vis_spill.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 2 },
+        .top = .{ .cells = 1 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 1 },
+        .pointer = .crosshair,
+    });
+    _ = try vis_parent.appendChild(vis_spill);
+    _ = try root.appendChild(vis_parent);
+
+    const zero_parent = try doc.createElement(.div);
+    try zero_parent.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 14 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 0 },
+        .height = .{ .cells = 0 },
+    });
+    const zero_child = try doc.createElement(.div);
+    try zero_child.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 1 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 1 },
+        .pointer = .help,
+    });
+    _ = try zero_parent.appendChild(zero_child);
+    _ = try root.appendChild(zero_parent);
+
+    // 3. z_index stacking order.
+    const z_front = try doc.createElement(.div);
+    try z_front.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 18 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 2 },
+        .z_index = 5,
+        .pointer = .move,
+    });
+    const z_back = try doc.createElement(.div);
+    try z_back.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 19 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 2 },
+        .z_index = 1,
+        .pointer = .copy,
+    });
+    _ = try root.appendChild(z_front);
+    _ = try root.appendChild(z_back);
+
+    // 4. pointer_events: false overlay with an element child and a text child.
+    const underlay = try doc.createElement(.div);
+    try underlay.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 4 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 2 },
+        .pointer = .text,
+    });
+    _ = try root.appendChild(underlay);
+
+    const pass_through = try doc.createElement(.div);
+    try pass_through.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 4 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 2 },
+        .pointer = .wait,
+    });
+    pass_through.setPointerEvents(false);
+    const active_child = try doc.createElement(.div);
+    try active_child.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 5 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 2 },
+        .height = .{ .cells = 1 },
+        .pointer = .pointer,
+    });
+    _ = try pass_through.appendChild(active_child);
+    _ = try pass_through.appendChild(try doc.createText("hi"));
+    _ = try root.appendChild(pass_through);
+
+    // 5. display:contents + wrapped inline fragments + fractional offset.
+    const inline_host = try doc.createElement(.div);
+    try inline_host.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 9.6 },
+        .top = .{ .cells = 3 },
+        .width = .{ .cells = 6.4 },
+        .height = .{ .cells = 3 },
+        .white_space = .normal,
+    });
+    const contents = try doc.createElement(.span);
+    try contents.setStyle(.{ .display = .contents, .pointer = .pointer });
+    const inline_span = try doc.createElement(.span);
+    _ = try inline_span.appendChild(try doc.createText("one two three"));
+    _ = try contents.appendChild(inline_span);
+    _ = try inline_host.appendChild(contents);
+    _ = try root.appendChild(inline_host);
+
+    // 6. Broken img with alt text (ownerless text box falls through to img element).
+    const img = try doc.createElement(.img);
+    try img.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 17 },
+        .top = .{ .cells = 4 },
+        .width = .{ .cells = 5 },
+        .height = .{ .cells = 1 },
+        .pointer = .zoom_in,
+    });
+    try img.setAttribute("alt", "ALT");
+    _ = try root.appendChild(img);
+
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(img, (try window.elementFromPoint(18, 4)).?);
+    try std.testing.expectEqual(style_mod.Pointer.zoom_in, (try window.pointerAt(18, 4)).?);
+    // Border cell hits clipped container itself, not clipped_child.
+    try std.testing.expectEqual(clipped, (try window.elementFromPoint(0, 0)).?);
+    try std.testing.expectEqual(clipped_child, (try window.elementFromPoint(1, 1)).?);
+    // Spilling child outside vis_parent and 0x0 zero_parent.
+    try std.testing.expectEqual(vis_spill, (try window.elementFromPoint(11, 1)).?);
+    try std.testing.expectEqual(zero_child, (try window.elementFromPoint(15, 1)).?);
+    // Out of bounds returns null.
+    try std.testing.expectEqual(@as(?*dom.Node, null), try window.elementFromPoint(30, 0));
+    try std.testing.expectEqual(@as(?style_mod.Pointer, null), try window.pointerAt(0, 30));
+}
+
+test "BoxTree: hit test invalidates after setPointerEvents, incremental subtree edits, resize and clear" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 16, .rows = 6 });
+    defer window.deinit();
+    const doc = window.document();
+
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const back = try doc.createElement(.div);
+    try back.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 2 },
+        .pointer = .text,
+    });
+    const front = try doc.createElement(.div);
+    try front.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 2 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 2 },
+        .pointer = .pointer,
+    });
+    _ = try root.appendChild(back);
+    _ = try root.appendChild(front);
+
+    // Populate any lazy hit cache first.
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(front, (try window.elementFromPoint(3, 0)).?);
+
+    // setPointerEvents must invalidate hit testing without dirtying layout/rebuild.
+    front.setPointerEvents(false);
+    try std.testing.expect(!window.box_tree.needs_rebuild);
+    try std.testing.expect(!window.box_tree.needs_layout);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(back, (try window.elementFromPoint(3, 0)).?);
+
+    front.setPointerEvents(true);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(front, (try window.elementFromPoint(3, 0)).?);
+
+    // Retained/incremental subtree mode: translateSubtree, addSubtree + layoutSubtree,
+    // rebuildSubtree + layoutSubtree, removeSubtree.
+    window.box_tree.setAutoInvalidate(false);
+    try std.testing.expect(window.box_tree.translateSubtree(front, ui.LayoutUnit.fromInt(4), ui.LayoutUnit.fromInt(3)));
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(front, (try window.elementFromPoint(7, 3)).?);
+    try std.testing.expectEqual(back, (try window.elementFromPoint(3, 0)).?);
+
+    const added = try doc.createElement(.div);
+    try added.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 4 },
+        .width = .{ .cells = 5 },
+        .height = .{ .cells = 1 },
+        .pointer = .grab,
+    });
+    _ = try root.appendChild(added);
+    const added_box = (try window.box_tree.addSubtree(added)).?;
+    try ui.layout.layoutSubtree(window.box_tree, doc, added_box);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(added, (try window.elementFromPoint(2, 4)).?);
+
+    try added.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .top = .{ .cells = 5 },
+        .width = .{ .cells = 6 },
+        .height = .{ .cells = 1 },
+        .pointer = .help,
+    });
+    const rebuilt_box = (try window.box_tree.rebuildSubtree(added)).?;
+    try ui.layout.layoutSubtree(window.box_tree, doc, rebuilt_box);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(added, (try window.elementFromPoint(4, 5)).?);
+
+    window.box_tree.removeSubtree(added);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(root, (try window.elementFromPoint(4, 5)).?);
+
+    // Resize and document clear.
+    window.box_tree.setAutoInvalidate(true);
+    try window.resize(12, 4);
+    try expectWindowHitParity(&window);
+
+    doc.clear();
+    const root2 = try doc.createElement(.div);
+    try root2.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root2);
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(root2, (try window.elementFromPoint(1, 1)).?);
+}

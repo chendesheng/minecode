@@ -188,3 +188,74 @@ test "selection: projection double and triple click select units" {
     defer a.free(paragraph);
     try std.testing.expectEqualStrings("alpha beta gamma", paragraph);
 }
+
+test "selection: class-based user-select cascade, dynamic opt-out and copy flash without rebuild" {
+    const a = std.testing.allocator;
+    var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
+    defer runtime.deinit();
+    var surface = try ui.Window.init(a, .{ .cols = 20, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+
+    const Class = enum(u16) { sel_text, sel_none };
+    _ = try doc.registerSheet(.{ .styles = &.{
+        .{ .user_select = .text },
+        .{ .user_select = .none },
+    } });
+
+    const root = try doc.createElement(.div);
+    try root.addClass(Class.sel_text);
+    root.setFocusable(true);
+    doc.setRoot(root);
+
+    const row = try root.appendChild(try doc.createElement(.div));
+    try row.setStyle(.{ .display = .block, .height = .{ .cells = 1 }, .white_space = .pre });
+    _ = try row.appendText("hello ");
+    const opted_out = try row.appendChild(try doc.createElement(.span));
+    try opted_out.setClasses(&.{ Class.sel_text, Class.sel_none });
+    _ = try opted_out.appendText("BTN");
+    const opted_back = try row.appendChild(try doc.createElement(.span));
+    try opted_back.setClasses(&.{ Class.sel_none, Class.sel_text });
+    _ = try opted_back.appendText(" world");
+    try surface.paintFrame();
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 15, .y = 0 };
+    doc.dispatchMouse(row, &down);
+    doc.dispatchMouse(row, &up);
+    try std.testing.expect(root.hasTextSelection());
+
+    const Copy = struct {
+        text: ?[]u8 = null,
+        alloc: std.mem.Allocator,
+        fn write(ctx: *anyopaque, value: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (self.text) |old| self.alloc.free(old);
+            self.text = try self.alloc.dupe(u8, value);
+        }
+    };
+    var clipboard = Copy{ .alloc = a };
+    defer if (clipboard.text) |t| a.free(t);
+    doc.selection_clipboard = .{ .context = &clipboard, .write = Copy.write };
+
+    const support: ui.text_selection.CopySupport = .{ .feedback = .{
+        .host = .{ .scheduler = &runtime, .repaint = .{ .context = &clipboard, .notify = struct {
+            fn repaint(_: *anyopaque) void {}
+        }.repaint } },
+    } };
+    doc.copy_support = &support;
+
+    // Copy triggers flash without any DOM/layout mutation; next paintFrame must show flash.
+    const ev = doc.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+    try std.testing.expect(ev.default_prevented);
+    try std.testing.expectEqualStrings("hello  world", clipboard.text.?);
+    try surface.paintFrame();
+    const flashed = ui.cell.packColor(support.feedback.?.colors.background);
+    try std.testing.expectEqual(flashed, surface.grid().bg[surface.grid().index(0, 0)]);
+
+    // Dynamically switching scope user_select to none clears selection on next layout.
+    try root.setStyle(.{ .user_select = .none });
+    try surface.paintFrame();
+    try std.testing.expect(!root.hasTextSelection());
+    try std.testing.expectEqual(@as(usize, 0), doc.selected_text_rows);
+}

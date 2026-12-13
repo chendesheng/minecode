@@ -160,13 +160,14 @@ pub fn resolveDisplay(
     return resolveDisplayFrom(table, classes, inline_style.display, default_display);
 }
 
-pub fn resolveDisplayFrom(
+pub inline fn resolveDisplayFrom(
     table: *const StyleTable,
     classes: []const u16,
     inline_display: ?style_mod.Display,
     default_display: style_mod.Display,
 ) style_mod.Display {
     if (inline_display) |display| return display;
+    if (classes.len == 0) return default_display;
     var i = classes.len;
     while (i > 0) {
         i -= 1;
@@ -189,18 +190,40 @@ pub fn resolveOwnVisibility(
     return resolveOwnVisibilityFrom(table, classes, inline_style.visibility);
 }
 
-pub fn resolveOwnVisibilityFrom(
+pub inline fn resolveOwnVisibilityFrom(
     table: *const StyleTable,
     classes: []const u16,
     inline_visibility: ?style_mod.Visibility,
 ) ?style_mod.Visibility {
     if (inline_visibility) |visibility| return visibility;
+    if (classes.len == 0) return null;
     var i = classes.len;
     while (i > 0) {
         i -= 1;
         if (table.getStored(classes[i])) |entry| {
             if (entry.mask.display) {
                 if (entry.style.declaredVisibility()) |visibility| return visibility;
+            }
+        }
+    }
+    return null;
+}
+
+/// Lightweight single-property `user-select` lookup for one element (returns
+/// null when unspecified so the caller inherits from the parent).
+pub inline fn resolveOwnUserSelect(
+    table: *const StyleTable,
+    classes: []const u16,
+    inline_user_select: ?style_mod.UserSelect,
+) ?style_mod.UserSelect {
+    if (inline_user_select) |user_select| return user_select;
+    if (classes.len == 0) return null;
+    var i = classes.len;
+    while (i > 0) {
+        i -= 1;
+        if (table.getStored(classes[i])) |entry| {
+            if (entry.mask.other) {
+                if (entry.style.declaredUserSelect()) |user_select| return user_select;
             }
         }
     }

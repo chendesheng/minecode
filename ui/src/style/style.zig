@@ -923,6 +923,10 @@ pub const StoredStyle = struct {
         return decodeOptEnum(Visibility, self.tags.visibility);
     }
 
+    pub inline fn declaredUserSelect(self: *const StoredStyle) ?UserSelect {
+        return decodeOptEnum(UserSelect, self.enums.user_select);
+    }
+
     pub fn applyToMasked(self: *const StoredStyle, mask: StyleMask, result: *ComputedStyle) void {
         if (mask.isEmpty()) return;
         if (mask.position) {

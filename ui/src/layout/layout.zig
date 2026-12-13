@@ -61,6 +61,9 @@ pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
     const scratch_retain_limit = @min(tree.layout_scratch_limit, 4 * 1024 * 1024);
     tree.line_ellipses = .empty;
     tree.decoration_fragments = .empty;
+    tree.overflow_bounds = .empty;
+    tree.invalidateOverflowBounds();
+    tree.invalidateHitCache();
     _ = tree.scratch.reset(if (tree.scratch.queryCapacity() > scratch_retain_limit) .free_all else .retain_capacity);
     tree.syncIntrinsicSettings(doc);
     var ctx = LayoutContext{
@@ -111,6 +114,8 @@ pub fn layoutSubtree(tree: *BoxTree, doc: *dom.Document, target: *LayoutBox) Lay
     try layoutAbsolute(&ctx, target, containing);
     try layoutOutOfFlow(&ctx, target, target.paddingRect());
     clearNeedsLayoutSubtree(target);
+    tree.invalidateOverflowBounds();
+    tree.invalidateHitCache();
     // `layoutSubtree` intentionally keeps scratch alive for clean boxes, so
     // growth is bounded here instead: crossing the budget schedules the full
     // rebuild that resets both arenas on the next ensureLayout.
@@ -287,8 +292,11 @@ fn crossGap(style: Style) Unit {
     return (if (axisIsRow(style)) style.gap.row else style.gap.column).max(Unit.zero);
 }
 
-fn clearLineEllipses(ctx: *LayoutContext, current: *const LayoutBox) void {
-    if (ctx.line_ellipses.count() > 0) _ = ctx.line_ellipses.remove(current);
+fn clearLineEllipses(ctx: *LayoutContext, current: *LayoutBox) void {
+    if (current.bits.has_line_ellipses) {
+        _ = ctx.line_ellipses.remove(current);
+        current.bits.has_line_ellipses = false;
+    }
 }
 
 fn clearDecorationFragments(ctx: *LayoutContext, current: *LayoutBox) void {
@@ -644,7 +652,10 @@ fn applyWrapped(
             const cstyle = container.styleConst();
             if (cstyle.overflow != .visible and cstyle.text_overflow == .ellipsis) {
                 const ellipses = try text_layout.lineEllipses(ctx.allocator, ctx.doc, wrapped, x, available_width);
-                if (ellipses.len > 0) try ctx.line_ellipses.put(ctx.allocator, run, ellipses);
+                if (ellipses.len > 0) {
+                    try ctx.line_ellipses.put(ctx.allocator, run, ellipses);
+                    run.bits.has_line_ellipses = true;
+                }
             }
         }
     }

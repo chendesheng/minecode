@@ -191,6 +191,8 @@ pub const NodeRareData = struct {
     text_selection: ?@import("selection.zig").Paint = null,
     /// Spilled `tab_index` when outside the inline `i8` range (`-127..127`).
     tab_index: i32 = 0,
+    /// Number of non-removed `.capture = true` entries in `listeners`.
+    live_capture_count: u16 = 0,
 
     fn recycle(self: *NodeRareData, doc: *Document) void {
         const alloc = doc.allocator;
@@ -213,6 +215,8 @@ pub const NodeRareData = struct {
         if (self.text_selection != null) doc.selected_text_rows -= 1;
         self.text_selection = null;
         self.tab_index = 0;
+        doc.active_capture_listeners -= self.live_capture_count;
+        self.live_capture_count = 0;
 
         const max_retain_cap = 16;
         if (self.listeners.capacity > max_retain_cap) {
@@ -306,6 +310,7 @@ pub const MutationObserver = struct {
     context: *anyopaque,
     on_mutation: *const fn (context: *anyopaque, node: *Node, kind: MutationKind) void,
     on_reset: ?*const fn (context: *anyopaque) void = null,
+    on_hit_test_invalidated: ?*const fn (context: *anyopaque) void = null,
 
     pub fn notify(self: MutationObserver, node: *Node, kind: MutationKind) void {
         self.on_mutation(self.context, node, kind);
@@ -385,6 +390,9 @@ pub const Document = struct {
     copy_support: *const @import("selection.zig").CopySupport = &.{},
     selection_clipboard: ?@import("selection.zig").Clipboard = null,
     selected_text_rows: usize = 0,
+    /// Count of live `.capture = true` listeners across the document, letting
+    /// capture dispatch return in O(1) when none are registered.
+    active_capture_listeners: u32 = 0,
     /// Sequential focus navigation starting point: the element a press last
     /// landed on. When nothing is focused, Tab continues in tree order from
     /// this position instead of restarting at the first tab stop. Cleared when
@@ -575,6 +583,7 @@ pub const Document = struct {
         self.hover_target = null;
         self.text_selection = .{};
         self.selected_text_rows = 0;
+        self.active_capture_listeners = 0;
         self.focus_start = null;
         self.live_node_count = 0;
         self.heap_text_count = 0;
@@ -649,11 +658,18 @@ pub const Document = struct {
         text.storage_data = .{ .slice = .{ .ptr = "".ptr, .len = 0 } };
     }
 
+    fn setHoverChain(node: ?*Node, value: bool) void {
+        var current = node;
+        while (current) |n| : (current = n.parent) {
+            n.bits.is_hovered = value;
+        }
+    }
+
     /// Clears the hover target when it lies inside `subtree` (inclusive),
     /// before the subtree is unlinked.
     fn clearHoverWithin(self: *Document, subtree: *Node) void {
-        const target = self.hover_target orelse return;
-        if (isAncestorOf(subtree, target)) self.hover_target = null;
+        if (!subtree.bits.is_hovered) return;
+        _ = self.setHoverTarget(null);
     }
 
     /// Clears hover after the root changed, when the target is no longer
@@ -662,12 +678,12 @@ pub const Document = struct {
         if (self.text_selection.scope) |scope| {
             if (self.root == null or !isAncestorOf(self.root.?, scope)) self.text_selection.clear();
         }
-        const target = self.hover_target orelse return;
+        if (self.hover_target == null) return;
         const root = self.root orelse {
-            self.hover_target = null;
+            _ = self.setHoverTarget(null);
             return;
         };
-        if (!isAncestorOf(root, target)) self.hover_target = null;
+        if (!root.bits.is_hovered) _ = self.setHoverTarget(null);
     }
 
     /// Applies the HTML select reset algorithm for an option that entered a
@@ -773,7 +789,9 @@ pub const Document = struct {
     /// the tree later must do so itself.
     pub fn setHoverTarget(self: *Document, target: ?*Node) bool {
         if (self.hover_target == target) return false;
+        setHoverChain(self.hover_target, false);
         self.hover_target = target;
+        setHoverChain(target, true);
         return true;
     }
 
@@ -886,11 +904,14 @@ pub const Document = struct {
 };
 
 pub const NodeBits = packed struct(u64) {
-    refs: u24 = 0,
+    refs: u21 = 0,
     awaiting_insertion: bool = true,
     in_use: bool = true,
     kind: Node.Kind = .element,
     has_rare: bool = false,
+    is_hovered: bool = false,
+    has_listeners: bool = false,
+    has_hover_style: bool = false,
     payload: u36 = 0,
 };
 
@@ -1100,7 +1121,7 @@ pub const Node = struct {
 
     /// An independent strong reference, valid until the document resets.
     pub fn retain(self: *Node) *Node {
-        self.bits.refs = std.math.add(u24, self.bits.refs, 1) catch @panic("DOM node reference count overflow");
+        self.bits.refs = std.math.add(u21, self.bits.refs, 1) catch @panic("DOM node reference count overflow");
         return self;
     }
 
@@ -1149,7 +1170,7 @@ pub const Node = struct {
                 }
             }
 
-            if (doc.hover_target == current) doc.hover_target = null;
+            if (current.bits.is_hovered) _ = doc.setHoverTarget(null);
             if (doc.text_selection.scope == current) doc.text_selection = .{};
             if (doc.focus_start == current) doc.focus_start = null;
             if (doc.active_element == current) doc.active_element = null;
@@ -1166,6 +1187,9 @@ pub const Node = struct {
             }
             self.bits.has_rare = false;
         }
+        self.bits.has_listeners = false;
+        self.bits.has_hover_style = false;
+        self.bits.is_hovered = false;
         self.bits.in_use = false;
         doc.live_node_count -= 1;
         switch (self.bits.kind) {
@@ -1217,12 +1241,12 @@ pub const Node = struct {
         return rare;
     }
 
-    pub fn hasListeners(self: *const Node) bool {
-        const rare = self.rareData() orelse return false;
-        return rare.listeners.items.len > 0;
+    pub inline fn hasListeners(self: *const Node) bool {
+        return self.bits.has_listeners;
     }
 
     pub fn listenerItems(self: *const Node) []const event.ListenerEntry {
+        if (!self.bits.has_listeners and !self.bits.has_rare) return &.{};
         const rare = self.rareData() orelse return &.{};
         return rare.listeners.items;
     }
@@ -1231,21 +1255,40 @@ pub const Node = struct {
     /// in registration order.
     pub fn addEventListener(self: *Node, listener: Listener) !void {
         const rare = try self.ensureRare();
+        const doc = self.ownerDocument();
         try rare.listeners.append(
-            self.ownerDocument().allocator,
+            doc.allocator,
             .{ .listener = listener },
         );
+        self.bits.has_listeners = true;
+        if (listener.capture) {
+            rare.live_capture_count += 1;
+            doc.active_capture_listeners += 1;
+        }
     }
 
     /// Removes the first listener equal to `listener`; returns whether one was
     /// found. The entry stays in the list as a tombstone so a dispatch that is
     /// already walking it remains safe and does not invoke it.
     pub fn removeEventListener(self: *Node, listener: Listener) bool {
+        if (!self.bits.has_listeners) return false;
         const rare = self.rareData() orelse return false;
         for (rare.listeners.items) |*entry| {
             if (entry.removed) continue;
             if (entry.listener.eql(listener)) {
                 entry.removed = true;
+                if (entry.listener.capture) {
+                    rare.live_capture_count -= 1;
+                    self.ownerDocument().active_capture_listeners -= 1;
+                }
+                var any_live = false;
+                for (rare.listeners.items) |other| {
+                    if (!other.removed) {
+                        any_live = true;
+                        break;
+                    }
+                }
+                self.bits.has_listeners = any_live;
                 return true;
             }
         }
@@ -1352,6 +1395,7 @@ pub const Node = struct {
     }
 
     pub fn hoverStyle(self: *const Node) ?HoverStyle {
+        if (!self.bits.has_hover_style) return null;
         const rare = self.rareData() orelse return null;
         return rare.hover_style;
     }
@@ -1364,22 +1408,19 @@ pub const Node = struct {
     pub fn setHoverStyle(self: *Node, value: ?HoverStyle) !void {
         if (self.bits.kind != .element) return;
         if (value == null) {
+            self.bits.has_hover_style = false;
             if (self.rareData()) |rare| rare.hover_style = null;
             return;
         }
         (try self.ensureRare()).hover_style = value;
+        self.bits.has_hover_style = true;
     }
 
     /// Whether this node is in the current hover chain: the pointer target
-    /// itself or one of its ancestors (CSS `:hover` semantics). Derived from
-    /// `Document.hover_target` so it stays correct across reparenting.
-    pub fn isHovered(self: *const Node) bool {
-        const target = self.ownerDocument().hover_target orelse return false;
-        var current: ?*Node = target;
-        while (current) |node| : (current = node.parent) {
-            if (node == self) return true;
-        }
-        return false;
+    /// itself or one of its ancestors (CSS `:hover` semantics). Maintained as
+    /// a 1-bit flag on `Node.bits` for O(1) checks during paint and traversal.
+    pub inline fn isHovered(self: *const Node) bool {
+        return self.bits.is_hovered;
     }
 
     /// The computed style for this node and its ancestor declarations. Walks
@@ -1487,6 +1528,33 @@ pub const Node = struct {
             }
         }
         return .visible;
+    }
+
+    /// Inline `user-select` declaration on an element, or null when unset.
+    pub inline fn inlineUserSelect(self: *const Node) ?style_mod.UserSelect {
+        if (self.bits.kind != .element) return null;
+        const eb = self.elementBits();
+        if (eb.style_storage != .full_style or !eb.style_mask.other) return null;
+        const ptr: *const style_mod.StoredStyle = @ptrCast(@alignCast(self.asElementConst().payload.normal.style_ptr.?));
+        return ptr.declaredUserSelect();
+    }
+
+    /// Own authored `user-select` on an element (inline over class), or null
+    /// when unspecified so the caller inherits from the parent.
+    pub inline fn ownUserSelect(self: *const Node, doc: *const Document) ?style_mod.UserSelect {
+        if (self.bits.kind != .element) return null;
+        return css.resolveOwnUserSelect(&doc.class_styles, self.classList(), self.inlineUserSelect());
+    }
+
+    /// The inherited `user-select`, resolving only the single property up the
+    /// ancestor chain without computing a full `ComputedStyle`.
+    pub fn computedUserSelect(self: *const Node) style_mod.UserSelect {
+        const doc = self.ownerDocument();
+        var current: ?*const Node = self;
+        while (current) |node| : (current = node.parent) {
+            if (node.ownUserSelect(doc)) |user_select| return user_select;
+        }
+        return .none;
     }
 
     fn setTextOwned(self: *Node, data: []const u8) !void {
@@ -1843,8 +1911,8 @@ pub const Node = struct {
         return null;
     }
 
-    pub fn isCheckbox(self: *const Node) bool {
-        return self.isElement() and self.checkboxState() != null;
+    pub inline fn isCheckbox(self: *const Node) bool {
+        return self.isTag(.input) and self.checkboxState() != null;
     }
 
     pub fn isChecked(self: *const Node) bool {
@@ -2194,6 +2262,7 @@ pub const Node = struct {
             elem.first_child = child;
             child.prev = child;
         }
+        if (child.bits.is_hovered) Document.setHoverChain(self, true);
         doc.didInsertNode(child);
         doc.notifyMutation(child, .tree);
         return child;
@@ -2219,6 +2288,7 @@ pub const Node = struct {
             ref.prev.?.next = child;
         }
         ref.prev = child;
+        if (child.bits.is_hovered) Document.setHoverChain(self, true);
         doc.didInsertNode(child);
         doc.notifyMutation(child, .tree);
         return child;
@@ -2301,8 +2371,8 @@ pub const Node = struct {
     pub fn clearChildren(self: *Node) void {
         if (self.bits.kind != .element) return;
         const doc = self.ownerDocument();
-        if (doc.hover_target) |target| {
-            if (target != self and isAncestorOf(self, target)) doc.hover_target = null;
+        if (self.bits.is_hovered and doc.hover_target != self) {
+            _ = doc.setHoverTarget(null);
         }
         const elem = self.asElement();
         if (elem.first_child == null) return;
@@ -2446,8 +2516,12 @@ pub const Node = struct {
     pub fn setPointerEvents(self: *Node, enabled: bool) void {
         if (self.bits.kind != .element) return;
         var eb = self.elementBits();
+        if (eb.pointer_events == enabled) return;
         eb.pointer_events = enabled;
         self.setElementBits(eb);
+        if (self.ownerDocument().observer) |observer| {
+            if (observer.on_hit_test_invalidated) |cb| cb(observer.context);
+        }
     }
 
     pub fn classList(self: *const Node) []const u16 {

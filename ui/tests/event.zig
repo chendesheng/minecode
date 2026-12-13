@@ -1287,3 +1287,325 @@ test "event: keyboard events are browser-shaped" {
     try std.testing.expectEqualStrings("Enter", enter.key);
     try std.testing.expect(enter.shift_key);
 }
+
+const OracleNode = struct {
+    node: *dom.Node,
+    tab_index: i32,
+    order: usize,
+    is_stop: bool,
+};
+
+fn oracleCollect(doc: *const dom.Document, node: *dom.Node, list: *std.ArrayList(OracleNode), allocator: std.mem.Allocator) !void {
+    if (node.isElement()) {
+        const tab_idx = node.tabIndex();
+        const is_stop = tab_idx >= 0 and canFocus(doc, node);
+        try list.append(allocator, .{
+            .node = node,
+            .tab_index = tab_idx,
+            .order = list.items.len,
+            .is_stop = is_stop,
+        });
+    }
+    var child = node.firstChild();
+    while (child) |c| : (child = c.next) {
+        if (c.isElement()) try oracleCollect(doc, c, list, allocator);
+    }
+}
+
+fn oracleBefore(a: OracleNode, b: OracleNode) bool {
+    const a_pos = a.tab_index > 0;
+    const b_pos = b.tab_index > 0;
+    if (a_pos != b_pos) return a_pos;
+    if (a_pos and a.tab_index != b.tab_index) return a.tab_index < b.tab_index;
+    return a.order < b.order;
+}
+
+fn oracleExpectedTarget(
+    doc: *const dom.Document,
+    root: *dom.Node,
+    direction: ui.FocusDirection,
+    wrap: bool,
+    use_start: bool,
+    allocator: std.mem.Allocator,
+) !?*dom.Node {
+    var nodes: std.ArrayList(OracleNode) = .empty;
+    defer nodes.deinit(allocator);
+    try oracleCollect(doc, root, &nodes, allocator);
+
+    const forward = direction == .forward;
+    const current = doc.active_element;
+    const start_node = if (use_start) current orelse doc.focus_start else null;
+    var start_info: ?OracleNode = null;
+    if (start_node) |wanted| {
+        for (nodes.items) |item| {
+            if (item.node == wanted) {
+                start_info = item;
+                break;
+            }
+        }
+    }
+
+    var edge: ?OracleNode = null;
+    var chosen: ?OracleNode = null;
+    var dom_chosen: ?OracleNode = null;
+    for (nodes.items) |item| {
+        if (!item.is_stop) continue;
+        if (edge == null or (if (forward) oracleBefore(item, edge.?) else oracleBefore(edge.?, item))) {
+            edge = item;
+        }
+        if (start_info) |start| {
+            if (start.is_stop) {
+                if (item.node == current) continue;
+                const past = if (forward) oracleBefore(start, item) else oracleBefore(item, start);
+                if (past) {
+                    if (chosen == null or (if (forward) oracleBefore(item, chosen.?) else oracleBefore(chosen.?, item))) {
+                        chosen = item;
+                    }
+                }
+            } else {
+                if (item.node == start.node) continue;
+                const after = if (forward) start.order < item.order else item.order < start.order;
+                if (!after) continue;
+                if (dom_chosen == null or (if (forward) item.order < dom_chosen.?.order else item.order > dom_chosen.?.order)) {
+                    dom_chosen = item;
+                }
+            }
+        }
+    }
+
+    const picked = if (start_info) |start|
+        (if (start.is_stop) chosen else dom_chosen) orelse (if (wrap) edge else null)
+    else
+        edge;
+    return if (picked) |p| p.node else null;
+}
+
+test "event: Tab focus traversal matches naive reference oracle across mixed tabindex, visibility, details and scopes" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer doc.deinit();
+
+    const Class = enum(u16) { hidden_cls };
+    _ = try doc.registerSheet(.{ .styles = &.{.{ .display = .none }} });
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    const a_zero = try root.appendChild(try doc.createElement(.div));
+    a_zero.setFocusable(true);
+
+    const a_pos2 = try root.appendChild(try doc.createElement(.div));
+    a_pos2.setFocusable(true);
+    try a_pos2.setTabIndex(2);
+
+    const a_neg = try root.appendChild(try doc.createElement(.div));
+    a_neg.setFocusable(true);
+    try a_neg.setTabIndex(-1);
+
+    const plain = try root.appendChild(try doc.createElement(.div));
+
+    // Sub-scope with nested visibility, display:none (inline + class), details/summary, positive & zero tabindex.
+    const scope = try root.appendChild(try doc.createElement(.div));
+
+    const s_zero1 = try scope.appendChild(try doc.createElement(.div));
+    s_zero1.setFocusable(true);
+
+    const vis_hidden = try scope.appendChild(try doc.createElement(.div));
+    try vis_hidden.setStyle(.{ .visibility = .hidden });
+    const vis_invis = try vis_hidden.appendChild(try doc.createElement(.div));
+    vis_invis.setFocusable(true);
+    const vis_child_wrap = try vis_hidden.appendChild(try doc.createElement(.div));
+    const vis_override = try vis_child_wrap.appendChild(try doc.createElement(.div));
+    vis_override.setFocusable(true);
+    try vis_override.setStyle(.{ .visibility = .visible });
+
+    const disp_none_inline = try scope.appendChild(try doc.createElement(.div));
+    try disp_none_inline.setStyle(.{ .display = .none });
+    const none_child = try disp_none_inline.appendChild(try doc.createElement(.div));
+    none_child.setFocusable(true);
+
+    const disp_none_cls = try scope.appendChild(try doc.createElement(.div));
+    try disp_none_cls.addClass(Class.hidden_cls);
+    const none_cls_child = try disp_none_cls.appendChild(try doc.createElement(.div));
+    none_cls_child.setFocusable(true);
+
+    const closed_details = try scope.appendChild(try doc.createElement(.details));
+    const first_summary = try closed_details.appendChild(try doc.createElement(.summary));
+    const second_summary = try closed_details.appendChild(try doc.createElement(.summary));
+    const closed_body = try closed_details.appendChild(try doc.createElement(.div));
+    closed_body.setFocusable(true);
+
+    const open_details = try scope.appendChild(try doc.createElement(.details));
+    try open_details.setAttribute("open", "");
+    const open_summary = try open_details.appendChild(try doc.createElement(.summary));
+    const open_body = try open_details.appendChild(try doc.createElement(.div));
+    open_body.setFocusable(true);
+
+    const s_pos1 = try scope.appendChild(try doc.createElement(.div));
+    s_pos1.setFocusable(true);
+    try s_pos1.setTabIndex(1);
+
+    const s_pos200 = try scope.appendChild(try doc.createElement(.div));
+    s_pos200.setFocusable(true);
+    try s_pos200.setTabIndex(200);
+
+    const s_zero2 = try scope.appendChild(try doc.createElement(.div));
+    s_zero2.setFocusable(true);
+
+    const trailing_pos2 = try root.appendChild(try doc.createElement(.div));
+    trailing_pos2.setFocusable(true);
+    try trailing_pos2.setTabIndex(2);
+
+    const trailing_zero = try root.appendChild(try doc.createElement(.div));
+    trailing_zero.setFocusable(true);
+
+    const all_nodes = [_]?*dom.Node{
+        null,       root,           a_zero,       a_pos2,         a_neg,
+        plain,      scope,          s_zero1,      vis_hidden,     vis_invis,
+        vis_override, none_child,   none_cls_child, first_summary, second_summary,
+        closed_body, open_summary,  open_body,    s_pos1,         s_pos200,
+        s_zero2,    trailing_pos2,  trailing_zero,
+    };
+
+    const directions = [_]ui.FocusDirection{ .forward, .backward };
+
+    // Exhaustively check full-document moveFocus (wrap=true) from every node as active_element and as focus_start.
+    for (all_nodes) |start_node| {
+        for (directions) |dir| {
+            // Case A: start_node as active_element (even if hidden/non-focusable, matching browser hiding active element).
+            doc.active_element = start_node;
+            doc.focus_start = null;
+            const expected_a = try oracleExpectedTarget(&doc, root, dir, true, true, allocator);
+            const moved_a = doc.moveFocus(dir);
+            try std.testing.expectEqual(expected_a != null, moved_a);
+            if (expected_a) |exp| try std.testing.expectEqual(exp, doc.active_element.?);
+
+            // Case B: start_node as focus_start with no active_element.
+            doc.active_element = null;
+            doc.focus_start = start_node;
+            const expected_b = try oracleExpectedTarget(&doc, root, dir, true, true, allocator);
+            const moved_b = doc.moveFocus(dir);
+            try std.testing.expectEqual(expected_b != null, moved_b);
+            if (expected_b) |exp| try std.testing.expectEqual(exp, doc.active_element.?);
+
+            // Case C: non-wrapping moveFocusWithin(scope).
+            doc.active_element = start_node;
+            doc.focus_start = null;
+            const expected_c = try oracleExpectedTarget(&doc, scope, dir, false, true, allocator);
+            const moved_c = doc.moveFocusWithin(scope, dir);
+            try std.testing.expectEqual(expected_c != null, moved_c);
+            if (expected_c) |exp| try std.testing.expectEqual(exp, doc.active_element.?);
+        }
+    }
+
+    // Also verify focusScopeEdge (use_start = false).
+    for (directions) |dir| {
+        doc.active_element = trailing_zero;
+        doc.focus_start = a_zero;
+        const expected = try oracleExpectedTarget(&doc, scope, dir, false, false, allocator);
+        try std.testing.expect(doc.focusScopeEdge(scope, dir));
+        try std.testing.expectEqual(expected.?, doc.active_element.?);
+    }
+}
+
+test "event: capture dynamically adding descendant listener, removing last listener, deep tree and focus_out hide" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 5 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const mid = try doc.createElement(.div);
+    const leaf = try doc.createElement(.div);
+    _ = try root.appendChild(mid);
+    _ = try mid.appendChild(leaf);
+    doc.setRoot(root);
+
+    // 1. Capture listener on root dynamically attaches capture & bubble listeners to mid (which had 0 listeners).
+    const Dynamic = struct {
+        target: *dom.Node,
+        cap_hits: usize = 0,
+        bub_hits: usize = 0,
+
+        fn onRootCapture(ctx: ?*anyopaque, _: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.target.addEventListener(.{ .context = self, .capture = true, .mouse_move = onMidCapture }) catch unreachable;
+            self.target.addEventListener(.{ .context = self, .capture = false, .mouse_move = onMidBubble }) catch unreachable;
+        }
+        fn onMidCapture(ctx: ?*anyopaque, _: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.cap_hits += 1;
+        }
+        fn onMidBubble(ctx: ?*anyopaque, _: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.bub_hits += 1;
+        }
+    };
+    var dyn = Dynamic{ .target = mid };
+    const root_listener = Listener{ .context = &dyn, .capture = true, .mouse_move = Dynamic.onRootCapture };
+    try root.addEventListener(root_listener);
+    var mv = MouseEvent{ .kind = .move, .x = 0, .y = 0 };
+    doc.dispatchMouse(leaf, &mv);
+    try std.testing.expectEqual(@as(usize, 1), dyn.cap_hits);
+    try std.testing.expectEqual(@as(usize, 1), dyn.bub_hits);
+
+    // 2. Removing all capture listeners & destroying a node with capture listeners keeps counts consistent.
+    try std.testing.expect(root.removeEventListener(root_listener));
+    mid.remove();
+    const fresh = try root.appendChild(try doc.createElement(.div));
+    const Counter = struct {
+        hits: usize = 0,
+        fn onMove(ctx: ?*anyopaque, _: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.hits += 1;
+        }
+        fn onKey(ctx: ?*anyopaque, _: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.hits += 1;
+        }
+        fn onFocusIn(ctx: ?*anyopaque, _: *FocusEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.hits += 1;
+        }
+    };
+    var counter = Counter{};
+    try root.addEventListener(.{ .context = &counter, .capture = true, .mouse_move = Counter.onMove, .key_down = Counter.onKey, .focus_in = Counter.onFocusIn });
+    doc.dispatchMouse(fresh, &mv);
+    try std.testing.expectEqual(@as(usize, 1), counter.hits);
+
+    // 3. Deep chain (> 64 levels) exercises fallback paths for capture, bubble, focusin and commonInclusiveAncestor.
+    var deep = fresh;
+    var depth_15: *dom.Node = fresh;
+    for (0..80) |i| {
+        const next = try deep.appendChild(try doc.createElement(.div));
+        if (i == 15) depth_15 = next;
+        deep = next;
+    }
+    const side_branch = try depth_15.appendChild(try doc.createElement(.div));
+    deep.setFocusable(true);
+    try deep.addEventListener(.{ .context = &counter, .mouse_move = Counter.onMove, .key_down = Counter.onKey });
+    doc.dispatchMouse(deep, &mv);
+    try std.testing.expectEqual(@as(usize, 3), counter.hits);
+    try std.testing.expect(doc.focus(deep));
+    try std.testing.expectEqual(@as(usize, 4), counter.hits);
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqual(@as(usize, 6), counter.hits);
+
+    try std.testing.expectEqual(depth_15, ui.event.commonInclusiveAncestor(deep, side_branch).?);
+    try std.testing.expectEqual(depth_15, ui.event.commonInclusiveAncestor(side_branch, deep).?);
+    try std.testing.expectEqual(deep, ui.event.commonInclusiveAncestor(deep, deep).?);
+
+    // 4. focus_out capture listener on ancestor hiding the pending focus target aborts focus().
+    const Hider = struct {
+        target: *dom.Node,
+        fn onFocusOut(ctx: ?*anyopaque, _: *FocusEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            self.target.setStyle(.{ .display = .none }) catch unreachable;
+        }
+    };
+    const next_target = try root.appendChild(try doc.createElement(.div));
+    next_target.setFocusable(true);
+    var hider = Hider{ .target = next_target };
+    try root.addEventListener(.{ .context = &hider, .capture = true, .focus_out = Hider.onFocusOut });
+    try std.testing.expect(!doc.focus(next_target));
+    try std.testing.expect(doc.focusedElement() == null);
+}

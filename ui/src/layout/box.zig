@@ -104,6 +104,7 @@ pub const BoxImage = struct {
 pub const BoxImageMap = std.AutoHashMapUnmanaged(*const LayoutBox, BoxImage);
 pub const PaintDeltaMap = std.AutoHashMapUnmanaged(*const LayoutBox, style_mod.PaintStyle);
 pub const CellBorderMap = std.AutoHashMapUnmanaged(*const LayoutBox, style_mod.Edges);
+pub const OverflowBoundsMap = std.AutoHashMapUnmanaged(*const LayoutBox, style_mod.Rect);
 
 pub const ListMarker = struct {
     text: []const u8,
@@ -124,7 +125,11 @@ pub const BoxBits = packed struct(u32) {
     word_break: style_mod.WordBreak = .normal,
     overflow_wrap: style_mod.OverflowWrap = .normal,
     text_align: style_mod.TextAlign = .left,
-    _pad: u9 = 0,
+    has_paint_order: bool = false,
+    has_line_ellipses: bool = false,
+    has_list_marker: bool = false,
+    has_overflow_bounds: bool = false,
+    _pad: u5 = 0,
 };
 
 /// Common 56-byte header embedded as `base` in `ElementLayoutBox` and `TextLayoutBox`.
@@ -407,6 +412,19 @@ pub const BoxTree = struct {
     /// Sparse decoration fragments for `<table>`, `<hr>`, `<summary>` boxes, backed by `scratch`
     /// (gated by `bits.has_decoration_fragments`).
     decoration_fragments: DecorationFragmentMap = .empty,
+    /// Sparse visual overflow bounds for boxes whose descendants extend beyond `rect`,
+    /// backed by `scratch` (gated by `bits.has_overflow_bounds`). Populated lazily only
+    /// when uncached hit testing needs `overflow: visible` pruning.
+    overflow_bounds: OverflowBoundsMap = .empty,
+    overflow_bounds_valid: bool = false,
+    /// Lazy hit-test cache: 1-entry `last_hit` (0 heap bytes) plus a reusable viewport
+    /// cell grid built only after repeated distinct misses on an unchanged layout.
+    hit_cache: HitCache = .{},
+    /// Intrusive freelists of dropped `ElementLayoutBox` / `TextLayoutBox`
+    /// headers (linked via `LayoutBox.next`) recycled across `rebuildSubtree`
+    /// and `removeSubtree` without growing `arena`. Cleared when `arena` resets.
+    free_elements: ?*LayoutBox = null,
+    free_texts: ?*LayoutBox = null,
 
     /// A structure, style or text change needs the boxes rebuilt from the DOM.
     needs_rebuild: bool = true,
@@ -433,6 +451,22 @@ pub const BoxTree = struct {
     /// subtrees it changed, like WebKit's layout invalidation on a dirty
     /// subtree. Generic surfaces keep the automatic path.
     auto_invalidate: bool = true,
+
+    fn allocElementBox(self: *BoxTree) !*ElementLayoutBox {
+        if (self.free_elements) |head| {
+            self.free_elements = head.next;
+            return @fieldParentPtr("base", head);
+        }
+        return self.arena.allocator().create(ElementLayoutBox);
+    }
+
+    fn allocTextBox(self: *BoxTree) !*TextLayoutBox {
+        if (self.free_texts) |head| {
+            self.free_texts = head.next;
+            return @fieldParentPtr("base", head);
+        }
+        return self.arena.allocator().create(TextLayoutBox);
+    }
 
     pub inline fn imageFor(self: *const BoxTree, current: *const LayoutBox) ?BoxImage {
         if (!current.bits.has_image) return null;
@@ -484,10 +518,106 @@ pub const BoxTree = struct {
         return self.decoration_fragments.get(current) orelse &.{};
     }
 
+    /// Visual/hit-test bounding rect covering `current` and all clipped descendants.
+    /// Returns `current.rect` in O(1) when descendants stay inside the border box.
+    pub inline fn subtreeRect(self: *const BoxTree, current: *const LayoutBox) style_mod.Rect {
+        if (!current.bits.has_overflow_bounds) return current.rect;
+        return self.overflow_bounds.get(current) orelse current.rect;
+    }
+
+    pub fn setOverflowBounds(self: *BoxTree, current: *LayoutBox, bounds: style_mod.Rect) !void {
+        if (rectContainsRect(current.rect, bounds)) {
+            if (current.bits.has_overflow_bounds) {
+                _ = self.overflow_bounds.remove(current);
+                current.bits.has_overflow_bounds = false;
+            }
+            return;
+        }
+        try self.overflow_bounds.put(self.scratch.allocator(), current, bounds);
+        current.bits.has_overflow_bounds = true;
+    }
+
+    /// Expands ancestor `overflow_bounds` conservatively after an incremental
+    /// subtree solve or translation so pruning never drops a moved/grown child.
+    pub fn propagateSubtreeRectUp(self: *BoxTree, child: *const LayoutBox) void {
+        var child_bounds = self.subtreeRect(child);
+        var ancestor = child.parent;
+        while (ancestor) |parent| : (ancestor = parent.parent) {
+            if (parent.isText()) continue;
+            const elem = parent.asElementConst();
+            const contributed = if (elem.style.overflow != .visible)
+                style_mod.Rect.intersect(child_bounds, elem.padding_rect)
+            else
+                child_bounds;
+            const current_bounds = self.subtreeRect(parent);
+            if (rectContainsRect(current_bounds, contributed)) break;
+            const expanded = style_mod.Rect.unite(current_bounds, contributed);
+            self.setOverflowBounds(parent, expanded) catch {
+                // On OOM fall back to marking full rebuild on next ensureLayout.
+                self.markFullRebuild();
+                return;
+            };
+            child_bounds = expanded;
+        }
+    }
+
+    pub inline fn invalidateHitCache(self: *BoxTree) void {
+        self.hit_cache.invalidate();
+    }
+
+    pub inline fn invalidateOverflowBounds(self: *BoxTree) void {
+        self.overflow_bounds_valid = false;
+    }
+
+    /// Computes sparse `overflow_bounds` lazily when uncached hit testing runs
+    /// on a viewport too large for `HitGrid`.
+    pub fn ensureOverflowBounds(self: *BoxTree) void {
+        if (self.overflow_bounds_valid) return;
+        self.overflow_bounds = .empty;
+        _ = self.computeOverflowBoundsSubtree(self.root) catch {
+            self.overflow_bounds_valid = false;
+            return;
+        };
+        self.overflow_bounds_valid = true;
+    }
+
+    fn computeOverflowBoundsSubtree(self: *BoxTree, current: *LayoutBox) std.mem.Allocator.Error!style_mod.Rect {
+        if (current.isText()) return current.rect;
+        const elem = current.asElement();
+        if (current.kind() == .element and elem.style.display == .none) {
+            current.bits.has_overflow_bounds = false;
+            return .{};
+        }
+        var own = current.rect;
+        if (current.bits.has_decoration_fragments) {
+            for (self.decorationFragmentsFor(current)) |frag| {
+                own = style_mod.Rect.unite(own, .{ .x = frag.x, .y = frag.y, .w = frag.width, .h = Unit.one });
+            }
+        }
+        var children_bounds = style_mod.Rect{};
+        var cursor = elem.first_child;
+        while (cursor) |child| : (cursor = child.next) {
+            const child_bounds = try self.computeOverflowBoundsSubtree(child);
+            children_bounds = style_mod.Rect.unite(children_bounds, child_bounds);
+        }
+        const clipped_children = if (elem.style.overflow != .visible)
+            style_mod.Rect.intersect(children_bounds, elem.padding_rect)
+        else
+            children_bounds;
+        const total = style_mod.Rect.unite(own, clipped_children);
+        if (rectContainsRect(current.rect, total)) {
+            current.bits.has_overflow_bounds = false;
+        } else {
+            try self.overflow_bounds.put(self.scratch.allocator(), current, total);
+            current.bits.has_overflow_bounds = true;
+        }
+        return total;
+    }
+
     /// Returns a z-index sorted override slice when children are not painted in
     /// tree order, or null when callers should iterate intrusive children directly.
     pub inline fn paintOrderOverride(self: *const BoxTree, parent: *const LayoutBox) ?[]const *LayoutBox {
-        if (self.paint_children.count() != 0) {
+        if (parent.bits.has_paint_order) {
             return self.paint_children.get(parent);
         }
         return null;
@@ -506,7 +636,10 @@ pub const BoxTree = struct {
 
     fn updatePaintOrder(self: *BoxTree, parent: *LayoutBox) !void {
         const first = parent.firstChild() orelse {
-            if (self.paint_children.count() != 0) _ = self.paint_children.remove(parent);
+            if (parent.bits.has_paint_order) {
+                _ = self.paint_children.remove(parent);
+                parent.bits.has_paint_order = false;
+            }
             return;
         };
         var sorted = true;
@@ -520,14 +653,17 @@ pub const BoxTree = struct {
             count += 1;
         }
         if (sorted) {
-            if (self.paint_children.count() != 0) _ = self.paint_children.remove(parent);
+            if (parent.bits.has_paint_order) {
+                _ = self.paint_children.remove(parent);
+                parent.bits.has_paint_order = false;
+            }
             return;
         }
         const allocator = self.arena.allocator();
-        const order = if (self.paint_children.get(parent)) |prior|
-            if (prior.len == count) prior else try allocator.alloc(*LayoutBox, count)
-        else
-            try allocator.alloc(*LayoutBox, count);
+        const order = if (parent.bits.has_paint_order) blk: {
+            const prior = self.paint_children.get(parent).?;
+            break :blk if (prior.len == count) prior else try allocator.alloc(*LayoutBox, count);
+        } else try allocator.alloc(*LayoutBox, count);
         var i: usize = 0;
         var c: ?*LayoutBox = first;
         while (c) |child| : (c = child.next) {
@@ -536,6 +672,7 @@ pub const BoxTree = struct {
         }
         std.mem.sort(*LayoutBox, order, {}, paintsBefore);
         try self.paint_children.put(allocator, parent, order);
+        parent.bits.has_paint_order = true;
     }
 
     pub fn init(allocator: std.mem.Allocator) !BoxTree {
@@ -562,6 +699,7 @@ pub const BoxTree = struct {
     }
 
     pub fn deinit(self: *BoxTree) void {
+        self.hit_cache.deinit(self.allocator);
         self.releaseNodeMappings();
         self.node_boxes.deinit(self.allocator);
         self.scratch.deinit();
@@ -589,7 +727,12 @@ pub const BoxTree = struct {
     }
 
     pub fn observer(self: *BoxTree) dom.MutationObserver {
-        return .{ .context = self, .on_mutation = onMutation, .on_reset = onReset };
+        return .{
+            .context = self,
+            .on_mutation = onMutation,
+            .on_reset = onReset,
+            .on_hit_test_invalidated = onHitTestInvalidated,
+        };
     }
 
     /// Returns a geometry provider backed by this tree's mapped boxes. Callers
@@ -648,9 +791,9 @@ pub const BoxTree = struct {
     }
 
     fn hitCell(context: *anyopaque, col: usize, row: usize) ?*dom.Node {
-        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        const self: *BoxTree = @ptrCast(@alignCast(context));
         if (!self.node_generation.isCurrent()) return null;
-        return self.elementFromPoint(style_mod.LayoutUnit.fromUsize(col).add(style_mod.LayoutUnit.half), style_mod.LayoutUnit.fromUsize(row).add(style_mod.LayoutUnit.half));
+        return self.elementFromPointCached(style_mod.LayoutUnit.fromUsize(col).add(style_mod.LayoutUnit.half), style_mod.LayoutUnit.fromUsize(row).add(style_mod.LayoutUnit.half));
     }
 
     fn boundingRect(context: *anyopaque, node: *const dom.Node) style_mod.Rect {
@@ -672,8 +815,16 @@ pub const BoxTree = struct {
     /// The tree must have been laid out; `Window.elementFromPoint` does that
     /// before calling here.
     pub fn elementFromPoint(self: *const BoxTree, x: Unit, y: Unit) ?*dom.Node {
-        const hit = hitTestBox(self, self.root, x, y, self.root.rect) orelse return null;
-        return elementForNode(hit);
+        const hit = self.hitBoxReadOnly(x, y) orelse return null;
+        return elementForNode(hit.owner.?);
+    }
+
+    /// Cached variant used by mutable owners (`Window`, `GeometryProvider`).
+    /// Reuses `last_hit` for repeated queries at the same cell and lazily builds
+    /// a viewport `HitGrid` after repeated distinct misses on a static layout.
+    pub fn elementFromPointCached(self: *BoxTree, x: Unit, y: Unit) ?*dom.Node {
+        const hit = self.hitBoxCached(x, y) orelse return null;
+        return elementForNode(hit.owner.?);
     }
 
     /// The computed mouse pointer shape under a viewport point, or null when no
@@ -683,12 +834,48 @@ pub const BoxTree = struct {
     /// The tree must have been laid out; `Window.pointerAt` does that before
     /// calling here.
     pub fn pointerAt(self: *const BoxTree, x: Unit, y: Unit) ?style_mod.Pointer {
-        const hit = hitTestBox(self, self.root, x, y, self.root.rect) orelse return null;
-        var node: ?*dom.Node = hit;
-        while (node) |current| : (node = current.parent) {
-            if (self.node_boxes.get(current)) |box| return box.pointer();
+        const hit = self.hitBoxReadOnly(x, y) orelse return null;
+        return hit.pointer();
+    }
+
+    pub fn pointerAtCached(self: *BoxTree, x: Unit, y: Unit) ?style_mod.Pointer {
+        const hit = self.hitBoxCached(x, y) orelse return null;
+        return hit.pointer();
+    }
+
+    fn hitBoxReadOnly(self: *const BoxTree, x: Unit, y: Unit) ?*const LayoutBox {
+        const cell_x = x.floor();
+        const cell_y = y.floor();
+        if (self.hit_cache.lookup(cell_x, cell_y)) |cached| return cached;
+        const root_clip = CellClip.fromRect(self.root.rect);
+        if (!root_clip.contains(cell_x, cell_y)) return null;
+        return hitTestBoxAt(self, self.root, cell_x, cell_y, root_clip);
+    }
+
+    fn hitBoxCached(self: *BoxTree, x: Unit, y: Unit) ?*const LayoutBox {
+        const cell_x = x.floor();
+        const cell_y = y.floor();
+        if (self.hit_cache.lookup(cell_x, cell_y)) |cached| return cached;
+
+        const root_clip = CellClip.fromRect(self.root.rect);
+        if (!root_clip.contains(cell_x, cell_y)) return null;
+
+        if (self.hit_cache.misses_since_invalidate >= HitCache.grid_build_threshold) {
+            if (root_clip.left == 0 and root_clip.top == 0 and root_clip.right > 0 and root_clip.bottom > 0) {
+                const cols: usize = @intCast(root_clip.right);
+                const rows: usize = @intCast(root_clip.bottom);
+                if (self.hit_cache.buildGrid(self, cols, rows, root_clip)) {
+                    return self.hit_cache.grid[@as(usize, @intCast(cell_y)) * cols + @as(usize, @intCast(cell_x))];
+                }
+            }
+            // Fallback for oversized viewports that skip HitGrid: build lazy
+            // overflow bounds so repeated uncached hit tests prune overflow:visible.
+            self.ensureOverflowBounds();
         }
-        return null;
+
+        const hit = hitTestBoxAt(self, self.root, cell_x, cell_y, root_clip);
+        self.hit_cache.recordLast(cell_x, cell_y, hit);
+        return hit;
     }
 
     /// Capacity of the per-solve scratch arena. Retained hosts use this to
@@ -786,6 +973,8 @@ pub const BoxTree = struct {
             parent_box.setNeedsLayout(true);
         }
         invalidateIntrinsicAncestors(parent_box);
+        self.invalidateOverflowBounds();
+        self.invalidateHitCache();
         return box;
     }
 
@@ -796,7 +985,7 @@ pub const BoxTree = struct {
         if (!box.isText() and box.styleConst().display == .list_item) self.markFullRebuild();
         if (box.parent) |parent| {
             parent.unlinkChild(box);
-            if (self.paint_children.getPtr(parent)) |stored| {
+            if (parent.bits.has_paint_order) if (self.paint_children.getPtr(parent)) |stored| {
                 const order = stored.*;
                 for (order, 0..) |child, index| {
                     if (child != box) continue;
@@ -804,10 +993,12 @@ pub const BoxTree = struct {
                     stored.* = order[0 .. order.len - 1];
                     break;
                 }
-            }
+            };
             invalidateIntrinsicAncestors(parent);
         }
         removeBoxMappings(self, box);
+        self.invalidateOverflowBounds();
+        self.invalidateHitCache();
     }
 
     /// Rebuilds the box children of `node` from the DOM and marks the box for
@@ -822,7 +1013,10 @@ pub const BoxTree = struct {
             old_child = next;
         }
         box.clearChildren();
-        if (self.paint_children.count() != 0) _ = self.paint_children.remove(box);
+        if (box.bits.has_paint_order) {
+            _ = self.paint_children.remove(box);
+            box.bits.has_paint_order = false;
+        }
         if (node.kind() == .element) {
             const elem_box = box.asElement();
             const default_inherited = style_mod.ComputedStyle{};
@@ -846,6 +1040,8 @@ pub const BoxTree = struct {
         }
         invalidateIntrinsicAncestors(box.parent);
         box.setNeedsLayout(true);
+        self.invalidateOverflowBounds();
+        self.invalidateHitCache();
         return box;
     }
 
@@ -873,7 +1069,13 @@ pub const BoxTree = struct {
             if (computed.pointer != box.pointer()) resolvePointers(box, computed.pointer);
         }
         if (dx.raw == 0 and dy.raw == 0) return true;
-        shiftBox(box, &self.line_ellipses, &self.decoration_fragments, dx, dy);
+        if (self.overflow_bounds_valid) {
+            shiftBoxWithOverflow(box, &self.line_ellipses, &self.decoration_fragments, &self.overflow_bounds, dx, dy);
+            self.propagateSubtreeRectUp(box);
+        } else {
+            shiftBox(box, &self.line_ellipses, &self.decoration_fragments, dx, dy);
+        }
+        self.invalidateHitCache();
         return true;
     }
 
@@ -894,6 +1096,11 @@ pub const BoxTree = struct {
         self.paint_deltas = .empty;
         self.cell_border_edges = .empty;
         self.decoration_fragments = .empty;
+        self.overflow_bounds = .empty;
+        self.overflow_bounds_valid = false;
+        self.invalidateHitCache();
+        self.free_elements = null;
+        self.free_texts = null;
         _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
         // Pre-size `node_boxes` once from live DOM node count to avoid repeated
@@ -936,51 +1143,253 @@ pub const BoxTree = struct {
     }
 };
 
-fn hitTestBox(tree: *const BoxTree, current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect) ?*dom.Node {
+const CellClip = struct {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+
+    inline fn fromRect(rect: style_mod.Rect) CellClip {
+        return .{
+            .left = rect.x.round(),
+            .top = rect.y.round(),
+            .right = rect.right().round(),
+            .bottom = rect.bottom().round(),
+        };
+    }
+
+    inline fn isEmpty(self: CellClip) bool {
+        return self.left >= self.right or self.top >= self.bottom;
+    }
+
+    inline fn contains(self: CellClip, cell_x: i32, cell_y: i32) bool {
+        return cell_x >= self.left and cell_x < self.right and
+            cell_y >= self.top and cell_y < self.bottom;
+    }
+
+    inline fn intersectRect(self: CellClip, rect: style_mod.Rect) CellClip {
+        return .{
+            .left = @max(self.left, rect.x.round()),
+            .top = @max(self.top, rect.y.round()),
+            .right = @min(self.right, rect.right().round()),
+            .bottom = @min(self.bottom, rect.bottom().round()),
+        };
+    }
+};
+
+const HitCache = struct {
+    const grid_build_threshold: u8 = 3;
+    const max_grid_cells: usize = 65_536;
+
+    last_valid: bool = false,
+    last_x: i32 = 0,
+    last_y: i32 = 0,
+    last_box: ?*const LayoutBox = null,
+    misses_since_invalidate: u8 = 0,
+    grid_valid: bool = false,
+    grid_cols: usize = 0,
+    grid_rows: usize = 0,
+    grid: []?*const LayoutBox = &.{},
+
+    fn deinit(self: *HitCache, allocator: std.mem.Allocator) void {
+        if (self.grid.len != 0) allocator.free(self.grid);
+        self.* = .{};
+    }
+
+    inline fn invalidate(self: *HitCache) void {
+        self.last_valid = false;
+        self.grid_valid = false;
+        self.misses_since_invalidate = 0;
+    }
+
+    inline fn lookup(self: *const HitCache, cell_x: i32, cell_y: i32) ??*const LayoutBox {
+        if (self.grid_valid) {
+            if (cell_x < 0 or cell_y < 0) return @as(?*const LayoutBox, null);
+            const ux: usize = @intCast(cell_x);
+            const uy: usize = @intCast(cell_y);
+            if (ux >= self.grid_cols or uy >= self.grid_rows) return @as(?*const LayoutBox, null);
+            return self.grid[uy * self.grid_cols + ux];
+        }
+        if (self.last_valid and self.last_x == cell_x and self.last_y == cell_y) {
+            return self.last_box;
+        }
+        return null;
+    }
+
+    inline fn recordLast(self: *HitCache, cell_x: i32, cell_y: i32, hit: ?*const LayoutBox) void {
+        self.last_valid = true;
+        self.last_x = cell_x;
+        self.last_y = cell_y;
+        self.last_box = hit;
+        if (self.misses_since_invalidate < std.math.maxInt(u8)) {
+            self.misses_since_invalidate += 1;
+        }
+    }
+
+    fn buildGrid(self: *HitCache, tree: *const BoxTree, cols: usize, rows: usize, root_clip: CellClip) bool {
+        const total = std.math.mul(usize, cols, rows) catch return false;
+        if (total == 0 or total > max_grid_cells) return false;
+        if (self.grid.len < total) {
+            const next = tree.allocator.alloc(?*const LayoutBox, total) catch return false;
+            if (self.grid.len != 0) tree.allocator.free(self.grid);
+            self.grid = next;
+        }
+        const cells = self.grid[0..total];
+        @memset(cells, null);
+        rasterizeHitBox(tree, tree.root, root_clip, cells, cols);
+        self.grid_cols = cols;
+        self.grid_rows = rows;
+        self.grid_valid = true;
+        self.last_valid = false;
+        return true;
+    }
+
+    fn fillRect(cells: []?*const LayoutBox, cols: usize, clip: CellClip, rect: style_mod.Rect, value: *const LayoutBox) void {
+        const region = clip.intersectRect(rect);
+        if (region.isEmpty()) return;
+        const x0: usize = @intCast(region.left);
+        const x1: usize = @intCast(region.right);
+        const y0: usize = @intCast(region.top);
+        const y1: usize = @intCast(region.bottom);
+        for (y0..y1) |row| {
+            @memset(cells[row * cols + x0 .. row * cols + x1], value);
+        }
+    }
+
+    fn rasterizeHitBox(
+        tree: *const BoxTree,
+        current: *const LayoutBox,
+        clip: CellClip,
+        cells: []?*const LayoutBox,
+        cols: usize,
+    ) void {
+        switch (current.kind()) {
+            .text => {
+                if (current.owner == null) return;
+                if (clip.intersectRect(current.rect).isEmpty()) return;
+                if (current.bits.has_text_layout) {
+                    for (current.asTextConst().text_fragments) |fragment| {
+                        fillRect(cells, cols, clip, .{
+                            .x = fragment.x,
+                            .y = fragment.y,
+                            .w = fragment.width,
+                            .h = Unit.one,
+                        }, current);
+                    }
+                    return;
+                }
+                fillRect(cells, cols, clip, current.rect, current);
+            },
+            .initial_containing_block, .element, .anonymous_inline, .anonymous_flex_item => {
+                const elem = current.asElementConst();
+                if (current.kind() == .element and elem.style.display == .none) return;
+                if (tree.overflow_bounds_valid) {
+                    if (clip.intersectRect(tree.subtreeRect(current)).isEmpty()) return;
+                } else if (elem.style.overflow != .visible) {
+                    if (clip.intersectRect(current.rect).isEmpty()) return;
+                }
+
+                if (current.owner) |owner| {
+                    if (current.kind() == .element and owner.pointerEvents()) {
+                        if (elem.inline_fragments.len > 0) {
+                            for (elem.inline_fragments) |fragment| {
+                                fillRect(cells, cols, clip, .{
+                                    .x = fragment.x,
+                                    .y = fragment.y,
+                                    .w = fragment.w,
+                                    .h = fragment.h,
+                                }, current);
+                            }
+                        } else {
+                            fillRect(cells, cols, clip, current.rect, current);
+                        }
+                    }
+                }
+
+                const child_clip = switch (elem.style.overflow) {
+                    .visible => clip,
+                    .hidden, .clip => clip.intersectRect(elem.padding_rect),
+                };
+                if (child_clip.isEmpty()) return;
+
+                if (tree.paintOrderOverride(current)) |order| {
+                    for (order) |child| {
+                        rasterizeHitBox(tree, child, child_clip, cells, cols);
+                    }
+                } else {
+                    var child = elem.first_child;
+                    while (child) |c| : (child = c.next) {
+                        rasterizeHitBox(tree, c, child_clip, cells, cols);
+                    }
+                }
+            },
+        }
+    }
+};
+
+inline fn rectContainsRect(outer: style_mod.Rect, inner: style_mod.Rect) bool {
+    if (inner.isEmpty()) return true;
+    if (outer.isEmpty()) return false;
+    return inner.x.raw >= outer.x.raw and
+        inner.y.raw >= outer.y.raw and
+        inner.right().raw <= outer.right().raw and
+        inner.bottom().raw <= outer.bottom().raw;
+}
+
+inline fn cellRectContains(rect: style_mod.Rect, cell_x: i32, cell_y: i32) bool {
+    // Hit the same cells paint covers, including a half-cell edge rounded up.
+    return cell_x >= rect.x.round() and cell_x < rect.right().round() and
+        cell_y >= rect.y.round() and cell_y < rect.bottom().round();
+}
+
+fn hitTestBoxAt(tree: *const BoxTree, current: *const LayoutBox, cell_x: i32, cell_y: i32, clip: CellClip) ?*const LayoutBox {
     switch (current.kind()) {
         .text => {
-            if (!rectContains(clip, x, y)) return null;
+            if (current.owner == null) return null;
+            if (!cellRectContains(current.rect, cell_x, cell_y)) return null;
             if (current.bits.has_text_layout) {
                 for (current.asTextConst().text_fragments) |fragment| {
-                    if (rectContains(clip, x, y) and rectContains(.{
+                    if (cellRectContains(.{
                         .x = fragment.x,
                         .y = fragment.y,
                         .w = fragment.width,
                         .h = Unit.one,
-                    }, x, y)) return current.owner;
+                    }, cell_x, cell_y)) return current;
                 }
                 return null;
             }
-            if (!rectContains(current.rect, x, y)) return null;
-            return current.owner;
+            return current;
         },
         .initial_containing_block, .element, .anonymous_inline, .anonymous_flex_item => {
             const elem = current.asElementConst();
             if (current.kind() == .element and elem.style.display == .none) return null;
-            // The inherited clip bounds everything this subtree paints.
-            if (!rectContains(clip, x, y)) return null;
+            if (tree.overflow_bounds_valid) {
+                if (!cellRectContains(tree.subtreeRect(current), cell_x, cell_y)) return null;
+            } else if (elem.style.overflow != .visible) {
+                if (!cellRectContains(current.rect, cell_x, cell_y)) return null;
+            }
 
-            const child_clip = switch (elem.style.overflow) {
-                .visible => clip,
-                .hidden, .clip => style_mod.Rect.intersect(clip, elem.padding_rect),
+            const descend_children = switch (elem.style.overflow) {
+                .visible => true,
+                .hidden, .clip => cellRectContains(elem.padding_rect, cell_x, cell_y),
             };
-
-            // Children are probed last-painted first. A child of a
-            // non-clipping box may lie outside the parent's rect and still be
-            // hit, so the parent's rect does not gate the descent.
-            if (!child_clip.isEmpty() and rectContains(child_clip, x, y)) {
+            if (descend_children) {
+                const child_clip = switch (elem.style.overflow) {
+                    .visible => clip,
+                    .hidden, .clip => clip.intersectRect(elem.padding_rect),
+                };
                 if (tree.paintOrderOverride(current)) |order| {
                     var index = order.len;
                     while (index > 0) {
                         index -= 1;
-                        if (hitTestBox(tree, order[index], x, y, child_clip)) |hit| {
+                        if (hitTestBoxAt(tree, order[index], cell_x, cell_y, child_clip)) |hit| {
                             return hit;
                         }
                     }
                 } else {
                     var child = current.lastChild();
                     while (child) |c| : (child = c.previousSibling()) {
-                        if (hitTestBox(tree, c, x, y, child_clip)) |hit| {
+                        if (hitTestBoxAt(tree, c, cell_x, cell_y, child_clip)) |hit| {
                             return hit;
                         }
                     }
@@ -991,27 +1400,21 @@ fn hitTestBox(tree: *const BoxTree, current: *const LayoutBox, x: Unit, y: Unit,
                 if (current.kind() == .element and owner.pointerEvents()) {
                     if (elem.inline_fragments.len > 0) {
                         for (elem.inline_fragments) |fragment| {
-                            if (rectContains(.{
+                            if (cellRectContains(.{
                                 .x = fragment.x,
                                 .y = fragment.y,
                                 .w = fragment.w,
                                 .h = fragment.h,
-                            }, x, y)) return owner;
+                            }, cell_x, cell_y)) return current;
                         }
-                    } else if (rectContains(current.rect, x, y)) {
-                        return owner;
+                    } else if (cellRectContains(current.rect, cell_x, cell_y)) {
+                        return current;
                     }
                 }
             }
             return null;
         },
     }
-}
-
-fn rectContains(rect: style_mod.Rect, x: Unit, y: Unit) bool {
-    // Hit the same cells paint covers, including a half-cell edge rounded up.
-    return x.floor() >= rect.x.round() and x.floor() < rect.right().round() and
-        y.floor() >= rect.y.round() and y.floor() < rect.bottom().round();
 }
 
 fn elementForNode(node: *dom.Node) ?*dom.Node {
@@ -1090,14 +1493,34 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
         _ = tree.decoration_fragments.remove(box);
         box.bits.has_decoration_fragments = false;
     }
-    if (tree.paint_children.count() != 0) _ = tree.paint_children.remove(box);
-    if (!box.isText() and box.styleConst().display == .list_item) _ = tree.list_markers.remove(box);
-    if (tree.line_ellipses.count() > 0) _ = tree.line_ellipses.remove(box);
+    if (box.bits.has_overflow_bounds) {
+        _ = tree.overflow_bounds.remove(box);
+        box.bits.has_overflow_bounds = false;
+    }
+    if (box.bits.has_paint_order) {
+        _ = tree.paint_children.remove(box);
+        box.bits.has_paint_order = false;
+    }
+    if (box.bits.has_list_marker) {
+        _ = tree.list_markers.remove(box);
+        box.bits.has_list_marker = false;
+    }
+    if (box.bits.has_line_ellipses) {
+        _ = tree.line_ellipses.remove(box);
+        box.bits.has_line_ellipses = false;
+    }
     var child = box.firstChild();
     while (child) |c| {
         const next = c.next;
         removeBoxMappings(tree, c);
         child = next;
+    }
+    if (box.isText()) {
+        box.next = tree.free_texts;
+        tree.free_texts = box;
+    } else {
+        box.next = tree.free_elements;
+        tree.free_elements = box;
     }
 }
 
@@ -1113,6 +1536,17 @@ pub fn shiftBox(
     box: *LayoutBox,
     line_ellipses: *const LineEllipsisMap,
     decoration_fragments: *const DecorationFragmentMap,
+    dx: Unit,
+    dy: Unit,
+) void {
+    shiftBoxWithOverflow(box, line_ellipses, decoration_fragments, null, dx, dy);
+}
+
+fn shiftBoxWithOverflow(
+    box: *LayoutBox,
+    line_ellipses: *const LineEllipsisMap,
+    decoration_fragments: *const DecorationFragmentMap,
+    overflow_bounds: ?*OverflowBoundsMap,
     dx: Unit,
     dy: Unit,
 ) void {
@@ -1143,7 +1577,7 @@ pub fn shiftBox(
             }
         }
     }
-    if (line_ellipses.count() > 0) {
+    if (box.bits.has_line_ellipses) {
         if (line_ellipses.get(box)) |ellipses| {
             for (ellipses) |*line| {
                 line.x = line.x.add(dx);
@@ -1152,8 +1586,16 @@ pub fn shiftBox(
             }
         }
     }
+    if (box.bits.has_overflow_bounds) {
+        if (overflow_bounds) |map| {
+            if (map.getPtr(box)) |bounds| {
+                bounds.x = bounds.x.add(dx);
+                bounds.y = bounds.y.add(dy);
+            }
+        }
+    }
     var child = elem.first_child;
-    while (child) |c| : (child = c.next) shiftBox(c, line_ellipses, decoration_fragments, dx, dy);
+    while (child) |c| : (child = c.next) shiftBoxWithOverflow(c, line_ellipses, decoration_fragments, overflow_bounds, dx, dy);
 }
 
 /// Re-resolves the inherited pointer after an in-place style update. Anonymous
@@ -1174,9 +1616,8 @@ fn createElementBox(
     computed: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
-    const allocator = tree.arena.allocator();
     const resolved = elementImage(node, element);
-    const elem_box = try allocator.create(ElementLayoutBox);
+    const elem_box = try tree.allocElementBox();
     elem_box.* = .{
         .base = .{
             .parent = parent,
@@ -1232,9 +1673,8 @@ fn createTextBox(
     inherited: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
-    const allocator = tree.arena.allocator();
     const resolved = style_mod.TextStyle.resolveFlow(style_mod.TextStyle.fromComputed(inherited.*), node.textFlow());
-    const text_box = try allocator.create(TextLayoutBox);
+    const text_box = try tree.allocTextBox();
     text_box.* = .{
         .base = .{
             .parent = parent,
@@ -1301,6 +1741,7 @@ fn deriveListMarkers(tree: *BoxTree, parent: *LayoutBox) !void {
         const label = try list.marker(allocator, ordinal.number, ordinal.depth);
         const width = item.ownerDocument().measureText(label);
         try tree.list_markers.put(allocator, child, .{ .text = label, .width = Unit.fromUsize(width) });
+        child.bits.has_list_marker = true;
         gutter = @max(gutter, width, ordinal.gutter);
     }
     c = parent.firstChild();
@@ -1463,9 +1904,8 @@ fn appendAltTextBox(
     inherited: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) std.mem.Allocator.Error!void {
-    const allocator = tree.arena.allocator();
     const resolved = style_mod.TextStyle.fromComputed(inherited.*);
-    const text_box = try allocator.create(TextLayoutBox);
+    const text_box = try tree.allocTextBox();
     text_box.* = .{
         .base = .{
             .parent = parent,
@@ -1498,7 +1938,6 @@ fn flushRun(
     style_base: *const style_mod.ComputedStyle,
 ) !void {
     if (run.isEmpty()) return;
-    const allocator = tree.arena.allocator();
     const flex = parentIsFlex(parent);
 
     var style = style_base.*;
@@ -1530,7 +1969,7 @@ fn flushRun(
     style.order = 0;
     style.gap = .{};
 
-    const elem_box = try allocator.create(ElementLayoutBox);
+    const elem_box = try tree.allocElementBox();
     elem_box.* = .{
         .base = .{
             .parent = parent,
@@ -1548,7 +1987,7 @@ fn flushRun(
         // same way a block container does; the block layout then lays the run
         // out as one line instead of one line per text node. Intrinsic width
         // follows from the anonymous inline box's summed run.
-        const inline_elem = try allocator.create(ElementLayoutBox);
+        const inline_elem = try tree.allocElementBox();
         var inline_style = style;
         inline_style.display = .inline_;
         inline_elem.* = .{
@@ -1572,13 +2011,20 @@ fn flushRun(
 
 fn onReset(context: *anyopaque) void {
     const tree: *BoxTree = @ptrCast(@alignCast(context));
+    tree.invalidateHitCache();
     tree.releaseNodeMappings();
     tree.markFullRebuild();
+}
+
+fn onHitTestInvalidated(context: *anyopaque) void {
+    const tree: *BoxTree = @ptrCast(@alignCast(context));
+    tree.invalidateHitCache();
 }
 
 fn onMutation(context: *anyopaque, _: *dom.Node, kind: dom.MutationKind) void {
     const tree: *BoxTree = @ptrCast(@alignCast(context));
     if (!tree.auto_invalidate) return;
+    tree.invalidateHitCache();
     switch (kind) {
         .tree => {
             tree.needs_rebuild = true;

@@ -301,7 +301,7 @@ pub const Window = struct {
         try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.box_tree.elementFromPoint(x, y);
+        return self.box_tree.elementFromPointCached(x, y);
     }
 
     /// Routes a viewport mouse event through the hit element's DOM listeners.
@@ -377,7 +377,7 @@ pub const Window = struct {
         try self.ensureLayout();
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.box_tree.pointerAt(x, y);
+        return self.box_tree.pointerAtCached(x, y);
     }
 
     /// Moves the pointer to a viewport cell and remembers it, so the hover
@@ -393,7 +393,7 @@ pub const Window = struct {
         self.hover_cell = .{ col, row };
         const x = style.LayoutUnit.fromUsize(col).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(row).add(style.LayoutUnit.half);
-        return self.doc.setHoverTarget(self.box_tree.elementFromPoint(x, y));
+        return self.doc.setHoverTarget(self.box_tree.elementFromPointCached(x, y));
     }
 
     /// Clears the stored pointer and the hover target, for a pointer that left
@@ -415,16 +415,19 @@ pub const Window = struct {
         }
         const x = style.LayoutUnit.fromUsize(point[0]).add(style.LayoutUnit.half);
         const y = style.LayoutUnit.fromUsize(point[1]).add(style.LayoutUnit.half);
-        _ = self.doc.setHoverTarget(self.box_tree.elementFromPoint(x, y));
+        _ = self.doc.setHoverTarget(self.box_tree.elementFromPointCached(x, y));
     }
 
     pub fn ensureLayout(self: *Window) !void {
+        var updated = false;
         if (self.box_tree.needs_rebuild) {
             try self.box_tree.rebuild(&self.doc);
+            updated = true;
         }
         if (self.box_tree.needs_layout) {
             try layout.layoutTree(self.box_tree, &self.doc);
+            updated = true;
         }
-        self.doc.text_selection.refreshPaint();
+        if (updated) self.doc.text_selection.refreshPaint();
     }
 };

@@ -550,13 +550,27 @@ pub fn markRow(node: *dom.Node) !void {
 
 const Rows = struct {
     fn collect(node: *dom.Node, allocator: std.mem.Allocator, rows: *std.ArrayList(*dom.Node)) !void {
-        if (node.hiddenByDisclosure() or node.computedStyle().user_select == .none) return;
+        const doc = node.ownerDocument();
+        const inherited = if (node.parent) |parent| parent.computedUserSelect() else style.UserSelect.none;
+        try collectWithSelect(doc, node, inherited, allocator, rows);
+    }
+
+    fn collectWithSelect(
+        doc: *const dom.Document,
+        node: *dom.Node,
+        inherited_select: style.UserSelect,
+        allocator: std.mem.Allocator,
+        rows: *std.ArrayList(*dom.Node),
+    ) !void {
+        if (node.hiddenByDisclosure()) return;
+        const user_select = node.ownUserSelect(doc) orelse inherited_select;
+        if (user_select == .none) return;
         if (node.isSelectableTextRow()) {
             try rows.append(allocator, node);
             return;
         }
         var child = node.firstChild();
-        while (child) |next| : (child = next.nextSibling()) try collect(next, allocator, rows);
+        while (child) |next| : (child = next.nextSibling()) try collectWithSelect(doc, next, user_select, allocator, rows);
     }
 };
 
@@ -564,18 +578,21 @@ const Rows = struct {
 /// This state affects only painting, not layout or text content.
 pub fn apply(root: *dom.Node, selection: Selection) void {
     var index: usize = 0;
-    applyRows(root, selection, &index);
+    const doc = root.ownerDocument();
+    const inherited = if (root.parent) |parent| parent.computedUserSelect() else style.UserSelect.none;
+    applyRows(doc, root, inherited, selection, &index);
 }
 
-fn applyRows(node: *dom.Node, selection: Selection, index: *usize) void {
-    if (selection.nonempty() and (node.hiddenByDisclosure() or node.computedStyle().user_select == .none)) return;
+fn applyRows(doc: *const dom.Document, node: *dom.Node, inherited_select: style.UserSelect, selection: Selection, index: *usize) void {
+    const user_select = node.ownUserSelect(doc) orelse inherited_select;
+    if (selection.nonempty() and (node.hiddenByDisclosure() or user_select == .none)) return;
     if (node.isSelectableTextRow()) {
         node.setTextSelection(if (selection.rowRange(index.*)) |range| .{ .range = range } else null);
         index.* += 1;
         return;
     }
     var child = node.firstChild();
-    while (child) |next| : (child = next.nextSibling()) applyRows(next, selection, index);
+    while (child) |next| : (child = next.nextSibling()) applyRows(doc, next, user_select, selection, index);
 }
 
 /// A generated list marker belongs to the rendered selection but is absent
@@ -609,24 +626,26 @@ pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator)
         const start = @intFromPtr(selected.ptr) - @intFromPtr(value.ptr);
         var offset = row.listMarker().len;
         if (start < offset) try out.appendSlice(allocator, value[start..@min(offset, start + selected.len)]);
-        try appendOptedText(row, allocator, &out, &offset, start, start + selected.len);
+        const doc = row.ownerDocument();
+        try appendOptedText(doc, row, row.computedUserSelect(), allocator, &out, &offset, start, start + selected.len);
     }
     return out.toOwnedSlice(allocator);
 }
 
 /// The cell range includes the geometry of inline opt-out controls, but copy
 /// only includes text whose used user-select value is text.
-fn appendOptedText(node: *dom.Node, allocator: std.mem.Allocator, out: *std.ArrayList(u8), offset: *usize, start: usize, end: usize) !void {
+fn appendOptedText(doc: *const dom.Document, node: *dom.Node, inherited_select: style.UserSelect, allocator: std.mem.Allocator, out: *std.ArrayList(u8), offset: *usize, start: usize, end: usize) !void {
     if (node.kind() == .text) {
         const text = node.textData();
         const left = @max(offset.*, start);
         const right = @min(offset.* + text.len, end);
-        if (left < right and node.computedStyle().user_select == .text) try out.appendSlice(allocator, text[left - offset.* .. right - offset.*]);
+        if (left < right and inherited_select == .text) try out.appendSlice(allocator, text[left - offset.* .. right - offset.*]);
         offset.* += text.len;
         return;
     }
+    const user_select = node.ownUserSelect(doc) orelse inherited_select;
     var child = node.firstChild();
-    while (child) |next| : (child = next.nextSibling()) try appendOptedText(next, allocator, out, offset, start, end);
+    while (child) |next| : (child = next.nextSibling()) try appendOptedText(doc, next, user_select, allocator, out, offset, start, end);
 }
 
 pub fn isCopyKey(event: *const dom.KeyEvent) bool {
@@ -664,13 +683,18 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     var rows: std.ArrayList(*dom.Node) = .empty;
     defer rows.deinit(allocator);
     try Rows.collect(root, allocator, &rows);
+    return handleMouseWithRows(root, rows.items, selection, event);
+}
+
+fn handleMouseWithRows(root: *dom.Node, rows: []const *dom.Node, selection: *Selection, event: *dom.MouseEvent) !bool {
+    const allocator = root.ownerDocument().allocator;
     const Unit = style.LayoutUnit;
     const x = Unit.fromUsize(event.x);
     const y = Unit.fromUsize(event.y);
     var closest: ?usize = null;
     var vertical: i64 = std.math.maxInt(i64);
     var horizontal: i64 = std.math.maxInt(i64);
-    for (rows.items, 0..) |row, index| {
+    for (rows, 0..) |row, index| {
         const rect = row.boundingRect();
         const dy: i64 = if (y.raw < rect.y.raw)
             @as(i64, rect.y.raw) - @as(i64, y.raw)
@@ -702,17 +726,17 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
         if (event.kind == .up) selection.dragging = false;
         return false;
     };
-    const row = rows.items[index];
+    const row = rows[index];
     const value = try renderedRowText(row, allocator);
     defer allocator.free(value);
     const text_column = if (row.selectableTextRowInfo().?.inline_flow) row.textColumnAt(event.x, event.y) else null;
     const col: usize = text_column orelse @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
     const pos: Position = .{ .row = index, .column = try boundary(value, col) };
     const had_range = selection.nonempty();
-    var node_source = NodeRowSource{ .rows = rows.items };
+    var node_source = NodeRowSource{ .rows = rows };
     const source = RowSource{
         .context = &node_source,
-        .count = rows.items.len,
+        .count = rows.len,
         .get = NodeRowSource.get,
     };
 
@@ -844,7 +868,7 @@ pub const Controller = struct {
 
     pub fn focusChanged(self: *Controller, focused: *dom.Node) void {
         if (self.scope) |root| {
-            if (!within(focused, root) or focused.computedStyle().user_select == .none) self.clear();
+            if (!within(focused, root) or focused.computedUserSelect() == .none) self.clear();
         }
     }
 
@@ -854,7 +878,7 @@ pub const Controller = struct {
 
     pub fn refreshPaint(self: *Controller) void {
         if (self.scope) |root| {
-            if (root.computedStyle().user_select == .none) {
+            if (root.computedUserSelect() == .none) {
                 self.clear();
                 return;
             }
@@ -872,18 +896,21 @@ pub const Controller = struct {
     fn refreshFlash(self: *Controller) void {
         const root = self.scope orelse return;
         var index: usize = 0;
-        self.applyFlashRows(root, &index);
+        const doc = root.ownerDocument();
+        const inherited = if (root.parent) |parent| parent.computedUserSelect() else style.UserSelect.none;
+        self.applyFlashRows(doc, root, inherited, &index);
     }
 
-    fn applyFlashRows(self: *Controller, node: *dom.Node, index: *usize) void {
-        if (self.flash.effect.active() and (node.hiddenByDisclosure() or node.computedStyle().user_select == .none)) return;
+    fn applyFlashRows(self: *Controller, doc: *const dom.Document, node: *dom.Node, inherited_select: style.UserSelect, index: *usize) void {
+        const user_select = node.ownUserSelect(doc) orelse inherited_select;
+        if (self.flash.effect.active() and (node.hiddenByDisclosure() or user_select == .none)) return;
         if (node.selectableTextRowInfo()) |info| {
             node.setTextFlash(self.flash.paint(index.*, info, 0, std.math.maxInt(usize)));
             index.* += 1;
             return;
         }
         var child = node.firstChild();
-        while (child) |next| : (child = next.nextSibling()) self.applyFlashRows(next, index);
+        while (child) |next| : (child = next.nextSibling()) self.applyFlashRows(doc, next, user_select, index);
     }
 
     fn flashChanged(context: *anyopaque) void {
@@ -891,27 +918,47 @@ pub const Controller = struct {
         self.refreshFlash();
     }
 
+    /// Resolves the outermost contiguous `user-select: text` ancestor of `hit`
+    /// in a single O(depth) upward walk.
     fn scopeAt(hit: *dom.Node) ?*dom.Node {
-        var root = if (hit.isElement()) hit else hit.parent orelse return null;
-        if (root.computedStyle().user_select != .text) return null;
-        while (root.parent) |parent| {
-            if (parent.computedStyle().user_select != .text) break;
-            root = parent;
+        const start = if (hit.isElement()) hit else hit.parent orelse return null;
+        const doc = start.ownerDocument();
+        var top: ?*dom.Node = null;
+        var cur: ?*dom.Node = start;
+        while (cur) |node| : (cur = node.parent) {
+            if (node.ownUserSelect(doc)) |explicit| {
+                if (explicit == .none) {
+                    // Any element at or below this explicit `.none` that hasn't
+                    // already declared `.text` inherits `.none`; stop ascending.
+                    return top;
+                }
+                // Explicit `.text` makes `node` (and everything down to `start`)
+                // selectable unless a deeper node already returned `.none`.
+                top = node;
+            }
         }
-        return root;
+        return top;
     }
 
     /// Each leaf block is a logical row, even when its inline text wraps.
-    fn markImplicitRows(node: *dom.Node) !void {
-        if (!node.isElement() or node.computedStyle().user_select != .text) return;
+    fn markImplicitRows(root: *dom.Node) !void {
+        const doc = root.ownerDocument();
+        const inherited = if (root.parent) |parent| parent.computedUserSelect() else style.UserSelect.none;
+        try markImplicitRowsWithSelect(doc, root, inherited);
+    }
+
+    fn markImplicitRowsWithSelect(doc: *const dom.Document, node: *dom.Node, inherited_select: style.UserSelect) !void {
+        if (!node.isElement()) return;
+        const user_select = node.ownUserSelect(doc) orelse inherited_select;
+        if (user_select != .text) return;
         var has_block_child = false;
         var child = node.firstChild();
         while (child) |next| : (child = next.nextSibling()) {
             if (!next.isElement()) continue;
-            const display = next.computedStyle().display;
+            const display = next.declaredDisplay();
             if (display == .block or display == .list_item or display == .table or display == .table_row_group or display == .table_row or display == .table_cell) {
                 has_block_child = true;
-                try markImplicitRows(next);
+                try markImplicitRowsWithSelect(doc, next, user_select);
             }
         }
         if (!has_block_child and node.firstChild() != null) try node.setSelectableTextRow(.{ .inline_flow = true });
@@ -928,18 +975,22 @@ pub const Controller = struct {
             self.clear();
             self.scope = scope;
         }
+        const allocator = scope.ownerDocument().allocator;
         var rows: std.ArrayList(*dom.Node) = .empty;
-        defer rows.deinit(scope.ownerDocument().allocator);
-        Rows.collect(scope, scope.ownerDocument().allocator, &rows) catch return;
-        if (rows.items.len == 0) markImplicitRows(scope) catch return;
-        _ = handleMouse(scope, &self.selection, event) catch false;
+        defer rows.deinit(allocator);
+        Rows.collect(scope, allocator, &rows) catch return;
+        if (rows.items.len == 0) {
+            markImplicitRows(scope) catch return;
+            Rows.collect(scope, allocator, &rows) catch return;
+        }
+        _ = handleMouseWithRows(scope, rows.items, &self.selection, event) catch false;
     }
 
     /// A selection drag consumes the pointer gesture, not an ordinary click.
     pub fn beforeMouse(self: *Controller, target: *dom.Node, event: *dom.MouseEvent) bool {
         if (event.kind == .down and event.button == .left) {
             self.suppress_click = false;
-            if (scopeAt(target) != self.scope) self.clear();
+            if (self.scope != null and scopeAt(target) != self.scope) self.clear();
         }
         if (event.kind == .click and self.suppress_click) {
             self.suppress_click = false;
@@ -960,7 +1011,7 @@ pub const Controller = struct {
         const root = self.scope orelse return false;
         if (document.focusedElement()) |focused| {
             if (within(focused, root)) {
-                if (focused.computedStyle().user_select == .none) return false;
+                if (focused.computedUserSelect() == .none) return false;
             } else if (!within(root, focused)) return false;
         }
         const value = try copy(root, self.selection, document.allocator);
@@ -973,6 +1024,7 @@ pub const Controller = struct {
         if (!isCopyKey(event)) return false;
         if (!(self.copyTo(document, clipboard) catch false)) return false;
         self.flash.start(self.selection, document.copy_support.feedback, .{ .context = self, .notify = flashChanged });
+        if (self.flash.effect.active()) self.refreshFlash();
         event.preventDefault();
         event.stopPropagation();
         return true;

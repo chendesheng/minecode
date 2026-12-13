@@ -653,3 +653,87 @@ test "Node: setStyleField syncs style, mask, display and visibility" {
     try std.testing.expectEqual(ui.style.Display.block, el.declaredDisplay());
     try std.testing.expectEqual(ui.style.Visibility.visible, el.computedVisibility());
 }
+
+test "Document: hover chain stays accurate across reparenting, detached insert, clearChildren and recycling" {
+    var doc = try Document.init(std.testing.allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const branch_a = try doc.createElement(.div);
+    const branch_b = try doc.createElement(.div);
+    const leaf_a = try doc.createElement(.div);
+    const leaf_b = try doc.createElement(.div);
+    _ = try branch_a.appendChild(leaf_a);
+    _ = try branch_b.appendChild(leaf_b);
+    _ = try root.appendChild(branch_a);
+    _ = try root.appendChild(branch_b);
+    doc.setRoot(root);
+
+    // Switching hover across disjoint branches clears old branch and marks new branch.
+    try std.testing.expect(doc.setHoverTarget(leaf_a));
+    try std.testing.expect(leaf_a.isHovered() and branch_a.isHovered() and root.isHovered());
+    try std.testing.expect(!branch_b.isHovered() and !leaf_b.isHovered());
+
+    try std.testing.expect(doc.setHoverTarget(leaf_b));
+    try std.testing.expect(!leaf_a.isHovered() and !branch_a.isHovered());
+    try std.testing.expect(leaf_b.isHovered() and branch_b.isHovered() and root.isHovered());
+
+    // Reparenting a hovered node via appendChild/insertBefore clears hover cleanly.
+    _ = try branch_a.appendChild(leaf_b);
+    try std.testing.expect(doc.hoverTarget() == null);
+    try std.testing.expect(!leaf_b.isHovered() and !branch_b.isHovered() and !branch_a.isHovered() and !root.isHovered());
+
+    // Setting hover on a detached node and then inserting it propagates hover to new ancestors.
+    const detached = try doc.createElement(.div);
+    try std.testing.expect(doc.setHoverTarget(detached));
+    try std.testing.expect(detached.isHovered());
+    try std.testing.expect(!branch_b.isHovered());
+    _ = try branch_b.appendChild(detached);
+    try std.testing.expect(detached.isHovered());
+    try std.testing.expect(branch_b.isHovered());
+    try std.testing.expect(root.isHovered());
+
+    // clearChildren on the hover target itself preserves hover on the target and its ancestors.
+    _ = try detached.appendChild(try doc.createElement(.span));
+    detached.clearChildren();
+    try std.testing.expectEqual(detached, doc.hoverTarget().?);
+    try std.testing.expect(detached.isHovered() and branch_b.isHovered() and root.isHovered());
+
+    // clearChildren on an ancestor of the hover target clears hover and all flags.
+    branch_b.clearChildren();
+    try std.testing.expect(doc.hoverTarget() == null);
+    try std.testing.expect(!branch_b.isHovered() and !root.isHovered());
+
+    // HoverStyle set -> clear -> set, and slab recycling yields clean flags.
+    try leaf_a.setHoverStyle(.{ .bold = true });
+    try std.testing.expect(leaf_a.hoverStyle() != null);
+    try leaf_a.setHoverStyle(null);
+    try std.testing.expect(leaf_a.hoverStyle() == null);
+    try leaf_a.setHoverStyle(.{ .italic = true });
+    try std.testing.expect(doc.setHoverTarget(leaf_a));
+    leaf_a.remove();
+    try std.testing.expect(doc.hoverTarget() == null);
+    try std.testing.expect(!branch_a.isHovered() and !root.isHovered());
+
+    const recycled = try doc.createElement(.div);
+    defer recycled.remove();
+    try std.testing.expect(!recycled.isHovered());
+    try std.testing.expect(!recycled.hasListeners());
+    try std.testing.expect(recycled.hoverStyle() == null);
+}
+
+test "Node: isCheckbox is false for non-input elements with rare data" {
+    var doc = try Document.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const div = try root.appendChild(try doc.createElement(.div));
+    try div.setAttribute("type", "checkbox");
+    try div.setHoverStyle(.{ .bold = true });
+    try std.testing.expect(!div.isCheckbox());
+
+    const input = try root.appendChild(try doc.createElement(.input));
+    try input.setAttribute("type", "checkbox");
+    try std.testing.expect(input.isCheckbox());
+}
