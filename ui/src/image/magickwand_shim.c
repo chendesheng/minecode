@@ -2,7 +2,7 @@
   Private MagickWand controls that the public C API does not expose.
 
   The terminal preview always displays frame/page zero. Limiting `number_scenes`
-  before the blob is read lets the pinned GIF and TIFF coders stop after the
+  before the blob is read lets the pinned GIF, ICO and TIFF coders stop after the
   first frame instead of decoding the whole sequence and then selecting frame
   zero. This header is private to the pinned ImageMagick version.
 */

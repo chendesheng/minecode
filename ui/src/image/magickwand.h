@@ -14,7 +14,7 @@
 
 #include <MagickWand/MagickWand.h>
 
-/* Bounds GIF/TIFF reads to the first frame before the blob is decoded. */
+/* Bounds GIF/ICO/TIFF reads to the first image before the blob is decoded. */
 void MinecodeMagickSetFirstFrame(MagickWand *wand);
 
 #endif

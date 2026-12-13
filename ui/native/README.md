@@ -20,8 +20,8 @@ configuration or module directory.
 
 ImageMagick is built as **Q8 with HDRI disabled**, `MAGICKCORE_CHANNEL_MASK_DEPTH=32`,
 no modules, no OpenMP, and no external delegates other than JPEG, PNG, TIFF and
-zlib. `config/common/coders/coders-list.h` registers only BMP, GIF, JPEG, PNG
-and TIFF. `config/common/MagickCore/threshold-map.h` and
+zlib. `config/common/coders/coders-list.h` registers BMP, GIF, ICON (ICO),
+JPEG, PNG and TIFF. `config/common/MagickCore/threshold-map.h` and
 `config/common/pnglibconf.h` are shared; the remaining headers in
 `config/<target>/` are generated configuration for:
 

@@ -95,7 +95,7 @@ is included in `licenses/zlob-LICENSE`. [zlob project](https://github.com/dmtrKo
 - License: ImageMagick License (see `licenses/ImageMagick-LICENSE`)
 - Use: pinned git submodule (`ui/third_party/ImageMagick`) providing the
   MagickWand/MagickCore image decoder. Version 7.1.2-36, commit `dcec873`,
-  built as Q8 with HDRI disabled and only the BMP, GIF, JPEG, PNG and TIFF
+  built as Q8 with HDRI disabled and only the BMP, GIF, ICON, JPEG, PNG and TIFF
   coders registered. Initialize with
   `git submodule update --init --depth 1 ui/third_party/ImageMagick`.
 

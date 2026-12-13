@@ -1195,7 +1195,10 @@ The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
 validates the path pattern and LFS pointers, the `ui` image decoder
 (`ui/src/image/decode.zig`, re-exported by `mediaPreview/common/mediaImage.zig`)
 decodes with the pinned MagickWand static build (PNG passes through;
-JPEG/GIF/BMP/TIFF are encoded as PNG, or RGBA when that encoder fails),
+JPEG/GIF/BMP/ICO/TIFF are encoded as PNG, or RGBA when that encoder fails).
+For ICO, the decoder identifies the format from the file header even when
+the URL has no extension. It reads the first icon, which can contain a bitmap
+or an embedded PNG.
 `imageViewer.zig`
 and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
 `src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Window` and the

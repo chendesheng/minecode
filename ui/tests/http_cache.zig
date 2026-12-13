@@ -254,6 +254,43 @@ test "http cache: evicts least recently used entries when over budget" {
     try std.testing.expectEqual(@as(usize, 3), fake.calls);
 }
 
+test "image loader: extensionless remote ICO is decoded, uploaded and painted" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    // One 32-bit DIB entry. The bitmap height includes the padded AND mask.
+    const ico = "\x00\x00\x01\x00\x01\x00" ++
+        "\x01\x01\x00\x00\x01\x00\x20\x00\x30\x00\x00\x00\x16\x00\x00\x00" ++
+        "\x28\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01\x00\x20\x00" ++
+        @as([24]u8, @splat(0)) ++ "\x00\x00\xff\xff\x00\x00\x00\x00";
+    try expectRemoteImage(ico, "image/vnd.microsoft.icon", 1, 1);
+}
+
+fn expectRemoteImage(body: []const u8, mime: []const u8, width: usize, height: usize) !void {
+    const url = "https://example.test/images/abcdef";
+    var fake = Fake{ .body = body, .extra_name = "Content-Type", .extra_value = mime };
+    var runtime = ui.image.Runtime.init(std.testing.allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 8, .rows = 4, .image_runtime = &runtime });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.images.setRemoteFetch(fake.impl());
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const img = try doc.createElement(.img);
+    try img.setSrc(url, std.testing.io);
+    _ = try root.appendChild(img);
+    try surface.paintFrame();
+
+    try std.testing.expectEqual(ui.ImageStatus.ready, doc.images.statusForSrc(url));
+    const entry = doc.images.entryForSrc(url).?;
+    try std.testing.expectEqual(width, entry.width_px);
+    try std.testing.expectEqual(height, entry.height_px);
+    try std.testing.expect(ui.image_decode.isPng(entry.payload.bytes()));
+    try std.testing.expect(entry.uploaded);
+    const grid = surface.grid();
+    try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(0, 0)]);
+}
+
 test "image loader: remote sources share the runtime HTTP cache" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

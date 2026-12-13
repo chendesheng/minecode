@@ -6,14 +6,14 @@
 //! raw RGBA (`f=32`):
 //!
 //!  * a PNG file is passed through unchanged (its IHDR gives the dimensions);
-//!  * BMP/GIF/JPEG/TIFF are decoded by MagickWand, converted to PNG for a
+//!  * BMP/GIF/ICO/JPEG/TIFF are decoded by MagickWand, converted to PNG for a
 //!    compact upload, with a raw-RGBA fallback when the PNG encoder fails for
 //!    a recoverable reason;
-//!  * SVG, WebP, AVIF and ICO are not decodable here. SVG is a text format and
+//!  * SVG, WebP and AVIF are not decodable here. SVG is a text format and
 //!    opens in the text editor; the other formats report an unsupported-format
 //!    message.
 //!
-//! Animated GIFs and multi-page TIFFs show their first frame. This module only
+//! GIF, ICO and TIFF files show their first image. This module only
 //! decodes bytes; the image loader in `ui/src/image/loader.zig` decides where
 //! they come from.
 
@@ -97,7 +97,6 @@ pub fn unsupportedFormat(bytes: []const u8) bool {
         const brand = bytes[8..12];
         if (std.mem.eql(u8, brand, "avif") or std.mem.eql(u8, brand, "avis")) return true;
     }
-    if (bytes.len >= 4 and std.mem.eql(u8, bytes[0..4], &.{ 0x00, 0x00, 0x01, 0x00 })) return true;
     return false;
 }
 
@@ -108,7 +107,7 @@ fn looksLikeSvg(bytes: []const u8) bool {
         std.mem.startsWith(u8, trimmed, "<?xml") and std.mem.indexOf(u8, trimmed, "<svg") != null;
 }
 
-const Format = enum { bmp, gif, jpeg, png, tiff };
+const Format = enum { bmp, gif, ico, jpeg, png, tiff };
 
 /// Restricts the decoder to the formats this build registered. MagickWand's
 /// generic blob autodetection is wider, so an arbitrary byte string reaches
@@ -119,6 +118,7 @@ fn formatOf(bytes: []const u8) ?Format {
     if (bytes.len >= 3 and bytes[0] == 0xFF and bytes[1] == 0xD8 and bytes[2] == 0xFF) return .jpeg;
     if (isPng(bytes)) return .png;
     if (bytes.len >= 4) {
+        if (std.mem.eql(u8, bytes[0..4], "\x00\x00\x01\x00")) return .ico;
         if (std.mem.eql(u8, bytes[0..4], "II*\x00") or std.mem.eql(u8, bytes[0..4], "MM\x00*")) return .tiff;
         if (std.mem.eql(u8, bytes[0..4], "II+\x00") or std.mem.eql(u8, bytes[0..4], "MM\x00+")) return .tiff;
     }
@@ -194,21 +194,26 @@ pub fn decode(allocator: Allocator, bytes: []const u8) (Allocator.Error || Decod
         return .{ .width = size.width, .height = size.height, .payload = .{ .png = copy } };
     }
     if (unsupportedFormat(bytes)) return error.UnsupportedFormat;
-    if (formatOf(bytes) == null) return error.CorruptImage;
+    const format = formatOf(bytes) orelse return error.CorruptImage;
     if (comptime !magickwand_available) return error.UnsupportedFormat;
 
-    return decodeWithMagickWand(allocator, bytes);
+    return decodeWithMagickWand(allocator, bytes, format);
 }
 
-fn decodeWithMagickWand(allocator: Allocator, bytes: []const u8) (Allocator.Error || DecodeError)!Decoded {
+fn decodeWithMagickWand(allocator: Allocator, bytes: []const u8, format: Format) (Allocator.Error || DecodeError)!Decoded {
     ensureInitialized();
     const wand = c.NewMagickWand() orelse return error.OutOfMemory;
     defer _ = c.DestroyMagickWand(wand);
     c.MinecodeMagickSetFirstFrame(wand);
 
+    // The ICON coder registers no magic header. A blob has no filename to
+    // select its decoder, so supply the format identified by the ICO header.
+    if (format == .ico and c.MagickSetFormat(wand, "ICO") == c.MagickFalse) return mapException(wand);
     if (c.MagickReadImageBlob(wand, bytes.ptr, bytes.len) == c.MagickFalse) {
         return mapException(wand);
     }
+    // ImageToBlob gives the wand's format precedence over the image's PNG format.
+    if (format == .ico) _ = c.MagickSetFormat(wand, null);
 
     c.MagickSetFirstIterator(wand);
     const width: usize = @intCast(c.MagickGetImageWidth(wand));

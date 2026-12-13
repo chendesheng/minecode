@@ -3,11 +3,11 @@
 //! The sources are pinned git submodules under `third_party/`. The generated
 //! configuration headers in `native/config/<target>/` were produced from those
 //! sources with Q8, HDRI disabled, no modules and no external delegates except
-//! BMP/GIF, JPEG, PNG and TIFF. Keeping the target headers here makes the
+//! JPEG, PNG, TIFF and zlib. Keeping the target headers here makes the
 //! editor, library tests, examples and release builds share one C build.
 //!
-//! Only the coders the terminal preview needs are registered: BMP and GIF are
-//! implemented by MagickCore itself; JPEG, PNG and TIFF use the pinned codec
+//! Only the coders the terminal preview needs are registered. BMP, GIF and ICO
+//! use MagickCore itself. JPEG, PNG and TIFF use the pinned codec
 //! libraries. Nothing is loaded from the host at run time.
 
 const std = @import("std");
@@ -402,6 +402,7 @@ const tiff_sources_windows = [_][]const u8{
 const magick_coder_sources = [_][]const u8{
     "coders/bmp.c",
     "coders/gif.c",
+    "coders/icon.c",
     "coders/jpeg.c",
     "coders/png.c",
     "coders/psd.c",

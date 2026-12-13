@@ -2904,7 +2904,7 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   HTML images use the same image-block path as Markdown images.
 - Local raster images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
-  JPEG/GIF/BMP/TIFF are decoded by the pinned ImageMagick MagickWand static
+  JPEG/GIF/BMP/ICO/TIFF are decoded by the pinned ImageMagick MagickWand static
   build. The decode and load pipeline now
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
   `ui/src/image/loader.zig`), so the preview follows the browser split: the
@@ -2917,7 +2917,7 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   from WebKit's `CacheValidation`/`NetworkCache` (private in-memory LRU, no disk
   tier); the host fetch now returns status and headers so the workbench request
   service can stay the transport. A
-  missing, failed or undecodable image (for example SVG, WebP, AVIF, ICO) keeps
+  missing, failed or undecodable image (for example SVG, WebP or AVIF) keeps
   its alt text, as does any image when the terminal has no placeholder support.
   Remote images use the ported request service as the host fetch (30 s
   deadline, proxy settings, 32 MiB body cap) and are fetched only for sources a
@@ -2959,10 +2959,11 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   foreground). The terminal is probed once at startup; kitty and Ghostty are
   recognized, using the 0.50+ feature query when available. Terminals without
   placeholder support keep a message and an **Open in Text Editor** button.
-- PNG is transmitted as-is. JPEG, GIF (first frame), BMP and TIFF are decoded by
-  the pinned ImageMagick 7 MagickWand static build (Q8, HDRI disabled, with
-  pinned libjpeg-turbo, libpng, zlib and libtiff) and re-encoded as PNG; WebP,
-  AVIF and ICO report an unsupported format, LFS pointer files report the
+- PNG is transmitted as-is. JPEG, GIF, BMP, ICO and TIFF are decoded by the
+  pinned ImageMagick 7 MagickWand static build (Q8, HDRI disabled, with
+  pinned libjpeg-turbo, libpng, zlib and libtiff) and re-encoded as PNG. The
+  decoder uses the first image in GIF, ICO and TIFF files. WebP and AVIF
+  report an unsupported format, LFS pointer files report the
   upstream message, and remote/`data:` resources are not fetched. Local image
   reads and decodes run on the async Io; the loading placeholder is replaced on
   the completion tick.
@@ -2978,7 +2979,7 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   U+FFFD, so it cannot break the text model.
 - Omitted or unsupported: clipboard image copy, image context menus, pinch
   zoom, browser scrollbars and pixelated rendering, remote/animated/video/audio
-  previews, image diffs, SVG/WebP/AVIF/ICO rendering, images over 32 MiB or
+  previews, image diffs, SVG/WebP/AVIF rendering, images over 32 MiB or
   16 megapixels, and placements wider/taller than the 297-entry placeholder
   table. The terminal position lookup expects truecolor.
 

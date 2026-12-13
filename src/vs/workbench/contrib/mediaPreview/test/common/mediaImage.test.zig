@@ -78,9 +78,39 @@ test "mediaImage: BMP is decoded and re-encoded as PNG" {
 test "mediaImage: unsupported formats are distinguished from corrupt data" {
     try std.testing.expect(unsupportedFormat("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"));
     try std.testing.expect(unsupportedFormat("RIFF\x00\x00\x00\x00WEBPVP8 "));
-    try std.testing.expect(unsupportedFormat("\x00\x00\x01\x00\x01\x00"));
+    try std.testing.expect(unsupportedFormat("\x00\x00\x00\x18ftypavif"));
     try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, "<svg></svg>"));
     try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "not an image at all"));
+}
+
+test "mediaImage: PNG inside an ICO preserves color and alpha" {
+    const png = @embedFile("fixtures/rgba.png");
+    var ico: [22 + png.len]u8 = @splat(0);
+    writeU16(&ico, 2, 1); // Icon, one directory entry.
+    writeU16(&ico, 4, 1);
+    ico[6] = 2;
+    ico[7] = 2;
+    writeU16(&ico, 10, 1);
+    writeU16(&ico, 12, 32);
+    writeU32(&ico, 14, png.len);
+    writeU32(&ico, 18, 22);
+    @memcpy(ico[22..], png);
+
+    if (!mediaImage.magickwand_available) {
+        try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, &ico));
+        return;
+    }
+    try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, ico[0..6]));
+    var decoded = try decode(std.testing.allocator, &ico);
+    defer decoded.deinit(std.testing.allocator);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 128,
+    }, image.rgba);
 }
 
 test "mediaImage: oversized dimensions are rejected before decoding pixels" {

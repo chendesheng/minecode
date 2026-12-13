@@ -52,6 +52,9 @@ pub fn DestroyMagickWand(_: *MagickWand) c_int {
     return MagickFalse;
 }
 pub fn MinecodeMagickSetFirstFrame(_: *MagickWand) void {}
+pub fn MagickSetFormat(_: *MagickWand, _: [*c]const u8) c_int {
+    return MagickFalse;
+}
 pub fn MagickReadImageBlob(_: *MagickWand, _: [*c]const u8, _: usize) c_int {
     return MagickFalse;
 }
