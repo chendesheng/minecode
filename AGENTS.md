@@ -559,10 +559,18 @@ Portable editor actions use `src/vs/editor/browser/editorExtensions.zig`:
   existing cases in `src/vs/editor/contrib/{helix,vim}/test/data/oracle/`
   first. Compare the seed, keys, cursor and selection direction, viewport
   and assertions before treating two cases as duplicates.
-- Follow `scripts/oracle/README.md` to record the reference editor's behavior.
-  Never derive expected states from Minecode. Identify local Helix captures
-  as candidates until the pinned GitHub Actions recorder verifies them.
-  Regenerate the index with `zig run scripts/oracle/generate_cassette_index.zig`
+- **Always record expected states from the real reference editor.** Follow
+  `scripts/oracle/README.md` to run the exact seed and keys in pinned Helix
+  for Helix cases or pinned Neovim for Vim cases. When adapting a case from
+  another editor, reuse the scenario and record the target editor's result.
+  Never invent expected values, copy another editor's output, or derive
+  expectations from Minecode. If a value cannot be observed, leave the case
+  pending until the recorder can capture it.
+- Local Helix captures remain candidates until the pinned GitHub Actions
+  recorder verifies them. Passing local replay only shows that Minecode
+  agrees with the saved recording. Resolve drift by checking the seed and
+  keys and re-recording with the reference editor.
+- Regenerate the index with `zig run scripts/oracle/generate_cassette_index.zig`
   and run `zig build test-oracle`. For a bug, reproduce the mismatch before
   fixing it and replay the same case afterward.
 - Keep native Zig tests for contracts the recording cannot observe, such as

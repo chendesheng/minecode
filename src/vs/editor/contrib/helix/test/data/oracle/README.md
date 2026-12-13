@@ -4,6 +4,10 @@ Canonical cassettes are generated in GitHub Actions by the `record-cassettes` wo
 `helix/` submodule plus `scripts/oracle/helix/record.patch`. The recording is
 not built on developer machines.
 
+The [pinned recorder run for `8b2482e3a`](https://github.com/chendesheng/minecode/actions/runs/49064192374/job/150922641225)
+regenerated all 1,297 Helix cassettes at that commit, including the 654
+cases described below. Every JSON file matched the committed recording.
+
 Replay with:
 
 ```sh
@@ -35,9 +39,7 @@ The character-find/till and additional basic-command cases were captured
 locally from the installed Helix 25.07.1 release binary (`2d903f82`), without
 building Helix or running the remote workflow. Their cursor and mode were
 observed in the terminal, and selection bounds were checked by deleting the
-selection in a disposable document. These are candidate reference states:
-the pinned integration recorder in GitHub Actions must independently verify
-them before they are considered canonical.
+selection in a disposable document.
 
 These cases cover `f/F/t/T` (including count, adjacency, no match, select mode
 and repeat), long-word motion `W/B/E`, line boundaries `gh/gl/gs`, reverse
@@ -47,8 +49,7 @@ The line-break regressions and cases migrated from `helixEngine.test.zig`
 were captured in a local terminal with the official Helix 25.07.1 release
 (`a05c151b`). The captures use the saved document, mode, viewport and cursor
 positions. Flipping and rotating selections exposed their other endpoints.
-Separate key prefixes preserve intermediate checks. These remain candidates
-until the pinned integration recorder verifies them in GitHub Actions.
+Separate key prefixes preserve intermediate checks.
 
 In `open_o_on_line_break`, the selected newline after `abc` ends line 1.
 Pressing `o` opens line 2 in Insert mode at column 1. Join cases check the
@@ -59,7 +60,7 @@ with multiple cursors, undo and redo, numeric edits, regex selections and
 search direction after `?`, `*` and `Alt-*`. The `grapheme_*` and `utf8_*`
 cases check combining marks, emoji sequences and wide characters. Terminal
 grapheme positions were converted to one-based UTF-8 byte columns using the
-saved text. These captures also await verification by the pinned recorder.
+saved text.
 
 The `goto_line_*` cases record `G` with no count (`G` is a no-op), a counted
 jump (`2G`) and the trailing-line clamp (`9G`). They were captured locally from
@@ -109,5 +110,4 @@ modes, and the `#` register for numeric sequences.
 All 654 cases were captured locally with Helix 25.07.1 (`a05c151b`).
 Flipping and rotating selections exposed the endpoints. For a single
 newline, pasting the filename in Normal mode made the direction visible
-in a longer range. These cases await verification by the pinned GitHub
-Actions recorder.
+in a longer range.
