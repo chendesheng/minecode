@@ -144,7 +144,7 @@ pub const ZoneWidget = struct {
         const self: *ZoneWidget = @ptrCast(@alignCast(context.?));
         self.left = info.left;
         self.width = info.width;
-        try self.delegate.update(self.delegate.context, root.first_child.?, info);
+        try self.delegate.update(self.delegate.context, root.firstChild().?, info);
     }
     fn beforeRemove(context: ?*anyopaque) void {
         const self: *ZoneWidget = @ptrCast(@alignCast(context.?));

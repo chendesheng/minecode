@@ -131,7 +131,7 @@ pub const PeekViewWidget = struct {
     }
 
     fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
-        const node = try parent.document.createElement(tag);
+        const node = try parent.ownerDocument().createElement(tag);
         try node.addClass(class);
         _ = try parent.appendChild(node);
         return node;
@@ -162,7 +162,7 @@ pub const PeekViewWidget = struct {
         self.action_bar = try element(self.header.?, .peekview_actions, .div);
         try self.renderActions();
         self.body = try element(root, .body, .div);
-        self.bottom = try root.document.createElement(.div);
+        self.bottom = try root.ownerDocument().createElement(.div);
         _ = try root.appendChild(self.bottom.?);
         try self.updateLayout(info);
     }
@@ -181,7 +181,7 @@ pub const PeekViewWidget = struct {
 
     fn renderAction(self: *PeekViewWidget, action: *const Action) !void {
         const bar = self.action_bar.?;
-        const button = try bar.document.createElement(.span);
+        const button = try bar.ownerDocument().createElement(.span);
         try button.setAttribute("role", "button");
         try button.setAttribute("aria-label", action.label);
         try button.setAttribute("data-peek-action", action.id);

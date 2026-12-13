@@ -141,7 +141,7 @@ pub const HideUnchangedRegionsFeature = struct {
         }
 
         fn appendLabel(node: *ui.Node, label: []const u8) !*ui.Node {
-            const child = try node.document.createElement(.span);
+            const child = try node.ownerDocument().createElement(.span);
             try child.setTextContent(label);
             _ = try node.appendChild(child);
             return child;
@@ -174,13 +174,13 @@ pub const HideUnchangedRegionsFeature = struct {
                 try std.fmt.bufPrint(&buffer, "{d} hidden lines", .{count});
             try node.addClass(css.Class.diff_hidden_lines);
             if (compact_mode) try node.addClass(css.Class.diff_hidden_lines_compact) else node.removeClass(css.Class.diff_hidden_lines_compact);
-            node.asElement().focusable = compact and !hidden_original;
-            node.asElement().tab_index = if (node.asElement().focusable) 0 else -1;
+            node.setFocusable(compact and !hidden_original);
+            try node.setTabIndex(if (node.isFocusableFlag()) 0 else -1);
             try node.setAttribute("class", if (compact) "disclosure-toggle" else "diff-hidden-lines");
             var index_buffer: [32]u8 = undefined;
             const region_index = try std.fmt.bufPrint(&index_buffer, "{d}", .{self.index});
             try node.setAttribute("data-region-index", region_index);
-            if (node.asElement().focusable) try node.setAttribute("role", "button") else node.removeAttribute("role");
+            if (node.isFocusableFlag()) try node.setAttribute("role", "button") else node.removeAttribute("role");
             node.clearChildren();
             if (hidden_original) {
                 node.removeAttribute("aria-label");
@@ -203,8 +203,8 @@ pub const HideUnchangedRegionsFeature = struct {
                 try button.setAttribute("role", "button");
                 try button.setAttribute("aria-label", "Show Unchanged Region");
                 try button.setAttribute("data-region-index", region_index);
-                button.asElement().focusable = true;
-                button.asElement().tab_index = 0;
+                button.setFocusable(true);
+                try button.setTabIndex(0);
                 try button.addEventListener(.{ .context = self, .mouse_down = onMouse, .key_down = onKey });
             }
             if (!compact_mode and count != 0) try self.appendBreadcrumbs(node, compact, r.getHiddenModifiedRange());
@@ -239,8 +239,8 @@ pub const HideUnchangedRegionsFeature = struct {
                 try button.setAttribute("aria-label", aria_label);
                 try button.addEventListener(.{ .context = self, .mouse_down = onBreadcrumbMouse, .key_down = onBreadcrumbKey });
                 if (compact) {
-                    button.asElement().focusable = true;
-                    button.asElement().tab_index = 0;
+                    button.setFocusable(true);
+                    try button.setTabIndex(0);
                     try button.setAttribute("role", "button");
                 }
             }

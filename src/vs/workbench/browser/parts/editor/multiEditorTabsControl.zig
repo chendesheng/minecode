@@ -850,7 +850,7 @@ pub fn drawDragImage(
     _ = try dom.label(1, image.label, width -| 1, paint);
     if (cell_borders) {
         // Upstream draws a 1px outline; the protocol stroke is one cell wide.
-        var style = root.style().*;
+        var style = root.style();
         style.border = .all(1);
         style.border_style = .single;
         style.border_color = if (palette) |colors| colors.color("list.focusOutline", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
@@ -973,7 +973,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         pane.hits.clearRetainingCapacity();
         return;
     };
-    if (pane.tab_dom_root.* == null or pane.tab_dom_root.*.?.parent != title or pane.tab_dom_root.*.?.document != doc) {
+    if (pane.tab_dom_root.* == null or pane.tab_dom_root.*.?.parent != title or pane.tab_dom_root.*.?.ownerDocument() != doc) {
         if (pane.tab_dom_root.*) |old| old.remove();
         pane.tab_dom_root.* = try doc.createElement(.div);
         _ = try title.appendChild(pane.tab_dom_root.*.?);
@@ -999,7 +999,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         .background = if (background.bg == 0) null else ui.cell.unpackColor(background.bg),
         .color = if (background.fg == 0) null else ui.cell.unpackColor(background.fg),
     };
-    if (!std.meta.eql(root.style().*, root_style)) try root.setStyle(root_style);
+    if (!std.meta.eql(root.style(), root_style)) try root.setStyle(root_style);
 
     pane.title_action_hit.* = try tab_dom.drawDom(
         infos,

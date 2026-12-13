@@ -889,7 +889,7 @@ pub const ExtensionEditor = struct {
             if (body.parent != parent) _ = try parent.appendChild(body);
             return;
         }
-        const body = try parent.document.createElement(.div);
+        const body = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(body);
         self.body = body.retain();
     }
@@ -929,7 +929,7 @@ pub const ExtensionEditor = struct {
     /// the cell geometry (columns, widths, scroll offsets and truncation) is
     /// unchanged. Mouse handling still uses the owner's coordinate formulas.
     fn renderDom(self: *ExtensionEditor, root: *ui.Node, width: usize, height: usize, foreground: ui.Color, background: ui.Color, colors: list.Colors) !void {
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const header_height = @min(height, 6);
         const header = try doc.createElement(.div);
         try header.setStyle(.{
@@ -1106,7 +1106,7 @@ pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const doc
 }
 
 fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
-    std.debug.assert(parent.document == doc);
+    std.debug.assert(parent.ownerDocument() == doc);
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);

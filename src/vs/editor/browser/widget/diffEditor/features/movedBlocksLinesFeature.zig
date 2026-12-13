@@ -136,8 +136,8 @@ pub const MovedBlocksLinesFeature = struct {
             _ = try root.appendChild(caption);
             const button = try doc.createElement(.div);
             _ = try root.appendChild(button);
-            button.asElement().focusable = true;
-            button.asElement().tab_index = 0;
+            button.setFocusable(true);
+            try button.setTabIndex(0);
             try button.setAttribute("role", "button");
             try button.setAttribute("class", "diff-moved-code-compare");
             try button.addEventListener(.{ .context = context, .mouse_down = onMouse, .key_down = onKey });
@@ -149,7 +149,7 @@ pub const MovedBlocksLinesFeature = struct {
             const self: *Binding = @ptrCast(@alignCast(context.?));
             const move = self.pane.owner.model.stateRef().?.moved_texts[self.index];
             const other = if (self.pane.original) move.lineRangeMapping.modified else move.lineRangeMapping.original;
-            const caption = root.first_child.?;
+            const caption = root.firstChild().?;
             const button = caption.next.?;
             const comparing = self.pane.owner.model.movedTextToCompare() == self.index;
             const button_label = if (comparing) "[✓Compare]" else "[Compare]";

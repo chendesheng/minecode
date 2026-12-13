@@ -248,7 +248,7 @@ const DomLayer = struct {
         rows: usize,
         cell_borders: bool,
     ) !Prepared {
-        const document = parent.document;
+        const document = parent.ownerDocument();
         if (self.document != document) {
             if (self.node) |node| {
                 node.remove();
@@ -437,7 +437,7 @@ pub const FilePicker = struct {
     /// like `ContextMenu.renderDom`. `cell_borders` selects the native rounded
     /// cell-border frame instead of glyph corners.
     pub fn renderDom(self: *FilePicker, parent: *ui.Node, cell_borders: bool) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         if (!self.visible) {
             self.dom.hide(doc);
             return;
@@ -749,7 +749,7 @@ pub const OutlinePicker = struct {
 
     /// Builds the picker as overlay DOM nodes. See `FilePicker.renderDom`.
     pub fn renderDom(self: *OutlinePicker, parent: *ui.Node, cell_borders: bool) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         if (!self.visible) {
             self.dom.hide(doc);
             return;
@@ -1289,7 +1289,7 @@ fn ellipsisTextSpan(
     paint: TextPaint,
 ) !*ui.Node {
     const span = try textSpan(doc, parent, left, 0, value, paint);
-    var label_style = span.style().*;
+    var label_style = span.style();
     label_style.width = .{ .cells = @floatFromInt(max_width) };
     label_style.text_overflow = .ellipsis;
     label_style.white_space = .pre;

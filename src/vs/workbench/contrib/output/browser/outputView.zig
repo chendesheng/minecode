@@ -336,7 +336,7 @@ fn renderBodyDom(
     fg: ui.Color,
     filters: @import("outputServices.zig").OutputFilters,
 ) !void {
-    const doc = root.document;
+    const doc = root.ownerDocument();
     const left = rect.x.snap();
     const top = rect.y.snap();
     const width = rect.w.snap();
@@ -439,12 +439,12 @@ test "View: output body builds the title, lines and no-channel message" {
     try std.testing.expectEqual(@as(usize, 3), page_rows);
     // Bottom-anchored: scroll 0 shows the tail, so "two", "three" and "four".
     const title = root.firstChild().?;
-    try std.testing.expectEqualStrings("task", title.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("task", title.firstChild().?.textData());
     try std.testing.expect(title.firstChild().?.paintStyle().?.bold orelse false);
     var child = title.nextSibling();
     var row: usize = 1;
     while (child) |span| : (child = span.nextSibling()) {
-        const style = span.style().*;
+        const style = span.style();
         try std.testing.expectEqual(ui.Position.absolute, style.position.?);
         try std.testing.expectEqual(ui.WhiteSpace.pre, style.white_space.?);
         try std.testing.expectEqual(ui.Overflow.hidden, style.overflow.?);
@@ -452,7 +452,7 @@ test "View: output body builds the title, lines and no-channel message" {
         row += 1;
     }
     try std.testing.expectEqual(@as(usize, 4), row);
-    try std.testing.expectEqualStrings("two", title.nextSibling().?.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("two", title.nextSibling().?.firstChild().?.textData());
 
     // Hit testing resolves the visible span at its row, not the root.
     try std.testing.expectEqual(title, (try surface.elementFromPoint(0, 0)).?);
@@ -462,14 +462,14 @@ test "View: output body builds the title, lines and no-channel message" {
     scroll = 1;
     root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{});
-    try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.textData());
 
     // Without an active channel the body is the no-channel message only.
     root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg, .{});
     try std.testing.expect(root.firstChild() != null);
     try std.testing.expect(root.firstChild().?.nextSibling() == null);
-    try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.textData());
 
     // Filtered rendering keeps only matching lines and clamps scrolling to the
     // filtered count.
@@ -477,5 +477,5 @@ test "View: output body builds the title, lines and no-channel message" {
     root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{ .text = "two" });
     try std.testing.expectEqual(@as(usize, 3), page_rows);
-    try std.testing.expectEqualStrings("two", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("two", root.firstChild().?.nextSibling().?.firstChild().?.textData());
 }

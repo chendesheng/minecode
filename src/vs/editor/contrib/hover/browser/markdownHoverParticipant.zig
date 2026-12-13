@@ -714,7 +714,7 @@ const LinkRenderer = struct {
                     var buffer: [32]u8 = undefined;
                     try link.setAttribute("data-markdown-hover-link", try std.fmt.bufPrint(&buffer, "{d}", .{self.index}));
                     try link.setStyle(.{ .pointer = .pointer });
-                    link.asElement().focusable = !same;
+                    link.setFocusable(!same);
                     const arena = doc.arena.allocator();
                     const action = try arena.create(OpenMarkdownLink);
                     action.* = .{ .opener = opener, .target = try arena.dupe(u8, target) };
@@ -753,7 +753,7 @@ const OpenMarkdownLink = struct {
     }
 
     fn open(self: *const OpenMarkdownLink, node: *ui.Node) void {
-        var parsed = URI.parse(node.document.allocator, self.target, true) catch return;
+        var parsed = URI.parse(node.ownerDocument().allocator, self.target, true) catch return;
         defer parsed.deinit();
         const resource: std_uri.Components = .{
             .scheme = parsed.scheme,
@@ -839,15 +839,15 @@ test "markdown hover: ordered and nested list items own their rows" {
     const parent = try doc.createElement(.div);
     _ = try buildMarkdownContents(&.{content}, doc, parent, 24, 0);
     const ol = parent.firstChild().?;
-    try testing.expect(ol.asElement().tag == .ol);
+    try testing.expect(ol.tag() == .ol);
     try testing.expectEqualStrings("9", ol.getAttribute("start").?);
     const first = ol.firstChild().?;
-    try testing.expect(first.asElement().tag == .li);
+    try testing.expect(first.tag() == .li);
     const nested = first.firstChild().?.nextSibling().?;
-    try testing.expect(nested.asElement().tag == .ul);
-    try testing.expect(nested.firstChild().?.asElement().tag == .li);
+    try testing.expect(nested.tag() == .ul);
+    try testing.expect(nested.firstChild().?.tag() == .li);
     const second = first.nextSibling().?;
-    try testing.expect(second.asElement().tag == .li);
+    try testing.expect(second.tag() == .li);
     try testing.expectEqualStrings("10", second.getAttribute("value").?);
 }
 

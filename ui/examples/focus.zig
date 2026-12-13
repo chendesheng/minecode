@@ -97,7 +97,7 @@ fn build(
             .node = node,
             .label = label,
         };
-        node.asElement().focusable = true;
+        node.setFocusable(true);
         try node.addEventListener(app.items[i].listener());
         try node.addEventListener(app.items[i].focusListener());
     }
@@ -229,7 +229,7 @@ const Item = struct {
     }
 
     fn applyStyle(self: *Item) void {
-        var style = self.node.style().*;
+        var style = self.node.style();
         style.background = if (self.focused)
             common.rgb(55, 70, 110)
         else

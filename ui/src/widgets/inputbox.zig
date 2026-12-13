@@ -146,7 +146,7 @@ pub const InputBox = struct {
 
     pub fn releaseNode(self: *InputBox) void {
         if (self.currentNode()) |node| {
-            node.document.clearTextCursor(node);
+            node.ownerDocument().clearTextCursor(node);
             node.release();
         }
         self.node = null;
@@ -249,7 +249,7 @@ pub const InputBox = struct {
 
     pub fn enable(self: *InputBox) void {
         self.enabled = true;
-        if (self.currentNode()) |node| node.asElement().focusable = true;
+        if (self.currentNode()) |node| node.setFocusable(true);
     }
 
     /// Disables the box and drops the focused flag. When the last built node
@@ -260,8 +260,8 @@ pub const InputBox = struct {
         self.focused = false;
         self.last_edit_group = .none;
         if (self.currentNode()) |node| {
-            node.asElement().focusable = false;
-            node.document.clearTextCursor(node);
+            node.setFocusable(false);
+            node.ownerDocument().clearTextCursor(node);
             node.blur();
         }
     }
@@ -332,7 +332,7 @@ pub const InputBox = struct {
     pub fn build(self: *InputBox, doc: *Document, width: usize) !*Node {
         const text_width = self.textWidth(width);
         const root = try doc.createElement(.input);
-        root.asElement().focusable = self.enabled;
+        root.setFocusable(self.enabled);
         self.releaseNode();
         self.node = root.retain();
         self.document_generation = doc.currentGeneration();
@@ -358,14 +358,14 @@ pub const InputBox = struct {
     pub fn render(self: *InputBox, width: usize) !void {
         const root = self.currentNode() orelse return;
         const text_width = self.textWidth(width);
-        root.asElement().focusable = self.enabled;
+        root.setFocusable(self.enabled);
         try root.setStyle(self.rootStyle(text_width));
         root.clearChildren();
         try self.renderContents(root, text_width);
     }
 
     fn renderContents(self: *InputBox, root: *Node, text_width: usize) !void {
-        const doc = root.document;
+        const doc = root.ownerDocument();
         defer self.updateTextCursor(root);
         defer if (self.flash.active()) self.paintFlash();
         if (self.focused != self.last_focused) {
@@ -434,15 +434,16 @@ pub const InputBox = struct {
     }
 
     fn updateTextCursor(self: *const InputBox, node: *Node) void {
-        const active = node.document.focusedElement();
+        const doc = node.ownerDocument();
+        const active = doc.focusedElement();
         if (active == node and self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
-            const column = self.measureValue(node.document, self.value.items[self.view_start..self.cursor]);
+            const column = self.measureValue(doc, self.value.items[self.view_start..self.cursor]);
             if (column < self.last_width) {
-                node.document.text_cursor = .{ .owner = node, .column = column };
+                doc.text_cursor = .{ .owner = node, .column = column };
                 return;
             }
         }
-        node.document.clearTextCursor(node);
+        doc.clearTextCursor(node);
     }
 
     /// Maps a pointer event inside the box to a byte caret. A press collapses
@@ -451,7 +452,7 @@ pub const InputBox = struct {
     pub fn handleMouse(self: *InputBox, event: *MouseEvent) bool {
         if (!self.enabled) return false;
         const root = self.currentNode() orelse return false;
-        const doc = root.document;
+        const doc = root.ownerDocument();
 
         switch (event.kind) {
             .wheel => {
@@ -638,7 +639,7 @@ pub const InputBox = struct {
     /// and background.
     fn updateRootStyle(self: *InputBox) void {
         const node = self.currentNode() orelse return;
-        var style = node.style().*;
+        var style = node.style();
         if (self.focused) {
             if (self.focus_background) |color| style.background = color;
         } else if (self.background) |color| {
@@ -732,7 +733,7 @@ pub const InputBox = struct {
         if (self.password or !self.hasSelection()) return;
         const range = self.getSelection() orelse return;
         const value = self.value.items[range.start..range.end];
-        const doc = if (self.currentNode()) |node| node.document else null;
+        const doc = if (self.currentNode()) |node| node.ownerDocument() else null;
         const support: *const selection.CopySupport = self.copy_support orelse if (doc) |d| d.copy_support else &.{};
         if (self.on_copy) |callback| {
             callback(self.callback_context, value);
@@ -759,7 +760,7 @@ pub const InputBox = struct {
             node.setTextFlash(null);
             return;
         }
-        const doc = node.document;
+        const doc = node.ownerDocument();
         const value = self.value.items;
         node.setTextFlash(.{
             .range = .{
@@ -1148,7 +1149,7 @@ fn onFocus(context: ?*anyopaque, event: *FocusEvent) void {
 fn onBlur(context: ?*anyopaque, event: *FocusEvent) void {
     const self: *InputBox = @ptrCast(@alignCast(context orelse return));
     self.focused = false;
-    if (event.target) |node| node.document.clearTextCursor(node);
+    if (event.target) |node| node.ownerDocument().clearTextCursor(node);
     self.mouse_selecting = false;
     self.mouse_unit = null;
     self.last_edit_group = .none;

@@ -76,7 +76,7 @@ pub const Repl = struct {
         prompt: []const u8,
     ) !void {
         const root = try self.body.update(x, y, width, height, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const row = height - 1;
         // Upstream `.repl-input-chevron` has 8px/6px horizontal padding; one
         // leading cell and a one-cell gap place the input text at cell 3.

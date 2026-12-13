@@ -1035,7 +1035,7 @@ test "InputBox: document focus syncs the flag and a cleared document is safe" {
     // Moving DOM focus away fires blur and clears the flag, so keys no longer
     // reach the box even when the host forgot to write `focused` itself.
     const other = try doc.createElement(.div);
-    other.asElement().focusable = true;
+    other.setFocusable(true);
     _ = try node.appendChild(other);
     try std.testing.expect(doc.focus(other));
     try std.testing.expect(!input.focused);

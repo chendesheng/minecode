@@ -27,7 +27,7 @@ pub fn Tests(comptime View: type) type {
             if (node.getAttribute("class")) |class| {
                 if (std.mem.eql(u8, class, class_name)) return node;
             }
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) {
                 if (findByClass(current, class_name)) |found| return found;
             }
@@ -337,7 +337,7 @@ pub fn Tests(comptime View: type) type {
                 fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     const node = try doc.createElement(.div);
-                    node.asElement().focusable = true;
+                    node.setFocusable(true);
                     try node.addEventListener(.{ .context = self, .focus = focus, .blur = blur });
                     self.node = node;
                     return node;
@@ -448,9 +448,9 @@ pub fn Tests(comptime View: type) type {
             const css = @import("../../../browser/widget/diffEditor/components/accessibleDiffViewer_css.zig").Class;
             const root = widget.accessible_viewer.view.?.root.?;
             try testing.expect(root.hasClass(css.diff_review));
-            try testing.expect(root.first_child.?.hasClass(css.diff_review_row));
-            try testing.expect(root.first_child.?.next.?.first_child.?.hasClass(css.diff_review_line_number));
-            const summary = root.first_child.?.getAttribute("aria-label").?;
+            try testing.expect(root.firstChild().?.hasClass(css.diff_review_row));
+            try testing.expect(root.firstChild().?.next.?.firstChild().?.hasClass(css.diff_review_line_number));
+            const summary = root.firstChild().?.getAttribute("aria-label").?;
             try testing.expect(std.mem.indexOf(u8, summary, "1 line changed") != null);
             var key: ui.KeyEvent = .{ .key = .down };
             try testing.expect(widget.dispatchKey(&key));
@@ -742,7 +742,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(f64, 4), whitespace[0].height);
             try widget.original_view.paint();
             const fill = widget.original_view.grid();
-            const zone = viewOf(widget.original_view).zone_content_root.?.first_child.?.first_child.?;
+            const zone = viewOf(widget.original_view).zone_content_root.?.firstChild().?.firstChild().?;
             try testing.expect(zone.hasClass(@import("../../../browser/widget/diffEditor/style_css.zig").Class.diagonal_fill));
             const start = widget.original_editor.gutterWidth();
             const stripe = ui.cell.packColor(.{ .r = 40, .g = 42, .b = 44 });
@@ -1416,7 +1416,7 @@ pub fn Tests(comptime View: type) type {
             if (node.getAttribute("class")) |class| {
                 if (std.mem.eql(u8, class, "diff-moved-code-compare")) return node;
             }
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) {
                 if (findMovedCompare(current)) |found| return found;
             }
@@ -1739,15 +1739,15 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             try widget.modified_view.paint();
             const control = findByClass(viewOf(widget.modified_view).zone_content_root.?, "diff-hidden-lines").?;
-            const label = control.first_child.?.next.?;
+            const label = control.firstChild().?.next.?;
             const region = &widget.view_model.unchangedRegions()[0];
             const hidden = region.getHiddenModifiedRange().length();
             try testing.expect(hidden > 0);
             var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .detail = 1 };
-            label.document.dispatchMouse(label, &mouse);
+            label.ownerDocument().dispatchMouse(label, &mouse);
             try testing.expectEqual(hidden, region.getHiddenModifiedRange().length());
             mouse = .{ .kind = .down, .button = .left, .detail = 2 };
-            label.document.dispatchMouse(label, &mouse);
+            label.ownerDocument().dispatchMouse(label, &mouse);
             try testing.expect(region.getHiddenModifiedRange().isEmpty());
         }
 
@@ -2002,9 +2002,9 @@ pub fn Tests(comptime View: type) type {
             const later = try widget.modified_view.grid().rowText(allocator, 0);
             defer allocator.free(later);
             try testing.expect(std.mem.indexOf(u8, later, "removed-0100") != null);
-            const root = viewOf(widget.modified_view).zone_content_root.?.first_child.?.first_child.?.first_child.?;
+            const root = viewOf(widget.modified_view).zone_content_root.?.firstChild().?.firstChild().?.firstChild().?;
             var count: usize = 0;
-            var child = root.first_child;
+            var child = root.firstChild();
             while (child) |node| : (child = node.next) count += 1;
             try testing.expectEqual(@as(usize, 5), count);
         }
@@ -2075,7 +2075,7 @@ pub fn Tests(comptime View: type) type {
             if (node.getAttribute("class")) |class| {
                 if (std.mem.eql(u8, class, "disclosure-toggle") and std.mem.eql(u8, node.getAttribute("data-region-index") orelse "", "0")) return node;
             }
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) {
                 if (findDisclosure(current)) |found| return found;
             }
@@ -2310,7 +2310,7 @@ pub fn Tests(comptime View: type) type {
                 // The zone rebuilds its disclosure node after a height change.
                 toggle = findDisclosure(viewOf(widget.modified_view).zone_content_root.?) orelse return error.DisclosureMissing;
                 try testing.expectEqualStrings("true", toggle.getAttribute("aria-expanded").?);
-                try testing.expectEqual(toggle, toggle.document.focusedElement().?);
+                try testing.expectEqual(toggle, toggle.ownerDocument().focusedElement().?);
                 key = .{ .key = .{ .char = ' ' } };
                 try testing.expect(widget.dispatchKey(&key));
                 try widget.modified_view.paint();
@@ -2322,7 +2322,7 @@ pub fn Tests(comptime View: type) type {
 
         fn findRegionBreadcrumb(node: *ui.Node) ?*ui.Node {
             if (node.getAttribute("data-breadcrumb-line") != null) return node;
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) if (findRegionBreadcrumb(current)) |found| return found;
             return null;
         }

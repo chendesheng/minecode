@@ -33,7 +33,7 @@ test "checkbox input: checked defaults, activation, cancellation and disabled st
     try root.addEventListener(.{ .context = &log, .input = Log.record, .change = Log.record, .click = Log.click });
     _ = doc.dispatchKey(.{ .char = ' ' }, .{});
     try std.testing.expect(!input.isChecked());
-    try std.testing.expectEqualStrings("☐", input.first_child.?.asText().data);
+    try std.testing.expectEqualStrings("☐", input.firstChild().?.textData());
     try std.testing.expectEqualSlices(ui.UiEventKind, &.{ .input, .change }, log.events.items);
     log.events.clearRetainingCapacity();
     log.cancel = true;

@@ -281,7 +281,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
 
     // The body is a `ui` document: header, counts, divider and rows are DOM
     // text nodes, not cell painting.
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     try testing.expectEqual(@as(usize, 40), doc.cols);
     try testing.expectEqual(@as(usize, 10), doc.rows);
     const body_text = try doc.root.?.textContentAlloc(allocator);

@@ -415,26 +415,26 @@ pub const ScrollView = struct {
         const viewport_width = @max(1, width -| vertical_bar);
         const viewport_height = @max(1, height -| horizontal_bar);
 
-        var root_style = self.root.style().*;
+        var root_style = self.root.style();
         root_style.left = .{ .cells = @floatCast(left) };
         root_style.top = .{ .cells = @floatCast(top) };
         root_style.width = .{ .cells = @floatFromInt(width) };
         root_style.height = .{ .cells = @floatFromInt(height) };
         self.root.setStyle(root_style) catch {};
 
-        var viewport_style = self.viewport.style().*;
+        var viewport_style = self.viewport.style();
         viewport_style.width = .{ .cells = @floatFromInt(viewport_width) };
         viewport_style.height = .{ .cells = @floatFromInt(viewport_height) };
         self.viewport.setStyle(viewport_style) catch {};
 
         if (self.track) |track| {
-            var track_style = track.style().*;
+            var track_style = track.style();
             track_style.left = .{ .cells = @floatFromInt(viewport_width) };
             track_style.height = .{ .cells = @floatFromInt(viewport_height) };
             track.setStyle(track_style) catch {};
         }
         if (self.horizontal_track) |track| {
-            var track_style = track.style().*;
+            var track_style = track.style();
             track_style.top = .{ .cells = @floatFromInt(viewport_height) };
             track_style.width = .{ .cells = @floatFromInt(viewport_width) };
             track.setStyle(track_style) catch {};
@@ -459,7 +459,7 @@ pub const ScrollView = struct {
         self.scroll_x.setExtents(self.viewport_width, content_width);
         self.scroll_y.setExtents(self.viewport_height, height);
         self.content_height = height;
-        var content_style = self.content.style().*;
+        var content_style = self.content.style();
         content_style.width = .{ .cells = @floatFromInt(content_width) };
         content_style.height = .{ .cells = @floatFromInt(height) };
         self.content.setStyle(content_style) catch {};
@@ -485,14 +485,14 @@ pub const ScrollView = struct {
     }
 
     fn apply(self: *ScrollView) void {
-        var content_style = self.content.style().*;
+        var content_style = self.content.style();
         content_style.translate_x = -@as(f32, @floatFromInt(self.scroll_left));
         content_style.translate_y = -@as(f32, @floatFromInt(self.scroll_top));
         self.content.setStyle(content_style) catch {};
 
         if (self.thumb) |thumb| {
             const thumb_top = self.verticalThumbTop();
-            var thumb_style = thumb.style().*;
+            var thumb_style = thumb.style();
             thumb_style.top = .{ .cells = @floatFromInt(thumb_top) };
             thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
             thumb.setStyle(thumb_style) catch {};
@@ -505,7 +505,7 @@ pub const ScrollView = struct {
                 0
             else
                 self.scroll_left * travel / max_scroll;
-            var thumb_style = thumb.style().*;
+            var thumb_style = thumb.style();
             thumb_style.left = .{ .cells = @floatFromInt(thumb_left) };
             thumb_style.width = .{ .cells = @floatFromInt(self.thumb_width) };
             thumb.setStyle(thumb_style) catch {};

@@ -339,7 +339,7 @@ pub const MultiDiffEditorFileList = struct {
         self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         try self.dom_body.mount(self.widget.impl.host.parent);
         const root = try self.dom_body.update(x, y, width, height, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const view = &self.tree.view.widget.view;
         const total = self.tree.count();
         const scroll_top = ui.cell.snap(view.scroll_top);

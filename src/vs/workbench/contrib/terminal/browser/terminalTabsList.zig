@@ -290,7 +290,7 @@ test "terminal tabs: rows render as DOM spans with hover, focus and action accen
     try std.testing.expect(std.mem.indexOf(u8, dead_row, "!") != null);
 
     // The row is a pointer target and its title/description are text nodes.
-    const row_node = root.first_child.?;
+    const row_node = root.firstChild().?;
     try std.testing.expectEqual(ui.Pointer.pointer, row_node.computedStyle().pointer);
     const content = try row_node.textContentAlloc(allocator);
     defer allocator.free(content);

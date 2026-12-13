@@ -109,10 +109,10 @@ test "domText: fit never splits a wide glyph and append builds a retained span" 
 
     const used = try append(doc, root, 1, 0, 4, "ab漢", .{ .color = .{ .r = 1, .g = 2, .b = 3 } });
     try std.testing.expectEqual(@as(usize, 4), used);
-    const span = root.first_child.?;
+    const span = root.firstChild().?;
     try std.testing.expectEqual(ui.Position.absolute, span.computedStyle().position);
     try std.testing.expectEqual(ui.Pointer.default, span.computedStyle().pointer);
-    const text = try root.first_child.?.first_child.?.textContentAlloc(allocator);
+    const text = try root.firstChild().?.firstChild().?.textContentAlloc(allocator);
     defer allocator.free(text);
     try std.testing.expectEqualStrings("ab漢", text);
 

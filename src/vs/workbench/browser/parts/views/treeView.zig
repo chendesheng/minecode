@@ -479,7 +479,7 @@ pub const CustomTreeView = struct {
         const message_rows: usize = @intFromBool(message.len > 0 and height >= 1);
 
         const root = try self.body.update(x, y, width, height, tree_row_background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         _ = try doc.registerSheet(tree_css.sheet);
 
         if (message_rows > 0) {

@@ -374,7 +374,7 @@ test "content hover: actionable link labels determine width and open file positi
     doc.setRoot(root);
     _ = try rendered.build(&doc, root, rendered.measureWidth(100), 0, null);
     const link = Find.link(root) orelse return error.MissingHoverLink;
-    try std.testing.expect(link.asElement().focusable);
+    try std.testing.expect(link.isFocusableFlag());
     const label = try link.textContentAlloc(a);
     defer a.free(label);
     try std.testing.expectEqualStrings("ArenaAllocator", label);

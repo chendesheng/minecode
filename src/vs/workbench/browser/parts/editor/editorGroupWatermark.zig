@@ -94,7 +94,7 @@ pub const EditorGroupWatermark = struct {
     shortcuts_height: usize = 0,
 
     pub fn init(group: *ui.Node) !EditorGroupWatermark {
-        const doc = group.document;
+        const doc = group.ownerDocument();
         const root = try appendElement(group, .editor_group_watermark_wrapper);
         errdefer root.remove();
         const content = try appendElement(root, .editor_group_watermark);
@@ -113,7 +113,7 @@ pub const EditorGroupWatermark = struct {
         context: *anyopaque,
         comptime execute: fn (*anyopaque, []const u8) void,
     ) !void {
-        const doc = self.root.document;
+        const doc = self.root.ownerDocument();
         const shortcuts = try appendElement(self.content, .shortcuts);
         errdefer shortcuts.remove();
         try shortcuts.setAttribute("role", "toolbar");
@@ -123,7 +123,7 @@ pub const EditorGroupWatermark = struct {
         for (entries, labels) |entry, label| {
             const keybinding = label orelse continue;
             const row = try appendElement(shortcuts, .watermark_entry);
-            row.asElement().focusable = true;
+            row.setFocusable(true);
             try row.setAttribute("role", "button");
             try row.setAttribute("data-command", entry.id);
             try row.addEventListener(.{
@@ -195,13 +195,13 @@ pub const EditorGroupWatermark = struct {
         var rows = ui.dom.children(shortcuts);
         while (rows.next()) |row| {
             row.setHoverStyle(.{ .background = colors.hover }) catch {};
-            setStyle(row.first_child.?, .{ .color = colors.description });
-            setStyle(row.first_child.?.prev.?, .{ .color = colors.key_foreground, .background = colors.key_background });
+            setStyle(row.firstChild().?, .{ .color = colors.description });
+            setStyle(row.firstChild().?.prev.?, .{ .color = colors.key_foreground, .background = colors.key_background });
         }
     }
 
     pub fn blur(self: *const EditorGroupWatermark) void {
-        const doc = self.root.document;
+        const doc = self.root.ownerDocument();
         if (self.rowAt(doc.focusedElement()) != null) doc.blur();
     }
 
@@ -217,7 +217,7 @@ pub const EditorGroupWatermark = struct {
     pub fn handleKey(self: *const EditorGroupWatermark, event: *const ui.KeyEvent) bool {
         const shortcuts = self.shortcuts orelse return false;
         if (self.root.declaredDisplay() == .none or shortcuts.declaredDisplay() == .none) return false;
-        const doc = self.root.document;
+        const doc = self.root.ownerDocument();
         if (self.rowAt(doc.focusedElement()) == null) {
             if (event.mods.ctrl or event.mods.alt) return false;
             return switch (event.key) {
@@ -248,7 +248,7 @@ fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
             const row = event.current_target.?;
             switch (event.key) {
                 .up => _ = row.prev.?.focus(),
-                .down => _ = (row.next orelse row.parent.?.first_child.?).focus(),
+                .down => _ = (row.next orelse row.parent.?.firstChild().?).focus(),
                 .escape => row.blur(),
                 .enter => execute(context.?, row.getAttribute("data-command").?),
                 .char => |ch| {
@@ -271,17 +271,17 @@ fn onBlur(_: ?*anyopaque, event: *ui.event.FocusEvent) void {
 }
 
 fn appendElement(parent: *ui.Node, class: Class) !*ui.Node {
-    const node = try parent.document.createElement(.div);
+    const node = try parent.ownerDocument().createElement(.div);
     try node.addClass(class);
     return parent.appendChild(node);
 }
 
 fn appendText(parent: *ui.Node, class: Class, label: []const u8) !*ui.Node {
     const node = try appendElement(parent, class);
-    _ = try node.appendChild(try parent.document.createText(label));
+    _ = try node.appendChild(try parent.ownerDocument().createText(label));
     return node;
 }
 
 fn setStyle(node: *ui.Node, style: ui.Style) void {
-    if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
+    if (!std.meta.eql(node.style(), style)) node.setStyle(style) catch {};
 }

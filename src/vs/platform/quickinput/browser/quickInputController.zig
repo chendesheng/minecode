@@ -13,14 +13,14 @@ pub const QuickInputController = struct {
             if (container.parent != parent) _ = try parent.appendChild(container);
             return container;
         }
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         _ = try doc.registerSheet(css.sheet);
         const container = try doc.createElement(.div);
         errdefer container.remove();
         try container.setStyle(.{ .display = .none });
         try container.addClass(css.Class.widget);
-        container.asElement().focusable = true;
-        container.asElement().tab_index = -1;
+        container.setFocusable(true);
+        try container.setTabIndex(-1);
         _ = try parent.appendChild(container);
         self.container = container.retain();
         return container;
@@ -29,7 +29,7 @@ pub const QuickInputController = struct {
     pub fn show(self: *QuickInputController, parent: *ui.Node) !*ui.Node {
         const container = try self.getUI(parent);
         if (!self.visible) {
-            self.previous_focus = if (parent.document.focusedElement()) |active| active.retain() else null;
+            self.previous_focus = if (parent.ownerDocument().focusedElement()) |active| active.retain() else null;
             self.visible = true;
         }
         return container;
@@ -44,7 +44,7 @@ pub const QuickInputController = struct {
             if (self.previous_focus) |node| node.release();
             self.previous_focus = null;
         }
-        var active = container.document.focusedElement();
+        var active = container.ownerDocument().focusedElement();
         while (active) |node| : (active = node.parent) {
             if (node == container) break;
         }
@@ -54,7 +54,7 @@ pub const QuickInputController = struct {
         while (previous) |node| : (previous = node.parent) {
             if (node.focus()) return false;
         }
-        container.document.blur();
+        container.ownerDocument().blur();
         return true;
     }
 

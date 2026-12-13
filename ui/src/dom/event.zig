@@ -549,22 +549,32 @@ pub const ListenerEntry = struct {
 /// Entries appended during dispatch are not visited; removed entries are
 /// skipped.
 pub const ListenerIterator = struct {
-    node: *dom.Node,
+    rare: ?*const dom.NodeRareData,
     generation: dom.Document.Generation,
     index: usize = 0,
     end: usize,
 
     pub fn init(node: *dom.Node) ListenerIterator {
+        const rare = node.rareData() orelse return .{
+            .rare = null,
+            .generation = .{},
+            .end = 0,
+        };
+        return fromRare(node, rare);
+    }
+
+    pub fn fromRare(node: *dom.Node, rare: *const dom.NodeRareData) ListenerIterator {
         return .{
-            .node = node,
-            .generation = node.document.currentGeneration(),
-            .end = node.listenerItems().len,
+            .rare = rare,
+            .generation = node.ownerDocument().currentGeneration(),
+            .end = rare.listeners.items.len,
         };
     }
 
     pub fn next(self: *ListenerIterator) ?Listener {
+        const rare = self.rare orelse return null;
         if (!self.generation.isCurrent()) return null;
-        const items = self.node.listenerItems();
+        const items = rare.listeners.items;
         while (self.index < self.end and self.index < items.len) {
             const entry = items[self.index];
             self.index += 1;
@@ -595,7 +605,7 @@ pub fn dispatchEvent(document: *dom.Document, event: *KeyEvent) void {
 
 /// Dispatch a control event at its target.
 pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
-    const lifetime = target.document.currentGeneration();
+    const lifetime = target.ownerDocument().currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
     var event = UiEvent{ .kind = kind, .target = target };
@@ -615,7 +625,7 @@ pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
 /// The user changed a form control's value: fire `input` and then `change`,
 /// in that order, as browsers do for selects.
 pub fn dispatchInputChange(target: *dom.Node) void {
-    const lifetime = target.document.currentGeneration();
+    const lifetime = target.ownerDocument().currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
     dispatchUiEvent(target, .input);
@@ -624,7 +634,7 @@ pub fn dispatchInputChange(target: *dom.Node) void {
 }
 
 fn dispatchUiCapture(node: *dom.Node, event: *UiEvent) void {
-    const lifetime = node.document.currentGeneration();
+    const lifetime = node.ownerDocument().currentGeneration();
     _ = node.retain();
     defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
@@ -639,10 +649,11 @@ fn dispatchUiCapture(node: *dom.Node, event: *UiEvent) void {
 }
 
 fn dispatchUiAtTarget(target: *dom.Node, event: *UiEvent) void {
-    if (!target.hasListeners()) return;
+    const rare = target.rareData() orelse return;
+    if (rare.listeners.items.len == 0) return;
     event.current_target = target;
     event.phase = .target;
-    var listeners = ListenerIterator.init(target);
+    var listeners = ListenerIterator.fromRare(target, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         invokeUiListener(listener, event);
@@ -653,15 +664,19 @@ fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
-        if (!node.hasListeners()) {
+        const rare = node.rareData() orelse {
+            current = node.parent;
+            continue;
+        };
+        if (rare.listeners.items.len == 0) {
             current = node.parent;
             continue;
         }
         event.current_target = node;
         event.phase = .bubble;
-        const lifetime = node.document.currentGeneration();
+        const lifetime = node.ownerDocument().currentGeneration();
         _ = node.retain();
-        invokeUiListeners(node, event, false);
+        invokeUiListenersRare(node, rare, event, false);
         if (!lifetime.isCurrent()) return;
         current = node.parent;
         node.release();
@@ -669,8 +684,13 @@ fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
 }
 
 fn invokeUiListeners(node: *dom.Node, event: *UiEvent, capture: bool) void {
-    if (!node.hasListeners()) return;
-    var listeners = ListenerIterator.init(node);
+    const rare = node.rareData() orelse return;
+    invokeUiListenersRare(node, rare, event, capture);
+}
+
+fn invokeUiListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, event: *UiEvent, capture: bool) void {
+    if (rare.listeners.items.len == 0) return;
+    var listeners = ListenerIterator.fromRare(node, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.capture != capture) continue;
@@ -699,7 +719,7 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
     event.immediate_stopped = false;
 
     const target = event.target orelse return false;
-    const lifetime = target.document.currentGeneration();
+    const lifetime = target.ownerDocument().currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
     defer {
@@ -735,7 +755,7 @@ fn isWithinScope(node: *dom.Node, scope: *dom.Node) bool {
 }
 
 fn dispatchCapture(node: *dom.Node, event: *KeyEvent) void {
-    const lifetime = node.document.currentGeneration();
+    const lifetime = node.ownerDocument().currentGeneration();
     _ = node.retain();
     defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
@@ -750,14 +770,15 @@ fn dispatchCapture(node: *dom.Node, event: *KeyEvent) void {
 }
 
 fn dispatchAtTarget(target: *dom.Node, event: *KeyEvent) void {
-    if (!target.hasListeners()) return;
+    const rare = target.rareData() orelse return;
+    if (rare.listeners.items.len == 0) return;
     event.current_target = target;
     event.phase = .target;
     // DOM dispatch invokes the target's listeners once, in registration order
     // and regardless of `capture`. `stopPropagation` on the target therefore
     // does not silence the remaining target listeners; only immediate
     // propagation does.
-    var listeners = ListenerIterator.init(target);
+    var listeners = ListenerIterator.fromRare(target, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.key_down) |handler| handler(listener.context, event);
@@ -768,15 +789,19 @@ fn dispatchBubble(target: *dom.Node, event: *KeyEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
-        if (!node.hasListeners()) {
+        const rare = node.rareData() orelse {
+            current = node.parent;
+            continue;
+        };
+        if (rare.listeners.items.len == 0) {
             current = node.parent;
             continue;
         }
         event.current_target = node;
         event.phase = .bubble;
-        const lifetime = node.document.currentGeneration();
+        const lifetime = node.ownerDocument().currentGeneration();
         _ = node.retain();
-        invokeKeyListeners(node, event, false);
+        invokeKeyListenersRare(node, rare, event, false);
         if (!lifetime.isCurrent()) return;
         current = node.parent;
         node.release();
@@ -784,8 +809,13 @@ fn dispatchBubble(target: *dom.Node, event: *KeyEvent) void {
 }
 
 fn invokeKeyListeners(node: *dom.Node, event: *KeyEvent, capture: bool) void {
-    if (!node.hasListeners()) return;
-    var listeners = ListenerIterator.init(node);
+    const rare = node.rareData() orelse return;
+    invokeKeyListenersRare(node, rare, event, capture);
+}
+
+fn invokeKeyListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, event: *KeyEvent, capture: bool) void {
+    if (rare.listeners.items.len == 0) return;
+    var listeners = ListenerIterator.fromRare(node, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.capture != capture) continue;
@@ -825,7 +855,7 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
 /// records `target` as the document's hover target; `Element.hover_style` is
 /// applied by the painter.
 pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEvent) void {
-    const lifetime = target.document.currentGeneration();
+    const lifetime = target.ownerDocument().currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
     defer {
@@ -869,7 +899,7 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
             var current: ?*dom.Node = target;
             while (current) |node| : (current = node.parent) {
                 if (node.isTag(.a) or node.isTag(.button) or node.isTag(.input)) break;
-                if (!node.isSummary() or !node.asElement().focusable) continue;
+                if (!node.isSummary() or !node.isFocusableFlag()) continue;
                 const details = node.parent.?;
                 if (details.getAttribute("open") != null) details.removeAttribute("open") else details.setAttribute("open", "") catch return;
                 // The terminal dispatches the toggle after the default action,
@@ -910,7 +940,7 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
 }
 
 fn dispatchMouseCapture(node: *dom.Node, event: *MouseEvent) void {
-    const lifetime = node.document.currentGeneration();
+    const lifetime = node.ownerDocument().currentGeneration();
     _ = node.retain();
     defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
@@ -925,10 +955,11 @@ fn dispatchMouseCapture(node: *dom.Node, event: *MouseEvent) void {
 }
 
 fn dispatchMouseAtTarget(target: *dom.Node, event: *MouseEvent) void {
-    if (!target.hasListeners()) return;
+    const rare = target.rareData() orelse return;
+    if (rare.listeners.items.len == 0) return;
     event.current_target = target;
     event.phase = .target;
-    var listeners = ListenerIterator.init(target);
+    var listeners = ListenerIterator.fromRare(target, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         invokeMouseListener(listener, event);
@@ -939,15 +970,19 @@ fn dispatchMouseBubble(target: *dom.Node, event: *MouseEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
-        if (!node.hasListeners()) {
+        const rare = node.rareData() orelse {
+            current = node.parent;
+            continue;
+        };
+        if (rare.listeners.items.len == 0) {
             current = node.parent;
             continue;
         }
         event.current_target = node;
         event.phase = .bubble;
-        const lifetime = node.document.currentGeneration();
+        const lifetime = node.ownerDocument().currentGeneration();
         _ = node.retain();
-        invokeMouseListeners(node, event, false);
+        invokeMouseListenersRare(node, rare, event, false);
         if (!lifetime.isCurrent()) return;
         current = node.parent;
         node.release();
@@ -955,8 +990,13 @@ fn dispatchMouseBubble(target: *dom.Node, event: *MouseEvent) void {
 }
 
 fn invokeMouseListeners(node: *dom.Node, event: *MouseEvent, capture: bool) void {
-    if (!node.hasListeners()) return;
-    var listeners = ListenerIterator.init(node);
+    const rare = node.rareData() orelse return;
+    invokeMouseListenersRare(node, rare, event, capture);
+}
+
+fn invokeMouseListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, event: *MouseEvent, capture: bool) void {
+    if (rare.listeners.items.len == 0) return;
+    var listeners = ListenerIterator.fromRare(node, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.capture != capture) continue;
@@ -1036,7 +1076,7 @@ pub fn activeElement(document: *const dom.Document) ?*dom.Node {
 /// or focus handler retargets focus. That keeps `activeElement` and the events
 /// observers see consistent with the final focused element.
 pub fn focus(document: *dom.Document, node: *dom.Node) bool {
-    const lifetime = node.document.currentGeneration();
+    const lifetime = node.ownerDocument().currentGeneration();
     _ = node.retain();
     defer if (lifetime.isCurrent()) node.release();
     if (document.active_element == node) return true;
@@ -1075,7 +1115,7 @@ pub fn focus(document: *dom.Document, node: *dom.Node) bool {
 /// Clears focus from the active element, if any.
 pub fn blur(document: *dom.Document) void {
     const previous = document.active_element orelse return;
-    const lifetime = previous.document.currentGeneration();
+    const lifetime = previous.ownerDocument().currentGeneration();
     _ = previous.retain();
     defer if (lifetime.isCurrent()) previous.release();
 
@@ -1120,7 +1160,7 @@ pub fn clearDetachedFocus(document: *dom.Document) void {
 /// `tab_index` stays programmatically focusable but is skipped by Tab.
 pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     if (!node.isElement()) return false;
-    if (!node.asElementConst().focusable or (node.isCheckbox() and node.isDisabled())) return false;
+    if (!node.isFocusableFlag() or (node.isCheckbox() and node.isDisabled())) return false;
     if (node.isTag(.summary) and !node.isSummary()) return false;
     const root = document.root orelse return false;
 
@@ -1131,19 +1171,18 @@ pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
         if (candidate.hiddenByDisclosure()) return false;
         if (candidate == root) connected = true;
         if (candidate.isElement()) {
-            const element = candidate.asElementConst();
             const classes = candidate.classList();
             if (css.resolveDisplayFrom(
                 &document.class_styles,
                 classes,
-                element.inline_display,
-                dom.defaultDisplay(element.tag),
+                candidate.inlineDisplay(),
+                dom.defaultDisplay(candidate.tag()),
             ) == .none) return false;
             if (visibility == null) {
                 visibility = css.resolveOwnVisibilityFrom(
                     &document.class_styles,
                     classes,
-                    element.inline_visibility,
+                    candidate.inlineVisibility(),
                 );
             }
         }
@@ -1183,19 +1222,18 @@ fn moveFocusInScope(document: *dom.Document, root: *dom.Node, direction: FocusDi
     var visibility_resolved = false;
     while (ancestor) |candidate| : (ancestor = candidate.parent) {
         if (candidate.isElement()) {
-            const element = candidate.asElementConst();
             const classes = candidate.classList();
             if (css.resolveDisplayFrom(
                 &document.class_styles,
                 classes,
-                element.inline_display,
-                dom.defaultDisplay(element.tag),
+                candidate.inlineDisplay(),
+                dom.defaultDisplay(candidate.tag()),
             ) == .none) return false;
             if (!visibility_resolved) {
                 if (css.resolveOwnVisibilityFrom(
                     &document.class_styles,
                     classes,
-                    element.inline_visibility,
+                    candidate.inlineVisibility(),
                 )) |vis| {
                     initial_visibility = vis;
                     visibility_resolved = true;
@@ -1252,21 +1290,21 @@ fn findFocusStartWalk(
     order: *usize,
 ) ?FocusStart {
     if (node.isElement()) {
-        const element = node.asElement();
         const current_order = order.*;
         order.* += 1;
         if (node == wanted) {
+            const tab_idx = node.tabIndex();
             return .{
                 .node = node,
-                .tab_index = element.tab_index,
+                .tab_index = tab_idx,
                 .order = current_order,
-                .is_stop = element.tab_index >= 0 and canFocus(document, node),
+                .is_stop = tab_idx >= 0 and canFocus(document, node),
             };
         }
     }
     // Tree order includes hidden subtrees; candidate filtering happens in the
     // search walk, which carries the hidden state down the tree.
-    var child = node.first_child;
+    var child = node.firstChild();
     while (child) |current| : (child = current.next) {
         if (!current.isElement()) continue;
         if (findFocusStartWalk(document, current, wanted, order)) |found| return found;
@@ -1292,7 +1330,6 @@ const FocusSearch = struct {
         var hidden = inherited_hidden or node.hiddenByDisclosure();
         var visibility = inherited_visibility;
         if (node.isElement()) {
-            const element = node.asElementConst();
             const classes = node.classList();
             const current_order = self.order;
             self.order += 1;
@@ -1300,28 +1337,29 @@ const FocusSearch = struct {
                 if (css.resolveDisplayFrom(
                     &self.document.class_styles,
                     classes,
-                    element.inline_display,
-                    dom.defaultDisplay(element.tag),
+                    node.inlineDisplay(),
+                    dom.defaultDisplay(node.tag()),
                 ) == .none) {
                     hidden = true;
                 } else {
                     if (css.resolveOwnVisibilityFrom(
                         &self.document.class_styles,
                         classes,
-                        element.inline_visibility,
+                        node.inlineVisibility(),
                     )) |own_vis| {
                         visibility = own_vis;
                     }
-                    if (element.focusable and element.tab_index >= 0 and visibility == .visible and
-                        (element.tag != .summary or node.isSummary()))
+                    const tab_idx = node.tabIndex();
+                    if (node.isFocusableFlag() and tab_idx >= 0 and visibility == .visible and
+                        (node.tag() != .summary or node.isSummary()))
                     {
-                        self.consider(node, element.tab_index, current_order);
+                        self.consider(node, tab_idx, current_order);
                     }
                 }
             }
         }
 
-        var child = node.first_child;
+        var child = node.firstChild();
         while (child) |current| : (child = current.next) {
             if (current.isElement()) self.walk(current, hidden, visibility);
         }
@@ -1447,14 +1485,14 @@ const FocusPath = struct {
 };
 
 fn dispatchFocusPath(node: *dom.Node, child: ?*const FocusPath, kind: FocusKind, event: *FocusEvent) void {
-    const lifetime = node.document.currentGeneration();
+    const lifetime = node.ownerDocument().currentGeneration();
     _ = node.retain();
     defer if (lifetime.isCurrent()) node.release();
     const path = FocusPath{ .node = node, .child = child };
     if (node.parent) |parent| {
         dispatchFocusPath(parent, &path, kind, event);
     } else {
-        path.dispatch(kind, event, node.document.currentGeneration());
+        path.dispatch(kind, event, node.ownerDocument().currentGeneration());
     }
 }
 
@@ -1465,7 +1503,7 @@ fn invokeFocusListeners(node: *dom.Node, kind: FocusKind, event: *FocusEvent, ph
         // target phase), then the non-capture listeners. stopPropagation in the
         // capture group prevents the bubble group.
         .target => {
-            const lifetime = node.document.currentGeneration();
+            const lifetime = node.ownerDocument().currentGeneration();
             invokeFocusPass(node, kind, event, .target, true);
             if (!lifetime.isCurrent() or event.propagation_stopped) return;
             invokeFocusPass(node, kind, event, .target, false);
@@ -1481,8 +1519,9 @@ fn invokeFocusPass(
     phase: Phase,
     capture: bool,
 ) void {
-    if (!node.hasListeners()) return;
-    var listeners = ListenerIterator.init(node);
+    const rare = node.rareData() orelse return;
+    if (rare.listeners.items.len == 0) return;
+    var listeners = ListenerIterator.fromRare(node, rare);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
         if (listener.capture != capture) continue;

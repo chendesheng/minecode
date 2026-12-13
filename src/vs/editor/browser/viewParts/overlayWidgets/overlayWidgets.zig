@@ -196,7 +196,7 @@ pub const ViewOverlayWidgets = struct {
             var existing: ?WidgetRect = null;
             if (old_index) |index| {
                 const entry = old.orderedRemove(index);
-                if (widget.update != null and entry.node.parent == target_root and entry.node.first_child != null) {
+                if (widget.update != null and entry.node.parent == target_root and entry.node.firstChild() != null) {
                     existing = entry;
                 } else {
                     if (widget.on_before_node_removed) |callback| callback(widget.context, false);
@@ -214,7 +214,7 @@ pub const ViewOverlayWidgets = struct {
                 .overflow = .hidden,
             });
             if (existing != null) {
-                const changed = try widget.update.?(widget.context, doc, container.first_child.?);
+                const changed = try widget.update.?(widget.context, doc, container.firstChild().?);
                 if (changed or geometry_changed) if (host) |retained| try retained.rebuildSubtree(container);
             } else {
                 const content = try widget.build(widget.context, doc);
@@ -439,7 +439,7 @@ test "overlay widgets place bottom-right/top-center and restore focus" {
         fn build(context: *anyopaque, d: *ui.Document) anyerror!*ui.Node {
             const self: *@This() = @ptrCast(@alignCast(context));
             const node = try d.createElement(.div);
-            node.asElement().focusable = true;
+            node.setFocusable(true);
             self.node = node;
             return node;
         }

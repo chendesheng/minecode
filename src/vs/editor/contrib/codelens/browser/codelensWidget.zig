@@ -97,7 +97,7 @@ pub const CodeLensWidget = struct {
     }
 
     fn label(root: *ui.Node, text: []const u8) !*ui.Node {
-        const node = try root.document.createElement(.span);
+        const node = try root.ownerDocument().createElement(.span);
         try node.setTextContent(text);
         _ = try root.appendChild(node);
         return node;
@@ -119,7 +119,7 @@ pub const CodeLensWidget = struct {
             // literal `|`; reserve one cell instead.
             const separate = has_command;
             has_command = true;
-            const display = try codiconLabel(root.document.arena.allocator(), std.mem.trim(u8, command.title, " \t\r\n"));
+            const display = try codiconLabel(root.ownerDocument().arena.allocator(), std.mem.trim(u8, command.title, " \t\r\n"));
             const child = try label(root, display);
             if (separate) try child.setStyle(.{ .padding = .{ .left = 1 } });
             if (command.id.len == 0) continue;

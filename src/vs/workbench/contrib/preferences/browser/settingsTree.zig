@@ -207,7 +207,7 @@ pub const SettingEnumRenderer = struct {
     }
 
     pub fn render(arena: std.mem.Allocator, io: std.Io, parent: *ui.Node, row: Row, x: usize, y: usize, width: usize, fg: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*ui.Select {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const setting = row.element.setting.?;
         const values = setting.enum_values orelse &.{};
         var typed_values: std.ArrayList(std.json.Value) = .empty;
@@ -256,7 +256,7 @@ pub const SettingEnumRenderer = struct {
         _ = control.select(selected);
         const node = try control.build(doc, control_width);
         try node.setAttribute("aria-label", setting.key);
-        var style = node.style().*;
+        var style = node.style();
         style.position = .absolute;
         style.left = .{ .cells = @floatFromInt(x) };
         style.top = .{ .cells = @floatFromInt(y) };

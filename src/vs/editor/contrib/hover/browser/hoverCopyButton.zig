@@ -14,7 +14,7 @@ pub const HoverCopyButton = struct {
         try button.addClass(hover_css.Class.hover_copy_button);
         try button.setAttribute("data-hover-copy", "true");
         try button.setAttribute("aria-label", "Copy");
-        button.asElement().focusable = true;
+        button.setFocusable(true);
         try button.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },

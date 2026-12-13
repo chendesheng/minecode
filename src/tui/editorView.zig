@@ -618,13 +618,13 @@ pub const View = struct {
     /// Attaches the editor element to a workbench editor instance. Moving the
     /// tab reparents the same element in the shared document.
     pub fn mountInto(self: *View, parent: *ui.Node, x: usize, y: usize, left: usize) !void {
-        const surface = parent.document.defaultView() orelse return error.MissingWindow;
+        const surface = parent.ownerDocument().defaultView() orelse return error.MissingWindow;
         if (self.mount) |previous| {
             std.debug.assert(previous.surface == surface);
             if (self.root_node) |root| {
                 if (root.parent != parent) _ = try parent.appendChild(root);
                 if (previous.left != left) {
-                    var style = root.style().*;
+                    var style = root.style();
                     style.left = .{ .cells = @floatFromInt(left) };
                     try root.setStyle(style);
                 }
@@ -744,15 +744,13 @@ pub const View = struct {
     }
 
     fn zoneBoxAt(box: *const ui.LayoutBox, x: f64, y: f64, allow_self: bool) ?*ui.Node {
-        if (box.kind == .element and box.style.display == .none) return null;
-        if (box.kind == .text) return if (rectHasPoint(box.rect, x, y)) box.owner else null;
+        if (box.kind() == .element and box.styleConst().display == .none) return null;
+        if (box.isText()) return if (rectHasPoint(box.rect, x, y)) box.owner else null;
         const inside = rectHasPoint(box.rect, x, y);
-        var index = box.children.items.len;
-        while (index > 0) {
-            index -= 1;
-            const child = box.children.items[index];
-            if (rectHasPoint(child.rect, x, y)) {
-                if (zoneBoxAt(child, x, y, true)) |hit| return hit;
+        var child = box.lastChild();
+        while (child) |current| : (child = current.previousSibling()) {
+            if (rectHasPoint(current.rect, x, y)) {
+                if (zoneBoxAt(current, x, y, true)) |hit| return hit;
             }
         }
         return if (allow_self and inside) box.owner else null;
@@ -1436,7 +1434,7 @@ pub const View = struct {
             try self.surface.resize(width, height);
             self.surface.document().tab_size = self.editor.tabSize();
         } else if (self.root_node) |root| {
-            var style = root.style().*;
+            var style = root.style();
             style.width = .{ .cells = @floatFromInt(width) };
             style.height = .{ .cells = @floatFromInt(height) };
             try root.setStyle(style);
@@ -1975,7 +1973,7 @@ pub const View = struct {
         try root.setAttribute("role", "textbox");
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
-        root.asElement().focusable = true;
+        root.setFocusable(true);
         try root.addEventListener(.{ .context = self, .wheel = onWheel, .focus = onEditorFocus, .blur = onEditorBlur });
         if (self.mount) |mount| {
             _ = try mount.parent.appendChild(root);
@@ -4497,7 +4495,7 @@ const TestOverlay = struct {
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *TestOverlay = @ptrCast(@alignCast(context));
         const node = try doc.createElement(.div);
-        node.asElement().focusable = true;
+        node.setFocusable(true);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -4618,7 +4616,7 @@ const TestContentWidget = struct {
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *TestContentWidget = @ptrCast(@alignCast(context));
         const node = try doc.createElement(.div);
-        node.asElement().focusable = true;
+        node.setFocusable(true);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -5318,12 +5316,12 @@ test "View: model-anchored view zones render retained content and recompute on h
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "zone text") != null);
     try std.testing.expectEqual(@as(usize, 1), state.builds);
-    const initial_node = view.zone_content_root.?.first_child;
+    const initial_node = view.zone_content_root.?.firstChild();
     try std.testing.expect(initial_node != null);
     try std.testing.expect(editor.scrollViewLines(1));
     try view.paint();
     try std.testing.expectEqual(@as(f64, 0), state.top);
-    try std.testing.expectEqual(initial_node, view.zone_content_root.?.first_child);
+    try std.testing.expectEqual(initial_node, view.zone_content_root.?.firstChild());
     try std.testing.expectEqual(@as(usize, 1), state.builds);
     const target = try view.mouseTargetAt(editor.gutterWidth(), 0);
     try std.testing.expectEqual(editorBrowser.MouseTargetType.content_view_zone, target.type);
@@ -5332,14 +5330,14 @@ test "View: model-anchored view zones render retained content and recompute on h
     try editor.setHiddenAreas(&.{Range.init(2, 1, 2, 2)});
     try std.testing.expectEqual(@as(usize, 0), state.computed_height);
     try view.paint();
-    try std.testing.expect(view.zone_content_root.?.first_child == null);
+    try std.testing.expect(view.zone_content_root.?.firstChild() == null);
     try editor.setHiddenAreas(&.{});
     try std.testing.expectEqual(@as(usize, 3), state.computed_height);
     try view.paint();
-    try std.testing.expect(view.zone_content_root.?.first_child != null);
+    try std.testing.expect(view.zone_content_root.?.firstChild() != null);
     _ = try zones.changeViewZones(&state, State.remove);
     try view.paint();
-    try std.testing.expect(view.zone_content_root.?.first_child == null);
+    try std.testing.expect(view.zone_content_root.?.firstChild() == null);
     try std.testing.expectEqual(@as(usize, 4), editor.model.getLineCount());
 }
 
@@ -5437,13 +5435,13 @@ test "View: scrolling reuses the visible line DOM nodes" {
     const retained_number = first_window_start + 2;
     const retained = view_lines.lineAt(retained_number);
     const node_before = retained.dom_node orelse return error.TestUnexpectedResult;
-    const text_before = node_before.first_child orelse return error.TestUnexpectedResult;
+    const text_before = node_before.firstChild() orelse return error.TestUnexpectedResult;
     const box_before = view.surface.box_tree.find(node_before) orelse return error.TestUnexpectedResult;
     const box_y_before = box_before.rect.floatY();
     // Equal token styles share one interned PaintStyle object (the CSS-class
     // analogue) rather than carrying a full Style per run.
     const neighbor = view_lines.lineAt(retained_number + 1).dom_node orelse return error.TestUnexpectedResult;
-    const neighbor_run = neighbor.first_child orelse return error.TestUnexpectedResult;
+    const neighbor_run = neighbor.firstChild() orelse return error.TestUnexpectedResult;
     try std.testing.expect(text_before.paintStyle().? == neighbor_run.paintStyle().?);
 
     try std.testing.expect(editor.scrollViewLines(1));
@@ -5452,7 +5450,7 @@ test "View: scrolling reuses the visible line DOM nodes" {
 
     try std.testing.expectEqual(first_window_start + 1, view_lines.windowStart());
     try std.testing.expectEqual(node_before, view_lines.lineAt(retained_number).dom_node.?);
-    try std.testing.expectEqual(text_before, node_before.first_child.?);
+    try std.testing.expectEqual(text_before, node_before.firstChild().?);
     // The retained line's box is moved, not rebuilt or re-laid-out.
     try std.testing.expectEqual(box_before, view.surface.box_tree.find(node_before).?);
     try std.testing.expectEqual(box_y_before - 1, box_before.rect.floatY());
@@ -5471,7 +5469,7 @@ test "View: scrolling reuses the visible line DOM nodes" {
     // DOM count stays at the viewport size instead of growing with the document.
     const content_root = view.line_scroll.contentNode();
     var child_count: usize = 0;
-    var child = content_root.first_child;
+    var child = content_root.firstChild();
     while (child) |current| : (child = current.next) child_count += 1;
     try std.testing.expectEqual(view_lines.windowEnd() - view_lines.windowStart() + 1, child_count);
     try std.testing.expect(view_lines.lineAt(view_lines.windowEnd()).dom_node != null);

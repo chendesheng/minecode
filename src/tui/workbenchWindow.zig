@@ -1902,7 +1902,7 @@ pub const TerminalWorkbench = struct {
         self.marker_listener = null;
         self.markers_status = null;
         self.range_highlights = null;
-        try @import("../vs/editor/editor.all.zig").registerStylesheets(parent.document);
+        try @import("../vs/editor/editor.all.zig").registerStylesheets(parent.ownerDocument());
         self.core = workbench_core.Workbench.init(self.allocator, parent, options, has_previous_state);
         self.layout = &self.core.layout;
         self.instantiation = &self.core.instantiation;

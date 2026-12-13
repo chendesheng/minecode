@@ -8,7 +8,7 @@ pub const ViewBody = struct {
 
     pub fn mount(self: *ViewBody, parent: *ui.Node) !void {
         const element = self.element orelse create: {
-            const node = try parent.document.createElement(.div);
+            const node = try parent.ownerDocument().createElement(.div);
             self.element = node.retain();
             break :create node;
         };
@@ -26,7 +26,7 @@ pub const ViewBody = struct {
     pub fn layout(self: *ViewBody, x: usize, y: usize, width: usize, height: usize, background: ?ui.Color) !*ui.Node {
         const element = self.element orelse return error.ViewNotMounted;
         const parent = element.parent orelse return error.ViewNotMounted;
-        try parent.document.defaultView().?.ensureLayout();
+        try parent.ownerDocument().defaultView().?.ensureLayout();
         const origin = parent.boundingRect();
         const style: ui.Style = .{
             .position = .absolute,
@@ -37,7 +37,7 @@ pub const ViewBody = struct {
             .background = background,
             .overflow = .hidden,
         };
-        if (!std.meta.eql(element.style().*, style)) try element.setStyle(style);
+        if (!std.meta.eql(element.style(), style)) try element.setStyle(style);
         return element;
     }
 
@@ -49,6 +49,6 @@ pub const ViewBody = struct {
 
     pub fn paint(self: *ViewBody, grid: *ui.CellGrid) !void {
         const element = self.element orelse return;
-        try element.document.defaultView().?.paintElementInto(element, grid);
+        try element.ownerDocument().defaultView().?.paintElementInto(element, grid);
     }
 };

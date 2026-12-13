@@ -376,7 +376,7 @@ pub const BreadcrumbsWidget = struct {
             const available = item_end - col;
             if (available > 0) {
                 const label = try textSpan(doc, root, col, item.label, paint, null);
-                var label_style = label.style().*;
+                var label_style = label.style();
                 label_style.width = .{ .cells = @floatFromInt(available) };
                 label_style.text_overflow = .ellipsis;
                 label_style.white_space = .pre;

@@ -339,8 +339,8 @@ fn build(
         .background = button_background,
         .pointer = .pointer,
     });
-    button.asElement().focusable = true;
-    button.asElement().tab_index = 0;
+    button.setFocusable(true);
+    try button.setTabIndex(0);
     _ = try common.addText(doc, button, "...", .{
         .color = button_foreground,
         .bold = true,

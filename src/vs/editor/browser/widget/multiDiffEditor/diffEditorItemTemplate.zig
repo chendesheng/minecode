@@ -345,7 +345,7 @@ pub const DiffEditorItemTemplate = struct {
             const menu = self.toolbar_menu orelse return;
             const allocator = self.template.allocator;
             // Preserve the action bar's focus across a menu rebuild.
-            const focused = self.template.root.document.focusedElement();
+            const focused = self.template.root.ownerDocument().focusedElement();
             const previous_index = for (self.toolbar_buttons) |button| {
                 if (focused == button.node) break @as(?usize, button.index);
             } else null;
@@ -409,21 +409,21 @@ pub const DiffEditorItemTemplate = struct {
             }
         }
         fn addToolbarButton(self: *Binding, button: *ToolbarButton, glyph: []const u8, label: []const u8, enabled: bool, checked: bool) !void {
-            const node = try self.template.actions.document.createElement(.span);
+            const node = try self.template.actions.ownerDocument().createElement(.span);
             try node.setTextContent(glyph);
             try node.setAttribute("role", "button");
             try node.setAttribute("aria-label", label);
             try node.setAttribute("aria-disabled", if (enabled) "false" else "true");
             button.node = node;
             button.enabled = enabled;
-            node.asElement().focusable = enabled;
-            node.asElement().tab_index = -1;
+            node.setFocusable(enabled);
+            try node.setTabIndex(-1);
             try node.setStyle(.{ .width = .{ .cells = 3 }, .text_align = .center, .pointer = if (enabled) .pointer else .default, .bold = checked, .dim = !enabled });
             try node.addEventListener(.{ .context = button, .mouse_down = toolbarButtonClick, .key_down = toolbarButtonKey, .focus = toolbarButtonFocused, .blur = actionBlurred });
             _ = try self.template.actions.appendChild(node);
         }
         fn setToolbarTabStop(self: *Binding, selected: *ToolbarButton) void {
-            for (self.toolbar_buttons) |*button| button.node.asElement().tab_index = if (button == selected and button.enabled) 0 else -1;
+            for (self.toolbar_buttons) |*button| button.node.setTabIndex(if (button == selected and button.enabled) 0 else -1) catch {};
         }
         fn toolbarButtonFocused(context: ?*anyopaque, event: *ui.FocusEvent) void {
             const button: *ToolbarButton = @ptrCast(@alignCast(context.?));
@@ -658,21 +658,21 @@ pub const DiffEditorItemTemplate = struct {
             }
         }
         pub fn hasHeaderFocus(self: *const Binding) bool {
-            var current = self.template.root.document.focusedElement();
+            var current = self.template.root.ownerDocument().focusedElement();
             while (current) |node| : (current = node.parent) {
                 if (node == self.template.root) return true;
             }
             return false;
         }
         pub fn blurHeader(self: *Binding) void {
-            if (self.hasHeaderFocus()) self.template.root.document.blur();
+            if (self.hasHeaderFocus()) self.template.root.ownerDocument().blur();
         }
         fn firstHeaderStop(self: *Binding) *ui.Node {
             return if (self.template.config.variant.headerClickToCollapse) self.template.root else self.template.collapse_button;
         }
         fn lastHeaderStop(self: *Binding) *ui.Node {
             for (self.toolbar_buttons) |button| {
-                if (button.enabled and button.node.asElement().tab_index == 0) return button.node;
+                if (button.enabled and button.node.tabIndex() == 0) return button.node;
             }
             if (self.template.host.file_toolbar == null and self.template.host.open_file != null) return self.template.actions;
             return self.template.collapse_button;
@@ -688,7 +688,7 @@ pub const DiffEditorItemTemplate = struct {
         pub fn dispatchHeaderKey(self: *Binding, event: *ui.KeyEvent) HeaderKeyResult {
             const template = self.template;
             if (!self.hasHeaderFocus()) return .{};
-            const focused = template.root.document.focusedElement().?;
+            const focused = template.root.ownerDocument().focusedElement().?;
             const tab = !event.mods.ctrl and !event.mods.alt and (event.key == .tab or event.key == .backtab);
             if (tab) {
                 const backward = event.key == .backtab or event.mods.shift;
@@ -696,25 +696,25 @@ pub const DiffEditorItemTemplate = struct {
                 if (backward and focused == self.firstHeaderStop()) return .{ .leave = .backward };
                 if (!backward and focused == self.lastHeaderStop()) return .{ .leave = .forward };
             }
-            template.root.document.dispatchEvent(event);
+            template.root.ownerDocument().dispatchEvent(event);
             const action = template.pending_action;
             template.pending_action = null;
             return .{ .handled = event.default_prevented or tab, .action = action };
         }
         pub fn keyboardToolbarAnchor(self: *Binding) context_menu.Anchor {
-            const node = self.template.root.document.focusedElement() orelse self.template.actions;
+            const node = self.template.root.ownerDocument().focusedElement() orelse self.template.actions;
             const rect = node.boundingRect();
             return .{ .x = rect.x.snap(), .y = rect.y.snap() };
         }
         pub fn dispatchHeaderMouse(self: *Binding, event: *ui.MouseEvent, row: usize) !?ItemAction {
             const template = self.template;
             var local = event.*;
-            const window = template.root.document.defaultView().?;
+            const window = template.root.ownerDocument().defaultView().?;
             try window.ensureLayout();
             const bounds = template.header.element.?.boundingRect();
             local.x += bounds.x.snap();
             local.y = bounds.y.snap() + row;
-            if (try window.elementFromPoint(local.x, local.y)) |target| template.root.document.dispatchMouse(target, &local);
+            if (try window.elementFromPoint(local.x, local.y)) |target| template.root.ownerDocument().dispatchMouse(target, &local);
             if (local.default_prevented) event.preventDefault();
             const action = template.pending_action;
             template.pending_action = null;
@@ -736,7 +736,7 @@ pub const DiffEditorItemTemplate = struct {
         pub fn pointerAt(self: *Binding, x: usize, absolute_row: usize) !ui.Pointer {
             const header = self.headerRange();
             if (header.contains(absolute_row)) {
-                const window = self.template.root.document.defaultView().?;
+                const window = self.template.root.ownerDocument().defaultView().?;
                 try window.ensureLayout();
                 const rect = self.template.header.element.?.boundingRect();
                 return (try window.pointerAt(rect.x.snap() + x, rect.y.snap() + absolute_row - header.start)) orelse .default;
@@ -778,7 +778,7 @@ pub const DiffEditorItemTemplate = struct {
     }
     fn paintBinaryPlaceholder(self: *Self, root: *ui.Node, width: usize, height: usize, item: *model.DocumentDiffItemViewModel) !void {
         if (width == 0 or height == 0) return;
-        const doc = root.document;
+        const doc = root.ownerDocument();
         root.clearChildren();
         try root.setAttribute("class", "diff-binary-placeholder");
         const fg = self.color("descriptionForeground", .{ 150, 150, 150 });
@@ -817,26 +817,26 @@ pub const DiffEditorItemTemplate = struct {
         return if (self.config.theme) |theme| editor_theme.resolveColorOr(theme, id, fallback) else fallback;
     }
     fn headerChild(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
-        const node = try parent.document.createElement(tag);
+        const node = try parent.ownerDocument().createElement(tag);
         try node.addClass(class);
         _ = try parent.appendChild(node);
         return node;
     }
     fn buildHeader(self: *Self) !void {
         const holder = self.header.element.?;
-        const doc = holder.document;
+        const doc = holder.ownerDocument();
         try editor_css.register(doc);
         self.root = try doc.createElement(.div);
         _ = try holder.appendChild(self.root);
         try self.root.addClass(css.Class.header);
-        self.root.asElement().focusable = self.config.variant.headerClickToCollapse;
+        self.root.setFocusable(self.config.variant.headerClickToCollapse);
         if (self.config.variant.headerClickToCollapse) try self.root.setAttribute("role", "button");
         try self.root.addEventListener(.{ .context = self, .key_down = headerKey, .focus_in = headerFocused, .focus_out = headerBlurred });
         self.row = try headerChild(self.root, .header_content, .div);
         self.collapse_button = try headerChild(self.row, .collapse_button, .span);
         try self.collapse_button.setAttribute("role", "button");
         try self.collapse_button.setAttribute("aria-label", "Collapse or expand file");
-        self.collapse_button.asElement().focusable = true;
+        self.collapse_button.setFocusable(true);
         try self.collapse_button.addEventListener(.{ .context = self, .mouse_down = collapseClick, .key_down = collapseKey, .focus = actionFocused, .blur = actionBlurred });
         const file_path = try headerChild(self.row, .file_path, .div);
         self.file_icon = try headerChild(file_path, .title, .span);
@@ -848,7 +848,7 @@ pub const DiffEditorItemTemplate = struct {
         if (self.host.file_toolbar == null) {
             try self.actions.setAttribute("role", "button");
             try self.actions.setAttribute("aria-label", "Go to File");
-            self.actions.asElement().focusable = self.host.open_file != null;
+            self.actions.setFocusable(self.host.open_file != null);
             try self.actions.addEventListener(.{ .context = self, .mouse_down = openFileClick, .key_down = openFileKey, .focus = actionFocused, .blur = actionBlurred });
         }
         try self.row.addEventListener(.{ .context = self, .mouse_down = headerClick });

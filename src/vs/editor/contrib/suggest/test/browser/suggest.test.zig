@@ -628,8 +628,8 @@ pub fn Tests(comptime ViewType: type) type {
             const y = selected_row.boundingRect().y.snap();
             var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x, .y = y };
             var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 4, .y = y };
-            selected_row.document.dispatchMouse(selected_row, &down);
-            selected_row.document.dispatchMouse(selected_row, &up);
+            selected_row.ownerDocument().dispatchMouse(selected_row, &down);
+            selected_row.ownerDocument().dispatchMouse(selected_row, &up);
             const Copy = struct {
                 called: bool = false,
                 fn write(context: *anyopaque, text: []const u8) !void {
@@ -639,9 +639,9 @@ pub fn Tests(comptime ViewType: type) type {
                 }
             };
             var copy = Copy{};
-            selected_row.document.selection_clipboard = .{ .context = &copy, .write = Copy.write };
-            defer selected_row.document.selection_clipboard = null;
-            const key = selected_row.document.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+            selected_row.ownerDocument().selection_clipboard = .{ .context = &copy, .write = Copy.write };
+            defer selected_row.ownerDocument().selection_clipboard = null;
+            const key = selected_row.ownerDocument().dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
             try std.testing.expect(key.default_prevented);
             try std.testing.expect(copy.called);
         }

@@ -86,7 +86,7 @@ const State = struct {
                     .white_space = .pre,
                     .pointer = if (c % 2 == 0) .pointer else .text,
                 });
-                cell_el.asElement().focusable = (c % 2 == 0);
+                cell_el.setFocusable(c % 2 == 0);
                 try cell_el.setHoverStyle(.{ .color = .{ .r = 255, .g = 220, .b = 140 }, .bold = true });
                 try cell_el.addEventListener(.{
                     .context = counter,

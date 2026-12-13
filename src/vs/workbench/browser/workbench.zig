@@ -166,7 +166,7 @@ pub const Workbench = struct {
     }
 
     fn renderWorkbench(self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         try editor_css.register(doc);
         try workbench_css.register(doc);
         const main = try doc.createElement(.div);
@@ -198,7 +198,7 @@ pub const Workbench = struct {
     }
 
     fn createPart(main: *ui.Node, comptime id: workbench_layout.Parts, role: []const u8, classes: []const workbench_css.part.Class) !*ui.Node {
-        const element = try main.document.createElement(if (id == .statusbar) .footer else .div);
+        const element = try main.ownerDocument().createElement(if (id == .statusbar) .footer else .div);
         try element.setAttribute("id", "workbench.parts." ++ @tagName(id));
         try element.setAttribute("role", role);
         try element.addClass(workbench_css.part.Class.part);

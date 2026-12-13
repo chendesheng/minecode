@@ -337,7 +337,7 @@ test "Select widget: a detached popup can be replaced and a detached control can
 
     _ = try select.build(surface.document(), 18);
     try select.setOptions(&.{.{ .label = "Replacement" }});
-    try std.testing.expectEqualStrings("Second", old_label.asText().data);
+    try std.testing.expectEqualStrings("Second", old_label.textData());
 }
 
 test "Select widget: document reset discards all control and popup pointers" {
@@ -361,7 +361,7 @@ test "Select widget: document reset discards all control and popup pointers" {
     try std.testing.expectEqual(marker, replacement.firstChild().?);
     const control = try replacement.appendChild(try select.build(doc, 18));
     try std.testing.expectEqual(control, select.currentElement().?);
-    try std.testing.expectEqualStrings("New", select.label_node.?.asText().data);
+    try std.testing.expectEqualStrings("New", select.label_node.?.textData());
 }
 
 test "Select widget: popup navigation commits on Enter and cancels on Escape" {

@@ -516,7 +516,7 @@ pub const MarkdownPreview = struct {
         if (self.dirty) try self.buildNodes();
         const root = self.body.element orelse return null;
         const origin = root.boundingRect();
-        return root.document.defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
+        return root.ownerDocument().defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
     }
 
     fn flashChanged(context: *anyopaque) void {
@@ -829,7 +829,7 @@ pub const MarkdownPreview = struct {
         }
         const holder = self.body.element orelse return;
         const document = &(self.document orelse {
-            const doc = holder.document;
+            const doc = holder.ownerDocument();
             holder.clearChildren();
             const root = try doc.createElement(.div);
             try root.setStyle(.{
@@ -845,7 +845,7 @@ pub const MarkdownPreview = struct {
             return;
         });
 
-        const doc = holder.document;
+        const doc = holder.ownerDocument();
         holder.clearChildren();
         const root = try doc.createElement(.div);
         try root.setStyle(.{

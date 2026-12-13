@@ -7,7 +7,7 @@ pub const Toggle = struct {
     node: *ui.Node,
 
     pub fn create(allocator: @import("std").mem.Allocator, parent: *ui.Node, title: []const u8, checked: bool, glyphs: ui.dom.CheckboxGlyphs, style: ui.Style, change: ui.dom.Listener) !*Toggle {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const self = try allocator.create(Toggle);
         const node = try doc.createElement(.input);
         self.* = .{ .node = node };
@@ -25,7 +25,7 @@ pub const Toggle = struct {
 
     pub fn activate(self: *Toggle) void {
         var click = ui.MouseEvent{ .kind = .click, .button = .left };
-        self.node.document.dispatchMouse(self.node, &click);
+        self.node.ownerDocument().dispatchMouse(self.node, &click);
     }
 
     fn keyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {

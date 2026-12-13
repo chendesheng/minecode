@@ -255,7 +255,7 @@ const Gallery = struct {
         for (self.item_nodes, 0..) |maybe_node, slot| {
             const node = maybe_node orelse continue;
             const index = self.item_indices[slot] orelse continue;
-            var style = node.style().*;
+            var style = node.style();
             style.background = if (index == self.selected)
                 selected_background
             else if (index == self.hovered)

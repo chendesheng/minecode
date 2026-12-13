@@ -1476,9 +1476,9 @@ pub const SCMHistoryViewPane = struct {
         });
         hasher.update(std.mem.asBytes(&self.theme_ptr));
         const signature = hasher.final();
-        if (self.signature != signature or holder.first_child == null) {
+        if (self.signature != signature or holder.firstChild() == null) {
             const colors = self.viewColors();
-            const doc = holder.document;
+            const doc = holder.ownerDocument();
             holder.clearChildren();
             _ = try doc.registerSheet(css.sheet);
             const root = try doc.createElement(.div);
@@ -1592,7 +1592,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     fn renderHistoryTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
-        const doc = container.document;
+        const doc = container.ownerDocument();
         const template = try doc.allocator.create(HistoryDomTemplate);
         errdefer doc.allocator.destroy(template);
         const line = try doc.createElement(.div);
@@ -1646,7 +1646,7 @@ pub const SCMHistoryViewPane = struct {
         });
         const width_f = template.row.style().width.?.cells;
         const width: usize = @intFromFloat(@max(0, width_f));
-        const doc = template.row.document;
+        const doc = template.row.ownerDocument();
         try self.renderHistoryRowContent(doc, template.line, index, details.focused, colors, width);
     }
 
@@ -2047,8 +2047,8 @@ fn paintScmHistoryHover(
     glyph_border: ?ui.Color,
 ) !void {
     const border_width: f64 = if (glyph_border != null) 1 else 0;
-    const doc = holder.document;
-    const root = holder.first_child orelse root: {
+    const doc = holder.ownerDocument();
+    const root = holder.firstChild() orelse root: {
         const element = try doc.createElement(.div);
         _ = try element.appendText(content);
         _ = try holder.appendChild(element);
@@ -2069,7 +2069,7 @@ fn paintScmHistoryHover(
         .white_space = .pre,
         .overflow = .hidden,
     };
-    if (!std.meta.eql(root.style().*, style)) try root.setStyle(style);
+    if (!std.meta.eql(root.style(), style)) try root.setStyle(style);
 }
 
 // Existing terminal palette metadata is preserved; upstream f1=false

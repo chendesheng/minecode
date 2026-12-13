@@ -28,14 +28,14 @@ fn rootFrame(surface: *ui.Window, width: usize) !*ui.Node {
 }
 
 fn run(root: *ui.Node, text: []const u8, value: ui.Style) !*ui.Node {
-    const node = try root.document.createText(text);
+    const node = try root.ownerDocument().createText(text);
     try node.setStyle(value);
     _ = try root.appendChild(node);
     return node;
 }
 
 fn span(root: *ui.Node, text: []const u8, value: ui.Style) !*ui.Node {
-    const node = try root.document.createElement(.span);
+    const node = try root.ownerDocument().createElement(.span);
     try node.setStyle(value);
     _ = try node.appendText(text);
     _ = try root.appendChild(node);
@@ -47,7 +47,7 @@ test "inline text: several spans clip as one line with the shared marker" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const line = try root.document.createElement(.div);
+    const line = try root.ownerDocument().createElement(.div);
     try line.setStyle(.{
         .width = .{ .cells = 9 },
         .height = .{ .cells = 1 },
@@ -85,7 +85,7 @@ test "inline text: normal wraps across spans and collapses boundary spaces" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{
         .width = .{ .cells = 8 },
         .white_space = .normal,
@@ -123,7 +123,7 @@ test "inline text: nowrap and pre do not soft wrap" {
         defer surface.deinit();
         const root = try rootFrame(&surface, 10);
 
-        const line = try root.document.createElement(.div);
+        const line = try root.ownerDocument().createElement(.div);
         try line.setStyle(.{
             .width = .{ .cells = 6 },
             .height = .{ .cells = 1 },
@@ -151,7 +151,7 @@ test "inline text: pre-wrap preserves spaces and still wraps" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 10);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{ .width = .{ .cells = 6 }, .white_space = .pre_wrap });
     _ = try root.appendChild(para);
     _ = try run(para, "aa  bb cc", .{});
@@ -171,7 +171,7 @@ test "inline text: pre-line keeps newlines and collapses spaces" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 10);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{ .width = .{ .cells = 10 }, .white_space = .pre_line });
     _ = try root.appendChild(para);
     _ = try run(para, "a  b\nc   d", .{});
@@ -191,7 +191,7 @@ test "inline text: a nowrap span inside a wrapping paragraph stays whole" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{ .width = .{ .cells = 9 }, .white_space = .normal });
     _ = try root.appendChild(para);
     _ = try run(para, "aaa ", .{});
@@ -216,7 +216,7 @@ test "inline text: a wide grapheme at the cut is not split" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 8);
 
-    const line = try root.document.createElement(.div);
+    const line = try root.ownerDocument().createElement(.div);
     try line.setStyle(.{
         .width = .{ .cells = 4 },
         .height = .{ .cells = 1 },
@@ -239,7 +239,7 @@ test "inline text: link spans keep the pointer on every fragment" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{ .width = .{ .cells = 6 }, .white_space = .normal });
     _ = try root.appendChild(para);
     _ = try run(para, "one ", .{});
@@ -260,7 +260,7 @@ test "inline text: wrapped lines honor text-align with spans" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const para = try root.document.createElement(.div);
+    const para = try root.ownerDocument().createElement(.div);
     try para.setStyle(.{ .width = .{ .cells = 9 }, .white_space = .normal, .text_align = .center });
     _ = try root.appendChild(para);
     _ = try run(para, "ab ", .{});
@@ -279,7 +279,7 @@ test "inline text: a one-cell line clips the first grapheme" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 4);
 
-    const line = try root.document.createElement(.div);
+    const line = try root.ownerDocument().createElement(.div);
     try line.setStyle(.{
         .width = .{ .cells = 1 },
         .height = .{ .cells = 1 },
@@ -301,7 +301,7 @@ test "inline text: a padded inline span at the cut still draws the marker" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 12);
 
-    const line = try root.document.createElement(.div);
+    const line = try root.ownerDocument().createElement(.div);
     try line.setStyle(.{
         .width = .{ .cells = 9 },
         .height = .{ .cells = 1 },
@@ -326,7 +326,7 @@ test "inline text: a padded clipping line keeps the marker" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 20);
 
-    const line = try root.document.createElement(.div);
+    const line = try root.ownerDocument().createElement(.div);
     try line.setStyle(.{
         .width = .{ .cells = 16 },
         .padding = .{ .left = 1 },
@@ -352,12 +352,12 @@ test "inline text: a flex label with text-overflow keeps the marker" {
     defer surface.deinit();
     const root = try rootFrame(&surface, 20);
 
-    const row = try root.document.createElement(.div);
+    const row = try root.ownerDocument().createElement(.div);
     try row.setStyle(.{ .display = .flex, .width = .{ .cells = 20 }, .height = .{ .cells = 1 } });
     _ = try root.appendChild(row);
 
     _ = try run(row, "  ◉", .{ .white_space = .pre, .flex_shrink = 0 });
-    const label = try row.document.createElement(.span);
+    const label = try row.ownerDocument().createElement(.span);
     try label.setStyle(.{
         .white_space = .pre,
         .overflow = .hidden,
@@ -381,6 +381,6 @@ test "inline text: a flex label with text-overflow keeps the marker" {
     try testing.expect(std.mem.indexOf(u8, row_text, "subject 0 Test") != null);
     // Flex item blockification gives the item a block container for its
     // inline content instead of one block per text child.
-    try testing.expectEqual(ui.Display.block, surface.box_tree.find(label).?.style.display);
+    try testing.expectEqual(ui.Display.block, surface.box_tree.find(label).?.styleConst().display);
     try testing.expect(std.mem.indexOf(u8, row_text, "\u{2026}") != null);
 }

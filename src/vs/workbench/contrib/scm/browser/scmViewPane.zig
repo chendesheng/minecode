@@ -1827,7 +1827,7 @@ pub const SCMViewPane = struct {
         const rows = @min(height, 2);
         if (rows == 0) return;
         const root = try self.header_body.update(x, y, width, rows, palette.background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const title = try doc.createElement(.span);
         try title.setStyle(.{
             .position = .absolute,
@@ -1870,7 +1870,7 @@ pub const SCMViewPane = struct {
             if (area.parent != parent) _ = try parent.appendChild(area);
             return;
         }
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         _ = try doc.registerSheet(css.sheet);
         const root = try doc.createElement(.div);
         errdefer root.remove();
@@ -1899,7 +1899,7 @@ pub const SCMViewPane = struct {
         const control_width = width -| (css.gutter + css.right_inset);
         if (control_width == 0) return;
         const root = self.input_area orelse return;
-        const doc = root.document;
+        const doc = root.ownerDocument();
         try root.setStyle(.{
             .position = .absolute,
             .top = .{ .cells = @floatFromInt(self.header_rows) },
@@ -2018,7 +2018,7 @@ pub const SCMViewPane = struct {
         const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
         if (body_rows > 0 and list_width > 0) {
             const root = try self.list_body.update(x, list_top + visible_input_rows, list_width, body_rows, palette.background);
-            const doc = root.document;
+            const doc = root.ownerDocument();
             try self.list_scroll_view.init(doc, root, .{
                 .top = -@as(f64, @floatFromInt(visible_input_rows)),
                 .width = list_width,
@@ -2204,7 +2204,7 @@ pub const SCMViewPane = struct {
     }
 
     fn renderScmTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
-        const doc = container.document;
+        const doc = container.ownerDocument();
         const template = try doc.allocator.create(ScmDomTemplate);
         errdefer doc.allocator.destroy(template);
         const surface = try doc.createElement(.div);

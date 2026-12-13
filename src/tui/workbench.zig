@@ -498,7 +498,7 @@ fn paintHostLabel(
 ) !?*ui.Node {
     const parent = self.layout.getContainer(part) orelse return null;
     const bounds = (try self.layout.getPart(part)).bounds orelse return null;
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const root = try doc.createElement(.div);
     errdefer root.remove();
     try root.setStyle(.{
@@ -734,7 +734,7 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         const parent = tab.element orelse continue;
         const origin = parent.boundingRect();
         try query.form.render(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
-        try parent.document.defaultView().?.paintElementInto(query.form.element.?, &self.frame.next);
+        try parent.ownerDocument().defaultView().?.paintElementInto(query.form.element.?, &self.frame.next);
     }
 }
 

@@ -214,7 +214,7 @@ pub const ContentHoverWidget = struct {
     fn setCopyVisibility(root: *ui.Node, index: usize, visible: bool) void {
         const part = findIndexedTarget(root, "data-hover-part", index) orelse return;
         const button = findCopy(part) orelse return;
-        var style = button.style().*;
+        var style = button.style();
         style.visibility = if (visible) .visible else .hidden;
         button.setStyle(style) catch {};
     }
@@ -513,7 +513,7 @@ pub const ContentHoverWidget = struct {
         const root = widget.containerDomNode;
         try root.addClass(hover_css.Class.monaco_hover);
         if (self.focused) try root.addClass(hover_css.Class.focused);
-        root.asElement().focusable = true;
+        root.setFocusable(true);
         try root.addEventListener(.{ .context = self, .key_down = onKey });
         try root.addEventListener(.{ .context = self, .wheel = onWheel });
         try root.addEventListener(.{ .context = self, .focus_in = onFocus, .focus_out = onBlur, .click = onClick });
@@ -529,13 +529,13 @@ pub const ContentHoverWidget = struct {
         const fresh = try build(context, doc);
         defer fresh.remove();
         node.clearChildren();
-        while (fresh.first_child) |child| {
+        while (fresh.firstChild()) |child| {
             _ = try node.appendChild(child);
         }
         node.setClasses(fresh.classList()) catch {};
-        node.setStyle(fresh.style().*) catch {};
+        node.setStyle(fresh.style()) catch {};
         node.setHoverStyle(fresh.hoverStyle()) catch {};
-        node.asElement().focusable = true;
+        node.setFocusable(true);
         self.root = node;
         return true;
     }
@@ -596,7 +596,7 @@ pub const ContentHoverWidget = struct {
                 event.preventDefault();
                 if (self.root) |root| {
                     const direction: ui.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
-                    if (root.document.moveFocusWithin(root, direction)) return;
+                    if (root.ownerDocument().moveFocusWithin(root, direction)) return;
                 }
                 self.focused = false;
                 self.setFocusedPart(null);

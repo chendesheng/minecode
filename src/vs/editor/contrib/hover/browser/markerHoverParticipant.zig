@@ -601,7 +601,7 @@ fn buildRenderedMarker(
                         try link.setAttribute("data-marker-hover-link", target);
                         // A wrapped link has one keyboard stop, while every
                         // visible segment remains clickable.
-                        link.asElement().focusable = !same_link;
+                        link.setFocusable(!same_link);
                         try link.setStyle(.{ .pointer = .pointer });
                         const node_arena = doc.arena.allocator();
                         const action = try node_arena.create(OpenLink);

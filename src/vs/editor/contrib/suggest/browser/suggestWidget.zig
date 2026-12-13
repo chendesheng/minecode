@@ -326,9 +326,9 @@ pub const SuggestWidget = struct {
         const fresh = try build(context, doc);
         defer fresh.remove();
         node.clearChildren();
-        try node.setStyle(fresh.style().*);
-        node.asElement().focusable = fresh.asElement().focusable;
-        var child = fresh.first_child;
+        try node.setStyle(fresh.style());
+        node.setFocusable(fresh.isFocusableFlag());
+        var child = fresh.firstChild();
         while (child) |current| {
             child = current.next;
             _ = try node.appendChild(current);
@@ -351,7 +351,7 @@ pub const SuggestWidget = struct {
         const root = try doc.createElement(.div);
         self.root = root;
         self.details_node = null;
-        root.asElement().focusable = true;
+        root.setFocusable(true);
         try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -551,7 +551,7 @@ pub const SuggestWidget = struct {
                 _ = try body.appendChild(separator);
 
                 const panel = try doc.createElement(.div);
-                panel.asElement().focusable = true;
+                panel.setFocusable(true);
                 self.details_node = panel;
                 try panel.setStyle(.{
                     .display = .flex,
@@ -582,7 +582,7 @@ pub const SuggestWidget = struct {
         if (details) |docs| {
             if (self.details_below_rows > 0) {
                 const panel = try doc.createElement(.div);
-                panel.asElement().focusable = true;
+                panel.setFocusable(true);
                 self.details_node = panel;
                 try panel.setStyle(.{
                     .display = .flex,

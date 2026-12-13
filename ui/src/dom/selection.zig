@@ -617,8 +617,8 @@ pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator)
 /// The cell range includes the geometry of inline opt-out controls, but copy
 /// only includes text whose used user-select value is text.
 fn appendOptedText(node: *dom.Node, allocator: std.mem.Allocator, out: *std.ArrayList(u8), offset: *usize, start: usize, end: usize) !void {
-    if (node.kind == .text) {
-        const text = node.asTextConst().data;
+    if (node.kind() == .text) {
+        const text = node.textData();
         const left = @max(offset.*, start);
         const right = @min(offset.* + text.len, end);
         if (left < right and node.computedStyle().user_select == .text) try out.appendSlice(allocator, text[left - offset.* .. right - offset.*]);
@@ -660,7 +660,7 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
         selection.dragging = false;
         return false;
     }
-    const allocator = root.document.allocator;
+    const allocator = root.ownerDocument().allocator;
     var rows: std.ArrayList(*dom.Node) = .empty;
     defer rows.deinit(allocator);
     try Rows.collect(root, allocator, &rows);
@@ -860,8 +860,8 @@ pub const Controller = struct {
             }
             if (self.selection.nonempty()) {
                 var rows: std.ArrayList(*dom.Node) = .empty;
-                defer rows.deinit(root.document.allocator);
-                Rows.collect(root, root.document.allocator, &rows) catch return;
+                defer rows.deinit(root.ownerDocument().allocator);
+                Rows.collect(root, root.ownerDocument().allocator, &rows) catch return;
                 if (rows.items.len == 0) markImplicitRows(root) catch return;
             }
             apply(root, self.selection);
@@ -929,8 +929,8 @@ pub const Controller = struct {
             self.scope = scope;
         }
         var rows: std.ArrayList(*dom.Node) = .empty;
-        defer rows.deinit(scope.document.allocator);
-        Rows.collect(scope, scope.document.allocator, &rows) catch return;
+        defer rows.deinit(scope.ownerDocument().allocator);
+        Rows.collect(scope, scope.ownerDocument().allocator, &rows) catch return;
         if (rows.items.len == 0) markImplicitRows(scope) catch return;
         _ = handleMouse(scope, &self.selection, event) catch false;
     }

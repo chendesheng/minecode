@@ -238,10 +238,10 @@ pub const MessageWidget = struct {
 
     fn layout(self: *MessageWidget, body: *ui.Node, width: usize, height: usize) !void {
         const marker = self.marker orelse return;
-        const doc = body.document;
+        const doc = body.ownerDocument();
         if (self.body != body) {
             self.body = body;
-            body.asElement().focusable = true;
+            body.setFocusable(true);
             try body.setAttribute("role", "tooltip");
             try body.addEventListener(.{ .context = self, .wheel = onWheel });
         }
@@ -291,7 +291,7 @@ pub const MessageWidget = struct {
 
     fn createRow(self: *MessageWidget, parent: *ui.Node, index: usize) !?*ui.Node {
         if (index < self.scroll_top or index >= self.scroll_top + self.height) return null;
-        const child = try parent.document.createElement(.div);
+        const child = try parent.ownerDocument().createElement(.div);
         try child.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatCast(-@as(f64, @floatFromInt(self.scroll_left))) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
         _ = try parent.appendChild(child);
         return child;
@@ -299,19 +299,19 @@ pub const MessageWidget = struct {
 
     fn addText(parent: *ui.Node, text: []const u8, class: ?css.Class) !void {
         if (class) |value| {
-            const span = try parent.document.createElement(.span);
+            const span = try parent.ownerDocument().createElement(.span);
             try span.addClass(value);
             try span.setTextContent(text);
             _ = try parent.appendChild(span);
-        } else _ = try parent.appendChild(try parent.document.createText(text));
+        } else _ = try parent.appendChild(try parent.ownerDocument().createText(text));
     }
 
     fn addLink(self: *MessageWidget, parent: *ui.Node, text: []const u8, class: css.Class, resource: markers.Resource, selection: ?Position) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const link = try doc.createElement(.span);
         try link.addClass(class);
         try link.setStyle(.{ .color = self.owner.color("textLink.activeForeground", .{ 55, 148, 255 }) });
-        link.asElement().focusable = true;
+        link.setFocusable(true);
         try link.setTextContent(text);
         const context = try doc.arena.allocator().create(Link);
         context.* = .{ .owner = self.owner, .resource = try resource.clone(doc.arena.allocator()), .selection = selection };

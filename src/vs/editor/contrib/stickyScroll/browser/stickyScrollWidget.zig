@@ -369,8 +369,8 @@ pub const StickyScrollWidget = struct {
 
     fn build(self: *StickyScrollWidget, doc: *ui.Document) !*ui.Node {
         const root = try doc.createElement(.div);
-        root.asElement().focusable = true;
-        root.asElement().tab_index = -1;
+        root.setFocusable(true);
+        try root.setTabIndex(-1);
         self.root_node = root;
         self.focus_node_value = root;
         self.rendered_geometry = null;
@@ -474,7 +474,7 @@ pub const StickyScrollWidget = struct {
         // _updatePosition is independent of content: the last sticky line
         // can slide upwards as its scope leaves the viewport.
         for (self.rendered_rows.items, 0..) |row, index| {
-            var style = row.node.style().*;
+            var style = row.node.style();
             const top = @as(isize, @intCast(index)) + if (index + 1 == row_count) self.last_line_relative_position else 0;
             style.top = .{ .cells = @floatFromInt(top) };
             try row.node.setStyle(style);
@@ -793,7 +793,7 @@ pub const StickyScrollWidget = struct {
         while (current) |candidate| : (current = candidate.parent) {
             if (candidate == row) break;
             if (candidate.getAttribute("data-sticky-content") != null) {
-                if (target.kind == .text) {
+                if (target.kind() == .text) {
                     const offset = @max(0, target.boundingRect().floatX() - candidate.boundingRect().floatX());
                     return self.host.position_at_cell(self.host.context, model_line, @intFromFloat(@round(offset))) orelse Position.init(model_line, 1);
                 }

@@ -269,7 +269,7 @@ pub const GlyphHoverWidget = struct {
         try widget.containerDomNode.addClass(hover_css.Class.monaco_hover);
         const root = widget.containerDomNode;
         self.root = root;
-        root.asElement().focusable = true;
+        root.setFocusable(true);
         try root.addEventListener(.{ .context = self, .wheel = onWheel });
         _ = try markdown_rows.buildMarkdownContentsWithLinks(self.contents, doc, widget.contentsDomNode, self.content_width, 0, null, .{ .context = self, .changed = disclosureChanged });
         return root;
@@ -280,8 +280,8 @@ pub const GlyphHoverWidget = struct {
         const fresh = try build(context, doc);
         defer fresh.remove();
         node.clearChildren();
-        while (fresh.first_child) |child| _ = try node.appendChild(child);
-        try node.setStyle(fresh.style().*);
+        while (fresh.firstChild()) |child| _ = try node.appendChild(child);
+        try node.setStyle(fresh.style());
         try node.setClasses(fresh.classList());
         self.root = node;
         return true;

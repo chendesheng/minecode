@@ -454,7 +454,7 @@ pub const StatusbarPart = struct {
         self.rect = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1);
 
         const parent = self.base.getContainer() orelse return;
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const window = doc.defaultView() orelse return;
         var hasher = std.hash.Wyhash.init(0);
         hasher.update(std.mem.asBytes(&self.render_revision));
@@ -566,7 +566,7 @@ pub const StatusbarPart = struct {
             const container_box = window.box_tree.find(node_entry.container_node) orelse continue;
             // Both item groups clip their children; hit only the visible cells.
             const parent_box = container_box.parent orelse continue;
-            const hit_rect = ui.style.Rect.intersect(container_box.rect, parent_box.padding_rect);
+            const hit_rect = ui.style.Rect.intersect(container_box.rect, parent_box.paddingRect());
             const hit_x = hit_rect.x.snap() -| x;
             const hit_width = hit_rect.w.snap();
             if (hit_width == 0) continue;
@@ -695,13 +695,13 @@ pub const StatusbarPart = struct {
         const global_x = self.rect.x.snap() + node_entry.text_x;
         const tooltip_width = @min(
             grid.cols,
-            parent.document.measureText(text) + 2,
+            parent.ownerDocument().measureText(text) + 2,
         );
         if (tooltip_width <= 2 or grid.rows == 0) return;
         const row = self.rect.y.snap();
         if (row == 0) return;
         const x = @min(global_x, grid.cols - tooltip_width);
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const node = try doc.createElement(.div);
         const foreground = self.color("editorWidget.foreground", tooltip_foreground);
         try node.setStyle(.{

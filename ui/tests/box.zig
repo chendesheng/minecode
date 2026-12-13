@@ -35,19 +35,19 @@ test "BoxTree: principal, text and anonymous boxes" {
     defer tree.deinit();
     try tree.rebuild(&doc);
 
-    try std.testing.expectEqual(Kind.initial_containing_block, tree.root.kind);
+    try std.testing.expectEqual(Kind.initial_containing_block, tree.root.kind());
     try std.testing.expect(tree.root.owner == null);
 
     const root_box = tree.find(root).?;
-    try std.testing.expectEqual(Kind.element, root_box.kind);
+    try std.testing.expectEqual(Kind.element, root_box.kind());
     try std.testing.expectEqual(root, root_box.owner.?);
 
-    try std.testing.expectEqual(@as(usize, 2), tree.root.children.items[0].children.items.len);
-    const run = tree.root.children.items[0].children.items[0];
-    try std.testing.expectEqual(Kind.anonymous_inline, run.kind);
+    try std.testing.expectEqual(@as(usize, 2), tree.root.firstChild().?.childCount());
+    const run = tree.root.firstChild().?.firstChild().?;
+    try std.testing.expectEqual(Kind.anonymous_inline, run.kind());
     try std.testing.expect(run.owner == null);
-    try std.testing.expectEqual(@as(usize, 1), run.children.items.len);
-    try std.testing.expectEqual(Kind.text, run.children.items[0].kind);
+    try std.testing.expectEqual(@as(usize, 1), run.childCount());
+    try std.testing.expectEqual(Kind.text, run.firstChild().?.kind());
 
     try std.testing.expect(tree.find(hidden) == null);
 }
@@ -71,10 +71,10 @@ test "BoxTree: display:contents promotes children into the inline run" {
     try tree.rebuild(&doc);
 
     const root_box = tree.find(root).?;
-    try std.testing.expectEqual(@as(usize, 1), root_box.children.items.len);
-    const run = root_box.children.items[0];
-    try std.testing.expectEqual(Kind.anonymous_inline, run.kind);
-    try std.testing.expectEqual(@as(usize, 2), run.children.items.len);
+    try std.testing.expectEqual(@as(usize, 1), root_box.childCount());
+    const run = root_box.firstChild().?;
+    try std.testing.expectEqual(Kind.anonymous_inline, run.kind());
+    try std.testing.expectEqual(@as(usize, 2), run.childCount());
     try std.testing.expect(tree.find(contents) == null);
 }
 
@@ -98,13 +98,13 @@ test "BoxTree: flex text runs become anonymous flex items" {
     try tree.rebuild(&doc);
 
     const root_box = tree.find(root).?;
-    try std.testing.expectEqual(@as(usize, 3), root_box.children.items.len);
-    try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.children.items[0].kind);
-    try std.testing.expectEqual(Kind.element, root_box.children.items[1].kind);
-    try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.children.items[2].kind);
+    try std.testing.expectEqual(@as(usize, 3), root_box.childCount());
+    try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.childAt(0).?.kind());
+    try std.testing.expectEqual(Kind.element, root_box.childAt(1).?.kind());
+    try std.testing.expectEqual(Kind.anonymous_flex_item, root_box.childAt(2).?.kind());
     // The flex item wraps its bare text in one inline run, like a block.
-    try std.testing.expectEqual(@as(usize, 1), root_box.children.items[0].children.items.len);
-    try std.testing.expectEqual(Kind.anonymous_inline, root_box.children.items[0].children.items[0].kind);
+    try std.testing.expectEqual(@as(usize, 1), root_box.childAt(0).?.childCount());
+    try std.testing.expectEqual(Kind.anonymous_inline, root_box.childAt(0).?.firstChild().?.kind());
 }
 
 test "BoxTree: style, text and tree mutations rebuild" {
@@ -130,13 +130,13 @@ test "BoxTree: style, text and tree mutations rebuild" {
     try std.testing.expect(tree.needs_rebuild);
     try std.testing.expect(tree.needs_layout);
     try tree.rebuild(&doc);
-    try std.testing.expectEqual(@as(?style_mod.Color, .{ .r = 1, .g = 2, .b = 3 }), tree.find(root).?.style.color);
+    try std.testing.expectEqual(@as(?style_mod.Color, .{ .r = 1, .g = 2, .b = 3 }), tree.find(root).?.styleConst().color);
 
     tree.clearNeedsLayout();
     try text.setTextContent("y");
     try std.testing.expect(tree.needs_rebuild);
     try tree.rebuild(&doc);
-    try std.testing.expectEqualStrings("y", tree.find(text).?.text.?);
+    try std.testing.expectEqualStrings("y", tree.find(text).?.asTextConst().text);
 
     tree.clearNeedsLayout();
     _ = try root.appendChild(try doc.createText("z"));
@@ -168,11 +168,11 @@ test "BoxTree: flex order sorts children stably" {
     defer tree.deinit();
     try tree.rebuild(&doc);
 
-    const children = tree.find(root).?.children.items;
-    try std.testing.expectEqual(@as(usize, 3), children.len);
-    try std.testing.expectEqual(second, children[0].owner.?);
-    try std.testing.expectEqual(third, children[1].owner.?);
-    try std.testing.expectEqual(first, children[2].owner.?);
+    const root_box = tree.find(root).?;
+    try std.testing.expectEqual(@as(usize, 3), root_box.childCount());
+    try std.testing.expectEqual(second, root_box.childAt(0).?.owner.?);
+    try std.testing.expectEqual(third, root_box.childAt(1).?.owner.?);
+    try std.testing.expectEqual(first, root_box.childAt(2).?.owner.?);
 }
 
 test "BoxTree: text styles inherit from ancestors and can be overridden" {
@@ -227,13 +227,13 @@ test "BoxTree: pointer inherits through elements and text boxes" {
     defer tree.deinit();
     try tree.rebuild(&doc);
 
-    try std.testing.expectEqual(style_mod.Pointer.default, tree.root.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(root).?.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(plain).?.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.pointer, tree.find(child).?.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.pointer, tree.find(linked).?.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(reset).?.pointer);
-    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(plain_again).?.pointer);
+    try std.testing.expectEqual(style_mod.Pointer.default, tree.root.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(root).?.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(plain).?.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.pointer, tree.find(child).?.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.pointer, tree.find(linked).?.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(reset).?.pointer());
+    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(plain_again).?.pointer());
 }
 
 test "BoxTree: translateSubtree refreshes descendant pointers" {
@@ -249,11 +249,11 @@ test "BoxTree: translateSubtree refreshes descendant pointers" {
     var tree = try BoxTree.init(allocator);
     defer tree.deinit();
     try tree.rebuild(&doc);
-    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(text).?.pointer);
+    try std.testing.expectEqual(style_mod.Pointer.default, tree.find(text).?.pointer());
 
     try root.setStyle(.{ .pointer = .text });
     try std.testing.expect(tree.translateSubtree(root, ui.LayoutUnit.zero, ui.LayoutUnit.zero));
-    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(text).?.pointer);
+    try std.testing.expectEqual(style_mod.Pointer.text, tree.find(text).?.pointer());
 }
 
 test "BoxTree: rebuilding a line preserves the box mappings of its reparented run" {
@@ -291,7 +291,7 @@ test "BoxTree: rebuilding a line preserves the box mappings of its reparented ru
     // Rebuilding the line drops its stale boxes without unlinking the
     // reattached nodes' current mappings.
     _ = try tree.rebuildSubtree(line);
-    try std.testing.expectEqual(@as(usize, 0), line_box.children.items.len);
+    try std.testing.expectEqual(@as(usize, 0), line_box.childCount());
     try std.testing.expectEqual(row_box, tree.find(row).?);
     try std.testing.expect(tree.find(label) != null);
 
@@ -341,18 +341,20 @@ test "BoxTree: class declarations cascade and inherit computed values" {
     try tree.rebuild(&doc);
 
     const root_box = tree.find(root).?;
-    try std.testing.expectEqual(style_mod.TextAlign.center, root_box.style.text_align);
-    try std.testing.expectEqual(@as(f64, 10), root_box.style.width.cells.toFloat());
-    try std.testing.expectEqual(@as(f64, 1), root_box.style.padding.left.toFloat());
-    try std.testing.expectEqual(@as(u8, 0), root_box.style.background.?.r);
-    try std.testing.expectEqual(@as(?bool, false), root_box.style.bold);
-    try std.testing.expectEqual(@as(u8, 200), root_box.style.color.?.r);
+    const root_style = root_box.styleConst();
+    try std.testing.expectEqual(style_mod.TextAlign.center, root_style.text_align);
+    try std.testing.expectEqual(@as(f64, 10), root_style.width().cells.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), root_style.padding.left.toFloat());
+    try std.testing.expectEqual(@as(u8, 0), root_style.background.?.r);
+    try std.testing.expectEqual(@as(?bool, false), root_style.bold());
+    try std.testing.expectEqual(@as(u8, 200), root_style.color.?.r);
 
     const child_box = tree.find(child).?;
+    const child_style = child_box.styleConst();
     // Inherited: text alignment. Not inherited: width/background.
-    try std.testing.expectEqual(style_mod.TextAlign.center, child_box.style.text_align);
-    try std.testing.expectEqual(style_mod.ComputedDimension.auto, child_box.style.width);
-    try std.testing.expectEqual(@as(?style_mod.Color, null), child_box.style.background);
+    try std.testing.expectEqual(style_mod.TextAlign.center, child_style.text_align);
+    try std.testing.expectEqual(style_mod.ComputedDimension.auto, child_style.width());
+    try std.testing.expectEqual(@as(?style_mod.Color, null), child_style.background);
 }
 
 test "BoxTree: display none and contents resolve from class declarations" {
@@ -390,8 +392,8 @@ test "BoxTree: display none and contents resolve from class declarations" {
     // computed alignment, color declaration and paint delta.
     const text_box = tree.find(contents.firstChild().?).?;
     try std.testing.expectEqual(style_mod.WhiteSpace.pre, text_box.textStyle().white_space);
-    try std.testing.expectEqual(style_mod.Pointer.pointer, text_box.pointer);
-    try std.testing.expectEqual(@as(u8, 9), text_box.paint_delta.color.?.r);
+    try std.testing.expectEqual(style_mod.Pointer.pointer, text_box.pointer());
+    try std.testing.expectEqual(@as(u8, 9), tree.paintDeltaFor(text_box).color.?.r);
 }
 
 test "BoxTree: inline element children attach directly and repeated rebuilds stay consistent" {
@@ -415,8 +417,8 @@ test "BoxTree: inline element children attach directly and repeated rebuilds sta
     for (0..4) |_| {
         try tree.rebuild(&doc);
         const outer_box = tree.find(outer).?;
-        try std.testing.expectEqual(@as(usize, 2), outer_box.children.items.len);
-        try std.testing.expectEqual(ui.box.Kind.text, outer_box.children.items[0].kind);
-        try std.testing.expectEqual(ui.box.Kind.element, outer_box.children.items[1].kind);
+        try std.testing.expectEqual(@as(usize, 2), outer_box.childCount());
+        try std.testing.expectEqual(ui.box.Kind.text, outer_box.childAt(0).?.kind());
+        try std.testing.expectEqual(ui.box.Kind.element, outer_box.childAt(1).?.kind());
     }
 }

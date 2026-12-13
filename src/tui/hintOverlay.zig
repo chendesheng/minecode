@@ -63,11 +63,10 @@ fn hasMouseListener(node: *const ui.Node) bool {
 
 fn isCandidate(doc: *ui.Document, node: *ui.Node) bool {
     if (!node.isElement()) return false;
-    const element = node.asElementConst();
     // Only the element declaring the pointer is a target. Descendants
     // inheriting its cursor should not get duplicate hints.
     const pointer = node.style().pointer orelse doc.mergedClassStyle(node.classList()).pointer;
-    if (!element.focusable and
+    if (!node.isFocusableFlag() and
         pointer != .pointer and
         !node.hasClass(tree_css.Class.monaco_tl_row) and
         !hasMouseListener(node))
@@ -247,8 +246,8 @@ pub const Overlay = struct {
             .height = .{ .percent = 100 },
             .z_index = 1000,
         });
-        root.asElement().focusable = true;
-        root.asElement().tab_index = -1;
+        root.setFocusable(true);
+        try root.setTabIndex(-1);
         root.setPointerEvents(true);
         try root.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouseDown });
         if (doc.root) |viewport| _ = try viewport.appendChild(root);
@@ -405,7 +404,7 @@ pub const Overlay = struct {
                 matched = self.typed_len;
             }
             node.matched_len = matched;
-            const span = try root.document.createElement(.span);
+            const span = try root.ownerDocument().createElement(.span);
             try span.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(node.label_x) },

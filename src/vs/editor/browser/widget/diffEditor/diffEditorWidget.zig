@@ -1571,7 +1571,7 @@ pub const DiffEditorWidget = struct {
         }
 
         const container = self.chrome.body.element.?.parent.?;
-        try container.document.defaultView().?.paintElementInto(container, &frame.next);
+        try container.ownerDocument().defaultView().?.paintElementInto(container, &frame.next);
     }
 
     /// The pointer shape under a pane-relative cell: text from the side that

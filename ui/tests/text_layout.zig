@@ -31,7 +31,7 @@ test "text_layout: normal wraps at UAX14 opportunities" {
 
     const leaves = [_]Leaf{.{ .text = .{
         .box = text_box,
-        .data = text_box.text.?,
+        .data = text_box.asTextConst().text,
         .text_style = .{},
     } }};
     const wrapped = try layoutRun(.{
@@ -60,7 +60,7 @@ fn testWrap(
     width: f64,
     text_align: style.TextAlign,
 ) !Wrapped {
-    var dummy = box.LayoutBox{ .kind = .text };
+    var dummy = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
         .data = data,
@@ -290,8 +290,8 @@ test "text_layout: a text leaf override adds break-anywhere candidates" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var first = box.LayoutBox{ .kind = .text };
-    var second = box.LayoutBox{ .kind = .text };
+    var first = box.LayoutBox{ .bits = .{ .kind = .text } };
+    var second = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{
         .{ .text = .{ .box = &first, .data = "ab ", .text_style = .{} } },
         .{ .text = .{ .box = &second, .data = "cdef", .text_style = .{ .overflow_wrap = .break_word } } },
@@ -393,7 +393,7 @@ test "text_layout: single pre line bypasses wrapping with one segment" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var dummy = box.LayoutBox{ .kind = .text };
+    var dummy = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
         .data = "hello world",
@@ -431,7 +431,7 @@ test "text_layout: single line fast path covers nowrap and keep-all" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var dummy = box.LayoutBox{ .kind = .text };
+    var dummy = box.LayoutBox{ .bits = .{ .kind = .text } };
     const nowrap_leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
         .data = "one two three",
@@ -490,7 +490,7 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var dummy = box.LayoutBox{ .kind = .text };
+    var dummy = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
         .data = "中中",
@@ -548,8 +548,8 @@ test "text_layout: preserving tabs expand and keep the run column across leaves"
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var first = box.LayoutBox{ .kind = .text };
-    var second = box.LayoutBox{ .kind = .text };
+    var first = box.LayoutBox{ .bits = .{ .kind = .text } };
+    var second = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{
         .{ .text = .{ .box = &first, .data = "a\tb", .text_style = .{ .white_space = .pre } } },
         .{ .text = .{ .box = &second, .data = "\tc", .text_style = .{ .white_space = .pre } } },
@@ -583,8 +583,8 @@ test "text_layout: mixed pre and normal leaves keep the boundary collapse" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var pre_box = box.LayoutBox{ .kind = .text };
-    var normal_box = box.LayoutBox{ .kind = .text };
+    var pre_box = box.LayoutBox{ .bits = .{ .kind = .text } };
+    var normal_box = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{
         .{ .text = .{ .box = &pre_box, .data = "a ", .text_style = .{ .white_space = .pre } } },
         .{ .text = .{ .box = &normal_box, .data = " b", .text_style = .{} } },
@@ -655,9 +655,9 @@ test "text_layout: single line fast path places atomic items" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    var before = box.LayoutBox{ .kind = .text };
-    var atomic_box = box.LayoutBox{ .kind = .element };
-    var after = box.LayoutBox{ .kind = .text };
+    var before = box.LayoutBox{ .bits = .{ .kind = .text } };
+    var atomic_box = box.LayoutBox{ .bits = .{ .kind = .element } };
+    var after = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{
         .{ .text = .{ .box = &before, .data = "a", .text_style = .{ .white_space = .pre } } },
         .{ .atomic = .{
@@ -802,7 +802,7 @@ fn countPreLineAllocations(
 ) !usize {
     var fba = std.heap.FixedBufferAllocator.init(buffer);
     var counting = CountingAllocator{ .child = fba.allocator() };
-    var dummy = box.LayoutBox{ .kind = .text };
+    var dummy = box.LayoutBox{ .bits = .{ .kind = .text } };
     const leaves = [_]Leaf{.{ .text = .{
         .box = &dummy,
         .data = data,

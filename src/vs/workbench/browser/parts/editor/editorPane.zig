@@ -694,14 +694,14 @@ pub const Tab = struct {
     /// Mounts the visible editor instance inside its group. The terminal
     /// emulator and preview renderers also get a container for hit testing.
     pub fn mount(self: *Tab, container: *ui.Node, x: usize, y: usize, w: usize, h: usize) !void {
-        const doc = container.document;
+        const doc = container.ownerDocument();
         const element = self.element orelse created: {
             const node = try createElement(doc);
             self.element = node;
             break :created node;
         };
         if (element.parent != container) {
-            if (container.first_child) |old| old.remove();
+            if (container.firstChild()) |old| old.remove();
             _ = try container.appendChild(element);
         }
         if (self.registered_pane) |pane| {

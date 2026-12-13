@@ -100,7 +100,7 @@ pub const DefinitionsPeek = struct {
 
     fn layoutBody(context: *anyopaque, body: *ui.Node, info: RenderInfo, height: usize) !void {
         const self: *DefinitionsPeek = @ptrCast(@alignCast(context));
-        const doc = body.document;
+        const doc = body.ownerDocument();
         body.clearChildren();
         try body.setStyle(.{
             .position = .absolute,
@@ -124,7 +124,7 @@ pub const DefinitionsPeek = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
             });
-            row.asElement().focusable = true;
+            row.setFocusable(true);
             const click = try doc.arena.allocator().create(ClickContext);
             click.* = .{ .owner = self, .index = index };
             _ = try row.addEventListener(.{ .context = click, .click = onEntryClick, .key_down = onEntryKey, .focus = onEntryFocus });

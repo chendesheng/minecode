@@ -155,8 +155,8 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     while (child) |node| : (child = node.nextSibling()) {
         if (node.isTag(.hr) and rule == null) rule = node;
         const text = node.firstChild() orelse continue;
-        const value = switch (text.kind) {
-            .text => text.asText().data,
+        const value = switch (text.kind()) {
+            .text => text.textData(),
             else => continue,
         };
         if (std.mem.indexOf(u8, value, "Heading") != null) heading = node;
@@ -167,7 +167,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     try std.testing.expect(heading != null and heading.?.isTag(.h1));
     try std.testing.expect(rule != null and rule.?.firstChild() == null);
     try std.testing.expect(heading.?.firstChild().?.paintStyle().?.bold orelse false);
-    try std.testing.expectEqualStrings("Heading", heading.?.firstChild().?.asText().data);
+    try std.testing.expectEqualStrings("Heading", heading.?.firstChild().?.textData());
 
     // The composited frame carries the same text and the horizontal rule.
     const heading_row = try surface.grid().rowText(allocator, 1);

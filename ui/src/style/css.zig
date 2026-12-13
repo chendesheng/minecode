@@ -20,12 +20,16 @@ pub const Sheet = struct {
 };
 
 /// The document stylesheet: a dense array where the class ID is the index.
-/// Lookup is one bounds-checked index; there is no hash map.
+/// Lookup is one bounds-checked index; there is no hash map. Each entry stores
+/// a packed `StoredStyle` alongside its precomputed `StyleMask` so cascade
+/// skips untouched property groups on every class application.
 pub const StyleTable = struct {
-    styles: std.ArrayListUnmanaged(Style) = .empty,
+    styles: std.ArrayListUnmanaged(style_mod.StoredStyle) = .empty,
+    masks: std.ArrayListUnmanaged(style_mod.StyleMask) = .empty,
 
     pub fn deinit(self: *StyleTable, allocator: std.mem.Allocator) void {
         self.styles.deinit(allocator);
+        self.masks.deinit(allocator);
     }
 
     /// Appends one style and returns its class ID.
@@ -43,15 +47,27 @@ pub const StyleTable = struct {
         if (end > @as(usize, std.math.maxInt(u16)) + 1) return error.ClassIdOverflow;
 
         try self.styles.ensureTotalCapacity(allocator, end);
-        while (self.styles.items.len < end) self.styles.appendAssumeCapacity(.{});
-        @memcpy(self.styles.items[start..end], sheet.styles);
+        try self.masks.ensureTotalCapacity(allocator, end);
+        while (self.styles.items.len < end) {
+            self.styles.appendAssumeCapacity(.{});
+            self.masks.appendAssumeCapacity(.{});
+        }
+        for (sheet.styles, 0..) |decl, i| {
+            self.styles.items[start + i] = style_mod.StoredStyle.fromStyle(decl);
+            self.masks.items[start + i] = decl.computeMask();
+        }
         return @intCast(start);
     }
 
     /// The declaration for `id`, or null when no class occupies that index.
-    pub fn get(self: *const StyleTable, id: u16) ?*const Style {
+    pub fn get(self: *const StyleTable, id: u16) ?Style {
         if (id >= self.styles.items.len) return null;
-        return &self.styles.items[id];
+        return self.styles.items[id].toStyle();
+    }
+
+    pub inline fn getStored(self: *const StyleTable, id: u16) ?struct { style: *const style_mod.StoredStyle, mask: style_mod.StyleMask } {
+        if (id >= self.styles.items.len) return null;
+        return .{ .style = &self.styles.items[id], .mask = self.masks.items[id] };
     }
 };
 
@@ -69,7 +85,7 @@ pub fn mergeClasses(table: *const StyleTable, classes: anytype) Style {
     var result = Style{};
     for (classes) |class| {
         const id = classId(class);
-        if (table.get(id)) |declaration| result = Style.merge(result, declaration.*);
+        if (table.get(id)) |declaration| result = Style.merge(result, declaration);
     }
     return result;
 }
@@ -117,13 +133,19 @@ pub fn resolveElementStyleMasked(
     return applyElementStyle(initial, table, classes, inline_style, mask);
 }
 
-/// Cascade authored styles over the user-agent defaults for an element.
-pub fn applyElementStyle(initial: ComputedStyle, table: *const StyleTable, classes: anytype, inline_style: ?*const Style, mask: style_mod.StyleMask) ComputedStyle {
+/// Cascade class styles over the user-agent defaults for an element.
+pub fn applyClasses(initial: ComputedStyle, table: *const StyleTable, classes: anytype) ComputedStyle {
     var result = initial;
     for (classes) |class| {
         const id = classId(class);
-        if (table.get(id)) |declaration| declaration.applyTo(&result);
+        if (table.getStored(id)) |entry| entry.style.applyToMasked(entry.mask, &result);
     }
+    return result;
+}
+
+/// Cascade authored styles over the user-agent defaults for an element.
+pub fn applyElementStyle(initial: ComputedStyle, table: *const StyleTable, classes: anytype, inline_style: ?*const Style, mask: style_mod.StyleMask) ComputedStyle {
+    var result = applyClasses(initial, table, classes);
     if (inline_style) |style_ptr| style_ptr.applyToMasked(mask, &result);
     return result;
 }
@@ -148,8 +170,10 @@ pub fn resolveDisplayFrom(
     var i = classes.len;
     while (i > 0) {
         i -= 1;
-        if (table.get(classes[i])) |declaration| {
-            if (declaration.display) |display| return display;
+        if (table.getStored(classes[i])) |entry| {
+            if (entry.mask.display) {
+                if (entry.style.declaredDisplay()) |display| return display;
+            }
         }
     }
     return default_display;
@@ -174,8 +198,10 @@ pub fn resolveOwnVisibilityFrom(
     var i = classes.len;
     while (i > 0) {
         i -= 1;
-        if (table.get(classes[i])) |declaration| {
-            if (declaration.visibility) |visibility| return visibility;
+        if (table.getStored(classes[i])) |entry| {
+            if (entry.mask.display) {
+                if (entry.style.declaredVisibility()) |visibility| return visibility;
+            }
         }
     }
     return null;

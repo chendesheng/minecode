@@ -174,7 +174,7 @@ pub const ViewPaneContainer = struct {
             if (element.parent != parent) _ = try parent.appendChild(element);
             return;
         }
-        const element = try parent.document.createElement(.div);
+        const element = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(element);
         self.element = element.retain();
     }
@@ -562,7 +562,7 @@ pub const ViewPaneContainer = struct {
         try self.layout(content);
         if (self.element) |element| {
             const parent = element.parent orelse return;
-            if (parent.document.defaultView()) |window| try window.ensureLayout();
+            if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
             const bounds = parent.boundingRect();
             const style = ui.Style{
                 .position = .absolute,
@@ -572,7 +572,7 @@ pub const ViewPaneContainer = struct {
                 .height = .{ .cells = @floatCast(content.floatH()) },
                 .overflow = .hidden,
             };
-            if (!std.meta.eql(element.style().*, style)) try element.setStyle(style);
+            if (!std.meta.eql(element.style(), style)) try element.setStyle(style);
         }
         var background = ui.Color{ .r = 30, .g = 30, .b = 33 };
         if (palette) |colors| background = colors.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 });
@@ -604,7 +604,7 @@ pub const ViewPaneContainer = struct {
                     if (self.element) |parent| {
                         const state = &self.visibility.items[index];
                         const element = state.element orelse blk: {
-                            const node = try parent.document.createElement(.div);
+                            const node = try parent.ownerDocument().createElement(.div);
                             _ = try parent.appendChild(node);
                             state.element = node.retain();
                             break :blk node;
@@ -618,7 +618,7 @@ pub const ViewPaneContainer = struct {
                             .height = .{ .cells = @floatCast(section.body_rect.floatH()) },
                             .overflow = .hidden,
                         };
-                        if (!std.meta.eql(element.style().*, style)) try element.setStyle(style);
+                        if (!std.meta.eql(element.style(), style)) try element.setStyle(style);
                         try mount(pane.context, element);
                     }
                 }
@@ -654,7 +654,7 @@ pub const ViewPaneContainer = struct {
         const width = right -| left;
         if (width == 0) return;
         const parent = self.sash_body.element orelse return error.ViewNotMounted;
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const origin = parent.boundingRect();
         const root = try doc.createElement(.div);
         try root.setStyle(.{

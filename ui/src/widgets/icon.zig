@@ -21,7 +21,7 @@ pub const Icon = struct {
     /// the single-row height are computed here. A span with `display: block`
     /// behaves like a div, so no separate element kind is needed.
     pub fn create(parent: *dom.Node, text: []const u8, value: style.Style) !*dom.Node {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const node = try doc.createElement(.span);
         var computed = value;
         const cells = @max(text_width.iconWidth(text), 1);

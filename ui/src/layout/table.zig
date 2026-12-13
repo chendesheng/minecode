@@ -26,13 +26,20 @@ pub const Grid = struct {
 
     fn collectRows(allocator: Allocator, root: *Box) !std.ArrayList(Row) {
         var rows: std.ArrayList(Row) = .empty;
-        for (root.children.items) |child| switch (child.style.display) {
-            .table_row_group => for (child.children.items) |row| {
-                if (row.style.display == .table_row) try appendRow(allocator, &rows, row, child);
-            },
-            .table_row => try appendRow(allocator, &rows, child, null),
-            else => {},
-        };
+        var child_cursor = root.firstChild();
+        while (child_cursor) |child| : (child_cursor = child.next) {
+            if (child.isText()) continue;
+            switch (child.styleConst().display) {
+                .table_row_group => {
+                    var row_cursor = child.firstChild();
+                    while (row_cursor) |row| : (row_cursor = row.next) {
+                        if (!row.isText() and row.styleConst().display == .table_row) try appendRow(allocator, &rows, row, child);
+                    }
+                },
+                .table_row => try appendRow(allocator, &rows, child, null),
+                else => {},
+            }
+        }
         return rows;
     }
 
@@ -63,8 +70,9 @@ pub const Grid = struct {
                     start = point.position;
                 }
                 minimum = @max(minimum, doc.measureText(buffer.items[start..]));
-                const limit = if (cell.style.max_width == .cells) cell.style.max_width.cells.snap() else std.math.maxInt(usize);
-                const preferred = if (cell.style.width == .cells) cell.style.width.cells.snap() else doc.measureText(buffer.items);
+                const cell_style = cell.styleConst();
+                const limit = if (cell_style.dims.isCells(.max_width)) cell_style.dims.cellsVal(.max_width).snap() else std.math.maxInt(usize);
+                const preferred = if (cell_style.dims.isCells(.width)) cell_style.dims.cellsVal(.width).snap() else doc.measureText(buffer.items);
                 widths[i] = @max(widths[i], @min(limit, preferred));
                 minima[i] = @max(minima[i], @min(minimum, limit, preferred));
             }
@@ -113,8 +121,9 @@ pub const Grid = struct {
     fn appendRow(a: Allocator, rows: *std.ArrayList(Row), row: *Box, group: ?*Box) !void {
         var cells: std.ArrayList(*Box) = .empty;
         var all_header = true;
-        for (row.children.items) |cell| {
-            if (cell.style.display != .table_cell) continue;
+        var cell_cursor = row.firstChild();
+        while (cell_cursor) |cell| : (cell_cursor = cell.next) {
+            if (cell.isText() or cell.styleConst().display != .table_cell) continue;
             try cells.append(a, cell);
             all_header = all_header and cell.owner.?.isTag(.th);
         }
@@ -123,8 +132,12 @@ pub const Grid = struct {
     }
 
     fn collectText(a: Allocator, current: *Box, out: *std.ArrayList(u8)) Allocator.Error!void {
-        if (current.text) |text| try out.appendSlice(a, text);
-        for (current.children.items) |child| try collectText(a, child, out);
+        if (current.isText()) {
+            try out.appendSlice(a, current.asTextConst().text);
+            return;
+        }
+        var child_cursor = current.firstChild();
+        while (child_cursor) |child| : (child_cursor = child.next) try collectText(a, child, out);
     }
 
     pub fn single(a: Allocator, row: *Box, fragment: dom.TableRow) !Grid {
@@ -181,9 +194,10 @@ pub const Line = struct {
 
 pub fn project(a: Allocator, tree: *const box.BoxTree, table_node: *dom.Node) ![]Line {
     const root = tree.find(table_node) orelse return &.{};
-    const x = root.content_rect.x.snap();
-    const y = root.content_rect.y.snap();
-    const height = root.content_rect.h.snap();
+    const root_content = root.contentRect();
+    const x = root_content.x.snap();
+    const y = root_content.y.snap();
+    const height = root_content.h.snap();
     if (height == 0) return &.{};
     const rows = try Grid.collectRows(a, root);
     var widest: []const *Box = &.{};
@@ -191,12 +205,12 @@ pub fn project(a: Allocator, tree: *const box.BoxTree, table_node: *dom.Node) ![
         if (row.cells.len > widest.len) widest = row.cells;
     }
     const widths = try a.alloc(usize, widest.len);
-    for (widest, widths) |cell, *width| width.* = cell.content_rect.w.snap();
+    for (widest, widths) |cell, *width| width.* = cell.contentRect().w.snap();
     const lines = try a.alloc(Line, height);
     for (lines, 0..) |*line, i| {
         line.* = .{ .fragment = .{ .widths = widths, .kind = if (i == 0) .top else if (i + 1 == height) .bottom else .middle } };
     }
-    for (root.text_fragments) |frag| {
+    for (tree.decorationFragmentsFor(root)) |frag| {
         const i = frag.y.snap() -| y;
         if (i < lines.len) try lines[i].parts.append(a, .{
             .kind = .rule,
@@ -213,7 +227,7 @@ pub fn project(a: Allocator, tree: *const box.BoxTree, table_node: *dom.Node) ![
             line.fragment.kind = if (row.header) .header else .body;
         }
         for (row.cells, 0..) |cell, column| {
-            try collectParts(a, tree, cell, lines, x, y, cell.content_rect.right().snap(), column);
+            try collectParts(a, tree, cell, lines, x, y, cell.contentRect().right().snap(), column);
         }
     }
     for (lines) |*line| {
@@ -246,37 +260,41 @@ fn collectParts(a: Allocator, tree: *const box.BoxTree, current: *const Box, lin
             .column = column,
         });
     };
-    if (current.kind == .text) for (current.text_fragments) |fragment| {
-        const i = fragment.y.snap() -| y;
-        if (i >= lines.len) continue;
-        var limit = end;
-        for (lines[i].parts.items) |part| {
-            if (part.column == column and part.kind == .ellipsis) limit = @min(limit, x + part.x);
-        }
-        const available = limit -| fragment.x.snap();
-        if (available == 0) continue;
-        var text = fragment.text;
-        var width = fragment.width.snap();
-        if (width > available) {
-            var it = @import("../text_width.zig").iterator(text);
-            defer it.deinit();
-            width = 0;
-            var bytes: usize = 0;
-            while (try it.next()) |cluster| {
-                if (width + cluster.columns > available) break;
-                width += cluster.columns;
-                bytes += cluster.bytes.len;
+    if (current.isText()) {
+        for (current.asTextConst().text_fragments) |fragment| {
+            const i = fragment.y.snap() -| y;
+            if (i >= lines.len) continue;
+            var limit = end;
+            for (lines[i].parts.items) |part| {
+                if (part.column == column and part.kind == .ellipsis) limit = @min(limit, x + part.x);
             }
-            text = text[0..bytes];
+            const available = limit -| fragment.x.snap();
+            if (available == 0) continue;
+            var text = fragment.text;
+            var width = fragment.width.snap();
+            if (width > available) {
+                var it = @import("../text_width.zig").iterator(text);
+                defer it.deinit();
+                width = 0;
+                var bytes: usize = 0;
+                while (try it.next()) |cluster| {
+                    if (width + cluster.columns > available) break;
+                    width += cluster.columns;
+                    bytes += cluster.bytes.len;
+                }
+                text = text[0..bytes];
+            }
+            if (text.len != 0) try lines[i].parts.append(a, .{
+                .kind = .text,
+                .x = fragment.x.snap() -| x,
+                .width = width,
+                .text = text,
+                .source = current.owner,
+                .column = column,
+            });
         }
-        if (text.len != 0) try lines[i].parts.append(a, .{
-            .kind = .text,
-            .x = fragment.x.snap() -| x,
-            .width = width,
-            .text = text,
-            .source = current.owner,
-            .column = column,
-        });
-    };
-    for (current.children.items) |child| try collectParts(a, tree, child, lines, x, y, end, column);
+        return;
+    }
+    var child_cursor = current.firstChild();
+    while (child_cursor) |child| : (child_cursor = child.next) try collectParts(a, tree, child, lines, x, y, end, column);
 }

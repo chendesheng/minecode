@@ -57,7 +57,7 @@ pub const Part = struct {
                 .width = .{ .cells = @floatCast(width) },
                 .height = .{ .cells = @floatCast(height) },
             };
-            if (!std.meta.eql(container.style().*, style)) container.setStyle(style) catch {};
+            if (!std.meta.eql(container.style(), style)) container.setStyle(style) catch {};
         }
     }
 

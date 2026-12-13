@@ -361,7 +361,7 @@ pub const BulkEditTree = struct {
         self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const background = self.color("editor.background", .{ 30, 30, 33 });
         const root = try self.body.update(x, y, width, height, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const view = &self.tree.view.widget.view;
         const total = self.tree.count();
         const scroll_top = ui.cell.snap(view.scroll_top);

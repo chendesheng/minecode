@@ -166,10 +166,10 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "first tooltip") != null);
 
     const root = part.tooltip orelse return error.MissingTooltipBox;
-    try std.testing.expectEqual(doc, root.document);
+    try std.testing.expectEqual(doc, root.ownerDocument());
     const root_style = root.computedStyle();
     try std.testing.expectEqual(ui.Position.absolute, root_style.position);
-    try std.testing.expectEqual(ui.ComputedDimension{ .cells = ui.LayoutUnit.one }, root_style.height);
+    try std.testing.expectEqual(ui.ComputedDimension{ .cells = ui.LayoutUnit.one }, root_style.height());
     try std.testing.expectEqual(
         ui.cell.packColor(ui.Color{ .r = 37, .g = 37, .b = 38 }),
         ui.cell.packColor(root_style.background.?),

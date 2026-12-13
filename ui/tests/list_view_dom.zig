@@ -27,7 +27,7 @@ fn makeRenderer(counter: *Counter) ui.RowRenderer {
 fn renderTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
     const counter: *Counter = @ptrCast(@alignCast(context));
     counter.templates += 1;
-    const template = try container.document.arena.allocator().create(Template);
+    const template = try container.ownerDocument().arena.allocator().create(Template);
     const text = try container.appendText("x");
     template.* = .{ .text = text };
     return @ptrCast(template);

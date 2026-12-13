@@ -431,7 +431,7 @@ test "StatusbarItem: builds a label, clips and renders progress" {
     const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
     try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
     // The label keeps the full entry text; the clipping line draws the marker.
-    try std.testing.expectEqualStrings("a very long language name", nodes.text.asText().data);
+    try std.testing.expectEqualStrings("a very long language name", nodes.text.textData());
     try std.testing.expect(nodes.label.style().display == .flex);
     try std.testing.expect(nodes.content.style().display == .block);
     try std.testing.expect(nodes.content.style().text_overflow == .ellipsis);
@@ -451,7 +451,7 @@ test "StatusbarItem: builds a label, clips and renders progress" {
 
     item.update(.{ .name = "Language", .text = "zig" });
     const short = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("zig", short.text.asText().data);
+    try std.testing.expectEqualStrings("zig", short.text.textData());
     try std.testing.expect(!item.hasCommand());
 }
 

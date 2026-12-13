@@ -559,7 +559,7 @@ pub fn renderTitle(
     if (!part.visible or width == 0 or height == 0 or !part.pane.has_title) return;
 
     const parent = part.base.getContainer() orelse return;
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
     if (part.title_element == null) _ = try doc.registerSheet(view_pane.css.sheet);
 
@@ -665,7 +665,7 @@ pub fn renderCompositeBar(
     if (!part.visible or width == 0 or height == 0 or !part.pane.shouldShowCompositeBar()) return;
 
     const parent = part.base.getContainer() orelse return;
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
 
     var hasher = std.hash.Wyhash.init(0);

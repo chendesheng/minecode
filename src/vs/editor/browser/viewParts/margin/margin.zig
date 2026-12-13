@@ -617,7 +617,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         row.number_active != paint.number_active or
         row.number_dimmed != paint.number_dimmed or
         row.number_relative_current != paint.number_relative_current or
-        !std.mem.eql(u8, row.number_text.asText().data, number))
+        !std.mem.eql(u8, row.number_text.textData(), number))
     {
         try row.number_text.setTextContent(number);
         row.number_kind = paint.number_kind;

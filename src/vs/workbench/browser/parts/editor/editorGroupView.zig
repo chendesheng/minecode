@@ -187,7 +187,7 @@ pub fn EditorGroupView(comptime View: type) type {
             if (self.dom) |dom| {
                 // A tab can already belong to another group before its editor
                 // instance is moved to the new group's container.
-                if (dom.editor_container.first_child) |child| child.remove();
+                if (dom.editor_container.firstChild()) |child| child.remove();
                 dom.split_view.remove();
             }
             for (self.tabs.items) |tab| tab.deinit();
@@ -277,7 +277,7 @@ pub fn EditorGroupView(comptime View: type) type {
             if (active) |tab| {
                 if (width == 0 or height == 0) return;
                 try self.mountPane(tab);
-            } else if (container.first_child) |child| {
+            } else if (container.firstChild()) |child| {
                 child.remove();
             }
         }
@@ -1022,7 +1022,7 @@ const GroupDom = struct {
     editor_container: *ui.Node,
 
     fn create(grid: *ui.Node) !GroupDom {
-        const doc = grid.document;
+        const doc = grid.ownerDocument();
         const split_view = try doc.createElement(.div);
         errdefer split_view.remove();
         try split_view.addClass(css.splitview.Class.split_view_view);
@@ -1041,7 +1041,7 @@ const GroupDom = struct {
 };
 
 fn setStyleIfChanged(node: *ui.Node, style: ui.Style) void {
-    if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
+    if (!std.meta.eql(node.style(), style)) node.setStyle(style) catch {};
 }
 
 const TestInput = struct {

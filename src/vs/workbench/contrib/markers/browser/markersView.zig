@@ -488,7 +488,7 @@ pub const MarkersView = struct {
     ) !void {
         const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
         const root = try self.body.update(x, y, width, height, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const header_rows = options.headerRows();
 
         if (options.show_header) {

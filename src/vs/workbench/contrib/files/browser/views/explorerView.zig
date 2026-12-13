@@ -738,7 +738,7 @@ pub const Sidebar = struct {
             .bg = palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 }),
         } else .{ .fg = ui.cell.unpackColor(header_style.fg), .bg = ui.cell.unpackColor(header_style.bg) };
         const root = try self.header_body.update(x, y, width, 1, colors.bg);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const span = try doc.createElement(.span);
         try span.setStyle(.{
             .position = .absolute,
@@ -757,8 +757,8 @@ pub const Sidebar = struct {
 
     pub fn mount(self: *Sidebar, parent: *ui.Node) !void {
         if (self.list_body.element == null) {
-            _ = try parent.document.registerSheet(explorer_css.sheet);
-            _ = try parent.document.registerSheet(tree_css.sheet);
+            _ = try parent.ownerDocument().registerSheet(explorer_css.sheet);
+            _ = try parent.ownerDocument().registerSheet(tree_css.sheet);
         }
         try self.header_body.mount(parent);
         try self.list_body.mount(parent);
@@ -776,7 +776,7 @@ pub const Sidebar = struct {
         self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(rows)));
         const background = sidebarBackgroundColor(self.theme);
         const root = try self.list_body.update(x, y, width, rows, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
 
         const total = self.tree.count();
         const scroll_top = ui.cell.snap(self.tree.scrollTop());
@@ -894,7 +894,7 @@ pub const Sidebar = struct {
     }
 
     fn renderExplorerTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
-        const doc = container.document;
+        const doc = container.ownerDocument();
         const template = try doc.allocator.create(ExplorerDomTemplate);
         errdefer doc.allocator.destroy(template);
         const surface = try doc.createElement(.div);

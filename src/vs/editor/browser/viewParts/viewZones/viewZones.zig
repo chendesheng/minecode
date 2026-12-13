@@ -183,12 +183,12 @@ pub const ViewZones = struct {
             // Detach now and remove the old layout boxes on the next paint.
             if (zone.content.node) |node| {
                 if (zone.delegate.on_before_node_removed) |notify| notify(zone.delegate.context);
-                owner.retired_generation = node.document.currentGeneration();
+                owner.retired_generation = node.ownerDocument().currentGeneration();
                 owner.retired_nodes.appendAssumeCapacity(node.retain());
                 node.remove();
             }
             if (zone.margin.node) |node| {
-                owner.retired_generation = node.document.currentGeneration();
+                owner.retired_generation = node.ownerDocument().currentGeneration();
                 owner.retired_nodes.appendAssumeCapacity(node.retain());
                 node.remove();
             }
@@ -370,13 +370,13 @@ pub const ViewZones = struct {
         const info: IViewZone.RenderInfo = .{ .width = width, .height = zone.height, .scroll_left = scroll_left, .viewport_top = zone.top, .left = left, .visible_start_row = visible_start, .visible_end_row = visible_end };
         if (rebuild and updater != null and state.node != null) {
             const node = state.node.?;
-            var style = node.style().*;
+            var style = node.style();
             style.left = .{ .cells = @floatFromInt(left) };
             style.top = .{ .cells = @floatCast(top) };
             style.width = .{ .cells = @floatFromInt(width) };
             style.height = .{ .cells = @floatFromInt(height) };
             try node.setStyle(style);
-            try updater.?(zone.delegate.context, node.first_child.?, info);
+            try updater.?(zone.delegate.context, node.firstChild().?, info);
             if (host) |retained| try retained.rebuildSubtree(node);
             state.* = .{ .node = node, .top = top, .left = left, .width = width, .height = height, .scroll_left = scroll_left, .visible_start = visible_start, .visible_end = visible_end };
             return;
@@ -390,7 +390,7 @@ pub const ViewZones = struct {
         }
         if (state.node) |node| {
             if (state.top != top) {
-                var style = node.style().*;
+                var style = node.style();
                 style.top = .{ .cells = @floatCast(top) };
                 try node.setStyle(style);
                 if (host) |retained| retained.translateSubtree(node, top - state.top);

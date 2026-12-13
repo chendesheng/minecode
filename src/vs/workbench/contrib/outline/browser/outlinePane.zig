@@ -558,7 +558,7 @@ pub const OutlinePane = struct {
     ) !void {
         const background_color = self.background();
         const root = try self.body.update(x, y, width, height, background_color);
-        const doc = root.document;
+        const doc = root.ownerDocument();
 
         if (self.message) |message| {
             try self.appendMessage(doc, root, width, message);
@@ -1158,15 +1158,15 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
 
     // The visible window is a DOM row per rendered node under the scroll
     // view's content; only the three visible rows are materialized.
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     try std.testing.expectEqual(@as(usize, 20), doc.cols);
     try std.testing.expectEqual(@as(usize, 5), doc.rows);
     const body_text = try doc.root.?.textContentAlloc(allocator);
     defer allocator.free(body_text);
     try std.testing.expect(std.mem.indexOf(u8, body_text, "Root") != null);
     try std.testing.expect(std.mem.indexOf(u8, body_text, "zeta") != null);
-    const scroll_root = pane.body.element.?.first_child.?;
-    const content = scroll_root.first_child.?.first_child.?;
+    const scroll_root = pane.body.element.?.firstChild().?;
+    const content = scroll_root.firstChild().?.firstChild().?;
     var visible_rows: usize = 0;
     var rows = ui.dom.children(content);
     while (rows.next()) |row| {

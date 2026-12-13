@@ -486,10 +486,10 @@ pub const Layout = struct {
 
     pub fn layout(self: *Layout, cols: usize, rows: usize, rects: WorkbenchGrid.Rects, statusbar: ui.Rect) void {
         if (self.main_container) |container| {
-            var style = container.style().*;
+            var style = container.style();
             style.width = .{ .cells = @floatFromInt(cols) };
             style.height = .{ .cells = @floatFromInt(rows) };
-            if (!std.meta.eql(container.style().*, style)) container.setStyle(style) catch {};
+            if (!std.meta.eql(container.style(), style)) container.setStyle(style) catch {};
         }
         self.layoutPart(.activitybar, rects.activity_bar);
         self.layoutPart(.sidebar, rects.sidebar);

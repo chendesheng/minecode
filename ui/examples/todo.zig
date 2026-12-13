@@ -453,7 +453,7 @@ const App = struct {
                 .background = if (toggle_focused) focus_background else null,
                 .flex_shrink = 0,
             });
-            toggle_row.asElement().focusable = true;
+            toggle_row.setFocusable(true);
             const toggle_ctx = try self.newAction(doc, .toggle_all, 0, .all);
             try toggle_row.addEventListener(.{
                 .context = toggle_ctx,
@@ -545,7 +545,7 @@ const App = struct {
                             null,
                         .overflow = .hidden,
                     });
-                    row.asElement().focusable = true;
+                    row.setFocusable(true);
                     const row_ctx = try self.newAction(doc, .row, index, .all);
                     try row.addEventListener(.{
                         .context = row_ctx,
@@ -746,7 +746,7 @@ const App = struct {
             .color = if (focused or active) white else dim,
             .bold = focused or active,
         });
-        box.asElement().focusable = true;
+        box.setFocusable(true);
         const ctx = try self.newAction(doc, control, index, filter);
         try box.addEventListener(.{
             .context = ctx,

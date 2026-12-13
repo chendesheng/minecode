@@ -150,7 +150,7 @@ fn build(
         app.rows[index] = .{ .app = app, .index = index };
         try row.addEventListener(app.rows[index].listener());
         if (index == app.selected) {
-            row.asElement().focusable = true;
+            row.setFocusable(true);
             selected_row = row;
         }
 

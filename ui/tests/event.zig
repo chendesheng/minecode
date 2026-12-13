@@ -32,7 +32,7 @@ test "event: key dispatch runs capture, target and bubble" {
     const root = try doc.createElement(.div);
     const parent = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(parent);
     _ = try parent.appendChild(child);
     doc.setRoot(root);
@@ -74,7 +74,7 @@ test "event: dispatchEvent forwards a decoded event and resets flags" {
 
     const root = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(child);
     doc.setRoot(root);
     try std.testing.expect(doc.focus(child));
@@ -103,8 +103,8 @@ test "event: stopPropagation and preventDefault" {
     const root = try doc.createElement(.div);
     const first = try doc.createElement(.div);
     const second = try doc.createElement(.div);
-    first.asElement().focusable = true;
-    second.asElement().focusable = true;
+    first.setFocusable(true);
+    second.setFocusable(true);
     _ = try root.appendChild(first);
     _ = try root.appendChild(second);
     doc.setRoot(root);
@@ -189,8 +189,8 @@ test "event: focus moves fire blur/focusout then focus/focusin" {
     const root = try doc.createElement(.div);
     const first = try doc.createElement(.div);
     const second = try doc.createElement(.div);
-    first.asElement().focusable = true;
-    second.asElement().focusable = true;
+    first.setFocusable(true);
+    second.setFocusable(true);
     _ = try root.appendChild(first);
     _ = try root.appendChild(second);
     doc.setRoot(root);
@@ -242,7 +242,7 @@ test "event: focus requires a connected, rendered, focusable element" {
     const plain = try doc.createElement(.div);
     const hidden = try doc.createElement(.div);
     try hidden.setStyle(.{ .display = .none });
-    hidden.asElement().focusable = true;
+    hidden.setFocusable(true);
     _ = try root.appendChild(plain);
     _ = try root.appendChild(hidden);
     doc.setRoot(root);
@@ -251,12 +251,12 @@ test "event: focus requires a connected, rendered, focusable element" {
     try std.testing.expect(!doc.focus(hidden));
 
     const detached = try doc.createElement(.div);
-    detached.asElement().focusable = true;
+    detached.setFocusable(true);
     try std.testing.expect(!doc.focus(detached));
 
     // A negative tab index is programmatically focusable, just not a tab stop.
-    plain.asElement().focusable = true;
-    plain.asElement().tab_index = -1;
+    plain.setFocusable(true);
+    try plain.setTabIndex(-1);
     try std.testing.expect(doc.focus(plain));
     try std.testing.expectEqual(plain, doc.activeElement().?);
     // It is the only focusable element and not a tab stop, so Tab finds none.
@@ -280,15 +280,15 @@ test "event: Tab follows tabindex groups and skips display none" {
     const negative = try doc.createElement(.div);
     const last_zero = try doc.createElement(.div);
 
-    two.asElement().focusable = true;
-    two.asElement().tab_index = 2;
-    zero.asElement().focusable = true;
-    one.asElement().focusable = true;
-    one.asElement().tab_index = 1;
-    hidden.asElement().focusable = true;
-    negative.asElement().focusable = true;
-    negative.asElement().tab_index = -5;
-    last_zero.asElement().focusable = true;
+    two.setFocusable(true);
+    try two.setTabIndex(2);
+    zero.setFocusable(true);
+    one.setFocusable(true);
+    try one.setTabIndex(1);
+    hidden.setFocusable(true);
+    negative.setFocusable(true);
+    try negative.setTabIndex(-5);
+    last_zero.setFocusable(true);
 
     _ = try root.appendChild(two);
     _ = try root.appendChild(zero);
@@ -339,7 +339,7 @@ test "event: removing a focused subtree clears focus silently" {
     const root = try doc.createElement(.div);
     const branch = try doc.createElement(.div);
     const focused = try doc.createElement(.div);
-    focused.asElement().focusable = true;
+    focused.setFocusable(true);
     _ = try branch.appendChild(focused);
     _ = try root.appendChild(branch);
     doc.setRoot(root);
@@ -361,7 +361,7 @@ test "event: listener removal and immediate propagation" {
 
     const root = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(child);
     doc.setRoot(root);
     try std.testing.expect(doc.focus(child));
@@ -404,7 +404,7 @@ test "event: moving a focused node keeps focus" {
     const first = try doc.createElement(.div);
     const second = try doc.createElement(.div);
     const item = try doc.createElement(.div);
-    item.asElement().focusable = true;
+    item.setFocusable(true);
     _ = try first.appendChild(item);
     _ = try root.appendChild(first);
     _ = try root.appendChild(second);
@@ -461,7 +461,7 @@ test "event: mouse dispatch runs capture, target and bubble" {
     const root = try doc.createElement(.div);
     const parent = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    parent.asElement().focusable = true;
+    parent.setFocusable(true);
     _ = try root.appendChild(parent);
     _ = try parent.appendChild(child);
     doc.setRoot(root);
@@ -496,7 +496,7 @@ test "event: mouse default focus can be canceled and blur is the fallback" {
     const root = try doc.createElement(.div);
     const focusable = try doc.createElement(.div);
     const plain = try doc.createElement(.div);
-    focusable.asElement().focusable = true;
+    focusable.setFocusable(true);
     _ = try root.appendChild(focusable);
     _ = try root.appendChild(plain);
     doc.setRoot(root);
@@ -712,7 +712,7 @@ test "event: class display none makes an element unfocusable" {
     const root = try doc.createElement(.div);
     doc.setRoot(root);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     try child.addClass(Class.hidden);
     _ = try root.appendChild(child);
 
@@ -727,7 +727,7 @@ test "event: removing listeners during focus and key dispatch is safe" {
 
     const root = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(child);
     doc.setRoot(root);
 
@@ -792,9 +792,9 @@ test "event: focus is cleared during blur and a redirect aborts the pending targ
     const a = try doc.createElement(.div);
     const b = try doc.createElement(.div);
     const c = try doc.createElement(.div);
-    a.asElement().focusable = true;
-    b.asElement().focusable = true;
-    c.asElement().focusable = true;
+    a.setFocusable(true);
+    b.setFocusable(true);
+    c.setFocusable(true);
     _ = try root.appendChild(a);
     _ = try root.appendChild(b);
     _ = try root.appendChild(c);
@@ -848,9 +848,9 @@ test "event: focus and focusin handlers can redirect focus" {
     const a = try doc.createElement(.div);
     const b = try doc.createElement(.div);
     const c = try doc.createElement(.div);
-    a.asElement().focusable = true;
-    b.asElement().focusable = true;
-    c.asElement().focusable = true;
+    a.setFocusable(true);
+    b.setFocusable(true);
+    c.setFocusable(true);
     _ = try root.appendChild(a);
     _ = try root.appendChild(b);
     _ = try root.appendChild(c);
@@ -901,7 +901,7 @@ test "event: target focus runs capture listeners before bubble listeners" {
 
     const root = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(child);
     doc.setRoot(root);
 
@@ -971,7 +971,7 @@ test "event: focusin runs capture, target and bubble and honors stopPropagation"
     const root = try doc.createElement(.div);
     const parent = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(parent);
     _ = try parent.appendChild(child);
     doc.setRoot(root);
@@ -1034,7 +1034,7 @@ test "event: focusin path is fixed before dispatch" {
     const first_parent = try doc.createElement(.div);
     const second_parent = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try first_parent.appendChild(child);
     _ = try root.appendChild(first_parent);
     _ = try root.appendChild(second_parent);
@@ -1080,8 +1080,8 @@ test "event: Tab continues from the last pressed tree position" {
     const first = try doc.createElement(.div);
     const spacer = try doc.createElement(.div);
     const last = try doc.createElement(.div);
-    first.asElement().focusable = true;
-    last.asElement().focusable = true;
+    first.setFocusable(true);
+    last.setFocusable(true);
     _ = try root.appendChild(first);
     _ = try root.appendChild(spacer);
     _ = try root.appendChild(last);
@@ -1107,7 +1107,7 @@ test "event: hiding the focused element keeps focus, as in the browser" {
 
     const root = try doc.createElement(.div);
     const child = try doc.createElement(.div);
-    child.asElement().focusable = true;
+    child.setFocusable(true);
     _ = try root.appendChild(child);
     doc.setRoot(root);
 
@@ -1138,8 +1138,8 @@ test "event: a blur handler may install the pending target itself" {
     const root = try doc.createElement(.div);
     const a = try doc.createElement(.div);
     const b = try doc.createElement(.div);
-    a.asElement().focusable = true;
-    b.asElement().focusable = true;
+    a.setFocusable(true);
+    b.setFocusable(true);
     _ = try root.appendChild(a);
     _ = try root.appendChild(b);
     doc.setRoot(root);
@@ -1176,7 +1176,7 @@ test "focus scope yields at both boundaries without wrapping into another native
     const first = try doc.createElement(.div);
     const last = try doc.createElement(.div);
     const adjacent = try doc.createElement(.div);
-    for ([_]*ui.Node{ first, last, adjacent }) |node| node.asElement().focusable = true;
+    for ([_]*ui.Node{ first, last, adjacent }) |node| node.setFocusable(true);
     _ = try scope.appendChild(first);
     _ = try scope.appendChild(last);
     _ = try root.appendChild(scope);
@@ -1209,9 +1209,9 @@ test "event: focus traversal respects visibility override and display none subtr
     const hidden_branch = try doc.createElement(.div);
     try hidden_branch.setStyle(.{ .visibility = .hidden });
     const invisible_leaf = try doc.createElement(.div);
-    invisible_leaf.asElement().focusable = true;
+    invisible_leaf.setFocusable(true);
     const visible_override = try doc.createElement(.div);
-    visible_override.asElement().focusable = true;
+    visible_override.setFocusable(true);
     try visible_override.setStyle(.{ .visibility = .visible });
     _ = try hidden_branch.appendChild(invisible_leaf);
     _ = try hidden_branch.appendChild(visible_override);
@@ -1219,12 +1219,12 @@ test "event: focus traversal respects visibility override and display none subtr
     const none_branch = try doc.createElement(.div);
     try none_branch.setStyle(.{ .display = .none });
     const none_leaf = try doc.createElement(.div);
-    none_leaf.asElement().focusable = true;
+    none_leaf.setFocusable(true);
     try none_leaf.setStyle(.{ .visibility = .visible });
     _ = try none_branch.appendChild(none_leaf);
 
     const trailing = try doc.createElement(.div);
-    trailing.asElement().focusable = true;
+    trailing.setFocusable(true);
 
     _ = try root.appendChild(hidden_branch);
     _ = try root.appendChild(none_branch);

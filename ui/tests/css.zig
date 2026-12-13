@@ -61,5 +61,5 @@ test "css: mergeClasses keeps order and inline wins" {
         .color = .{ .r = 3, .g = 3, .b = 3 },
     }, .block);
     try std.testing.expectEqual(@as(u8, 3), resolved.color.?.r);
-    try std.testing.expectEqual(@as(?bool, false), resolved.bold);
+    try std.testing.expectEqual(@as(?bool, false), resolved.bold());
 }

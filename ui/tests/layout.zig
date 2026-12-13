@@ -208,15 +208,15 @@ test "layout: margin, border and padding produce content and border boxes" {
     try std.testing.expectEqual(@as(f64, 9), layout_box.rect.w.toFloat());
     try std.testing.expectEqual(@as(f64, 6), layout_box.rect.h.toFloat());
 
-    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.x.toFloat());
-    try std.testing.expectEqual(@as(f64, 3), layout_box.padding_rect.y.toFloat());
-    try std.testing.expectEqual(@as(f64, 7), layout_box.padding_rect.w.toFloat());
-    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.h.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), layout_box.paddingRect().x.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), layout_box.paddingRect().y.toFloat());
+    try std.testing.expectEqual(@as(f64, 7), layout_box.paddingRect().w.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), layout_box.paddingRect().h.toFloat());
 
-    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.x.toFloat());
-    try std.testing.expectEqual(@as(f64, 4), layout_box.content_rect.y.toFloat());
-    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.w.toFloat());
-    try std.testing.expectEqual(@as(f64, 2), layout_box.content_rect.h.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), layout_box.contentRect().x.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), layout_box.contentRect().y.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), layout_box.contentRect().w.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), layout_box.contentRect().h.toFloat());
 }
 
 test "layout: percent width uses the parent content box" {
@@ -298,7 +298,7 @@ test "layout: min-width and max-width clamp block content boxes" {
     try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, minned).floatW());
     try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, conflict).floatW());
     try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, padded).floatW());
-    try std.testing.expectEqual(@as(f64, 3), tree.find(padded).?.content_rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), tree.find(padded).?.contentRect().w.toFloat());
 }
 
 test "layout: max-width shrinks an auto block and auto margins center it" {
@@ -380,7 +380,7 @@ test "layout: max-width wraps text and grows auto height" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const text_box = tree.find(text).?;
+    const text_box = tree.find(text).?.asTextConst();
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
     try std.testing.expectEqual(@as(f64, 0), text_box.text_fragments[0].y.toFloat());
     try std.testing.expectEqual(@as(f64, 1), text_box.text_fragments[1].y.toFloat());
@@ -471,7 +471,7 @@ test "layout: normal text wraps and grows auto height" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const text_box = tree.find(text).?;
+    const text_box = tree.find(text).?.asTextConst();
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
     try std.testing.expectEqualStrings("one", text_box.text_fragments[0].text);
     try std.testing.expectEqualStrings("two", text_box.text_fragments[1].text);
@@ -1483,8 +1483,8 @@ test "layout: flex item shrinks and wraps its text" {
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, item).floatW());
     try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, item).floatH());
-    try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y.toFloat());
+    try std.testing.expectEqual(@as(usize, 3), text_box.asTextConst().text_fragments.len);
+    try std.testing.expectEqual(@as(f64, 2), text_box.asTextConst().text_fragments[2].y.toFloat());
 }
 
 test "layout: nowrap flex item keeps one line and overflows" {
@@ -1510,7 +1510,7 @@ test "layout: nowrap flex item keeps one line and overflows" {
     try layoutTree(&tree, &doc);
 
     const text_box = tree.find(text).?;
-    try std.testing.expectEqual(@as(usize, 1), text_box.text_fragments.len);
+    try std.testing.expectEqual(@as(usize, 1), text_box.asTextConst().text_fragments.len);
     try std.testing.expectEqual(@as(f64, 13), text_box.rect.w.toFloat());
     try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, item).floatH());
 }
@@ -1535,7 +1535,7 @@ test "layout: an unbreakable word overflows instead of splitting" {
     try layoutTree(&tree, &doc);
 
     const text_box = tree.find(text).?;
-    try std.testing.expectEqual(@as(usize, 1), text_box.text_fragments.len);
+    try std.testing.expectEqual(@as(usize, 1), text_box.asTextConst().text_fragments.len);
     try std.testing.expectEqual(@as(f64, 10), text_box.rect.w.toFloat());
 }
 
@@ -2063,8 +2063,8 @@ test "layout: non-atomic inline elements fragment across wrapped lines" {
     try layoutTree(&tree, &doc);
 
     const span_box = tree.find(span).?;
-    const inner_box = tree.find(inner).?;
-    try std.testing.expectEqual(@as(usize, 2), span_box.inline_fragments.len);
+    const inner_box = tree.find(inner).?.asTextConst();
+    try std.testing.expectEqual(@as(usize, 2), span_box.asElementConst().inline_fragments.len);
     try std.testing.expectEqual(@as(usize, 2), inner_box.text_fragments.len);
     try std.testing.expectEqualStrings("bar", inner_box.text_fragments[0].text);
     try std.testing.expectEqualStrings("baz", inner_box.text_fragments[1].text);
@@ -2091,7 +2091,7 @@ test "layout: bare text in a flex container wraps as its anonymous item" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const text_box = tree.find(text).?;
+    const text_box = tree.find(text).?.asTextConst();
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
     try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, root).floatH());
 }
@@ -2116,7 +2116,7 @@ test "layout: text-align aligns each wrapped line independently" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const fragments = tree.find(text).?.text_fragments;
+    const fragments = tree.find(text).?.asTextConst().text_fragments;
     try std.testing.expectEqual(@as(usize, 2), fragments.len);
     try std.testing.expectEqual(@as(f64, 1), fragments[0].x.toFloat());
     try std.testing.expectEqual(@as(f64, 0.5), fragments[1].x.toFloat());
@@ -2144,7 +2144,7 @@ test "layout: flex column item auto height follows wrapped text" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const text_box = tree.find(text).?;
+    const text_box = tree.find(text).?.asTextConst();
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
     try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, item).floatW());
     try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, item).floatH());
@@ -2177,7 +2177,7 @@ test "layout: inline element padding joins the line and fragment box" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    const span_box = tree.find(span).?;
+    const span_box = tree.find(span).?.asElementConst();
     try std.testing.expectEqual(@as(usize, 1), span_box.inline_fragments.len);
     try std.testing.expectEqual(@as(f64, 6), span_box.inline_fragments[0].w.toFloat());
     try std.testing.expectEqual(@as(f64, 1), span_box.inline_fragments[0].y.toFloat());
@@ -2538,11 +2538,11 @@ test "layout: an image without content lays out its alt text" {
     // The alt fallback is one ownerless text box in the element box, and the
     // element takes the alt text's inline width.
     const img_box = tree.find(img).?;
-    try std.testing.expect(img_box.image == null);
-    try std.testing.expectEqual(@as(usize, 1), img_box.children.items.len);
-    const alt_box = img_box.children.items[0];
-    try std.testing.expectEqual(ui.box.Kind.text, alt_box.kind);
-    try std.testing.expectEqualStrings("logo", alt_box.text.?);
+    try std.testing.expect(tree.imageFor(img_box) == null);
+    try std.testing.expectEqual(@as(usize, 1), img_box.childCount());
+    const alt_box = img_box.firstChild().?;
+    try std.testing.expectEqual(ui.box.Kind.text, alt_box.kind());
+    try std.testing.expectEqualStrings("logo", alt_box.asTextConst().text);
     try std.testing.expect(alt_box.owner == null);
     try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, img).floatW());
     try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, img).floatH());
@@ -2589,7 +2589,7 @@ test "layout: flex item translation preserves nested text fragments and percent-
     // Total main = 10 + 2 + 10 = 22 -> flex_end starts at x = 40 - 22 = 18.
     try std.testing.expectEqual(@as(f64, 18), boxRect(&tree, item1).floatX());
     try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, item1).floatY()); // (10 - 2) / 2
-    const text_box = tree.find(text_node).?;
+    const text_box = tree.find(text_node).?.asTextConst();
     try std.testing.expectEqual(@as(usize, 2), text_box.text_fragments.len);
     try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[0].x.toFloat());
     try std.testing.expectEqual(@as(f64, 4), text_box.text_fragments[0].y.toFloat());
@@ -2637,7 +2637,7 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
     defer testing.allocator.free(row);
     try testing.expectEqualStrings("AudioDiagnostics.cs", std.mem.trimEnd(u8, row, " "));
     // Out-of-flow boxes are blockified, as CSS Display requires.
-    try testing.expectEqual(ui.Display.block, surface.box_tree.find(span).?.style.display);
+    try testing.expectEqual(ui.Display.block, surface.box_tree.find(span).?.styleConst().display);
 }
 
 test "layout: fractional flex columns paint shared snapped edges without gaps" {
@@ -2704,12 +2704,12 @@ test "layout: a flex item max-content sums adjacent bare text runs" {
 
     try surface.paintFrame();
     const row_box = surface.box_tree.find(row).?;
-    try testing.expectEqual(@as(usize, 1), row_box.children.items.len);
-    const item = row_box.children.items[0];
-    try testing.expectEqual(ui.box.Kind.anonymous_flex_item, item.kind);
+    try testing.expectEqual(@as(usize, 1), row_box.childCount());
+    const item = row_box.firstChild().?;
+    try testing.expectEqual(ui.box.Kind.anonymous_flex_item, item.kind());
     // The bare text run is one inline formatting context inside the flex item.
-    try testing.expectEqual(@as(usize, 1), item.children.items.len);
-    try testing.expectEqual(ui.box.Kind.anonymous_inline, item.children.items[0].kind);
+    try testing.expectEqual(@as(usize, 1), item.childCount());
+    try testing.expectEqual(ui.box.Kind.anonymous_inline, item.firstChild().?.kind());
     // The two runs form one seven-cell inline formatting context: the item
     // measures their sum and the block layout keeps them on one line.
     try testing.expectEqual(@as(f64, 7), item.rect.floatW());
@@ -2798,7 +2798,7 @@ test "layout: details toggle, quote bars and rules are generated by the UI" {
     const summary = try details.appendChild(try doc.createElement(.summary));
     _ = try summary.appendText("More");
     const quote = try details.appendChild(try doc.createElement(.blockquote));
-    quote.asElement().focusable = true;
+    quote.setFocusable(true);
     _ = try quote.appendText("aa");
     _ = try quote.appendChild(try doc.createElement(.br));
     _ = try quote.appendText("bb");

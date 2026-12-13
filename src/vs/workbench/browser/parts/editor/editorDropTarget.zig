@@ -141,7 +141,7 @@ pub fn DropOverlay(comptime Pane: type) type {
                 style.border_style = .single;
                 style.border_color = stroke;
             }
-            if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
+            if (!std.meta.eql(node.style(), style)) node.setStyle(style) catch {};
         }
     };
 }
@@ -525,10 +525,10 @@ pub const EditorDropTarget = struct {
     fn positionDragGhost(self: *EditorDropTarget, doc: *ui.Document) void {
         const ghost = self.drag_ghost orelse return;
         const origin = self.editor_drag.dragImageOrigin(doc.cols, doc.rows, self.drag_ghost_width, 1, self.drag_tab_drop != null);
-        var style = ghost.style().*;
+        var style = ghost.style();
         style.left = .{ .cells = @floatFromInt(origin.x) };
         style.top = .{ .cells = @floatFromInt(origin.y) };
-        if (!std.meta.eql(style, ghost.style().*)) ghost.setStyle(style) catch {};
+        if (!std.meta.eql(style, ghost.style())) ghost.setStyle(style) catch {};
     }
 
     fn destroyDragGhost(self: *EditorDropTarget) void {

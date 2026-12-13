@@ -94,15 +94,15 @@ pub const Header = struct {
     /// style on the next `paintFrame`; layout errors only lose the highlight.
     pub fn setHoveredAt(self: *Header, x: usize, y: usize) void {
         const root = self.body.element orelse return;
-        _ = root.document.defaultView().?.updateHoverAt(x, y) catch {};
+        _ = root.ownerDocument().defaultView().?.updateHoverAt(x, y) catch {};
     }
 
     pub fn clearHover(self: *Header) void {
         const root = self.body.element orelse return;
-        var target = root.document.hoverTarget();
+        var target = root.ownerDocument().hoverTarget();
         while (target) |node| : (target = node.parent) {
             if (node == root) {
-                _ = root.document.defaultView().?.clearHover();
+                _ = root.ownerDocument().defaultView().?.clearHover();
                 return;
             }
         }
@@ -152,12 +152,12 @@ pub const Header = struct {
         }
         const signature = hasher.final();
 
-        if (self.body.element == null) _ = try parent.document.registerSheet(css.sheet);
+        if (self.body.element == null) _ = try parent.ownerDocument().registerSheet(css.sheet);
         try self.body.mount(parent);
         const holder = try self.body.layout(x, y, width, 1, null);
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
 
-        if (self.signature != signature or holder.first_child == null) {
+        if (self.signature != signature or holder.firstChild() == null) {
             holder.clearChildren();
             self.nodes.clearRetainingCapacity();
 

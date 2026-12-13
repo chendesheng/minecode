@@ -68,7 +68,7 @@ const Scene = struct {
         const details = event.target orelse return;
         scene.expanded = details.getAttribute("open") != null;
         const content = details.parent orelse return;
-        const window = details.document.defaultView() orelse return;
+        const window = details.ownerDocument().defaultView() orelse return;
         window.ensureLayout() catch return;
         scene.scroll_view.setContentSize(scene.scroll_view.viewportWidth(), content.boundingRect().h.snap());
     }
@@ -168,7 +168,7 @@ fn addQuickOpen(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
 }
 
 fn element(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
-    const node = try parent.document.createElement(tag);
+    const node = try parent.ownerDocument().createElement(tag);
     if (gap > 0) try node.setStyle(.{ .margin = .{ .top = .{ .cells = @floatFromInt(gap) } } });
     return parent.appendChild(node);
 }
@@ -273,7 +273,7 @@ fn addTextRow(parent: *ui.Node, gap: usize, text: []const u8, style: ui.Style) !
 }
 
 fn addList(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
-    const list = try parent.document.createElement(tag);
+    const list = try parent.ownerDocument().createElement(tag);
     try list.setStyle(.{
         .margin = .{ .top = .{ .cells = @floatFromInt(gap) } },
         .white_space = .pre_wrap,
@@ -283,7 +283,7 @@ fn addList(parent: *ui.Node, tag: ui.dom.Tag, gap: usize) !*ui.Node {
 }
 
 fn addItem(list: *ui.Node) !*ui.Node {
-    return list.appendChild(try list.document.createElement(.li));
+    return list.appendChild(try list.ownerDocument().createElement(.li));
 }
 
 fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const u8) !void {
@@ -397,7 +397,7 @@ const FullMarkdown = struct {
             .list_item => |item| blk: {
                 const li = try addItem(parent);
                 if (item.checked) |checked| {
-                    try addCheckbox(parent.document, li, checked);
+                    try addCheckbox(parent.ownerDocument(), li, checked);
                     if (node.first_child) |first| {
                         if (first.data == .paragraph) {
                             try self.children(li, first);

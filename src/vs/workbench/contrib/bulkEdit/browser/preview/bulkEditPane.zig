@@ -281,7 +281,7 @@ pub const BulkEditPane = struct {
         palette: ?*const ThemeColors,
     ) !void {
         const root = try self.body.update(x, y, width, height, bg);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         if (self.session) |session| {
             if (session.tree_view == null) try appendTextSpan(doc, root, 0, 1, width -| 1, self.status, .{ .color = fg });
             const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;

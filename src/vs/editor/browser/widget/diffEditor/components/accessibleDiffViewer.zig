@@ -188,7 +188,7 @@ pub const AccessibleDiffViewer = struct {
     pub fn mount(self: *AccessibleDiffViewer, parent: *ui.Node) !void {
         if (self.view) |*view| {
             if (view.body.element) |element| if (element.parent == parent) return;
-            try css.registerTheme(parent.document, view.theme);
+            try css.registerTheme(parent.ownerDocument(), view.theme);
             try view.body.mount(parent);
             try self.updateView();
         }
@@ -220,7 +220,7 @@ pub const AccessibleDiffViewer = struct {
     pub fn setTheme(self: *AccessibleDiffViewer, theme: ?theme_service.IColorTheme) !void {
         if (self.view) |*view| {
             view.theme = theme;
-            if (view.body.element) |node| try css.registerTheme(node.document, theme);
+            if (view.body.element) |node| try css.registerTheme(node.ownerDocument(), theme);
             view.last_group = null;
         }
         try self.updateView();
@@ -331,7 +331,7 @@ const View = struct {
 
     fn renderWindow(self: *View, model: *const ViewModel, can_close: bool) !void {
         const parent = self.body.element orelse return;
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const take_focus = self.root == null or self.ownsFocus();
         if (self.root) |root| root.remove();
         self.root = null;
@@ -353,8 +353,8 @@ const View = struct {
                 };
                 try row.addClass(css.Class.diff_review_row);
                 try row.setStyle(.{ .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .background = row_background });
-                row.asElement().focusable = true;
-                row.asElement().tab_index = -1;
+                row.setFocusable(true);
+                try row.setTabIndex(-1);
                 try row.setAttribute("role", "listitem");
                 if (item.type == .header) {
                     var buffer: [160]u8 = undefined;
@@ -412,7 +412,7 @@ const View = struct {
                         var paint_options = self.paint_options;
                         paint_options.colors = .{ .line_background = null, .text_background = null };
                         const content = try render_lines.renderLines(self.allocator, doc, editor.model, range, &.{}, &measurement, &editor.view_lines.classifier, options, paint_options, .{ .width = self.width - content_left, .height = 1, .scroll_left = 0 });
-                        var style = content.style().*;
+                        var style = content.style();
                         style.position = .absolute;
                         style.left = .{ .cells = @floatFromInt(content_left) };
                         style.top = .{ .cells = 0 };
@@ -447,7 +447,7 @@ const View = struct {
     }
 
     fn appendLineNumber(row: *ui.Node, number: ?usize, left: usize, width: usize) !void {
-        const label = try row.document.createElement(.span);
+        const label = try row.ownerDocument().createElement(.span);
         try label.addClass(css.Class.diff_review_line_number);
         try label.setStyle(.{ .left = .{ .cells = @floatFromInt(left) }, .width = .{ .cells = @floatFromInt(width) } });
         var buffer: [20]u8 = undefined;
@@ -457,7 +457,7 @@ const View = struct {
 
     fn ownsFocus(self: *View) bool {
         const root = self.root orelse return false;
-        var active = root.document.focusedElement();
+        var active = root.ownerDocument().focusedElement();
         while (active) |node| : (active = node.parent) {
             if (node == root) return true;
         }
@@ -468,15 +468,15 @@ const View = struct {
         const group = model.currentGroup() orelse return;
         const selected = model.current_element_index;
         const root = self.root orelse return;
-        var child = root.first_child;
+        var child = root.firstChild();
         var index = self.scroll_top;
         while (child) |row| : ({
             child = row.next;
             index += 1;
         }) {
-            if (row.asElement().focusable) {
-                row.asElement().tab_index = if (index == selected) 0 else -1;
-                var style = row.style().*;
+            if (row.isFocusableFlag()) {
+                try row.setTabIndex(if (index == selected) 0 else -1);
+                var style = row.style();
                 style.background = if (index == selected) self.color("list.activeSelectionBackground", .{ 55, 70, 90 }) else switch (group.lines[index].type) {
                     .added => self.color("diffEditor.insertedLineBackground", .{ 55, 61, 41 }),
                     .deleted => self.color("diffEditor.removedLineBackground", .{ 75, 24, 24 }),

@@ -8344,9 +8344,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const widget = modified.widget().widget;
             const plus = Pump.findAction(widget.root.?, "increase") orelse return error.ExpectedVerbosityButton;
             var click: @import("ui").MouseEvent = .{ .kind = .click, .button = .left };
-            plus.document.dispatchMouse(plus, &click);
+            plus.ownerDocument().dispatchMouse(plus, &click);
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-start", 1);
-            plus.document.dispatchMouse(plus, &click);
+            plus.ownerDocument().dispatchMouse(plus, &click);
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-cancel", 1);
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-start", 2);
             try std.testing.expect((try Pump.call(extensions, arena, command, "fixture.releaseHover", "HoverModified")).bool);
@@ -8355,7 +8355,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try diff.modified_view.paint();
             const minus = Pump.findAction(widget.root.?, "decrease") orelse return error.ExpectedVerbosityButton;
             try std.testing.expect(minus.document.focus(minus));
-            _ = minus.document.dispatchKey(.enter, .{});
+            _ = minus.ownerDocument().dispatchKey(.enter, .{});
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-start", 3);
             try std.testing.expect((try Pump.call(extensions, arena, command, "fixture.releaseHover", "HoverModified")).bool);
             try Pump.waitForContent(extensions, modified, "semantic HoverModified verbosity 2 verbosity -1");

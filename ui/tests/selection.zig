@@ -106,7 +106,7 @@ test "selection: controller double and triple click select units" {
     const doc = surface.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .user_select = .text });
-    root.asElement().focusable = true;
+    root.setFocusable(true);
     doc.setRoot(root);
     const row = try doc.createElement(.div);
     try row.setStyle(.{ .display = .block, .height = .{ .cells = 1 }, .white_space = .pre });

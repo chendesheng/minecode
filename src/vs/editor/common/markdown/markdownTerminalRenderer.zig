@@ -294,13 +294,13 @@ pub const ListDom = struct {
             self.node.?.parent.?
         else blk: {
             const parent = try self.parentFor(root, item.list.parent);
-            const list = try root.document.createElement(if (item.list.ordered) .ol else .ul);
+            const list = try root.ownerDocument().createElement(if (item.list.ordered) .ol else .ul);
             try list.setStyle(.{ .display = .contents });
             if (item.ordinal) |number| try setNumber(list, "start", number);
             if (item.list.reversed) try list.setAttribute("reversed", "");
             break :blk try parent.appendChild(list);
         };
-        const li = try root.document.createElement(.li);
+        const li = try root.ownerDocument().createElement(.li);
         try li.setStyle(.{ .display = .contents });
         if (item.ordinal) |number| try setNumber(li, "value", number);
         self.current = item;
@@ -345,7 +345,7 @@ pub const Dom = struct {
     };
 
     fn wrapper(parent: *ui.Node, tag: ui.dom.Tag) !*ui.Node {
-        const node = try parent.document.createElement(tag);
+        const node = try parent.ownerDocument().createElement(tag);
         try node.setStyle(.{ .display = .contents });
         return parent.appendChild(node);
     }
@@ -357,7 +357,7 @@ pub const Dom = struct {
                 self.disclosure = try wrapper(parent, .details);
                 if (details.open) try self.disclosure.?.setAttribute("open", "");
                 if (self.on_toggle) |host| {
-                    const listener = try root.document.arena.allocator().create(ToggleListener);
+                    const listener = try root.ownerDocument().arena.allocator().create(ToggleListener);
                     listener.* = .{ .state = details, .host = host };
                     try self.disclosure.?.addEventListener(.{ .context = listener, .toggle = ToggleListener.handle });
                 }
@@ -392,7 +392,7 @@ pub const Dom = struct {
     }
 
     pub fn mount(self: *Dom, root: *ui.Node, row: anytype, spans: []const Span, geometry: ui.Style, divider: ui.Color) !Mounted {
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const parent = try self.parentFor(root, row);
         var prefix_len: usize = 0;
         var inset: usize = 0;
@@ -446,7 +446,7 @@ pub const Dom = struct {
         // Absolute virtual rows route input through their logical document.
         // Normal-flow consumers use the UI's native summary default action.
         if (row.tag == .summary) {
-            if (geometry.position == .absolute and self.on_toggle == null) parent.asElement().focusable = false;
+            if (geometry.position == .absolute and self.on_toggle == null) parent.setFocusable(false);
             if (summary_marker) try body.setSummaryMarker();
         }
         if (tag == .pre) {
@@ -494,7 +494,7 @@ pub const Mounted = struct {
                 if (span.role != .text and span.role != .break_) break;
             } else return;
         }
-        const allocator = self.outer.document.allocator;
+        const allocator = self.outer.ownerDocument().allocator;
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(allocator);
         for (spans) |span| try text.appendSlice(allocator, if (span.checkbox != null) " " else span.text);
@@ -515,7 +515,7 @@ pub const Mounted = struct {
             };
             if (self.container == target) return self.node.?;
             const host = try self.enter(parent, target.parent, false);
-            const node = try host.appendChild(try host.document.createElement(target.tag));
+            const node = try host.appendChild(try host.ownerDocument().createElement(target.tag));
             self.* = .{ .container = target, .node = node };
             if (target.tag == .q) {
                 try node.setQuoteEdges(.{ .start = first, .end = false });
@@ -551,7 +551,7 @@ pub const Mounted = struct {
         var inlines: Inlines = .{};
         for (self.spans) |span| {
             const parent = try inlines.destination(self, span) orelse continue;
-            _ = try parent.appendChild(try span.createNode(parent.document));
+            _ = try parent.appendChild(try span.createNode(parent.ownerDocument()));
         }
     }
 };

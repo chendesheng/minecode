@@ -135,7 +135,7 @@ pub const TestResultsViewContent = struct {
         height: usize,
     ) !void {
         const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, output_background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
 
         const title = if (self.current) |value| value.title() else "Test Output";
         try output.renderDom(root, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
@@ -283,14 +283,14 @@ test "View: test results content paints output, divider and history DOM" {
     const content_root = content.body.element.?;
     // Title, four output lines, eight divider spans and the history subtree.
     try std.testing.expectEqual(@as(usize, 14), contentChildren(content_root));
-    const history_content = content.history.body.element.?.first_child.?.first_child.?.first_child.?;
+    const history_content = content.history.body.element.?.firstChild().?.firstChild().?.firstChild().?;
     try std.testing.expectEqual(@as(usize, 2), contentChildren(history_content));
-    try std.testing.expectEqual(ui.Pointer.pointer, history_content.first_child.?.lastChild().?.style().pointer.?);
+    try std.testing.expectEqual(ui.Pointer.pointer, history_content.firstChild().?.lastChild().?.style().pointer.?);
 }
 
 fn contentChildren(node: *const ui.Node) usize {
     var count: usize = 0;
-    var child = node.first_child;
+    var child = node.firstChild();
     while (child) |current| : (child = current.next) count += 1;
     return count;
 }

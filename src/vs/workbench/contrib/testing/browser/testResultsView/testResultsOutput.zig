@@ -17,7 +17,7 @@ pub fn renderDom(parent: *ui.Node, rect: ui.Rect, title: []const u8, text: []con
     const width = rect.w.snap();
     const height = rect.h.snap();
     if (width == 0 or height == 0) return;
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };
     try appendTextSpan(doc, parent, x, y, width, title, fg, focused);
     const count = std.mem.count(u8, text, "\n") + 1;

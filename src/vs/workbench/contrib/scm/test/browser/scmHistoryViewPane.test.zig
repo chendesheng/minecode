@@ -221,13 +221,13 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
     defer overlay.deinit();
     try view.renderHover(parent, &overlay, ui.Rect.fromFloats(0, 0, 80, 20), .right, false, .{});
     const hover = view.hover.element.?;
-    const root = hover.first_child.?;
-    const text = root.first_child.?;
-    try testing.expectEqualStrings(view.hoverContent().?, text.asText().data);
+    const root = hover.firstChild().?;
+    const text = root.firstChild().?;
+    try testing.expectEqualStrings(view.hoverContent().?, text.textData());
     try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(20, 0)]);
     try view.renderHover(parent, &overlay, ui.Rect.fromFloats(40, 0, 40, 20), .left, false, .{});
-    try testing.expectEqual(root, hover.first_child.?);
-    try testing.expectEqual(text, root.first_child.?);
+    try testing.expectEqual(root, hover.firstChild().?);
+    try testing.expectEqual(text, root.firstChild().?);
     try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(40, 0)]);
     const rows_before = view.rows.items.len;
     try testing.expect(try view.handleMouse(&.{ .kind = .down, .button = .left, .x = 37, .y = 0 }, rect));

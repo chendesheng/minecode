@@ -202,45 +202,61 @@ Reference files:
 ```zig
 pub const Node = struct {
     parent: ?*Node = null,
-    first_child: ?*Node = null, // first_child.?.prev == last child
     next: ?*Node = null,
     prev: ?*Node = null,
-    document: *Document,
-    rare: ?*NodeRareData = null,
-    ownership: packed struct(u32) { refs: u30 = 0, awaiting_insertion: bool = true, in_use: bool = true },
-    kind: enum(u1) { element, text },
+    bits: NodeBits = .{}, // 64-bit packed: refs (u24), awaiting_insertion, in_use, kind, has_rare, payload (u36)
 };
 
 pub const Element = struct {
-    inline_style: ?*Style = null,        // pooled in Document.style_pool
-    inline_classes: [4]u16 = undefined,    // spills past 4 into rare.extra_classes
-    tab_index: i32 = 0,
-    tag: Tag, // .div, .span, .document, ...
-    focusable: bool = false,
-    ...
+    first_child: ?*Node = null, // first_child.?.prev == last child
+    payload: extern union {      // 16 B: { style_ptr, inline_classes: [4]u16 } or inline CompactPaint (12 B)
+        normal: extern struct { style_ptr: ?*anyopaque, inline_classes: [4]u16 },
+        inline_paint: CompactPaint,
+    },
 };
 
 pub const Text = struct {
-    data: []const u8,
-    inline_buf: [24]u8 = undefined,        // SSO; 25..512 B pooled; >512 B heap
-    ...
+    storage_data: extern union { // 16 B SSO: <=16 B inline, 17..512 B pooled, >512 B heap
+        inline_buf: [16]u8,
+        slice: extern struct { ptr: [*]const u8, len: usize },
+    },
+    paint_ref: ?*const PaintStyle = null,
 };
 ```
 
-- On 64-bit targets the DOM header remains 56 bytes; element and text wrappers
-  no longer embed 32-byte layout rectangles: measured element/text wrappers
-  are 88/136 bytes (previously 120/168).
+- On 64-bit targets the common DOM header (`Node`) is **32 bytes**, and both
+  `ElementNode` and `TextNode` are **56 bytes** (down from 56 / 88 / 136 bytes).
+  `Document.element_pool` and `Document.text_pool` are 4 KB page-aligned slab
+  pools (`PageSlabPool`) that stamp an 8-byte `SlabPageHeader` at the base of
+  each page, so any node recovers its owning `Document` in O(1) via pointer
+  masking (`ownerDocument()`) instead of storing an 8-byte `document` pointer
+  per node, and packing 73 nodes per 4 KB page with zero wasted bytes
+  (`8 + 73 * 56 = 4096`).
 - **Tags are enum values**, not Zig types: only the tags the UI actually uses
-  (`div`, `span`, `img`, `select`, `option`, ...) plus `.generic`. Tags carry
-  behavior only where the port needs it: `img` is the replaced element and
+  (`div`, `span`, `img`, `select`, `option`, ...) plus `.generic`. Tag,
+  `focusable`, `pointer_events`, `selected`, `class_len`, `style_mask`,
+  `style_storage`, cached `inline_display`/`inline_visibility`, and small
+  `tab_index` (`-127..127`) pack into `Node.bits.payload`. Tags carry behavior
+  only where the port needs it: `img` is the replaced element and
   `select`/`option` carry the HTML selection model (§4.5); every other tag has
   no per-tag behavior.
-- **Attributes, listeners, hover styles, images, and >4 class IDs** live in a
-  pooled `NodeRareData` attached lazily only to nodes that use them.
-- **Inline styles** are stored out-of-line in `Document.style_pool` when
-  non-empty, with an 8-bit `StyleMask` and cached `inline_display`/
-  `inline_visibility` on `Element`. `setStyle`, `setHoverStyle`, `setImage`,
-  and `setStyleField` return `!void`.
+- **Attributes, listeners, hover styles, images, out-of-range `tab_index`, and
+  >4 class IDs** live in a pooled `NodeRareData` indexed lazily in
+  `Document.rare_data` and gated by a 1-bit `has_rare` flag on `Node`, so common
+  nodes carry zero rare-data pointer overhead.
+- **Inline styles** use three compact tiers tracked by `style_storage` and an
+  8-bit `StyleMask`:
+  - paint-only styles on classless elements store a 12-byte `CompactPaint`
+    directly inside `Element.payload` with zero pool allocation;
+  - paint-only styles on elements with classes spill to `Document.paint_decl_pool`
+    (12 bytes);
+  - layout/full styles spill to `Document.style_pool` as a 144-byte `StoredStyle`
+    (which `css.StyleTable` also uses alongside parallel `StyleMask`s for masked
+    class cascade).
+  `setStyle`, `setHoverStyle`, `setImage`, `setTabIndex`, and `setStyleField`
+  return `!void`.
+- **Text paint overrides** are interned via `Document.internPaint` into
+  `Text.paint_ref` instead of embedding a 24-byte `PaintStyle` per text node.
 - **Node identity is the pointer.** No JS wrappers, handles or realms.
 - **Navigation** keeps Lightpanda's invariants: `first_child.?.prev` is the last
   child; `next` of the last child is null; detached nodes have null links.
@@ -441,13 +457,28 @@ paint (paint.zig); on-demand geometry readback from boxes
 | `anonymous_flex_item` | null | bare text run in a flex container |
 | `text` | `*Node` | text content box; WebKit's `Layout::InlineTextBox` |
 
-Each box has `parent`, `children`, `style`, `needs_layout`, and three 16-byte
-fixed-point rects:
-`rect` (border box), `padding_rect` (border box inset by the border) and
-`content_rect` (padding box inset by the padding). Text boxes also hold their
-content. `node_boxes` maps DOM nodes to principal/text boxes. `display: none`
-nodes have no box; `display: contents` elements have no box of their own, and
-their children are promoted into the parent's formatting context.
+`LayoutBox` is a 56-byte common header (`parent`, intrusive circular-prev
+sibling links `next`/`prev`, `owner`, 16-byte fixed-point border `rect`, and
+packed `BoxBits`) embedded as `base` in two concrete box types, matching
+WebKit's split between `Layout::ElementBox` and `Layout::InlineTextBox`:
+
+- `ElementLayoutBox` (280 bytes): embeds `base`, `first_child`, `padding_rect`,
+  `content_rect`, `inline_fragments`, intrinsic max-content cache, and a compact
+  156-byte `ComputedStyle` (using packed `CompactDimensions`, 20-byte `Margin`,
+  and 2-byte `PaintFlags`). Intrusive child links eliminate per-box `ArrayList`
+  child buffers during derivation.
+- `TextLayoutBox` (96 bytes): embeds `base`, `text`, `text_fragments`, and
+  `paint_ref` — carrying no `ComputedStyle`, no children, and no
+  `padding_rect`/`content_rect`; inherited text flow (`white_space`,
+  `word_break`, `overflow_wrap`, `text_align`) and `pointer` pack into
+  `LayoutBox.bits`.
+
+Cold box payloads (`image`, `display: contents` `paint_delta`, `cell_border`
+edges, and element decoration fragments for `<table>`/`<hr>`/`<blockquote>`/
+`<summary>`) live in sparse `BoxTree` maps gated by 1-bit presence flags in
+`LayoutBox.bits`. `node_boxes` maps DOM nodes to principal/text boxes.
+`display: none` nodes have no box; `display: contents` elements have no box of
+their own, and their children are promoted into the parent's formatting context.
 
 ### 5.2 Build and solve
 

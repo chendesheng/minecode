@@ -219,11 +219,11 @@ pub const TerminalScrollbar = struct {
         } else {
             const track = self.horizontal_track.?;
             const thumb = self.horizontal_thumb.?;
-            if (!std.meta.eql(track.style().*, track_style) or !std.meta.eql(thumb.style().*, thumb_style)) {
+            if (!std.meta.eql(track.style(), track_style) or !std.meta.eql(thumb.style(), thumb_style)) {
                 try track.setStyle(track_style);
                 try thumb.setStyle(thumb_style);
-                try updateHalfBlockRun(track.first_child, scratch.allocator(), track_cells);
-                try updateHalfBlockRun(thumb.first_child, scratch.allocator(), thumb_cells);
+                try updateHalfBlockRun(track.firstChild(), scratch.allocator(), track_cells);
+                try updateHalfBlockRun(thumb.firstChild(), scratch.allocator(), thumb_cells);
                 if (host) |retained| try retained.rebuildSubtree(track);
             }
         }
@@ -459,8 +459,8 @@ fn halfBlockRun(allocator: Allocator, cells: usize) ![]u8 {
 /// keeps the track length and only repaints its color.
 fn updateHalfBlockRun(node: ?*ui.Node, allocator: Allocator, cells: usize) !void {
     const text = node orelse return;
-    if (text.kind != .text) return;
-    if (text.asText().data.len == cells * half_block.len) return;
+    if (text.kind() != .text) return;
+    if (text.textData().len == cells * half_block.len) return;
     try text.setTextContent(try halfBlockRun(allocator, cells));
 }
 
@@ -510,8 +510,8 @@ fn desiredCell(
 /// Rewrites one retained scrollbar cell. Returns whether its painted glyph or
 /// colour changed.
 fn paintCell(cell: *TerminalScrollbar.Cell, glyph: []const u8, cell_color: ui.Color) bool {
-    const text = cell.node.first_child orelse return false;
-    if (cell.color.eql(cell_color) and std.mem.eql(u8, text.asText().data, glyph)) return false;
+    const text = cell.node.firstChild() orelse return false;
+    if (cell.color.eql(cell_color) and std.mem.eql(u8, text.textData(), glyph)) return false;
     cell.color = cell_color;
     // desiredCell selects string literals, so the text survives cell-list growth.
     text.setTextBorrowed(glyph);
@@ -740,7 +740,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 editor.setViewport(40, height);
                 try scrollbar.render(&doc, root, editor.viewLayout(), editor.textHeight(), 40, 2, null);
                 for (scrollbar.cells.items[0..2]) |cell| {
-                    try std.testing.expectEqualStrings("▐█", cell.node.first_child.?.asText().data);
+                    try std.testing.expectEqualStrings("▐█", cell.node.firstChild().?.textData());
                 }
             }
         }

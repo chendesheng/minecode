@@ -152,7 +152,7 @@ pub fn Tests(comptime View: type) type {
             if (node.getAttribute("class")) |class| {
                 if (std.mem.eql(u8, class, class_name)) return node;
             }
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) {
                 if (findByClass(current, class_name)) |found| return found;
             }
@@ -545,13 +545,13 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try f.widget.dispatchMouse(&click));
             try testing.expect(vm_item.collapsed());
             try testing.expect(vm_item.isFocused());
-            try testing.expectEqual(button, binding.template.root.document.focusedElement().?);
+            try testing.expectEqual(button, binding.template.root.ownerDocument().focusedElement().?);
             var key: ui.KeyEvent = .{ .key = .enter };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expect(!vm_item.collapsed());
             key = .{ .key = .tab };
             try testing.expect(try f.widget.dispatchKey(&key));
-            try testing.expectEqual(binding.template.actions, binding.template.root.document.focusedElement().?);
+            try testing.expectEqual(binding.template.actions, binding.template.root.ownerDocument().focusedElement().?);
             key = .{ .key = .enter };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expectEqual(@as(usize, 1), f.opened_file);
@@ -576,7 +576,7 @@ pub fn Tests(comptime View: type) type {
                 found = found or std.mem.indexOf(u8, text, "No Changed Files") != null;
             }
             try testing.expect(found);
-            try testing.expect(f.widget.impl.body.element.?.document == f.window.document());
+            try testing.expect(f.widget.impl.body.element.?.ownerDocument() == f.window.document());
         }
 
         test "View: MultiDiffEditorWidget renders binary files as a placeholder" {
@@ -604,7 +604,7 @@ pub fn Tests(comptime View: type) type {
             // The binary placeholder body is a DOM subtree on its own surface:
             // the label and Open Diff action are text nodes and the action is
             // a pointer target through the surface hit test.
-            const placeholder_doc = binding.template.body.element.?.document;
+            const placeholder_doc = binding.template.body.element.?.ownerDocument();
             const open_node = findByClass(placeholder_doc.root.?, "diff-binary-open-diff") orelse return error.BinaryPlaceholderNodeMissing;
             const open_text = try open_node.textContentAlloc(testing.allocator);
             defer testing.allocator.free(open_text);

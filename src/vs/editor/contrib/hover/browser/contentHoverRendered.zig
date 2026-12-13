@@ -230,7 +230,7 @@ pub const RenderedContentHover = struct {
             const height = @max(part.height(part.context, content_width), if (actions_width > 0) @as(usize, 2) else 1);
             const element = try doc.createElement(.div);
             _ = try parent.appendChild(element);
-            element.asElement().focusable = true;
+            element.setFocusable(true);
             var index_buffer: [32]u8 = undefined;
             try element.setAttribute("data-hover-part", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
             try element.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(row) }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = @floatFromInt(height) }, .overflow = .hidden });
@@ -249,7 +249,7 @@ pub const RenderedContentHover = struct {
                     if (!enabled) try button.addClass(hover_css.Class.verbosity_action_disabled);
                     _ = try actions.appendChild(button);
                     try button.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(action_index) }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 } });
-                    button.asElement().focusable = enabled;
+                    button.setFocusable(enabled);
                     if (enabled) try button.setAttribute("data-hover-verbosity", if (action_index == 0) "increase" else "decrease");
                     try button.setAttribute("aria-label", if (action_index == 0) "Increase Hover Verbosity Level" else "Decrease Hover Verbosity Level");
                     _ = try button.appendChild(try doc.createText(if (action_index == 0) "+" else "−"));

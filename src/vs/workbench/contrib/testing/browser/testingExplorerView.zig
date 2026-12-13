@@ -398,7 +398,7 @@ pub const TestingExplorerView = struct {
         const list_view = &view.widget.view;
         const total = self.tree.count();
         const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, row_background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
 
         const scroll_top = ui.cell.snap(list_view.scroll_top);
         try self.scroll_view.init(doc, root, .{
@@ -733,16 +733,16 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
 
 /// `root -> scroll view root -> viewport -> content`.
 fn explorerContent(root: *ui.Node) *ui.Node {
-    return root.first_child.?.first_child.?.first_child.?;
+    return root.firstChild().?.firstChild().?.firstChild().?;
 }
 
 fn firstRowLabel(content: *ui.Node) *ui.Node {
-    return content.first_child.?.lastChild().?;
+    return content.firstChild().?.lastChild().?;
 }
 
 fn contentChildren(node: *const ui.Node) usize {
     var count: usize = 0;
-    var child = node.first_child;
+    var child = node.firstChild();
     while (child) |current| : (child = current.next) count += 1;
     return count;
 }

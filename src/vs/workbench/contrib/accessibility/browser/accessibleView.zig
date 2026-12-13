@@ -122,7 +122,7 @@ pub const AccessibleView = struct {
 
     fn mount(self: *AccessibleView, parent: *ui.Node) !void {
         if (self.container != null) return;
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const container = try doc.createElement(.div);
         errdefer container.remove();
         const caption = try doc.createElement(.div);
@@ -163,14 +163,14 @@ pub const AccessibleView = struct {
         try self.buildCaptionDom(caption, width, fg);
         try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
         try self.view.paint();
-        try parent.document.defaultView().?.paintElementInto(container, grid);
+        try parent.ownerDocument().defaultView().?.paintElementInto(container, grid);
     }
 
     /// Builds the upstream caption row: the title, the close button and the
     /// provider actions. Positions come from the owner's existing action
     /// columns; the row is presentation only.
     fn buildCaptionDom(self: *AccessibleView, root: *ui.Node, width: usize, fg: ui.Color) !void {
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const caption = self.title();
         const caption_width = width -| 2;
         try appendTextSpan(doc, root, 1, 0, caption_width, caption[0..@min(caption.len, caption_width)], fg, .{ .bold = true });

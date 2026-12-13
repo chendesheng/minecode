@@ -143,7 +143,7 @@ pub const MultiDiffEditorOpening = struct {
     /// Fresh and restored multi-diff inputs mount the same pane and worker.
     fn createMultiDiffTab(self: *MultiDiffEditorOpening, input: *multi_diff_input.MultiDiffEditorInput, width: usize, height: usize, preserve_focus: bool) !*Tab {
         const services = self.services;
-        const document = (self.opening.part.base.parent orelse return error.ViewNotMounted).document;
+        const document = (self.opening.part.base.parent orelse return error.ViewNotMounted).ownerDocument();
         const instance = try Tab.createElement(document);
         errdefer instance.release();
         const multi = try multi_editor.MultiDiffEditor.create(self.opening.allocator, self.opening.io, input, self.opening.window_events, .{

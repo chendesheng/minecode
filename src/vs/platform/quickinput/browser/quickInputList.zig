@@ -222,7 +222,7 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn render(self: *QuickPickWidget, parent: *ui.Node, picker: *QuickPick, now: i64) !Layout {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const layout = self.computeLayout(picker, doc.cols, doc.rows);
         const opening = !self.controller.visible;
         const root = try self.controller.show(parent);
@@ -308,7 +308,7 @@ pub const QuickPickWidget = struct {
         try self.buildInput(doc, root, inner_x, inner_y, text_width);
         if (self.caps.has(.round)) {
             const focus = try doc.createElement(.div);
-            focus.asElement().pointer_events = false;
+            focus.setPointerEvents(false);
             try focus.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(inner_x) },
@@ -1203,7 +1203,7 @@ pub const QuickPickWidget = struct {
             }
             self.syncInput(picker);
             if (self.controller.container) |container| {
-                const doc = container.document;
+                const doc = container.ownerDocument();
                 if (doc.elementFromPoint(event.x, event.y)) |target| {
                     var mouse = event.*;
                     doc.dispatchMouse(target, &mouse);
@@ -1239,7 +1239,7 @@ pub const QuickPickWidget = struct {
             self.hover_index = index;
             if (self.controller.container) |container| {
                 if (index) |item| {
-                    if (domPartAt(container.document, event.x, event.y, "description") != null) {
+                    if (domPartAt(container.ownerDocument(), event.x, event.y, "description") != null) {
                         self.description_hover.enter(item, x, y);
                         return true;
                     }
@@ -1259,13 +1259,13 @@ pub const QuickPickWidget = struct {
                         // The flex action bar is hit through the retained DOM:
                         // each action/button span carries its index.
                         if (self.controller.container) |container| {
-                            if (domPartIndexAt(container.document, event.x, event.y, "action", "data-action-index")) |action_index| {
+                            if (domPartIndexAt(container.ownerDocument(), event.x, event.y, "action", "data-action-index")) |action_index| {
                                 if (action_index < entry.actions.len) {
                                     if (self.on_action) |callback| callback(self.action_context.?, picker, value, entry.actions[action_index]);
                                     return true;
                                 }
                             }
-                            if (domPartIndexAt(container.document, event.x, event.y, "button", "data-button-index")) |button_index| {
+                            if (domPartIndexAt(container.ownerDocument(), event.x, event.y, "button", "data-button-index")) |button_index| {
                                 if (button_index < entry.buttons.len) {
                                     picker.triggerButton(entry.id, entry.buttons[button_index]);
                                     return true;
@@ -1592,7 +1592,7 @@ const Fingerprint = struct {
 };
 
 fn findPart(node: *ui.Node, part: []const u8) ?*ui.Node {
-    if (node.kind == .element) {
+    if (node.kind() == .element) {
         if (node.getAttribute("data-part")) |value| {
             if (std.mem.eql(u8, value, part)) return node;
         }
@@ -1614,7 +1614,7 @@ fn findClass(node: *ui.Node, class: css.Class) ?*ui.Node {
 }
 
 fn countPart(node: *ui.Node, part: []const u8) usize {
-    var count: usize = if (node.kind == .element and node.getAttribute("data-part") != null and
+    var count: usize = if (node.kind() == .element and node.getAttribute("data-part") != null and
         std.mem.eql(u8, node.getAttribute("data-part").?, part)) 1 else 0;
     var child = node.firstChild();
     while (child) |current| : (child = current.nextSibling()) count += countPart(current, part);
@@ -1638,7 +1638,7 @@ test "QuickPickWidget: focus survives model and viewport changes and returns to 
     const host = try doc.createElement(.div);
     doc.setRoot(host);
     const opener = try doc.createElement(.button);
-    opener.asElement().focusable = true;
+    opener.setFocusable(true);
     _ = try host.appendChild(opener);
     try std.testing.expect(opener.focus());
 
@@ -1660,7 +1660,7 @@ test "QuickPickWidget: focus survives model and viewport changes and returns to 
 
     _ = try widget.render(host, &picker, 0);
     const other = try doc.createElement(.button);
-    other.asElement().focusable = true;
+    other.setFocusable(true);
     _ = try host.appendChild(other);
     try std.testing.expect(other.focus());
     try std.testing.expect(!widget.controller.hide());
@@ -2139,9 +2139,9 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     try std.testing.expect(icon_label.parent != null and icon_label.parent.?.hasClass(css.Class.row));
     try std.testing.expect(action_bar.parent == entry_node);
     const surface = &window;
-    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(entry_node).?.style.display);
-    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(rows_node).?.style.display);
-    try std.testing.expectEqual(ui.Position.static, surface.box_tree.find(action_bar).?.style.position);
+    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(entry_node).?.styleConst().display);
+    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(rows_node).?.styleConst().display);
+    try std.testing.expectEqual(ui.Position.static, surface.box_tree.find(action_bar).?.styleConst().position);
 
     const keycap = findPart(root, "keycap").?;
     const keycap_text = try keycap.textContentAlloc(allocator);

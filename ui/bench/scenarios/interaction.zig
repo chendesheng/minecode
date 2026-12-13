@@ -30,8 +30,8 @@ const State = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
             });
-            line.asElement().focusable = true;
-            line.asElement().tab_index = 0;
+            line.setFocusable(true);
+            try line.setTabIndex(0);
             var buffer: [96]u8 = undefined;
             _ = try line.appendChild(try doc.createText(fixtures.lineText(&buffer, index)));
             _ = try root.appendChild(line);

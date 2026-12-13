@@ -133,6 +133,6 @@ pub const Chrome = struct {
         if (width == 0 or height == 0) return null;
         const root = try self.body.update(x, y, width, height, null);
         root.setPointerEvents(false);
-        return Canvas.init(self.allocator, root.document, root);
+        return Canvas.init(self.allocator, root.ownerDocument(), root);
     }
 };

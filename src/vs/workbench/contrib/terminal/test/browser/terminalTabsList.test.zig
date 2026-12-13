@@ -132,7 +132,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     const active_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 55, .b = 60 });
     try std.testing.expectEqual(hover_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row)]);
     try std.testing.expectEqual(active_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row + 1)]);
-    try std.testing.expectEqual(ui.Pointer.pointer, view.body.element.?.first_child.?.first_child.?.computedStyle().pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, view.body.element.?.firstChild().?.firstChild().?.computedStyle().pointer);
     view.tab_list.hovered = null;
 
     // Splitting the two instances adds a DOM pane divider inside the terminal

@@ -240,7 +240,7 @@ pub const EditorHoverStatusBar = struct {
             const left = advance(width, label_width, &column, &row_offset);
 
             const action_node = try doc.createElement(.div);
-            action_node.asElement().focusable = action.enabled;
+            action_node.setFocusable(action.enabled);
             var index_buffer: [32]u8 = undefined;
             try action_node.setAttribute("data-hover-status-action", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
             try action_node.setStyle(.{

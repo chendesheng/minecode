@@ -142,7 +142,7 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
     container.setHoveredAt(action_x.?, header_y);
     try testing.expect(action_node.isHovered());
     container.clearHover();
-    try testing.expect(parent.document.hoverTarget() == null);
+    try testing.expect(parent.ownerDocument().hoverTarget() == null);
     try testing.expect(!action_node.isHovered());
 
     // A header rebuild (here: activation + focus changes the signature) keeps
@@ -601,11 +601,11 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     // Structure: the first row is a DOM node carrying the ported tree row
     // class, and the row window is the scroll view's content node.
     const body = view.body.element.?;
-    var last: *ui.Node = body.first_child orelse return error.ExpectedBody;
+    var last: *ui.Node = body.firstChild() orelse return error.ExpectedBody;
     while (last.next) |next| last = next;
-    const viewport = last.first_child orelse return error.ExpectedViewport;
-    const content = viewport.first_child orelse return error.ExpectedContent;
-    const row_node = content.first_child orelse return error.ExpectedRow;
+    const viewport = last.firstChild() orelse return error.ExpectedViewport;
+    const content = viewport.firstChild() orelse return error.ExpectedContent;
+    const row_node = content.firstChild() orelse return error.ExpectedRow;
     try testing.expect(std.mem.indexOfScalar(
         u16,
         row_node.classList(),

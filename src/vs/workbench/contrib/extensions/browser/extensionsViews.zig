@@ -586,7 +586,7 @@ pub const ExtensionsListView = struct {
             if (element.parent != parent) _ = try parent.appendChild(element);
             return;
         }
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const root = try doc.createElement(.div);
         errdefer root.remove();
         const holder = try doc.createElement(.div);
@@ -882,7 +882,7 @@ pub const ExtensionsListView = struct {
             try self.empty_body.mount(parent);
         } else {
             self.empty_body.deinit();
-            if (self.list_body.element == null) _ = try parent.document.registerSheet(extensions_css.sheet);
+            if (self.list_body.element == null) _ = try parent.ownerDocument().registerSheet(extensions_css.sheet);
             try self.list_body.mount(parent);
         }
     }
@@ -891,7 +891,7 @@ pub const ExtensionsListView = struct {
     /// DOM body surface instead of painting the grid directly.
     fn renderEmptyMessage(self: *ExtensionsListView, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize, message: []const u8, palette: list_renderer.Colors) !void {
         const root = try self.empty_body.update(x, y, width, height, palette.background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const span = try doc.createElement(.span);
         try span.setStyle(.{
             .position = .absolute,
@@ -924,7 +924,7 @@ pub const ExtensionsListView = struct {
     ) !void {
         self.list.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const root = try self.list_body.layout(x, y, width, height, palette.background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         self.list.view.setDomRenderer(extensionDomRenderer(self));
         try self.list.view.renderDom(doc, root, ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), palette.background);
         try self.list_body.paint(grid);
@@ -964,7 +964,7 @@ pub const ExtensionsListView = struct {
     }
 
     fn renderExtensionTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
-        const doc = container.document;
+        const doc = container.ownerDocument();
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));
         const template = try self.allocator.create(ExtensionDomTemplate);
         errdefer self.allocator.destroy(template);
@@ -1398,7 +1398,7 @@ pub const ExtensionsListView = struct {
     fn renderInput(self: *ExtensionsListView, grid: *ui.CellGrid, width: usize, palette: list_renderer.Colors) !void {
         if (width == 0) return;
         const root = self.search_element orelse return;
-        const doc = root.document;
+        const doc = root.ownerDocument();
         try root.setStyle(.{
             .position = .absolute,
             .width = .{ .percent = 100 },

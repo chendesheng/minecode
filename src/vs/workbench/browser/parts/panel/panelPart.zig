@@ -670,7 +670,7 @@ pub const PanelPart = struct {
     /// terminal renders the same label row through `DragSession.paintImage`.
     fn buildDragImage(self: *PanelPart, id: []const u8) !?ui.CellGrid {
         const descriptor = self.pane.getPaneComposite(id) orelse return null;
-        const doc = if (self.title_element) |element| element.document else return null;
+        const doc = if (self.title_element) |element| element.ownerDocument() else return null;
         var width: usize = 0;
         for (self.title_nodes.items) |tab| {
             if (!std.mem.eql(u8, tab.id, id)) continue;
@@ -760,7 +760,7 @@ pub fn renderTitle(
     part.title_rect = rect;
 
     const parent = part.base.getContainer() orelse return;
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
     part.last_palette = palette;
     const cell_borders = window.cellBorders();
@@ -1021,7 +1021,7 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
 pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     const x = rect.x.snap();
     const root = part.title_element orelse return x;
-    const window = root.document.defaultView() orelse return x;
+    const window = root.ownerDocument().defaultView() orelse return x;
     const last = part.title_nodes.getLastOrNull() orelse return x;
     const box = window.box_tree.find(last.node) orelse return x;
     const row = box.parent orelse return x;

@@ -64,8 +64,9 @@ pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom
 pub fn paintElement(tree: *const box.BoxTree, node: *dom.Node, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
     const element = tree.find(node) orelse return;
     const viewport = Rect{ .w = Unit.fromUsize(grid.cols), .h = Unit.fromUsize(grid.rows) };
-    const parent = ancestorPaint(node.document, element.parent, viewport);
-    try paintBox(node.document, element, grid, parent.style, parent.visibility, parent.hover_visibility, parent.clip, .{
+    const doc = node.ownerDocument();
+    const parent = ancestorPaint(tree, doc, element.parent, viewport);
+    try paintBox(doc, element, grid, parent.style, parent.visibility, parent.hover_visibility, parent.clip, .{
         .cell_borders = tree.cell_borders,
         .capabilities = capabilities,
         .tree = tree,
@@ -77,7 +78,7 @@ const TextCursor = @import("../terminal/screen.zig").TextCursor;
 fn cursorAtBox(doc: *const dom.Document, current: *const LayoutBox, grid: *const CellGrid, clip: Rect) ?TextCursor {
     const cursor = doc.text_cursor orelse return null;
     if (current.owner != cursor.owner) return null;
-    const content = current.content_rect;
+    const content = current.contentRect();
     const x = content.x.add(Unit.fromUsize(cursor.column));
     const bounds = ClipBounds.init(grid, Rect.intersect(content, clip));
     if (x.raw < 0 or content.y.raw < 0 or !bounds.contains(x.snap(), content.y.snap())) return null;
@@ -90,7 +91,7 @@ pub fn focusedTextCursor(tree: *const box.BoxTree, doc: *const dom.Document, gri
     if (doc.focusedElement() != cursor.owner) return null;
     const current = tree.find(cursor.owner) orelse return null;
     const viewport = Rect{ .w = Unit.fromUsize(grid.cols), .h = Unit.fromUsize(grid.rows) };
-    const state = ancestorPaint(doc, current, viewport);
+    const state = ancestorPaint(tree, doc, current, viewport);
     if (state.visibility != .visible) return null;
     return cursorAtBox(doc, current, grid, state.clip);
 }
@@ -103,22 +104,24 @@ const ChildPaint = struct {
     clip: Rect,
 };
 
-fn ancestorPaint(doc: *const dom.Document, ancestor: ?*const LayoutBox, viewport: Rect) ChildPaint {
+fn ancestorPaint(tree: *const box.BoxTree, doc: *const dom.Document, ancestor: ?*const LayoutBox, viewport: Rect) ChildPaint {
     const current = ancestor orelse return .{ .clip = viewport };
-    const parent = ancestorPaint(doc, current.parent, viewport);
-    return childPaint(doc, current, parent.style, parent.hover_visibility, parent.clip);
+    const parent = ancestorPaint(tree, doc, current.parent, viewport);
+    return childPaint(tree, doc, current, parent.style, parent.hover_visibility, parent.clip);
 }
 
-fn childPaint(doc: *const dom.Document, current: *const LayoutBox, inherited: PaintStyle, hover_visibility: ?style_mod.Visibility, clip: Rect) ChildPaint {
-    const style = &current.style;
-    const anonymous = current.kind == .anonymous_inline or
-        current.kind == .anonymous_flex_item;
-    var base = if (hasPaintDelta(&current.paint_delta))
-        mergeTextStyle(inherited, current.paint_delta)
+fn childPaint(tree: *const box.BoxTree, doc: *const dom.Document, current: *const LayoutBox, inherited: PaintStyle, hover_visibility: ?style_mod.Visibility, clip: Rect) ChildPaint {
+    const elem = current.asElementConst();
+    const style = &elem.style;
+    const kind = current.kind();
+    const anonymous = kind == .anonymous_inline or
+        kind == .anonymous_flex_item;
+    var base = if (current.bits.has_paint_delta)
+        mergeTextStyle(inherited, tree.paintDeltaFor(current))
     else
         inherited;
     if (!anonymous) base = mergeStyle(base, style);
-    const hover = if (current.kind == .element and doc.hover_target != null)
+    const hover = if (kind == .element and doc.hover_target != null)
         hoverStyleOf(current.owner)
     else
         null;
@@ -132,7 +135,7 @@ fn childPaint(doc: *const dom.Document, current: *const LayoutBox, inherited: Pa
         .hover_visibility = child_hover_visibility,
         .clip = switch (style.overflow) {
             .visible => clip,
-            .hidden, .clip => Rect.intersect(clip, current.padding_rect),
+            .hidden, .clip => Rect.intersect(clip, elem.padding_rect),
         },
     };
 }
@@ -212,34 +215,43 @@ fn paintBoxContent(
 ) !void {
     if (clip.isEmpty()) return;
 
-    switch (current.kind) {
+    switch (current.kind()) {
         .text => {
             if ((hover_visibility orelse inherited_visibility) == .hidden) return;
-            const paint = current.paint_ref orelse &current.paint;
-            var own = if (hasPaintDelta(&current.paint_delta))
-                mergeTextStyle(inherited, current.paint_delta)
+            const text_box = current.asTextConst();
+            var own = if (current.bits.has_paint_delta)
+                mergeTextStyle(inherited, borders.tree.paintDeltaFor(current))
             else
                 inherited;
-            if (hasPaintDelta(paint)) own = mergeTextStyle(own, paint.*);
-            // Backgrounds are not inherited in CSS. A text run with no
-            // background of its own sits on whatever the cell already shows;
-            // this is what lets a transparent label over a filled panel keep
-            // the panel color instead of punching a hole with the root's.
-            const keep_background = paint.background == null;
-            if (!current.has_text_layout) {
-                drawSelectableText(doc, current, grid, .{ .text = current.text orelse "", .x = current.rect.x, .y = current.rect.y }, own, keep_background, clip);
+            var keep_background = true;
+            if (text_box.paint_ref) |paint| {
+                if (hasPaintDelta(paint)) own = mergeTextStyle(own, paint.*);
+                // Backgrounds are not inherited in CSS. A text run with no
+                // background of its own sits on whatever the cell already shows;
+                // this is what lets a transparent label over a filled panel keep
+                // the panel color instead of punching a hole with the root's.
+                keep_background = paint.background == null;
+            }
+            if (!current.bits.has_text_layout) {
+                drawSelectableText(doc, current, grid, .{ .text = text_box.text, .x = current.rect.x, .y = current.rect.y }, own, keep_background, clip);
             } else {
-                for (current.text_fragments) |fragment| {
+                for (text_box.text_fragments) |fragment| {
                     drawSelectableText(doc, current, grid, fragment, own, keep_background, clip);
                 }
             }
         },
         .initial_containing_block, .element, .anonymous_inline, .anonymous_flex_item => {
-            const style = &current.style;
+            const elem = current.asElementConst();
+            const style = &elem.style;
             if (style.display == .none or style.display == .contents) return;
 
             const rect = current.rect;
-            const state = childPaint(doc, current, inherited, hover_visibility, clip);
+            // Early clip culling: a clipping box with no inline fragments and
+            // no replaced image whose border box does not intersect the active
+            // clip cannot paint itself or any clipped descendant.
+            if (style.overflow != .visible and elem.inline_fragments.len == 0 and !current.bits.has_image and Rect.intersect(rect, clip).isEmpty()) return;
+
+            const state = childPaint(borders.tree, doc, current, inherited, hover_visibility, clip);
             const own = state.style;
             const hover = state.hover;
             const visibility = state.visibility;
@@ -247,15 +259,16 @@ fn paintBoxContent(
             // A hidden box keeps its layout and hit box but paints only its
             // descendants that override visibility back to visible.
             if (visible) {
-                const paints_background = style.background != null or (style.reverse orelse false) or
+                const paints_background = style.background != null or (style.reverse() orelse false) or
                     (hover != null and (hover.?.background != null or (hover.?.reverse orelse false)));
                 const border = style_mod.borderWidthsPtr(style);
+                const cell_border_edges = if (borders.cell_borders) borders.tree.cellBorderFor(current) else style_mod.Edges{};
                 const border_color = if (hover) |value|
                     value.border_color orelse style.border_color
                 else
                     style.border_color;
-                if (current.inline_fragments.len > 0) {
-                    for (current.inline_fragments) |fragment| {
+                if (elem.inline_fragments.len > 0) {
+                    for (elem.inline_fragments) |fragment| {
                         const fragment_rect = Rect{
                             .x = fragment.x,
                             .y = fragment.y,
@@ -266,9 +279,9 @@ fn paintBoxContent(
                             const fill = Rect.intersect(fragment_rect, clip);
                             grid.fillLayoutRect(fill, own);
                         }
-                        if (style.background_pattern == .diagonal) drawDiagonalFill(grid, Rect.intersect(fragment_rect, clip), own);
+                        if (style.backgroundPattern() == .diagonal) drawDiagonalFill(grid, Rect.intersect(fragment_rect, clip), own);
                         if (borders.cell_borders) {
-                            drawCellBorder(grid, fragment_rect, current.cell_border, style.border_style, border_color, own, clip);
+                            drawCellBorder(grid, fragment_rect, cell_border_edges, style.border_style, border_color, own, clip);
                         } else {
                             drawBorder(grid, fragment_rect, border, border_color, own, clip, style.border_style == .rounded);
                         }
@@ -278,7 +291,7 @@ fn paintBoxContent(
                     // In cell-border mode the style border is zeroed during box
                     // derivation; the protocol edges live on `cell_border`, and
                     // a rounded box still uses the native rounded frame.
-                    const frame_border = if (borders.cell_borders) current.cell_border else border;
+                    const frame_border = if (borders.cell_borders) cell_border_edges else border;
                     const want_rounded_frame = round and borders.capabilities.has(.round) and
                         frame_border.left.raw > 0 and frame_border.right.raw > 0 and
                         frame_border.top.raw > 0 and frame_border.bottom.raw > 0;
@@ -290,13 +303,13 @@ fn paintBoxContent(
                     if (paints_background) {
                         grid.fillLayoutRect(fill, own);
                     }
-                    if (style.background_pattern == .diagonal) drawDiagonalFill(grid, Rect.intersect(rect, clip), own);
+                    if (style.backgroundPattern() == .diagonal) drawDiagonalFill(grid, Rect.intersect(rect, clip), own);
                     if (rounded_frame) |frame| {
                         if (paints_background) grid.clearLayoutBordersRect(rect);
                         const stroke = cellBorderStroke(frame_border.top, border_color, own);
                         frame.paint(grid, borders.capabilities, stroke.color);
                     } else if (borders.cell_borders) {
-                        drawCellBorder(grid, rect, current.cell_border, style.border_style, border_color, own, clip);
+                        drawCellBorder(grid, rect, cell_border_edges, style.border_style, border_color, own, clip);
                     } else {
                         drawBorder(grid, rect, border, border_color, own, clip, round);
                     }
@@ -307,17 +320,17 @@ fn paintBoxContent(
 
             // Table rules, horizontal rules and disclosure markers belong to
             // the element's box, outside its selectable text children.
-            if (visible and current.text_fragments.len != 0) {
+            if (visible and current.bits.has_decoration_fragments and !child_clip.isEmpty()) {
                 var decoration = own;
                 if (style.border_color) |color| decoration.fg = cell.packColor(color);
-                for (current.text_fragments) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip);
+                for (borders.tree.decorationFragmentsFor(current)) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip);
             }
 
-            if (visible and style.display == .list_item) if (borders.tree.list_markers.get(current)) |marker| {
+            if (visible and style.display == .list_item and !child_clip.isEmpty()) if (borders.tree.list_markers.get(current)) |marker| {
                 drawSelectableText(doc, current, grid, .{
                     .text = marker.text,
-                    .x = current.content_rect.x.sub(marker.width),
-                    .y = current.content_rect.y.add(marker.line_offset),
+                    .x = elem.content_rect.x.sub(marker.width),
+                    .y = elem.content_rect.y.add(marker.line_offset),
                     .width = marker.width,
                 }, own, true, child_clip);
             };
@@ -326,31 +339,41 @@ fn paintBoxContent(
             // Source-loaded images upload lazily here and declare the terminal
             // placement for the box's rendered cell grid, the way a browser
             // resolves the image resource before drawing it.
-            if (current.image) |image| {
+            if (current.bits.has_image) if (borders.tree.imageFor(current)) |box_img| {
+                const image = box_img.image;
                 if (visible) {
-                    if (current.image_entry) |entry| {
+                    if (box_img.entry) |entry| {
                         const image_id = try doc.images.ensureUploaded(entry);
                         if (image_id != 0) {
                             try doc.images.ensurePlaced(
                                 entry,
-                                current.content_rect.w.snap(),
-                                current.content_rect.h.snap(),
+                                elem.content_rect.w.snap(),
+                                elem.content_rect.h.snap(),
                             );
-                            try paintImage(grid, current.content_rect, .{
+                            try paintImage(grid, elem.content_rect, .{
                                 .image_id = image_id,
                                 .width = image.width,
                                 .height = image.height,
                             }, own, clip);
                         }
                     } else {
-                        try paintImage(grid, current.content_rect, image, own, clip);
+                        try paintImage(grid, elem.content_rect, image, own, clip);
                     }
                 }
                 return;
-            }
+            };
 
-            for (borders.tree.paintOrder(current)) |child| {
-                try paintBox(doc, child, grid, own, visibility, state.hover_visibility, child_clip, borders);
+            if (!child_clip.isEmpty()) {
+                if (borders.tree.paintOrderOverride(current)) |ordered| {
+                    for (ordered) |child| {
+                        try paintBox(doc, child, grid, own, visibility, state.hover_visibility, child_clip, borders);
+                    }
+                } else {
+                    var child = elem.first_child;
+                    while (child) |c| : (child = c.next) {
+                        try paintBox(doc, c, grid, own, visibility, state.hover_visibility, child_clip, borders);
+                    }
+                }
             }
         },
     }
@@ -438,20 +461,22 @@ fn mergeStyle(base: PaintStyle, style: *const Style) PaintStyle {
     var result = base;
     if (style.color) |color| result.fg = cell.packColor(color);
     if (style.background) |color| result.bg = cell.packColor(color);
-    if (style.bold) |on| result.attrs = setAttr(result.attrs, cell.Attr.bold, on);
-    if (style.italic) |on| result.attrs = setAttr(result.attrs, cell.Attr.italic, on);
-    if (style.underline) |on| {
-        if (on) {
-            applyUnderline(&result, style.underline_style orelse .single);
-        } else {
-            result.attrs &= ~(cell.Attr.underline | cell.Attr.underline_style_mask);
+    if (!style.paint_flags.isEmpty()) {
+        if (style.bold()) |on| result.attrs = setAttr(result.attrs, cell.Attr.bold, on);
+        if (style.italic()) |on| result.attrs = setAttr(result.attrs, cell.Attr.italic, on);
+        if (style.underline()) |on| {
+            if (on) {
+                applyUnderline(&result, style.underlineStyle() orelse .single);
+            } else {
+                result.attrs &= ~(cell.Attr.underline | cell.Attr.underline_style_mask);
+            }
+        } else if (style.underlineStyle()) |underline_style| {
+            if ((result.attrs & cell.Attr.underline) != 0) applyUnderline(&result, underline_style);
         }
-    } else if (style.underline_style) |underline_style| {
-        if ((result.attrs & cell.Attr.underline) != 0) applyUnderline(&result, underline_style);
+        if (style.strikethrough()) |on| result.attrs = setAttr(result.attrs, cell.Attr.strikethrough, on);
+        if (style.isDim()) |on| result.attrs = setAttr(result.attrs, cell.Attr.dim, on);
+        if (style.reverse()) |on| result.attrs = setAttr(result.attrs, cell.Attr.inverse, on);
     }
-    if (style.strikethrough) |on| result.attrs = setAttr(result.attrs, cell.Attr.strikethrough, on);
-    if (style.dim) |on| result.attrs = setAttr(result.attrs, cell.Attr.dim, on);
-    if (style.reverse) |on| result.attrs = setAttr(result.attrs, cell.Attr.inverse, on);
     return result;
 }
 
@@ -459,7 +484,7 @@ fn mergeStyle(base: PaintStyle, style: *const Style) PaintStyle {
 /// does not opt in or is outside the current hover chain.
 fn hoverStyleOf(owner: ?*dom.Node) ?style_mod.HoverStyle {
     const node = owner orelse return null;
-    if (!node.isElement()) return null;
+    if (!node.hasRareData() or !node.isElement()) return null;
     const hover = node.hoverStyle() orelse return null;
     if (!node.isHovered()) return null;
     return hover;
@@ -791,7 +816,7 @@ fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid:
     var owner = current.owner;
     const selectable = if (owner) |node| node.computedStyle().user_select != .none else false;
     while (owner) |node| : (owner = node.parent) {
-        const rare = node.rare orelse continue;
+        const rare = node.rareData() orelse continue;
         if (node.isSelectableTextRow() and !selectable) return;
         if ((selectable and rare.text_selection != null) or rare.text_flash != null) {
             const rect = layoutRectForOwner(current, node);

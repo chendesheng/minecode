@@ -1210,7 +1210,7 @@ pub const SearchView = struct {
     pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
         self.header_rows = @intFromBool(show_header);
         try self.body.mount(parent);
-        if (parent.document.defaultView()) |window| try window.ensureLayout();
+        if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
         const origin = parent.boundingRect();
         try self.widget.render(parent, rect.x.snap() -| origin.x.snap(), rect.y.snap() + self.header_rows -| origin.y.snap(), rect.w.snap(), rect.h.snap() -| self.header_rows);
     }
@@ -1247,7 +1247,7 @@ pub const SearchView = struct {
         try self.mount(parent, rect, options.show_header);
 
         const root = try self.body.update(x, y, width, height, background);
-        const doc = root.document;
+        const doc = root.ownerDocument();
         _ = try doc.registerSheet(css.sheet);
 
         if (self.header_rows > 0) {
@@ -1402,7 +1402,7 @@ pub const SearchView = struct {
             }
         }
 
-        try parent.document.defaultView().?.paintElementInto(self.widget.element.?, grid);
+        try parent.ownerDocument().defaultView().?.paintElementInto(self.widget.element.?, grid);
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };

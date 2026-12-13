@@ -41,7 +41,7 @@ test "StatusbarItem: update, glyphs, command and tooltip" {
     try std.testing.expectEqualStrings("arg", item.command().?.arguments[0]);
 
     const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{});
-    try std.testing.expectEqualStrings("Zig", nodes.text.asText().data);
+    try std.testing.expectEqualStrings("Zig", nodes.text.textData());
     try std.testing.expect(nodes.label.style().display == .flex);
     try std.testing.expect(nodes.label.style().overflow == .hidden);
 }
@@ -81,18 +81,18 @@ test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-the
     item.setTheme(.{ .icons = presentation.interface() });
 
     const nerd_nodes = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("\u{ea62} repo \u{ea68} main \u{ea77}", nerd_nodes.text.asText().data);
+    try std.testing.expectEqualStrings("\u{ea62} repo \u{ea68} main \u{ea77}", nerd_nodes.text.textData());
 
     // Pinned repo, lock, cloud-upload, loading, modifiers and escaped markers.
     item.update(.{ .name = "SCM", .text = "$(repo-pinned) $(lock) $(cloud-upload) $(loading~spin) $(sync~spin) \\$(sync)" });
     const more_nerd = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("\u{eba0} \u{ea75} \u{eac3} \u{eb19} \u{ea77} $(sync)", more_nerd.text.asText().data);
+    try std.testing.expectEqualStrings("\u{eba0} \u{ea75} \u{eac3} \u{eb19} \u{ea77} $(sync)", more_nerd.text.textData());
 
     // Plain mode falls back to plain terminal glyphs and collapses empty unknown icons.
     presentation.font_mode = .plain;
     item.update(.{ .name = "SCM", .text = "$(repo) repo $(git-branch-conflicts) main! $(sync) $(unknown-icon) ok" });
     const plain_nodes = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("\u{25a3} repo \u{2387}! main! \u{21bb} ok", plain_nodes.text.asText().data);
+    try std.testing.expectEqualStrings("\u{25a3} repo \u{2387}! main! \u{21bb} ok", plain_nodes.text.textData());
 
     // Product icon theme overrides take precedence over built-in Nerd Font artwork.
     var product_theme = product_theme_mod.ProductIconThemeData.init(allocator);
@@ -102,5 +102,5 @@ test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-the
     presentation.product_theme = &product_theme;
     item.update(.{ .name = "Branch", .text = "$(git-branch) main" });
     const themed_nodes = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("\u{ec6f} main", themed_nodes.text.asText().data);
+    try std.testing.expectEqualStrings("\u{ec6f} main", themed_nodes.text.textData());
 }

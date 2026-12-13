@@ -16,12 +16,12 @@ const list = picker.list;
 const freeEntries = picker.freeEntries;
 
 fn findText(node: *ui.Node, needle: []const u8) ?*ui.Node {
-    switch (node.kind) {
+    switch (node.kind()) {
         .text => {
-            if (std.mem.eql(u8, node.asText().data, needle)) return node;
+            if (std.mem.eql(u8, node.textData(), needle)) return node;
         },
         .element => {
-            var child = node.first_child;
+            var child = node.firstChild();
             while (child) |current| : (child = current.next) {
                 if (findText(current, needle)) |found| return found;
             }
@@ -132,7 +132,7 @@ test "breadcrumbsPicker: file tree expands folders inline" {
 
     // The DOM subtree has one frame and one text span per visible glyph/label.
     const layer = file_picker.rootNode() orelse return error.TestUnexpectedResult;
-    const frame = layer.first_child orelse return error.TestUnexpectedResult;
+    const frame = layer.firstChild() orelse return error.TestUnexpectedResult;
     try std.testing.expect(frame.next == null);
     const icon_col = std.mem.indexOfScalar(u32, grid.cluster[grid.index(0, frame_y + 1)..][0..grid.cols], 0xE65D) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(frame_x + 3, icon_col);

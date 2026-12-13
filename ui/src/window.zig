@@ -244,7 +244,7 @@ pub const Window = struct {
 
     /// Paints a mounted element over native cell content in window coordinates.
     pub fn paintElementInto(self: *Window, element: *dom.Node, target: *cell.CellGrid) !void {
-        std.debug.assert(element.document == &self.doc);
+        std.debug.assert(element.ownerDocument() == &self.doc);
         try self.ensureLayout();
         self.resolveHover();
         try paint.paintElement(self.box_tree, element, target, self.border_capabilities);
@@ -347,7 +347,7 @@ pub const Window = struct {
     fn activationControl(target: *dom.Node) ?*dom.Node {
         var current: ?*dom.Node = target;
         while (current) |node| : (current = node.parent) {
-            if (node.isElement() and (node.asElement().tag == .button or node.isCheckbox() or (node.isSummary() and node.asElement().focusable))) return node;
+            if (node.isElement() and (node.tag() == .button or node.isCheckbox() or (node.isSummary() and node.isFocusableFlag()))) return node;
         }
         return null;
     }
@@ -367,7 +367,7 @@ pub const Window = struct {
 
     fn controlId(node: *dom.Node) ControlId {
         if (node.getAttribute("id")) |id| return .{ .id_hash = std.hash.Wyhash.hash(0, id) };
-        return .{ .node = .{ .address = node, .generation = node.document.generation } };
+        return .{ .node = .{ .address = node, .generation = node.ownerDocument().generation } };
     }
 
     /// The computed mouse pointer shape under a viewport cell, or null when no

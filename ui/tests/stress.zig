@@ -186,8 +186,8 @@ test "stress: 120-line wrapped paragraph produces linear fragments" {
 
     try surface.paintFrame();
     const text_box = surface.box_tree.find(paragraph.firstChild().?).?;
-    try std.testing.expect(text_box.text_fragments.len > 20);
-    try std.testing.expectEqual(@as(usize, 1), surface.box_tree.find(paragraph).?.children.items.len);
+    try std.testing.expect(text_box.asTextConst().text_fragments.len > 20);
+    try std.testing.expectEqual(@as(usize, 1), surface.box_tree.find(paragraph).?.childCount());
     try std.testing.expect(text_box.rect.h.toFloat() >= 20);
 }
 
@@ -231,7 +231,7 @@ test "stress: 500-row focus and hit-test traversal" {
     for (0..500) |index| {
         var buffer: [64]u8 = undefined;
         lines[index] = try row(doc, root, index, lineText(&buffer, index), null);
-        lines[index].asElement().focusable = true;
+        lines[index].setFocusable(true);
     }
     try surface.paintFrame();
 

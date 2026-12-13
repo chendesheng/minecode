@@ -367,9 +367,9 @@ pub const TerminalTabbedView = struct {
 
         const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, null);
         root.setPointerEvents(false);
-        if (self.dom_signature != signature or root.first_child == null) {
+        if (self.dom_signature != signature or root.firstChild() == null) {
             root.clearChildren();
-            const doc = root.document;
+            const doc = root.ownerDocument();
             const origin_x = rect.x.snap();
             const origin_y = rect.y.snap();
             if (l.sash_x) |sash| {

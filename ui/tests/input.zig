@@ -78,8 +78,8 @@ test "input: Shift+Tab moves focus backward and Alt+Shift+Z keeps focus" {
     doc.setRoot(root);
     const first = try root.appendChild(try doc.createElement(.div));
     const second = try root.appendChild(try doc.createElement(.div));
-    first.asElement().focusable = true;
-    second.asElement().focusable = true;
+    first.setFocusable(true);
+    second.setFocusable(true);
     try std.testing.expect(second.focus());
 
     var keys = try decodeKeys(allocator, "\x1b[Z\x1bZ");

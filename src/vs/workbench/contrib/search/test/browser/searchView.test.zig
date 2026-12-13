@@ -174,11 +174,11 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     // the first result row is the file row with its ported CSS class.
     const body = search_view.body.element.?;
     try std.testing.expectEqual(parent, body.parent.?);
-    var last: *ui.Node = body.first_child orelse return error.ExpectedBody;
+    var last: *ui.Node = body.firstChild() orelse return error.ExpectedBody;
     while (last.next) |next| last = next;
-    const viewport = last.first_child orelse return error.ExpectedViewport;
-    const content = viewport.first_child orelse return error.ExpectedContent;
-    const file_row = content.first_child orelse return error.ExpectedRow;
+    const viewport = last.firstChild() orelse return error.ExpectedViewport;
+    const content = viewport.firstChild() orelse return error.ExpectedContent;
+    const file_row = content.firstChild() orelse return error.ExpectedRow;
     try std.testing.expect(std.mem.indexOfScalar(
         u16,
         file_row.classList(),

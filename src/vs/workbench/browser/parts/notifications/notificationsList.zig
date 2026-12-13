@@ -117,7 +117,7 @@ pub const NotificationsList = struct {
         self.frame_origin_y = origin_y;
         self.links.clearRetainingCapacity();
         const root = self.dom_root orelse create: {
-            const node = try parent.document.createElement(.div);
+            const node = try parent.ownerDocument().createElement(.div);
             node.setPointerEvents(false);
             self.dom_root = node.retain();
             break :create node;
@@ -137,7 +137,7 @@ pub const NotificationsList = struct {
 
     pub fn endFrame(self: *NotificationsList, grid: *ui.CellGrid) !void {
         const root = self.dom_root orelse return;
-        const window = root.document.defaultView().?;
+        const window = root.ownerDocument().defaultView().?;
         try window.paintElementInto(root, grid);
         // Use the actual inline fragments, not character counts or the
         // bounding rectangle of a multiline link. Keep the original keyboard
@@ -145,7 +145,7 @@ pub const NotificationsList = struct {
         var inserted: usize = 0;
         for (self.links.items) |link| {
             const text_box = window.box_tree.find(link.node) orelse continue;
-            for (text_box.text_fragments) |fragment| {
+            for (text_box.asTextConst().text_fragments) |fragment| {
                 const x = fragment.x.toFloat();
                 const y = fragment.y.toFloat();
                 const right = @min(x + fragment.width.toFloat(), link.clip.floatRight());
@@ -174,7 +174,7 @@ pub const NotificationsList = struct {
     fn appendBox(self: *NotificationsList, bounds: ui.Rect, background: ui.Color, foreground: ui.Color, bold: bool) !?*ui.Node {
         if (bounds.floatW() <= 0 or bounds.floatH() <= 0) return null;
         const root = self.dom_root orelse return null;
-        const doc = root.document;
+        const doc = root.ownerDocument();
         const left = bounds.x.snap() -| self.frame_origin_x;
         const top = bounds.y.snap() -| self.frame_origin_y;
         const node = try doc.createElement(.div);
@@ -251,7 +251,7 @@ pub const NotificationsList = struct {
         const fg = color(theme, "notificationCenterHeader.foreground", .{ 204, 204, 204 });
         const bg = color(theme, "notificationCenterHeader.background", .{ 48, 48, 48 });
         const row = (try self.appendBox(bounds, bg, fg, true)) orelse return;
-        const doc = self.dom_root.?.document;
+        const doc = self.dom_root.?.ownerDocument();
         const x = bounds.x.snap();
         const y = bounds.y.snap();
         const icons = [_]struct { icon: []const u8, action: Action }{
@@ -291,7 +291,7 @@ pub const NotificationsList = struct {
         const fg = color(theme, "notifications.foreground", .{ 204, 204, 204 });
         const bg = if (focused) color(theme, "list.focusBackground", .{ 41, 55, 69 }) else color(theme, "notifications.background", .{ 37, 37, 38 });
         const row = (try self.appendBox(bounds, bg, fg, false)) orelse return;
-        const doc = self.dom_root.?.document;
+        const doc = self.dom_root.?.ownerDocument();
         try self.add(item, .row, bounds);
 
         const severity_color = switch (item.severity) {
@@ -315,7 +315,7 @@ pub const NotificationsList = struct {
             try message.setStyleField(.top, .{ .cells = 0 });
             try message.setStyleField(.height, .{ .cells = @floatFromInt(message_rows) });
             _ = try row.appendChild(message);
-            var child = message.first_child;
+            var child = message.firstChild();
             for (item.message.linked_text.nodes, 0..) |node, node_index| {
                 const text = child orelse break;
                 child = text.next;

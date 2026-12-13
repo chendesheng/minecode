@@ -305,7 +305,7 @@ pub const SearchWidget = struct {
     pub fn render(self: *SearchWidget, parent: *ui.Node, left: usize, top: usize, width: usize, height: usize) !void {
         const layout = self.computeLayout();
         self.layout = layout;
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const root = self.element orelse create: {
             _ = try doc.registerSheet(css.sheet);
             _ = try doc.registerSheet(search_editor_css.sheet);
@@ -331,7 +331,7 @@ pub const SearchWidget = struct {
         self.last_render_signature = null;
         self.nodes = @splat(null);
         self.controls = @splat(null);
-        const previous = root.first_child;
+        const previous = root.firstChild();
         const content = try appendElement(doc, root, null, .{ .position = .relative, .width = .{ .percent = 100 }, .height = cells(layout.height) });
         errdefer content.remove();
         if (self.editor_mode) try root.addClass(search_editor_css.Class.search_editor);
@@ -410,7 +410,7 @@ pub const SearchWidget = struct {
     }
 
     fn mountInput(box: *ui.InputBox, holder: *ui.Node, width: usize) !*ui.Node {
-        const node = if (box.currentNode()) |node| node else try box.build(holder.document, width);
+        const node = if (box.currentNode()) |node| node else try box.build(holder.ownerDocument(), width);
         _ = try holder.appendChild(node);
         try box.render(width);
         return node;
@@ -561,7 +561,7 @@ pub const SearchWidget = struct {
         switch (placement) {
             .left => {},
             .end => |container| {
-                var placed = node.style().*;
+                var placed = node.style();
                 const width = placed.width.?.cells;
                 placed.left = .{ .cells = @as(f32, @floatFromInt(container)) - width };
                 try node.setStyle(placed);
@@ -576,7 +576,7 @@ pub const SearchWidget = struct {
     }
 
     fn renderButton(self: *SearchWidget, button: *ui.Node, control: Control, icon: []const u8, checked: bool, enabled: bool) !void {
-        var style = button.style().*;
+        var style = button.style();
         style.display = .flex;
         style.align_items = .center;
         style.justify_content = .center;
@@ -606,10 +606,10 @@ pub const SearchWidget = struct {
 
     pub fn clearHover(self: *SearchWidget) void {
         const root = self.element orelse return;
-        var target = root.document.hover_target;
+        var target = root.ownerDocument().hover_target;
         while (target) |node| : (target = node.parent) {
             if (node == root) {
-                _ = root.document.clearHover();
+                _ = root.ownerDocument().clearHover();
                 return;
             }
         }
@@ -618,12 +618,12 @@ pub const SearchWidget = struct {
     pub fn pointerAt(self: *SearchWidget, x: usize, y: usize) ui.Pointer {
         const root = self.element orelse return .default;
         const origin = root.boundingRect();
-        return (root.document.defaultView().?.pointerAt(origin.x.snap() + x, origin.y.snap() + y) catch null) orelse .default;
+        return (root.ownerDocument().defaultView().?.pointerAt(origin.x.snap() + x, origin.y.snap() + y) catch null) orelse .default;
     }
 
     pub fn handleMouse(self: *SearchWidget, local_x: usize, local_y: usize, local_event: *ui.MouseEvent) bool {
         const root = self.element orelse return false;
-        const surface = root.document.defaultView().?;
+        const surface = root.ownerDocument().defaultView().?;
         const origin = root.boundingRect();
         const x = origin.x.snap() + local_x;
         const y = origin.y.snap() + local_y;

@@ -130,10 +130,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
             const self: *Self = @fieldParentPtr("base", base);
             const css = @import("../../workbenchCss.zig");
-            const container = try parent.document.createElement(.div);
+            const container = try parent.ownerDocument().createElement(.div);
             try container.addClass(css.editor_group.Class.grid_view_container);
             _ = try parent.appendChild(container);
-            const grid_element = try parent.document.createElement(.div);
+            const grid_element = try parent.ownerDocument().createElement(.div);
             try grid_element.addClass(css.gridview.Class.monaco_grid_view);
             _ = try container.appendChild(grid_element);
             self.grid_element = grid_element;

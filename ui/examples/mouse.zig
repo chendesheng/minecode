@@ -223,7 +223,7 @@ const App = struct {
             const selected = item_index < items.len and self.isSelected(item_index);
 
             const hovered = item_index < items.len and self.hovered == item_index;
-            var row_style = row.box.style().*;
+            var row_style = row.box.style();
             row_style.background = if (selected) accent else if (hovered) hover_background else null;
             row.box.setStyle(row_style) catch {};
 

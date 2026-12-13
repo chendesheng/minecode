@@ -5,8 +5,8 @@ const style = @import("../style/style.zig");
 
 pub const Button = struct {
     pub fn create(parent: *dom.Node, label: []const u8, normal: style.Style, hover: style.Color, action: dom.Listener) !*dom.Node {
-        const node = try parent.document.createElement(.button);
-        node.asElement().focusable = true;
+        const node = try parent.ownerDocument().createElement(.button);
+        node.setFocusable(true);
         try node.setAttribute("role", "button");
         try node.setAttribute("aria-label", label);
         try node.setStyle(normal);
@@ -29,6 +29,6 @@ pub const Button = struct {
         event.stopPropagation();
         const node: *dom.Node = @ptrCast(@alignCast(ctx.?));
         var click = dom.MouseEvent{ .kind = .click, .button = .left };
-        node.document.dispatchMouse(node, &click);
+        node.ownerDocument().dispatchMouse(node, &click);
     }
 };

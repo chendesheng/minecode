@@ -197,7 +197,7 @@ pub const Select = struct {
     pub fn isOpen(self: *const Select) bool {
         if (!self.open) return false;
         const popup = self.currentPopup() orelse return false;
-        const root = popup.document.root orelse return false;
+        const root = popup.ownerDocument().root orelse return false;
         return popup.parent == root;
     }
 
@@ -260,12 +260,12 @@ pub const Select = struct {
             self.focused = false;
             self.closePopup();
             if (self.currentElement()) |element| {
-                element.asElement().focusable = false;
+                element.setFocusable(false);
                 element.setDisabled(true) catch {};
                 element.blur();
             }
         } else if (self.currentElement()) |element| {
-            element.asElement().focusable = true;
+            element.setFocusable(true);
             element.setDisabled(false) catch {};
         }
         self.updateRootStyle();
@@ -278,7 +278,7 @@ pub const Select = struct {
         self.width = @max(width, 1);
 
         const root = try doc.createElement(.select);
-        root.asElement().focusable = self.enabled;
+        root.setFocusable(self.enabled);
         if (!self.enabled) try root.setAttribute("disabled", "");
         try root.setStyle(self.rootStyle());
         self.releaseControl();
@@ -447,7 +447,7 @@ pub const Select = struct {
     /// properties are preserved.
     fn updateRootStyle(self: *Select) void {
         const element = self.currentElement() orelse return;
-        var style = element.style().*;
+        var style = element.style();
         if (!self.borderless) {
             style.border_color = if (self.focused)
                 self.focus_border_color orelse self.border_color
@@ -502,7 +502,7 @@ pub const Select = struct {
     /// Mirror a changed option list into the already-built select without
     /// rebuilding the whole control.
     fn rebuildLiveOptions(self: *Select, element: *Node) !void {
-        const doc = element.document;
+        const doc = element.ownerDocument();
         for (self.option_nodes.items) |node| {
             node.remove();
             node.release();
@@ -656,7 +656,7 @@ pub const Select = struct {
         if (self.isOpen()) return true;
         if (self.open) self.closePopup();
         const element = self.currentElement() orelse return false;
-        const doc = element.document;
+        const doc = element.ownerDocument();
         const root = doc.root orelse return false;
         if (!isInclusiveAncestor(root, element)) return false;
         if (self.items.items.len == 0) return false;
@@ -825,7 +825,7 @@ pub const Select = struct {
 
     fn appendDetails(self: *Select, popup: *Node) !void {
         if (self.detail_rows == 0) return;
-        const details = try popup.document.createElement(.div);
+        const details = try popup.ownerDocument().createElement(.div);
         try details.setStyle(.{
             .height = .{ .cells = @floatFromInt(self.detail_rows) },
             .padding = .{ .left = 1, .right = 1 },
@@ -868,7 +868,7 @@ pub const Select = struct {
     fn styleRows(self: *Select) void {
         const popup = self.currentPopup() orelse return;
         if (self.detail_rows != 0) {
-            const details = if (self.details_above) popup.first_child else popup.lastChild();
+            const details = if (self.details_above) popup.firstChild() else popup.lastChild();
             if (details) |node| node.setTextContent(self.items.items[self.active.?].description) catch {};
         }
         for (self.popup_rows.items, 0..) |row, offset| {
@@ -892,7 +892,7 @@ pub const Select = struct {
         if (first == self.first_visible) return;
         self.first_visible = first;
         const popup = self.currentPopup() orelse return;
-        const doc = popup.document;
+        const doc = popup.ownerDocument();
         // Replace the window contents; the popup frame itself keeps its size.
         popup.clearChildren();
         self.populateRows(doc, popup) catch {};
@@ -985,7 +985,7 @@ fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
     }
     if (self.first_visible != before) {
         if (self.currentPopup()) |popup| {
-            const doc = popup.document;
+            const doc = popup.ownerDocument();
             popup.clearChildren();
             self.populateRows(doc, popup) catch {};
         }

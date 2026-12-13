@@ -227,8 +227,8 @@ pub const SettingsEditor2 = struct {
         }
         // Higher-numbered workbench sheets leave empty entries in the style
         // table. A non-null classStyle alone cannot prove registration.
-        _ = try parent.document.registerSheet(settingsCss.sheet);
-        const body = try parent.document.createElement(.div);
+        _ = try parent.ownerDocument().registerSheet(settingsCss.sheet);
+        const body = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(body);
         self.body = body.retain();
     }
@@ -494,7 +494,7 @@ pub const SettingsEditor2 = struct {
     pub fn paint(self: *SettingsEditor2, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         _ = frame;
         const body = self.body orelse return;
-        const doc = body.document;
+        const doc = body.ownerDocument();
         if (w == 0 or h == 0) return;
         if (self.width == w and self.height == h and self.activeSelect() != null) {
             self.origin_x = x;
@@ -657,7 +657,7 @@ pub const SettingsEditor2 = struct {
         const icon = if (clear) icons.preferencesClearInputIcon else icons.preferencesFilterIcon;
         const glyph = if (self.palette) |p| p.icon(icon) else icon.fallback;
         const title = if (clear) "Clear Settings Search Input" else "Filter Settings";
-        const node = try self.body.?.document.createElement(.div);
+        const node = try self.body.?.ownerDocument().createElement(.div);
         try node.addClass(settingsCss.Class.search_action_label);
         try node.setAttribute("role", "button");
         try node.setAttribute("title", title);
@@ -899,7 +899,7 @@ pub const SettingsEditor2 = struct {
     }
 
     fn renderListItem(self: *SettingsEditor2, parent: *ui.Node, items: settingsWidgets.Items, item: usize, row: usize, x: usize, y: usize, width: usize, fg: ui.Color, accent: ui.Color, selection: ui.Color) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const current = row == self.selected_row;
         if (current) {
             if (self.list_widget) |*widget| {
@@ -986,7 +986,7 @@ pub const SettingsEditor2 = struct {
     }
 
     fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
-        const doc = parent.document;
+        const doc = parent.ownerDocument();
         const editing = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
         const current = input.currentNode();
         const focus_on_mount = editing and (current == null or current.?.parent == null);
@@ -1791,7 +1791,7 @@ pub const SettingsEditor2 = struct {
         const toc_width = self.tocWidth();
         var changed = false;
         if (self.body) |body| {
-            if (body.document.defaultView()) |window| {
+            if (body.ownerDocument().defaultView()) |window| {
                 var mouse = event.*;
                 mouse.x += self.origin_x;
                 mouse.y += self.origin_y;
@@ -1923,7 +1923,7 @@ fn addText(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8,
 }
 
 fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, span: markdown.Span, style: ui.Style, class: ?settingsCss.Class) !void {
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const node = try doc.createElement(.div);
     if (class) |id| try node.addClass(id);
     try node.setStyle(.{
@@ -1947,7 +1947,7 @@ fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, span: ma
 }
 
 fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const markdown.Span, fg: ui.Color, class: settingsCss.Class) !void {
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     var column: usize = 0;
     for (spans) |span| {
         if (column >= width) break;
@@ -1960,7 +1960,7 @@ fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const m
 }
 
 fn addBox(parent: *ui.Node, x: usize, y: usize, width: usize, height: usize, color: ui.Color) !void {
-    const doc = parent.document;
+    const doc = parent.ownerDocument();
     const node = try doc.createElement(.div);
     try node.setStyle(.{
         .position = .absolute,

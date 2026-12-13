@@ -279,7 +279,7 @@ pub const ImagePreviewPane = struct {
         if (self.dirty) try self.buildNodes();
         const root = self.body.element orelse return null;
         const origin = root.boundingRect();
-        return root.document.defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
+        return root.ownerDocument().defaultView().?.pointerAt(x + origin.x.snap(), y + origin.y.snap());
     }
 
     fn imageVisible(self: *const ImagePreviewPane) bool {
@@ -300,7 +300,7 @@ pub const ImagePreviewPane = struct {
         const rendered = self.editor.viewer.renderedCells(viewport, self.cellSize());
         if (rendered.cols == 0 or rendered.rows == 0) return;
         try image.ensurePlacement(rendered.cols, rendered.rows);
-        const node = try root.document.createElement(.img);
+        const node = try root.ownerDocument().createElement(.img);
         try node.setStyle(.{
             .position = .absolute,
             .display = .block,
@@ -328,7 +328,7 @@ pub const ImagePreviewPane = struct {
             button_border = palette.colorOr("button.border", fallback_button_border);
         }
 
-        const doc = holder.document;
+        const doc = holder.ownerDocument();
         holder.clearChildren();
         const root = try doc.createElement(.div);
         try root.setStyle(.{
@@ -496,7 +496,7 @@ pub const ImagePreviewPane = struct {
     fn hitNode(self: *ImagePreviewPane, x: usize, y: usize) ?*ui.Node {
         const root = self.body.element orelse return null;
         const origin = root.boundingRect();
-        return root.document.defaultView().?.elementFromPoint(x + origin.x.snap(), y + origin.y.snap()) catch null;
+        return root.ownerDocument().defaultView().?.elementFromPoint(x + origin.x.snap(), y + origin.y.snap()) catch null;
     }
 
     fn hostRead(context: *anyopaque, allocator: Allocator, path: []const u8) anyerror!image_preview_editor.FileContent {

@@ -700,7 +700,7 @@ pub const FindWidget = struct {
         const fresh = try self.buildBar(doc);
         defer fresh.remove();
         node.clearChildren();
-        while (fresh.first_child) |child| {
+        while (fresh.firstChild()) |child| {
             _ = try node.appendChild(child);
         }
         self.bar_root = node;

@@ -1372,7 +1372,7 @@ test "selectable text rows paint and copy a reverse multiline range" {
     const doc = surface.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .user_select = .text });
-    root.asElement().focusable = true;
+    root.setFocusable(true);
     doc.setRoot(root);
     const first = try doc.createElement(.div);
     const second = try doc.createElement(.div);
@@ -1414,7 +1414,7 @@ test "user-select defaults to none and only an opted-in subtree copies and flash
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.asElement().focusable = true;
+    root.setFocusable(true);
     doc.setRoot(root);
 
     const ordinary = try root.appendChild(try doc.createElement(.div));
@@ -1422,7 +1422,7 @@ test "user-select defaults to none and only an opted-in subtree copies and flash
     _ = try ordinary.appendText("ordinary");
     const selectable = try root.appendChild(try doc.createElement(.div));
     try selectable.setStyle(.{ .user_select = .text });
-    selectable.asElement().focusable = true;
+    selectable.setFocusable(true);
     const line1 = try selectable.appendChild(try doc.createElement(.div));
     _ = try line1.appendText("fi");
     const inline_control = try line1.appendChild(try doc.createElement(.span));
@@ -1509,7 +1509,7 @@ test "non-focusable text may opt into selection under a focusable container" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.asElement().focusable = true;
+    root.setFocusable(true);
     doc.setRoot(root);
     const label = try root.appendChild(try doc.createElement(.div));
     try label.setStyle(.{ .user_select = .text });

@@ -263,24 +263,24 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expect(std.mem.indexOf(u8, initial, "Ctrl+Shift+P") != null);
 
     const watermark = &workbench.activePane().?.watermark.?;
-    const commands_row = watermark.shortcuts.?.first_child.?;
+    const commands_row = watermark.shortcuts.?.firstChild().?;
     const terminal_row = commands_row.next.?;
     const search_row = terminal_row.next.?;
-    const label_x = commands_row.first_child.?.next.?.boundingRect().floatX();
-    try std.testing.expectEqual(label_x, terminal_row.first_child.?.next.?.boundingRect().floatX());
-    try std.testing.expectEqual(label_x, search_row.first_child.?.next.?.boundingRect().floatX());
+    const label_x = commands_row.firstChild().?.next.?.boundingRect().floatX();
+    try std.testing.expectEqual(label_x, terminal_row.firstChild().?.next.?.boundingRect().floatX());
+    try std.testing.expectEqual(label_x, search_row.firstChild().?.next.?.boundingRect().floatX());
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .tab }));
-    try std.testing.expectEqual(commands_row, watermark.root.document.focusedElement().?);
+    try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .down }));
-    try std.testing.expectEqual(terminal_row, watermark.root.document.focusedElement().?);
+    try std.testing.expectEqual(terminal_row, watermark.root.ownerDocument().focusedElement().?);
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .up }));
-    try std.testing.expectEqual(commands_row, watermark.root.document.focusedElement().?);
+    try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .enter }));
     try std.testing.expect(workbench.quick_access.isOpen());
     var escape = ui.KeyEvent{ .key = .escape };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
 
-    const hit = search_row.first_child.?.prev.?.boundingRect();
+    const hit = search_row.firstChild().?.prev.?.boundingRect();
     var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
     try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointer);
@@ -1128,8 +1128,8 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     const left_root = NativeView.nativeView(left.activeTab().?.view).root_node.?;
     const right_root = NativeView.nativeView(right.activeTab().?.view).root_node.?;
     try std.testing.expect(left_root != right_root);
-    try std.testing.expectEqual(left_root.document, right_root.document);
-    try std.testing.expectEqual(right_root, right_root.document.focusedElement().?);
+    try std.testing.expectEqual(left_root.ownerDocument(), right_root.ownerDocument());
+    try std.testing.expectEqual(right_root, right_root.ownerDocument().focusedElement().?);
     try std.testing.expect(right.activeTab().?.editor.hasViewFocus());
     try std.testing.expect(!left.activeTab().?.editor.hasViewFocus());
     // Let sticky scroll complete its initial update before changing focus.
@@ -1139,7 +1139,7 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     try std.testing.expectEqual(left, workbench.activePane().?);
     try renderFrame(workbench, &out.writer);
 
-    try std.testing.expectEqual(left_root, right_root.document.focusedElement().?);
+    try std.testing.expectEqual(left_root, right_root.ownerDocument().focusedElement().?);
     try std.testing.expect(left.activeTab().?.editor.hasViewFocus());
     try std.testing.expect(!right.activeTab().?.editor.hasViewFocus());
 
@@ -1216,8 +1216,8 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(right_tab.view.isFocused());
     const surface = workbench.ui_window;
-    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.document);
-    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(right_tab.view).root_node.?.document);
+    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.ownerDocument());
+    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(right_tab.view).root_node.?.ownerDocument());
     try std.testing.expectEqual(left.dom.?.editor_container, left_tab.element.?.parent.?);
     try std.testing.expectEqual(right.dom.?.editor_container, right_tab.element.?.parent.?);
     try std.testing.expect(left.dom.?.split_view.hasClass(workbench_css.splitview.Class.split_view_view));
@@ -4904,7 +4904,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     // The terminal read loop refreshes the active tab after each input batch.
     try wb.activeTab().?.refresh();
     const select = pane.enum_controls.get(pane.selected_row) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(ui.dom.Tag.select, select.currentElement().?.asElement().tag);
+    try std.testing.expectEqual(ui.dom.Tag.select, select.currentElement().?.tag());
     try std.testing.expectEqual(@as(usize, 5), select.optionCount());
     try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
     try paintSettingsPane(wb, pane, 46, 36);
@@ -5069,10 +5069,10 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     pane.setOptions("@id:editor.insertSpaces", .user);
     try paintSettingsPane(wb, pane, 80, 24);
     const checkbox = pane.checkboxes.get(0).?.node;
-    try std.testing.expectEqual(ui.dom.Tag.input, checkbox.asElement().tag);
+    try std.testing.expectEqual(ui.dom.Tag.input, checkbox.tag());
     try std.testing.expectEqualStrings("checkbox", checkbox.getAttribute("type").?);
     try std.testing.expect(checkbox.isChecked());
-    try std.testing.expectEqualStrings("☑", checkbox.first_child.?.asText().data);
+    try std.testing.expectEqualStrings("☑", checkbox.firstChild().?.textData());
     const rect = checkbox.boundingRect();
     const x = rect.x.snap();
     const y = rect.y.snap();
@@ -5092,19 +5092,19 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     try paintSettingsPane(wb, pane, 80, 24);
     try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = x + 2, .y = y }));
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.firstChild().?.textData());
     try std.testing.expectEqual(false, wb.configuration_api.getBool("editor.insertSpaces", true));
     try std.testing.expect(try pane.handleKey(&.{ .key = .{ .char = ' ' } }));
     try std.testing.expectEqual(true, wb.configuration_api.getBool("editor.insertSpaces", false));
     // An update through another configuration consumer also replaces the model storage.
     try wb.configuration_api.updateResourceValue("editor.insertSpaces", .{ .bool = false }, .{}, .USER_LOCAL);
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.firstChild().?.textData());
     const other = try seedFile(allocator, std.testing.io, &tmp, "other-settings.json", "{}");
     defer allocator.free(other);
     try wb.setUserSettingsPaths(&.{other});
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expectEqualStrings("☑", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    try std.testing.expectEqualStrings("☑", pane.checkboxes.get(0).?.node.firstChild().?.textData());
     try std.testing.expectEqualStrings(other, pane.input.settingsPath().?);
 }
 
@@ -5234,7 +5234,7 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     try std.testing.expect(grid.bg[grid.index(add.x, add.y)] != grid.bg[grid.index(70, add.y)]);
     const surface = workbench.ui_window;
     const hit_button = (try surface.elementFromPoint(add.x, add.y)).?;
-    try std.testing.expectEqual(ui.dom.Tag.button, hit_button.asElement().tag);
+    try std.testing.expectEqual(ui.dom.Tag.button, hit_button.tag());
     try std.testing.expect(try registered.mouse(registered.context, &add));
     try paintSettingsPane(workbench, pane, 105, 30);
     add.kind = .up;
@@ -8519,11 +8519,11 @@ test "Workbench: markdown preview shows displayable images" {
     const placement = preview.document.?.images[0];
     try std.testing.expectEqualStrings("shot.png", placement.url);
     try std.testing.expect(preview.images.entryForSrc("shot.png") != null);
-    const preview_tree = preview.body.element.?.first_child.?;
+    const preview_tree = preview.body.element.?.firstChild().?;
     var image_nodes: usize = 0;
-    var child = preview_tree.first_child;
+    var child = preview_tree.firstChild();
     while (child) |node| : (child = node.next) {
-        if (!node.isElement() or node.asElement().tag != .img) continue;
+        if (!node.isElement() or node.tag() != .img) continue;
         image_nodes += 1;
         const rect = node.boundingRect();
         try std.testing.expectEqual(preview_tree.boundingRect().floatX() + @as(f64, @floatFromInt(1 + placement.col)), rect.floatX());
@@ -8631,7 +8631,7 @@ test "Workbench: extension detail shows README images" {
         while (section) |node| : (section = node.nextSibling()) {
             var child = node.firstChild();
             while (child) |candidate| : (child = candidate.nextSibling()) {
-                if (!candidate.isElement() or candidate.asElement().tag != .img) continue;
+                if (!candidate.isElement() or candidate.tag() != .img) continue;
                 image_nodes += 1;
                 try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
                 try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
@@ -12612,7 +12612,7 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &over_action));
     try std.testing.expectEqual(mode_before, view.view_mode);
     try std.testing.expect(!container.model.isCollapsed("graph"));
-    const hovered = header_element.document.hoverTarget();
+    const hovered = header_element.ownerDocument().hoverTarget();
     try std.testing.expect(hovered != null);
     var on_action = false;
     for (container.headers.items[3].nodes.items) |entry| {
@@ -13034,7 +13034,7 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     const wb = try Workbench.init(allocator, std.testing.io, @import("./editorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
     try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
     wb.deinit();
-    try std.testing.expect(surface.document().root.?.first_child == null);
+    try std.testing.expect(surface.document().root.?.firstChild() == null);
 }
 
 test "workbench mounts and disposes only its subtree in the terminal window" {
@@ -13067,7 +13067,7 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         try std.testing.expectEqual(@as(u2, 2), doc.measure_width('界'));
     }
     try std.testing.expectEqual(parent, doc.root.?);
-    try std.testing.expectEqual(sibling, parent.first_child.?);
+    try std.testing.expectEqual(sibling, parent.firstChild().?);
     try std.testing.expectEqual(@as(?*ui.Node, null), sibling.nextSibling());
 }
 
@@ -13126,7 +13126,7 @@ test "workbench startup creates the live editor part and applies extraClasses be
     const main = wb.layout.main_container.?;
     try std.testing.expect(main.hasClass(workbench_css.workbench.Class.monaco_workbench));
     try std.testing.expect(main.hasClass(extra));
-    var child = main.first_child;
+    var child = main.firstChild();
     inline for (.{ .titlebar, .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
         const container = (try wb.layout.getPart(id)).getContainer().?;
         try std.testing.expectEqual(child, container);
@@ -13145,7 +13145,7 @@ test "workbench startup creates the live editor part and applies extraClasses be
     try std.testing.expect(!sidebar_node.hasClass(workbench_css.part.Class.left));
     try wb.layout.setSideBarPosition(.left);
     const status = (try wb.layout.getPart(.statusbar)).getContainer().?;
-    try std.testing.expectEqual(.footer, status.asElement().tag);
+    try std.testing.expectEqual(.footer, status.tag());
     try std.testing.expectEqualStrings("status", status.getAttribute("role").?);
     try std.testing.expectEqualStrings("off", status.getAttribute("aria-live").?);
     const part = try wb.layout.getPart(.editor);
@@ -14859,7 +14859,7 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     try std.testing.expect(std.mem.indexOf(u8, rendered, "Show Whitespace Differences") != null);
     const entries = widget.modified_view.terminal_view_host.viewRef().overlayWidgets().entries.items;
     const hint = for (entries) |entry| {
-        if (entry.node.first_child.?.getAttribute("aria-label")) |label| if (std.mem.eql(u8, label, "Show Whitespace Differences")) break entry;
+        if (entry.node.firstChild().?.getAttribute("aria-label")) |label| if (std.mem.eql(u8, label, "Show Whitespace Differences")) break entry;
     } else return error.WhitespaceHintMissing;
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = widget.paneWidths().modifiedLeft() + hint.left + 1, .y = hint.top };
     _ = try tab.handleDiffMouse(&click);
@@ -15280,7 +15280,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
             return error.TestExpectedQuickDiffChanges;
         }
         fn button(pane: *Tab, peek: *@import("../vs/workbench/contrib/scm/browser/quickDiffWidget.zig").QuickDiffWidget, id: []const u8) !void {
-            var child = peek.peek.action_bar.?.first_child;
+            var child = peek.peek.action_bar.?.firstChild();
             const node = while (child) |item| : (child = item.next) {
                 if (std.mem.eql(u8, item.getAttribute("data-peek-action") orelse "", id)) break item;
             } else return error.TestExpectedPeekAction;
@@ -15753,7 +15753,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
             try std.testing.expectEqual(idle, wb.frame.prev.bg[icon]);
         }
     }
-    var button = binding.template.actions.first_child;
+    var button = binding.template.actions.firstChild();
     const node = while (button) |child| : (button = child.next) {
         if (std.mem.eql(u8, child.getAttribute("aria-label") orelse "", "Scoped File Action")) break child;
     } else return error.TestExpectedScopedFileAction;
@@ -15762,7 +15762,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(try multi.widget.dispatchMouse(&mouse));
     try std.testing.expectEqual(@as(usize, 1), probe.runs);
     try std.testing.expect(probe.correct_resource);
-    try std.testing.expectEqual(node, binding.template.root.document.focusedElement().?);
+    try std.testing.expectEqual(node, binding.template.root.ownerDocument().focusedElement().?);
     // The retained header DOM routes keyboard activation to the same typed
     // menu action rather than forwarding the keystroke to the code editor.
     var header_key: ui.KeyEvent = .{ .key = .enter };
@@ -15781,10 +15781,10 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     } else return error.TestExpectedEnabledToolbarAction;
     header_key = .{ .key = .home };
     try std.testing.expect(try multi.widget.dispatchKey(&header_key));
-    try std.testing.expectEqual(first_enabled, binding.template.root.document.focusedElement().?);
+    try std.testing.expectEqual(first_enabled, binding.template.root.ownerDocument().focusedElement().?);
     header_key = .{ .key = .end };
     try std.testing.expect(try multi.widget.dispatchKey(&header_key));
-    try std.testing.expectEqual(last_enabled, binding.template.root.document.focusedElement().?);
+    try std.testing.expectEqual(last_enabled, binding.template.root.ownerDocument().focusedElement().?);
     // Tab Focus is the actual registered editor action and window context,
     // not a special multi-diff keyboard shortcut. Traverse the real header
     // and inner editor focus stops without changing either document.
@@ -15828,7 +15828,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     focus_key = .{ .key = .tab };
     try std.testing.expect(!wb.handleTabFocus(&focus_key));
     try target_item.documentDiffItem.setContextKeys(&.{});
-    var child = binding.template.actions.first_child;
+    var child = binding.template.actions.firstChild();
     while (child) |value| : (child = value.next) try std.testing.expect(!std.mem.eql(u8, value.getAttribute("aria-label") orelse "", "Scoped File Action"));
     // The normal group action follows the same input matching path.
     mouse = .{ .kind = .down, .button = .left, .x = action % 60, .y = action / 60 };
@@ -17335,8 +17335,8 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     const y = row.boundingRect().y.snap();
     var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 9, .y = y };
     var release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 14, .y = y };
-    row.document.dispatchMouse(row, &press);
-    row.document.dispatchMouse(row, &release);
+    row.ownerDocument().dispatchMouse(row, &press);
+    row.ownerDocument().dispatchMouse(row, &release);
     var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(diff.original_view.interface().dispatchTextSelectionCopy(&copy));
     try std.testing.expect(copy.default_prevented);
@@ -17404,7 +17404,7 @@ test "Diff editor commands: marker hover opens related locations from both real 
         try std.testing.expect(std.mem.indexOf(u8, accessible, "related file.txt(2, 3): Related declaration") != null);
         const link = FindLink.find(hover.root orelse return error.MissingHoverRoot) orelse return error.MissingRelatedLink;
         var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
-        link.document.dispatchMouse(link, &click);
+        link.ownerDocument().dispatchMouse(link, &click);
         // The link schedules editor activation after this event returns.
         try std.testing.expect(wb.activeTab().? == tab);
         for (0..5000) |_| {
@@ -17545,7 +17545,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     }
     const button = FindStatusAction.find(modified.widget().widget.root.?, quick_fix_index orelse return error.MissingQuickFixStatusButton) orelse return error.MissingQuickFixStatusButton;
     var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
-    button.document.dispatchMouse(button, &click);
+    button.ownerDocument().dispatchMouse(button, &click);
     const menu = wb.context_menu_service.current orelse return error.MissingQuickFixMenu;
     try std.testing.expectEqualStrings("Fix diagnostic", menu.items.items[1].label);
     try std.testing.expectEqual(@as(usize, 1), provider.calls);
@@ -17616,7 +17616,7 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
         try renderFrame(wb, &frame.writer);
         const button = FindButton.find(hover.widget().widget.root.?) orelse return error.MissingViewProblemAction;
         var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
-        button.document.dispatchMouse(button, &click);
+        button.ownerDocument().dispatchMouse(button, &click);
         try std.testing.expect(!hover.isVisible());
         const controller = editor.getInstantiatedContribution(MarkerController).?;
         const widget = controller.widget orelse return error.MissingMarkerNavigationWidget;
@@ -17631,7 +17631,7 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
         try std.testing.expect(std.mem.indexOf(u8, painted, "1 of 2 problems") != null);
         const next_button = FindButton.title(widget.peek.action_bar.?, "editor.action.marker.next") orelse return error.MissingMarkerTitleAction;
         var press: ui.MouseEvent = .{ .kind = .down, .x = 0, .y = 0, .button = .left };
-        next_button.document.dispatchMouse(next_button, &press);
+        next_button.ownerDocument().dispatchMouse(next_button, &press);
         for (0..64) |_| {
             if (widget.position().?.lineNumber == 2) break;
             _ = wb.window_events.dispatch(std.math.maxInt(i64));
@@ -17734,7 +17734,7 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
         try renderFrame(wb, &frame.writer);
         const node = Probe.find(controller.widget().widget.root.?) orelse return error.MissingMarkerMenuAction;
         var event: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
-        node.document.dispatchMouse(node, &event);
+        node.ownerDocument().dispatchMouse(node, &event);
         try std.testing.expect(!controller.isVisible());
         const selection = editor.modelSelection();
         try std.testing.expectEqual(range, Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn));
@@ -21509,9 +21509,9 @@ test "Workbench: language hover preserves provider content and copies only the s
     var part = Find.node(root, "data-hover-part", "0") orelse return error.MissingHoverPart;
     var copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
     try std.testing.expectEqual(.hidden, copy.computedStyle().visibility);
-    _ = part.document.setHoverTarget(part);
+    _ = part.ownerDocument().setHoverTarget(part);
     var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 0, .y = 0 };
-    copy.document.dispatchMouse(copy, &click);
+    copy.ownerDocument().dispatchMouse(copy, &click);
     try std.testing.expectEqualStrings(first_content, wb.clipboard_service.text orelse return error.NoClipboardAfterPointerCopy);
 
     controller.hideContentHover();
@@ -21529,10 +21529,10 @@ test "Workbench: language hover preserves provider content and copies only the s
     part = Find.node(root, "data-hover-part", "1") orelse return error.MissingHoverPart;
     copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
     try std.testing.expectEqual(.visible, copy.computedStyle().visibility);
-    try std.testing.expect(part.document.focus(part));
-    _ = part.document.dispatchKey(.tab, .{});
-    try std.testing.expectEqual(copy, part.document.activeElement().?);
-    _ = copy.document.dispatchKey(.enter, .{});
+    try std.testing.expect(part.ownerDocument().focus(part));
+    _ = part.ownerDocument().dispatchKey(.tab, .{});
+    try std.testing.expectEqual(copy, part.ownerDocument().activeElement().?);
+    _ = copy.ownerDocument().dispatchKey(.enter, .{});
     try std.testing.expectEqualStrings(multi.parts[1].accessible_content, wb.clipboard_service.text orelse return error.NoClipboardAfterKeyboardCopy);
     try std.testing.expect(!std.mem.eql(u8, multi.parts[0].accessible_content, wb.clipboard_service.text.?));
 }
@@ -21616,11 +21616,11 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const x = row.boundingRect().x.snap();
     const y = row.boundingRect().y.snap();
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 6, .y = y };
-    row.document.dispatchMouse(row, &down);
+    row.ownerDocument().dispatchMouse(row, &down);
     var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = x + 11, .y = y };
-    row.document.dispatchMouse(row, &move);
+    row.ownerDocument().dispatchMouse(row, &move);
     var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 11, .y = y };
-    row.document.dispatchMouse(row, &up);
+    row.ownerDocument().dispatchMouse(row, &up);
     try std.testing.expect(widget.root.?.hasTextSelection());
     try renderFrame(wb, &frame.writer);
     try std.testing.expect(controller.isVisible());

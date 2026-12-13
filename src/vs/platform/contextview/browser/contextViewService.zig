@@ -19,7 +19,7 @@ pub const ContextViewService = struct {
         const parent = self.active_container(self.host) orelse return error.MissingContainer;
         hide(self);
         const view = self.element orelse blk: {
-            const view = try parent.document.createElement(.div);
+            const view = try parent.ownerDocument().createElement(.div);
             _ = try parent.appendChild(view);
             self.element = view.retain();
             break :blk view;
@@ -34,7 +34,7 @@ pub const ContextViewService = struct {
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
         });
-        view.asElement().pointer_events = false;
+        view.setPointerEvents(false);
         self.delegate = delegate;
         errdefer hide(self);
         try delegate.render(delegate.context, view);

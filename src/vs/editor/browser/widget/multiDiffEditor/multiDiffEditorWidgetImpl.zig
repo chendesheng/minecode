@@ -1056,7 +1056,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         _ = try self.body.layout(x, y, width, height, null);
         {
             const root = try self.background.update(x, y, width, height, bg);
-            const doc = root.document;
+            const doc = root.ownerDocument();
             if (self.manager.items.len == 0) {
                 const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
                 const node = try doc.createElement(.div);
@@ -1089,7 +1089,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const max_top = content_height - view_height;
         const thumb_top = @min(view_height -| thumb_height, self.scroll_view.layout.scrollTop * (view_height -| thumb_height) / @max(max_top, 1));
         const theme_color = editor_theme.resolveColor(self.config.theme, "scrollbarSlider.background", .{ 108, 108, 108 });
-        const node = try root.document.createElement(.div);
+        const node = try root.ownerDocument().createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
