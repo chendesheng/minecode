@@ -319,8 +319,13 @@ service, the registers fall back to the internal unnamed/named storage.
 - The `:`, `/`, `?`, `s`/`S` and replace prompts support text input,
   Backspace, `Ctrl-u`, `Ctrl-w`, Enter and Escape.
 - The status bar shows `NOR` for Normal, `INS` for Insert and `SEL` for Select.
-  Pending prefixes, counts and active prompts use the same space. Handler
-  failures report `Helix: <error>`.
+  A separate item shows pending keys and counts. The position item shows
+  `1 sel` or the primary selection and total in document order, such as
+  `3/3 sels`. Use `(` and `)` to cycle the primary selection.
+- Press `:` to open an input beside the mode. Left, Right, Home, End and
+  clicks move the caret. Delete removes the next character. Enter executes
+  the edited command and Escape cancels it. Handler failures report
+  `Helix: <error>`.
 
 ## Deliberate non-goals
 

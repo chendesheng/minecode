@@ -372,6 +372,7 @@ pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     if (workbench.breadcrumbs.pickerVisible()) return null;
     if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) return workbench.accessible_view.cursorCell();
     if (workbench.frame.prev.text_cursor) |caret| return .{ .row = caret.row, .col = caret.col };
+    if (workbench.statusbar.main_part.activeInput() != null) return null;
     if (workbench.quick_access.isOpen()) return null;
     if (workbench.focus == .terminal) {
         if (!workbench.terminalVisible()) return null;
@@ -2002,6 +2003,13 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
     if (!self.geometry().statusBarVisible()) return false;
     const rect = self.geometry().statusBarRect();
     const part = self.statusbar.main_part;
+    if (part.inputAt(event.x, event.y)) |input| {
+        var pointer = event.*;
+        _ = input.handleMouse(&pointer);
+        self.pointer = .text;
+        self.leaveEditorHover();
+        return true;
+    }
     if (event.y != rect.y.snap()) {
         if (event.kind == .move) part.clearHover();
         return false;

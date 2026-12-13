@@ -1477,6 +1477,16 @@ const InputDelivery = struct {
                     if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
                     if (try workbench.accessible_view.handleKey(event)) return;
                 }
+                // A mounted extension input owns editing and submission, even
+                // for keys also bound by the workbench or the editor.
+                const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
+                if (!workbench.quick_access.isOpen() and workbench.statusbar.main_part.activeInput() != null) {
+                    if (modal_host) |host| {
+                        _ = host.dispatchKey(event);
+                        self.needs_render.* = true;
+                        return;
+                    }
+                }
                 if (try terminal_workbench.handleQuitKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
                 const inline_completions = if (self.extension_host.*) |ext| &ext.inline_completions else null;
@@ -1504,7 +1514,6 @@ const InputDelivery = struct {
                     return;
                 }
 
-                const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
                 if (modal_host) |host| {
                     const editor_focused = workbench.focus == .editor;
                     const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
@@ -1595,6 +1604,10 @@ const InputDelivery = struct {
                 if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
                 if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) return;
+                const statusbar = workbench.statusbar.main_part;
+                if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
+                    if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();
+                }
                 if (terminal_workbench.handleTabDragMouse(workbench, event)) return;
                 if (terminal_workbench.handlePanelDragMouse(workbench, event)) return;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
@@ -3258,6 +3271,9 @@ test "app: Helix and Vim modal runtimes disable each other" {
             return error.ConfigurationUpdateTimedOut;
         }
     };
+    const part = workbench.statusbar.main_part;
+    const selection_id = "status.editor.selection";
+    const handle = part.model.findHandle(selection_id) orelse return error.MissingSelection;
     try workbench.commands.execute("vim.enable");
     try std.testing.expect(vim.isEnabled());
     try std.testing.expect(!helix.isEnabled());
@@ -3267,12 +3283,41 @@ test "app: Helix and Vim modal runtimes disable each other" {
     try std.testing.expect(!vim.isEnabled());
     try Persistence.wait(workbench);
     try std.testing.expect(!workbench.configuration.?.getBool("vim.enabled", true));
+    try std.testing.expectEqualStrings("1 sel  Ln 1, Col 1", part.model.findByHandle(handle).?.item.text());
+
+    // Disabling the extension while a prompt is mounted must release DOM
+    // focus and restore the existing editor entry without a cursor motion.
+    var open = ui.KeyEvent{ .key = .{ .char = ':' } };
+    try std.testing.expect(helix.host.?.dispatchKey(&open));
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    const box = part.activeInput() orelse return error.MissingPrompt;
+    const node = box.currentNode() orelse return error.MissingPromptNode;
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+    var paste = ui.KeyEvent{ .key = .{ .text = "e 猫x" } };
+    try std.testing.expect(helix.host.?.dispatchKey(&paste));
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    try std.testing.expectEqualStrings("e 猫x", box.getValue());
+    const rect = box.currentNode().?.boundingRect();
+    try std.testing.expect(terminal_workbench.handleStatusbarMouse(workbench, &.{
+        .kind = .down,
+        .button = .left,
+        .x = rect.x.snap() + 2,
+        .y = rect.y.snap(),
+    }));
+    try std.testing.expectEqual(2, box.cursor);
 
     try workbench.commands.execute("vim.enable");
     try std.testing.expect(vim.isEnabled());
     try std.testing.expect(!helix.isEnabled());
     try Persistence.wait(workbench);
     try std.testing.expect(!workbench.configuration.?.getBool("helix.enabled", true));
+    try std.testing.expect(part.activeInput() == null);
+    try std.testing.expect(part.model.findEntry("helix.pending") == null);
+    try std.testing.expectEqualStrings("Ln 1, Col 1", part.model.findByHandle(handle).?.item.text());
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    try std.testing.expect(workbench.frame.prev.text_cursor == null);
 }
 
 test "app: shutdown writes the current editor groups before didShutdown" {

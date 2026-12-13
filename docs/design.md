@@ -1798,6 +1798,17 @@ in [terminal-ui.md](terminal-ui.md).
   The Helix status entry uses the default labels from Helix's
   `ModeConfig` (`NOR`, `SEL`, `INS`). It shows `NOR` on a newly activated
   editor before the first key creates its engine.
+  The built-in extensions publish pending keys as a second status entry.
+  For `:`, the mode entry mounts the engine's `ui.InputBox` after a fixed
+  prompt label. The native extension API lends the widget to `StatusbarPart`
+  for layout and focus. The engine handles submit and cancel and reads the
+  same input value used by headless replay. The status bar releases the
+  widget and returns focus to the invoking element if it still owns focus.
+  This is a native extension capability. The Node status bar protocol is
+  unchanged. Helix registers a disposable label formatter on `EditorStatus`.
+  It uses the primary selection's document order as in Helix
+  `statusline::render_selections`. The existing `status.editor.selection`
+  entry keeps its subscriptions, Go to Line command and visibility setting.
 
 - Storage follows the ported `base/parts/storage` layer
   (`src/vs/base/parts/storage/common/storage.zig` and

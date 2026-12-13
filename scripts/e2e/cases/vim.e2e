@@ -3,10 +3,36 @@ file modal.txt "ModalText\n"
 launch modal.txt
 expect screen() "ModalText"
 expect screen(.status) "NORMAL"
+expect screen(.status) "Ln 1, Col 1"
+expect-not screen(.status) "1 sel"
+type "2d3"
+expect screen(.status) "-- NORMAL --"
+expect screen(.status) "2d3"
+type Escape
+expect-not screen(.status) "2d3"
 type "iModalEdit"
 expect screen() "ModalEditModalText"
 type Escape
 expect screen(.status) "NORMAL"
-type ":w"
+# The prompt has a real caret. Editing or canceling it leaves the file alone.
+type ":e 猫x" Left
+expect screen(.status) "-- NORMAL -- :e 猫x"
+expect screen(.status, text="x") has-cursor .blinking-bar
+type Backspace
+expect screen(.status) ":e x"
+type Escape
+expect screen(.editor) has-cursor
+expect-not screen(.status) ":e x"
+# A long prompt scrolls its own text within the available status bar cells.
+type ":e abcdefghijklmnopqrstuvwxyz0123456789abcdefghijZ" Left
+resize 80 25
+expect screen(.status, text="Z") has-cursor .blinking-bar
+type Home
+expect screen(.status, text="e abc") has-cursor .blinking-bar
+type End Ctrl+U "wx" Left
+expect screen(.status, text="x") has-cursor .blinking-bar
+type Delete
+expect screen(.status) "-- NORMAL -- :w"
 type Enter
+expect screen(.editor) has-cursor
 expect file("modal.txt") equals "ModalEditModalText\n"

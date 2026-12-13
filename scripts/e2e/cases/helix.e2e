@@ -12,9 +12,21 @@ type "("
 expect screen(.status) "2/3 sels  Ln 2, Col 1"
 type ",gg"
 expect screen(.status) "1 sel  Ln 1, Col 1"
+type "2g"
+expect screen(.status) " NOR "
+expect screen(.status) "2g"
+type Escape
+expect-not screen(.status) "2g"
 type "v"
 expect screen(.status) " SEL "
 expect-not screen(.status) "-- SEL --"
+type ":quit"
+expect screen(.status) "SEL :quit"
+click .status, text="uit"
+expect screen(.status, text="uit") has-cursor .blinking-bar
+type Escape
+expect screen(.editor) has-cursor
+expect screen(.status) " SEL "
 type Escape
 expect screen(.status) " NOR "
 type "iModalEdit"
@@ -24,8 +36,21 @@ expect screen() "ModalEditModalText"
 expect screen(:2) "modal.txt ●"
 type Escape
 expect screen(.status) " NOR "
-type ":w"
+# The prompt has a real caret. Editing or canceling it leaves the file alone.
+type ":e 猫x" Left
+expect screen(.status) "NOR :e 猫x"
+expect screen(.status, text="x") has-cursor .blinking-bar
+type Backspace
+expect screen(.status) ":e x"
+type Escape
+expect screen(.editor) has-cursor
+expect-not screen(.status) ":e x"
+type ":wx" Left
+expect screen(.status, text="x") has-cursor .blinking-bar
+type Delete
+expect screen(.status) "NOR :w"
 type Enter
+expect screen(.editor) has-cursor
 expect-all
     expect file("modal.txt") equals "ModalEditModalText\nsecond\nthird\n"
     expect screen(:2) "modal.txt ×"

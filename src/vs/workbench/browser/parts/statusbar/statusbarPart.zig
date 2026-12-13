@@ -145,6 +145,13 @@ pub const StatusbarPart = struct {
     /// this nor the model revision, width or focus state changed.
     render_revision: u64 = 0,
     render_signature: ?u64 = null,
+    // A native extension can lend its entry a focused single-line control.
+    // Keep the borrowed widget out of model snapshots and style overrides.
+    input: ?struct {
+        handle: EntryHandle,
+        box: *ui.InputBox,
+        previous_focus: ?*ui.Node,
+    } = null,
 
     pub fn setVisible(self: *StatusbarPart, visible: bool) !void {
         if (self.visible == visible) return;
@@ -223,6 +230,7 @@ pub const StatusbarPart = struct {
     }
 
     pub fn deinit(self: *StatusbarPart) void {
+        if (self.input) |input| self.setInput(input.handle, null);
         self.removeTooltip();
         if (self.element) |node| {
             node.remove();
@@ -261,7 +269,59 @@ pub const StatusbarPart = struct {
         _ = self.model.update(handle, self.withEntryOverride(entry, base.id));
     }
 
+    pub fn setInput(self: *StatusbarPart, handle: EntryHandle, box: ?*ui.InputBox) void {
+        if (self.input) |current| {
+            if (current.handle != handle and box == null) return;
+            if (current.handle == handle and current.box == box) return;
+            // Mirror QuickInputController.hide. A command may have closed
+            // the invoking editor or moved focus to a dialog in the meantime.
+            self.input = null;
+            if (current.box.currentNode()) |node| {
+                const restore = node.ownerDocument().focusedElement() == node;
+                node.remove();
+                if (restore) {
+                    var previous = current.previous_focus;
+                    while (previous) |target| : (previous = target.parent) {
+                        if (target.focus()) break;
+                    }
+                }
+            }
+            current.box.releaseNode();
+            if (current.previous_focus) |previous| previous.release();
+        } else if (box == null) return;
+        if (box) |value| {
+            const previous = if (self.base.getContainer()) |node| node.ownerDocument().focusedElement() else null;
+            self.input = .{
+                .handle = handle,
+                .box = value,
+                .previous_focus = if (previous) |target| target.retain() else null,
+            };
+        }
+        self.render_signature = null;
+    }
+
+    pub fn activeInput(self: *const StatusbarPart) ?*ui.InputBox {
+        return if (self.input) |input| input.box else null;
+    }
+
+    pub fn inputAt(self: *const StatusbarPart, x: usize, y: usize) ?*ui.InputBox {
+        const input = self.activeInput() orelse return null;
+        const node = input.currentNode() orelse return null;
+        const rect = node.boundingRect();
+        if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.x.snap() + rect.w.snap()) return null;
+        return input;
+    }
+
+    fn renderInput(self: *StatusbarPart, window: *ui.Window) !void {
+        const box = self.activeInput() orelse return;
+        const node = box.currentNode() orelse return;
+        try window.ensureLayout();
+        _ = node.focus();
+        try box.render(node.boundingRect().w.snap());
+    }
+
     pub fn removeEntry(self: *StatusbarPart, handle: EntryHandle) void {
+        self.setInput(handle, null);
         for (self.base_entries.items, 0..) |base, index| {
             if (base.handle != handle) continue;
             _ = self.base_entries.orderedRemove(index);
@@ -471,6 +531,7 @@ pub const StatusbarPart = struct {
         hasher.update(&flags);
         const signature = hasher.final();
         if (self.render_signature == signature) {
+            try self.renderInput(window);
             try window.paintElementInto(self.element.?, grid);
             if (self.tooltip) |tooltip| try window.paintElementInto(tooltip, grid);
             return;
@@ -501,6 +562,7 @@ pub const StatusbarPart = struct {
             break :blk node;
         };
         const bounds = self.base.bounds orelse ui.Rect{};
+        if (self.activeInput()) |box| box.releaseNode();
         root.clearChildren();
         try root.setStyle(.{
             .position = .absolute,
@@ -532,7 +594,8 @@ pub const StatusbarPart = struct {
             .flex_direction = .row_reverse,
             .flex_wrap = .nowrap,
             .flex_shrink = 0,
-            .max_width = .{ .percent = 100 },
+            // Leave room for the command label and caret on narrow screens.
+            .max_width = if (self.input != null) .{ .cells = @floatFromInt(width -| 36) } else .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .align_items = .center,
             .overflow = .hidden,
@@ -561,6 +624,7 @@ pub const StatusbarPart = struct {
             try self.appendItem(doc, right, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle, &compact_left, &compact_right));
         }
 
+        try self.renderInput(window);
         try window.paintElementInto(root, grid);
         for (self.nodes.items) |*node_entry| {
             const container_box = window.box_tree.find(node_entry.container_node) orelse continue;
@@ -592,8 +656,10 @@ pub const StatusbarPart = struct {
         compact_right: *const std.AutoHashMap(EntryHandle, void),
         compact_hovered: bool,
     ) !void {
+        const box = if (self.input) |input| (if (input.handle == entry.handle) input.box else null) else null;
         const nodes = try entry.item.build(doc, .{
-            .max_width_cells = max_width_cells,
+            .input = box,
+            .max_width_cells = if (box == null) max_width_cells else 0,
             .first_visible = entry.alignment == .left and entry.first_visible,
             .last_visible = entry.alignment == .right and entry.last_visible,
             .compact_left = compact_left.contains(entry.handle),

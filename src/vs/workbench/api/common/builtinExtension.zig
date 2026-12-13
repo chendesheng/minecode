@@ -189,7 +189,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         }
     };
     const no_window = struct {
-        fn create(_: *anyopaque, _: []const u8, _: []const u8) anyerror!extension_api.IStatusEntry {
+        fn create(_: *anyopaque, _: []const u8, _: []const u8, _: extension_api.StatusEntryOptions) anyerror!extension_api.IStatusEntry {
             return error.Unsupported;
         }
         fn message(_: *anyopaque, _: []const u8) void {}

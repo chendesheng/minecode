@@ -1275,8 +1275,14 @@ jumps to the first visible label with that prefix, Enter keeps the match and
 Escape restores the previous selection. Text inputs and views without a
 registered list ignore the list keys. Override the keys in `keybindings.json`.
 
-The status bar shows `-- NORMAL --`, `-- INSERT --`, `-- VISUAL --`, pending
-keys and the `:`/`/` prompt. The caret is a block in Normal and Visual modes,
+The status bar keeps the mode label visible while a separate item shows
+pending keys such as `2d3`. In both Vim and Helix, press `:` to edit a command
+next to the mode. Use Left, Right, Home, End or a click to position the caret,
+Backspace or Delete to edit, `Ctrl-W` to delete the preceding word and
+`Ctrl-U` to delete back to the start. Enter runs the command and Escape
+cancels it. The `/` and `?` search prompts keep their existing behavior.
+
+The Vim caret is a block in Normal and Visual modes,
 a bar in Insert mode, and an underline in Replace mode. Disabling Vim restores
 `editor.cursorStyle`. See [vim.md](vim.md) for the supported feature list
 and the deliberate non-goals (Vimscript, plugins and `.vimrc`).
@@ -1301,8 +1307,8 @@ operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
 persists the other off. Helix Insert mode uses the regular editor key dispatch
 for suggestions, snippets, auto-closing pairs, and indentation. The status
-bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. The
-position item shows `1 sel` for a single
+bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. Pending
+keys occupy a separate item. The position item shows `1 sel` for a single
 selection or, for example, `2/3 sels` for the second of three selections in
 document order. The line and column follow the primary selection. Clicking
 this item still opens Go to Line/Column. Helix uses

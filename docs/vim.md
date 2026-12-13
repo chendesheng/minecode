@@ -55,6 +55,10 @@ Normal/edit:
 
 - Modes: normal, insert, replace, visual character/line/block, operator
   pending, command line, `/` and `?` search prompts.
+- The status bar shows pending keys beside the mode. Press `:` to edit a
+  command there. Position the caret with Left, Right, Home, End or a click.
+  Use Backspace, Delete, `Ctrl-W` or `Ctrl-U` to edit. Enter executes the
+  command and Escape cancels it.
 - Counts, `h j k l`, `w W b B e E`, `0 ^ $`, `gg G`, `f F t T ; ,`,
   `{`/`}`, `+`/`-`/`_`, `H`/`M`/`L`, `gj`/`gk`.
 - Operators `d c y`, `>`/`<` indentation, `f F t T` operator motions,

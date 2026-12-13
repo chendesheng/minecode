@@ -92,6 +92,7 @@ pub const Theme = struct {
 };
 
 pub const ItemOptions = struct {
+    input: ?*ui.InputBox = null,
     /// Terminal equivalent of `max-width: 40vw`, computed from the status bar
     /// width. Zero means no bound.
     max_width_cells: usize = 0,
@@ -211,7 +212,8 @@ pub const StatusbarItem = struct {
         const standard = self.entry.kind == .standard;
         const container = try doc.createElement(.div);
         try container.setStyle(.{
-            .display = .inline_block,
+            .display = if (options.input != null) .flex else .inline_block,
+            .flex_grow = if (options.input != null) 1 else 0,
             .height = .{ .percent = 100 },
             .max_width = if (options.max_width_cells > 0)
                 .{ .cells = @floatFromInt(options.max_width_cells) }
@@ -234,7 +236,7 @@ pub const StatusbarItem = struct {
             .height = .{ .percent = 100 },
             .white_space = .pre,
             .overflow = .hidden,
-            .padding = .{ .left = padding.left, .right = padding.right },
+            .padding = .{ .left = padding.left, .right = if (options.input != null) 0 else padding.right },
             .underline = state.focused,
         });
 
@@ -277,6 +279,20 @@ pub const StatusbarItem = struct {
         _ = try content.appendChild(text_node);
         _ = try label.appendChild(content);
         _ = try container.appendChild(label);
+        if (options.input) |box| {
+            // InputBox occupies its containing block. Let flex layout give it
+            // the cells remaining after the non-editable label.
+            const field = try doc.createElement(.div);
+            try field.setStyle(.{
+                .position = .relative,
+                .height = .{ .cells = 1 },
+                .flex_grow = 1,
+                .min_width = .{ .cells = 0 },
+                .overflow = .hidden,
+            });
+            _ = try field.appendChild(try box.build(doc, 1));
+            _ = try container.appendChild(field);
+        }
 
         return .{ .container = container, .label = label, .content = content, .text = text_node };
     }

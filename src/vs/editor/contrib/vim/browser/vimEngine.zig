@@ -14,6 +14,7 @@ const Selection = @import("../../../common/core/selection.zig").Selection;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const CommandLine = @import("../../modal/common/commandLine.zig").CommandLine;
 const modal_host = @import("../../modal/common/modalHost.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const ui = @import("ui");
@@ -146,7 +147,7 @@ pub const VimEngine = struct {
     last_find: ?Find = null,
     insert_group: bool = false,
     insert_register: bool = false,
-    command_buffer: std.ArrayList(u8),
+    command_line: CommandLine,
     search_buffer: std.ArrayList(u8),
     last_search: std.ArrayList(u8),
     search_forward: bool = true,
@@ -186,6 +187,7 @@ pub const VimEngine = struct {
     did_change: bool = false,
     registers: *Registers,
     owns_registers: bool = false,
+    pending_buf: [96]u8 = undefined,
     status_buf: [192]u8 = undefined,
     ignore_case: bool = false,
     history: ?modal_host.IHistoryService = null,
@@ -218,7 +220,7 @@ pub const VimEngine = struct {
             .editor = editor,
             .window = window,
             .commands = commands,
-            .command_buffer = .empty,
+            .command_line = CommandLine.init(allocator),
             .search_buffer = .empty,
             .last_search = .empty,
             .pending_keys = ArrayList(RecordedKey).init(allocator),
@@ -233,7 +235,7 @@ pub const VimEngine = struct {
     pub fn deinit(self: *VimEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
-        self.command_buffer.deinit(self.allocator);
+        self.command_line.input.deinit();
         self.search_buffer.deinit(self.allocator);
         self.last_search.deinit(self.allocator);
         for (&self.macros) |*macro| {
@@ -264,29 +266,42 @@ pub const VimEngine = struct {
             .visual => "-- VISUAL --",
             .visual_line => "-- VISUAL LINE --",
             .visual_block => "-- VISUAL BLOCK --",
-            .command_line => std.fmt.bufPrint(&self.status_buf, ":{s}", .{self.command_buffer.items}) catch ":",
+            .command_line => "-- NORMAL -- :",
             .search_forward => std.fmt.bufPrint(&self.status_buf, "/{s}", .{self.search_buffer.items}) catch "/",
             .search_backward => std.fmt.bufPrint(&self.status_buf, "?{s}", .{self.search_buffer.items}) catch "?",
-            .operator_pending => self.pendingStatus(),
-            .normal => self.pendingStatus(),
+            .operator_pending, .normal => "-- NORMAL --",
         };
     }
 
-    fn pendingStatus(self: *VimEngine) []const u8 {
-        if (self.count_active or self.pending_g or self.pending_z or self.pending_window or self.pending_find != null) {
-            return std.fmt.bufPrint(
-                &self.status_buf,
-                "{s}{s}{s}{s}{s}",
-                .{
-                    if (self.count_active) "count " else "",
-                    if (self.operator == .delete) "d" else if (self.operator == .change) "c" else if (self.operator == .yank) "y" else "",
-                    if (self.pending_g) "g" else "",
-                    if (self.pending_z) "z" else "",
-                    if (self.pending_window) "<C-w>" else "",
-                },
-            ) catch "";
+    pub fn pendingStatus(self: *VimEngine) []const u8 {
+        if (self.mode == .command_line) return "";
+        var out = std.Io.Writer.fixed(&self.pending_buf);
+        if (self.pending_register_name) out.writeByte('"') catch return "";
+        if (self.pending_register) |name| out.print("\"{c}", .{name}) catch return "";
+        if (self.operator_count) |count| out.print("{d}", .{count}) catch return "";
+        out.writeAll(switch (self.operator) {
+            .none => "",
+            .delete => "d",
+            .change => "c",
+            .yank => "y",
+            .indent => ">",
+            .outdent => "<",
+        }) catch return "";
+        if (self.count_active) out.print("{d}", .{self.count}) catch return "";
+        if (self.pending_g) out.writeByte('g') catch return "";
+        if (self.pending_z) out.writeByte('z') catch return "";
+        if (self.pending_window) out.writeAll("<C-w>") catch return "";
+        if (self.pending_replace) out.writeByte('r') catch return "";
+        if (self.pending_text_object orelse self.pending_visual_text_object) |around| out.writeByte(if (around) 'a' else 'i') catch return "";
+        if (self.pending_mark_set) out.writeByte('m') catch return "";
+        if (self.pending_mark_jump_exact) |exact| out.writeByte(if (exact) '`' else '\'') catch return "";
+        if (self.pending_macro_record) out.writeByte('q') catch return "";
+        if (self.pending_macro_play) out.writeByte('@') catch return "";
+        if (self.pending_find) |find| {
+            const ch: u8 = if (find.till) (if (find.forward) 't' else 'T') else (if (find.forward) 'f' else 'F');
+            out.writeByte(ch) catch return "";
         }
-        return "";
+        return out.buffered();
     }
 
     pub fn setHistoryService(self: *VimEngine, history: modal_host.IHistoryService) void {
@@ -881,7 +896,7 @@ pub const VimEngine = struct {
             },
             '@' => self.pending_macro_play = true,
             ':' => {
-                self.command_buffer.clearRetainingCapacity();
+                self.command_line.begin();
                 self.mode = .command_line;
             },
             '/' => self.beginSearch(true),
@@ -1713,28 +1728,17 @@ pub const VimEngine = struct {
         return true;
     }
 
+    pub fn cancelCommandLine(self: *VimEngine) void {
+        if (self.mode != .command_line) return;
+        self.command_line.input.focused = false;
+        self.mode = .normal;
+    }
+
     fn handleCommandLine(self: *VimEngine, event: *const KeyInputEvent) !bool {
-        switch (event.key) {
-            .escape => {
-                self.mode = .normal;
-                self.command_buffer.clearRetainingCapacity();
-            },
-            .enter => {
-                self.mode = .normal;
-                try self.executeCommandLine();
-            },
-            .backspace => {
-                if (self.command_buffer.items.len > 0) self.command_buffer.items.len -= 1;
-            },
-            .text => |text| try self.command_buffer.appendSlice(self.allocator, text),
-            .char => |char| {
-                if (event.mods.ctrl) return false;
-                var buffer: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.command_buffer.appendSlice(self.allocator, buffer[0..len]);
-            },
-            else => return false,
-        }
+        const action = self.command_line.handleKey(event, .vim);
+        if (action == .editing) return true;
+        self.cancelCommandLine();
+        if (action == .accept) try self.executeCommandLine();
         return true;
     }
 
@@ -1884,7 +1888,7 @@ pub const VimEngine = struct {
     }
 
     fn executeCommandLine(self: *VimEngine) !void {
-        const command = std.mem.trim(u8, self.command_buffer.items, " \t");
+        const command = std.mem.trim(u8, self.command_line.input.getValue(), " \t");
         if (command.len == 0) return;
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
@@ -2951,6 +2955,7 @@ pub const VimEngine = struct {
     /// operator/count and end visual mode without touching the selection the
     /// editor is about to apply.
     pub fn resetInteractionState(self: *VimEngine) void {
+        self.cancelCommandLine();
         self.resetPending();
         if (self.mode == .search_forward or self.mode == .search_backward) {
             self.search_origin = null;

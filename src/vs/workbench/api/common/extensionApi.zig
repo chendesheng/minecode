@@ -5,6 +5,7 @@
 // interfaces, registers commands/key handlers/status entries, and never sees
 // `Workbench` or `Editor`. The Node extension host keeps using the RPC actors
 // under `api/browser/` and `api/common/extHost.protocol.zig`.
+const ui = @import("ui");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const lifecycle = @import("../../../base/common/lifecycle.zig");
@@ -55,13 +56,23 @@ pub const IEditorService = struct {
     }
 };
 
+pub const StatusEntryOptions = struct {
+    alignment: @import("../../services/statusbar/browser/statusbar.zig").StatusbarAlignment = .left,
+    priority: f64 = 50,
+};
+
 pub const IStatusEntry = struct {
     context: *anyopaque,
-    set_text_fn: *const fn (context: *anyopaque, text: []const u8) void,
+    set_text_fn: *const fn (context: *anyopaque, text: []const u8, input: ?*ui.InputBox) void,
     dispose_fn: *const fn (context: *anyopaque) void,
 
     pub fn setText(self: IStatusEntry, text: []const u8) void {
-        self.set_text_fn(self.context, text);
+        self.set_text_fn(self.context, text, null);
+    }
+    /// The extension owns the input until it replaces the label or disposes
+    /// this entry. Only native extensions can mount a terminal widget.
+    pub fn setInput(self: IStatusEntry, label: []const u8, input: *ui.InputBox) void {
+        self.set_text_fn(self.context, label, input);
     }
     pub fn disposable(self: IStatusEntry) IDisposable {
         return .{ .context = self.context, .disposeFn = self.dispose_fn };
@@ -82,7 +93,7 @@ pub const TerminalCollection = struct {
 pub const IWindowService = struct {
     terminals: ?TerminalCollection = null,
     context: *anyopaque,
-    create_status_entry_fn: *const fn (context: *anyopaque, id: []const u8, name: []const u8) anyerror!IStatusEntry,
+    create_status_entry_fn: *const fn (context: *anyopaque, id: []const u8, name: []const u8, options: StatusEntryOptions) anyerror!IStatusEntry,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
     force_close_active_fn: *const fn (context: *anyopaque) anyerror!void,
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
@@ -90,8 +101,8 @@ pub const IWindowService = struct {
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
     start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
-    pub fn createStatusEntry(self: IWindowService, id: []const u8, name: []const u8) !IStatusEntry {
-        return self.create_status_entry_fn(self.context, id, name);
+    pub fn createStatusEntry(self: IWindowService, id: []const u8, name: []const u8, options: StatusEntryOptions) !IStatusEntry {
+        return self.create_status_entry_fn(self.context, id, name, options);
     }
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);

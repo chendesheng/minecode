@@ -17,6 +17,8 @@ const VimExtensionState = struct {
     allocator: Allocator,
     context: IExtensionContext,
     status: ?extension_api.IStatusEntry = null,
+    pending: ?extension_api.IStatusEntry = null,
+    prompt_engine: ?*VimEngine = null,
     engines: std.AutoHashMap(*const anyopaque, *VimEngine),
     registers: Registers,
     active: bool = false,
@@ -33,6 +35,7 @@ const VimExtensionState = struct {
     fn deinit(self: *VimExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.status) |status| status.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
         }
         var iterator = self.engines.valueIterator();
@@ -61,8 +64,15 @@ const VimExtensionState = struct {
     fn updateStatus(self: *VimExtensionState) void {
         if (!self.active) return;
         const status = self.status orelse return;
-        const editor = self.context.editors.activeTextEditor() orelse {
+        const pending = self.pending orelse return;
+        const active_editor = self.context.editors.activeTextEditor();
+        if (self.prompt_engine) |previous| {
+            if (active_editor == null or previous.editor.model != active_editor.?.model) previous.cancelCommandLine();
+            self.prompt_engine = null;
+        }
+        const editor = active_editor orelse {
             status.setText("");
+            pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
             return;
         };
@@ -74,8 +84,18 @@ const VimExtensionState = struct {
             .replace => .Underline,
             else => .Block,
         }) catch |err| std.log.warn("Vim cursor style: {s}", .{@errorName(err)});
-        const text = if (engine) |value| value.statusText() else "";
-        status.setText(if (text.len == 0) "-- NORMAL --" else text);
+        if (engine) |value| {
+            if (value.mode == .command_line) {
+                self.prompt_engine = value;
+                status.setInput(value.statusText(), &value.command_line.input);
+            } else {
+                status.setText(value.statusText());
+            }
+            pending.setText(value.pendingStatus());
+        } else {
+            status.setText("-- NORMAL --");
+            pending.setText("");
+        }
     }
 };
 
@@ -100,9 +120,12 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
     state.active = true;
-    const status = try api.window.createStatusEntry("vim.status", "Vim");
+    const status = try api.window.createStatusEntry("vim.status", "Vim", .{});
     state.status = status;
     api.disposables.add(status.disposable());
+    const pending = try api.window.createStatusEntry("vim.pending", "Vim Pending Keys", .{ .priority = 49 });
+    state.pending = pending;
+    api.disposables.add(pending.disposable());
     api.disposables.add(try api.key_input.register(.{
         .context = state,
         .priority = .builtin_extension,

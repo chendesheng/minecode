@@ -20,6 +20,7 @@ const helixSelection = @import("./helixSelection.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
+const CommandLine = @import("../../modal/common/commandLine.zig").CommandLine;
 const modal_host = @import("../../modal/common/modalHost.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const ui = @import("ui");
@@ -240,7 +241,7 @@ pub const HelixEngine = struct {
     surround: ?SurroundState = null,
     last_motion: ?LastMotion = null,
     last_macro: ?usize = null,
-    command_buffer: std.ArrayList(u8),
+    command_line: CommandLine,
     search_buffer: std.ArrayList(u8),
     regex_buffer: std.ArrayList(u8),
     last_search: std.ArrayList(u8),
@@ -285,6 +286,7 @@ pub const HelixEngine = struct {
     macro_recording: ?usize = null,
     macro_depth: usize = 0,
     replaying: bool = false,
+    pending_buf: [96]u8 = undefined,
     status_buf: [256]u8 = undefined,
 
     const InsertSegment = struct {
@@ -311,7 +313,7 @@ pub const HelixEngine = struct {
             .editor = editor,
             .window = window,
             .commands = commands,
-            .command_buffer = .empty,
+            .command_line = CommandLine.init(allocator),
             .search_buffer = .empty,
             .regex_buffer = .empty,
             .last_search = .empty,
@@ -332,7 +334,7 @@ pub const HelixEngine = struct {
     pub fn deinit(self: *HelixEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
-        self.command_buffer.deinit(self.allocator);
+        self.command_line.input.deinit();
         self.search_buffer.deinit(self.allocator);
         self.regex_buffer.deinit(self.allocator);
         self.last_search.deinit(self.allocator);
@@ -395,52 +397,47 @@ pub const HelixEngine = struct {
         return switch (self.mode) {
             .insert => "INS",
             .select => "SEL",
-            .normal => self.pendingStatus(),
-            .goto_mode => "g",
-            .match_mode => if (self.pending_text_object) |around|
-                (if (around) "ma" else "mi")
-            else
-                "m",
-            .view_mode => "z",
-            .window_mode => "<C-w>",
-            .space_mode => " ",
-            .left_bracket_mode => "[",
-            .right_bracket_mode => "]",
-            .command_line => std.fmt.bufPrint(&self.status_buf, ":{s}", .{self.command_buffer.items}) catch ":",
+            .command_line => if (self.prompt_select) "SEL :" else "NOR :",
             .search_forward => std.fmt.bufPrint(&self.status_buf, "/{s}", .{self.search_buffer.items}) catch "/",
             .search_backward => std.fmt.bufPrint(&self.status_buf, "?{s}", .{self.search_buffer.items}) catch "?",
             .select_regex => std.fmt.bufPrint(&self.status_buf, "s/{s}", .{self.regex_buffer.items}) catch "s/",
             .split_regex => std.fmt.bufPrint(&self.status_buf, "S/{s}", .{self.regex_buffer.items}) catch "S/",
             .keep_selections => std.fmt.bufPrint(&self.status_buf, "keep:{s}", .{self.regex_buffer.items}) catch "keep:",
             .remove_selections => std.fmt.bufPrint(&self.status_buf, "remove:{s}", .{self.regex_buffer.items}) catch "remove:",
-            .surround_add => "ms",
-            .surround_delete => "md",
-            .surround_replace => "mr",
+            else => if (self.minor_select) "SEL" else "NOR",
         };
     }
 
-    fn pendingStatus(self: *HelixEngine) []const u8 {
-        if (self.count_active or self.waiting_register or self.selected_register != null or self.pending_replace or self.pending_find != null) {
-            var name_buf: [4]u8 = undefined;
-            const register_text = if (self.selected_register) |name|
-                (std.fmt.bufPrint(&name_buf, "\"{c}", .{name}) catch "\"")
-            else
-                "";
-            return std.fmt.bufPrint(
-                &self.status_buf,
-                "{s}{s}{s}{s}",
-                .{
-                    if (self.count_active) "count " else "",
-                    if (self.waiting_register) "\"" else "",
-                    register_text,
-                    if (self.pending_replace) "r" else if (self.pending_find != null) "f" else "",
-                },
-            ) catch "";
+    pub fn pendingStatus(self: *HelixEngine) []const u8 {
+        if (self.mode == .command_line) return "";
+        var out = std.Io.Writer.fixed(&self.pending_buf);
+        if (self.count_active) out.print("{d}", .{self.count}) catch return "";
+        if (self.waiting_register) out.writeByte('"') catch return "";
+        if (self.selected_register) |name| out.print("\"{c}", .{name}) catch return "";
+        if (self.pending_insert_register) out.writeAll("<C-r>") catch return "";
+        if (self.pending_replace) out.writeByte('r') catch return "";
+        out.writeAll(switch (self.mode) {
+            .goto_mode => "g",
+            .match_mode => if (self.pending_text_object) |around| (if (around) "ma" else "mi") else "m",
+            .view_mode => if (self.sticky_view) "Z" else "z",
+            .window_mode => "<C-w>",
+            .space_mode => "<Space>",
+            .left_bracket_mode => "[",
+            .right_bracket_mode => "]",
+            .surround_add => "ms",
+            .surround_delete => "md",
+            .surround_replace => "mr",
+            else => "",
+        }) catch return "";
+        if (self.pending_find) |find| {
+            const ch: u8 = if (find.till) (if (find.forward) 't' else 'T') else (if (find.forward) 'f' else 'F');
+            out.writeByte(ch) catch return "";
         }
-        return "";
+        return out.buffered();
     }
 
     pub fn resetInteractionState(self: *HelixEngine) void {
+        self.cancelCommandLine();
         self.resetPending();
         if (self.mode == .search_forward or self.mode == .search_backward) {
             self.restoreSearchOrigin() catch {};
@@ -1554,7 +1551,7 @@ pub const HelixEngine = struct {
                 self.mode = .view_mode;
             },
             ':' => {
-                self.command_buffer.clearRetainingCapacity();
+                self.command_line.begin();
                 self.prompt_select = self.extendMode();
                 self.mode = .command_line;
             },
@@ -3721,34 +3718,17 @@ pub const HelixEngine = struct {
         self.count_active = false;
     }
 
+    pub fn cancelCommandLine(self: *HelixEngine) void {
+        if (self.mode != .command_line) return;
+        self.command_line.input.focused = false;
+        self.finishPrompt();
+    }
+
     fn handleCommandLine(self: *HelixEngine, event: *const KeyInputEvent) !bool {
-        switch (event.key) {
-            .escape => {
-                self.command_buffer.clearRetainingCapacity();
-                self.finishPrompt();
-            },
-            .enter => {
-                self.finishPrompt();
-                try self.executeCommandLine();
-            },
-            .backspace => removeLastCodepoint(&self.command_buffer),
-            .char => |char| {
-                if (event.mods.ctrl) {
-                    switch (char) {
-                        'u' => self.command_buffer.clearRetainingCapacity(),
-                        'w' => removeLastWord(&self.command_buffer),
-                        else => {},
-                    }
-                    return true;
-                }
-                if (event.mods.alt) return true;
-                var buffer: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.command_buffer.appendSlice(self.allocator, buffer[0..len]);
-            },
-            .text => |text| try self.command_buffer.appendSlice(self.allocator, text),
-            else => return false,
-        }
+        const action = self.command_line.handleKey(event, .helix);
+        if (action == .editing) return true;
+        self.cancelCommandLine();
+        if (action == .accept) try self.executeCommandLine();
         return true;
     }
 
@@ -4072,7 +4052,7 @@ pub const HelixEngine = struct {
     }
 
     fn executeCommandLine(self: *HelixEngine) !void {
-        const command = std.mem.trim(u8, self.command_buffer.items, " \t");
+        const command = std.mem.trim(u8, self.command_line.input.getValue(), " \t");
         if (command.len == 0) return;
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
@@ -5647,7 +5627,6 @@ pub const HelixEngine = struct {
     }
 
     fn cancelTransient(self: *HelixEngine) !void {
-        self.command_buffer.clearRetainingCapacity();
         self.search_buffer.clearRetainingCapacity();
         self.regex_buffer.clearRetainingCapacity();
         try self.restoreSearchOrigin();

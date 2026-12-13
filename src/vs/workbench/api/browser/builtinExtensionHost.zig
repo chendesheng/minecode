@@ -56,7 +56,7 @@ const Range = @import("../../../editor/common/core/range.zig").Range;
 const Selection = @import("../../../editor/common/core/selection.zig").Selection;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const commands = @import("../../../platform/commands/common/commands.zig");
-const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
+const ui = @import("ui");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
 const key_input = @import("../common/keyInput.zig");
 const KeyInputEvent = key_input.KeyInputEvent;
@@ -535,9 +535,11 @@ const StatusEntryState = struct {
     text: [256]u8 = undefined,
     text_len: usize = 0,
 
-    fn setText(context: *anyopaque, text: []const u8) void {
+    fn setText(context: *anyopaque, text: []const u8, input: ?*ui.InputBox) void {
         const self: *StatusEntryState = @ptrCast(@alignCast(context));
+        self.accessor.part.setInput(self.accessor.handle, input);
         const len = @min(text.len, self.text.len);
+        if (std.mem.eql(u8, self.text[0..self.text_len], text[0..len])) return;
         @memcpy(self.text[0..len], text[0..len]);
         self.text_len = len;
         self.accessor.update(.{
@@ -555,7 +557,7 @@ const StatusEntryState = struct {
     }
 };
 
-fn createStatusEntry(context: *anyopaque, id: []const u8, name: []const u8) anyerror!IStatusEntry {
+fn createStatusEntry(context: *anyopaque, id: []const u8, name: []const u8, options: extension_api.StatusEntryOptions) anyerror!IStatusEntry {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     const state = try self.allocator.create(StatusEntryState);
     errdefer self.allocator.destroy(state);
@@ -566,7 +568,7 @@ fn createStatusEntry(context: *anyopaque, id: []const u8, name: []const u8) anye
     const accessor = try self.services.statusbar.addEntry(.{
         .name = name_copy,
         .text = "",
-    }, id_copy, .left, .{ .number = 50 });
+    }, id_copy, options.alignment, .{ .number = options.priority });
     state.* = .{
         .host = self,
         .id = id_copy,
