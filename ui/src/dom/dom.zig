@@ -233,6 +233,7 @@ pub const GeometryProvider = struct {
     context: *anyopaque,
     bounding_rect: *const fn (context: *anyopaque, node: *const Node) Rect,
     element_from_point: ?*const fn (*anyopaque, usize, usize) ?*Node = null,
+    text_column_at: ?*const fn (*anyopaque, *const Node, usize, usize) ?usize = null,
 };
 
 const ElementPool = pool.IntrusiveSlabPool(ElementNode, 32, 2048, elementPoolNext, elementPoolSetNext);
@@ -789,6 +790,13 @@ pub const Node = struct {
         while (ancestor.parent) |parent| ancestor = parent;
         if (ancestor != self.document.root) return .{};
         return provider.bounding_rect(provider.context, self);
+    }
+
+    /// Map a cell in the last layout to a column in this block's inline text.
+    pub fn textColumnAt(self: *const Node, col: usize, row: usize) ?usize {
+        const provider = self.document.geometry_provider orelse return null;
+        const hit = provider.text_column_at orelse return null;
+        return hit(provider.context, self, col, row);
     }
 
     /// An independent strong reference, valid until the document resets.

@@ -1,6 +1,8 @@
 //! Read-only text selection for cell-row projections of browser text.
 //! Positions are cell boundaries; selected text is copied from the original
 //! UTF-8 runs, never from terminal escape sequences or painted decorations.
+//! For retained inline content, the layout fragments map the pointer back to
+//! text columns across wraps and images. Projected rows supply cell ranges.
 //! A pointer press with click detail 2 expands to a word and detail >= 3 to a
 //! paragraph, following Chrome/WebKit; a sentence granularity is available to
 //! callers but is not the default triple-click unit. A drag keeps the
@@ -68,6 +70,7 @@ pub const Join = enum {
 pub const RowInfo = struct {
     join: Join = .newline,
     synthetic_prefix: usize = 0,
+    inline_flow: bool = false,
 };
 
 pub const Paint = struct {
@@ -675,7 +678,8 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     const row = rows.items[index];
     const value = try row.textContentAlloc(allocator);
     defer allocator.free(value);
-    const col: usize = @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
+    const text_column = if (row.selectableTextRowInfo().?.inline_flow) row.textColumnAt(event.x, event.y) else null;
+    const col: usize = text_column orelse @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
     const pos: Position = .{ .row = index, .column = try boundary(value, col) };
     const had_range = selection.nonempty();
     var node_source = NodeRowSource{ .rows = rows.items };
@@ -870,7 +874,7 @@ pub const Controller = struct {
         return root;
     }
 
-    /// Plain opted-in single-line elements need no Markdown annotation.
+    /// Each leaf block is a logical row, even when its inline text wraps.
     fn markImplicitRows(node: *dom.Node) !void {
         if (!node.isElement() or node.computedStyle().user_select != .text) return;
         var has_block_child = false;
@@ -881,7 +885,7 @@ pub const Controller = struct {
                 try markImplicitRows(next);
             }
         }
-        if (!has_block_child and node.firstChild() != null) try markRow(node);
+        if (!has_block_child and node.firstChild() != null) try node.setSelectableTextRow(.{ .inline_flow = true });
     }
 
     pub fn mouseDown(self: *Controller, hit: *dom.Node, event: *dom.MouseEvent) void {

@@ -208,17 +208,18 @@ pub fn build(b: *std.Build) void {
         check_step.dependOn(&exe.step);
     }
 
-    // The wrap scene is also hosted inside the gallery's narrower viewport.
-    const wrap_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("examples/wrap.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "ui", .module = ui }},
-    }) });
-    const run_wrap_tests = b.addRunArtifact(wrap_tests);
-    b.step("test-wrap-example", "Test the wrap example at gallery viewport sizes").dependOn(&run_wrap_tests.step);
-    test_step.dependOn(&run_wrap_tests.step);
-    check_step.dependOn(&wrap_tests.step);
+    inline for (.{ "wrap", "markdown" }) |name| {
+        const example_tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/" ++ name ++ ".zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "ui", .module = ui }},
+        }) });
+        const run_example_tests = b.addRunArtifact(example_tests);
+        b.step("test-" ++ name ++ "-example", "Test the " ++ name ++ " example layout").dependOn(&run_example_tests.step);
+        test_step.dependOn(&run_example_tests.step);
+        check_step.dependOn(&example_tests.step);
+    }
 
     // `zig build examples` opens the fullscreen gallery; the individual
     // `example-*` steps above still run one scene directly.

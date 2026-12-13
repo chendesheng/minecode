@@ -614,16 +614,19 @@ fn applyWrapped(
         target.text_fragments = single_fragments;
     }
 
+    var text_column = Unit.zero;
     for (wrapped.lines) |line| {
         for (line.segments) |segment| {
             switch (segment.kind) {
                 .text => {
                     const frag = box.TextFragment{
                         .text = segment.text,
+                        .text_column = text_column,
                         .x = segment.x,
                         .y = segment.y,
                         .width = segment.width,
                     };
+                    text_column = text_column.add(segment.advance);
                     if (single_text_box != null and segment.box == single_text_box.?) {
                         single_fragments[single_write] = frag;
                         single_write += 1;

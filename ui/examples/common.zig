@@ -143,10 +143,23 @@ pub const Example = struct {
     provide_io: ?*const fn (context: ?*anyopaque, io: Io) void = null,
 };
 
+/// A user-initiated copy goes to the enclosing terminal via OSC 52.
+pub fn terminalClipboard(out: *std.Io.Writer) ui.text_selection.Clipboard {
+    return .{ .context = out, .write = writeClipboard };
+}
+
+fn writeClipboard(context: *anyopaque, text: []const u8) !void {
+    const out: *std.Io.Writer = @ptrCast(@alignCast(context));
+    try out.writeAll("\x1b]52;c;");
+    try std.base64.standard.Encoder.encodeWriter(out, text);
+    try out.writeAll("\x1b\\");
+}
+
 /// Hit-tests a pointer event, dispatches it to the document and synthesizes a
 /// left click on the press/release common ancestor when the press did not drag.
 /// This is the host-side policy shared by the standalone examples and gallery.
 pub const MouseRouter = struct {
+    clicks: ui.ClickTracker = .{},
     press: ?struct { x: usize, y: usize } = null,
     moved: bool = false,
 
@@ -189,6 +202,7 @@ pub const MouseRouter = struct {
                             .x = event.x,
                             .y = event.y,
                             .button = .left,
+                            .detail = event.detail,
                             .mods = event.mods,
                         };
                         doc.dispatchMouse(click_target, &click);
@@ -513,6 +527,8 @@ const Runner = struct {
 
         try enterScreen(out, true);
         defer leaveScreen(out, true);
+        self.surface.document().selection_clipboard = terminalClipboard(out);
+        defer self.surface.document().selection_clipboard = null;
         // Interactive scenes use the pointer-shape protocol; terminals without
         // OSC 22 ignore it, and scenes that set no style keep the default.
         self.surface.setPointerShapes(true);
@@ -588,6 +604,7 @@ const Runner = struct {
                         needs_rebuild = needs_rebuild or self.example.rebuild_after_event;
                     },
                     .mouse => |*mouse| {
+                        router.clicks.stamp(std.Io.Timestamp.now(io, .awake).toMilliseconds(), mouse);
                         if (self.example.overlay) |overlay| {
                             if (overlay.mouse) |handler| {
                                 if (handler(overlay.context, mouse)) continue;

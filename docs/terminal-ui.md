@@ -1170,6 +1170,12 @@ inline image through the explicit `setImage` path and the alt-text fallback, and
 probes the terminal for kitty graphics after entering raw mode. A failed
 download keeps the alt text.
 
+`zig build ui-example-markdown` shows the Quick Open shortcuts with local
+SVG icons, link labels and inline code. The gallery hosts the same scene.
+Both runners derive cell size from the terminal's pixel and grid dimensions
+on startup and resize. The document's measured height sets the scroll range.
+Without graphics support the platform names and shortcuts remain visible.
+
 The capability probe sends a 1x1 graphics query, the 0.50 feature query
 (`e=T,U=1`) and DA1. Unicode placeholders are enabled when the feature reply
 contains `U=1`; terminals known to implement them but too old for that query
@@ -3180,10 +3186,15 @@ DOM event default actions own the drag/click distinction, focus and Ctrl+C.
 The host supplies a plain-text clipboard writer; widgets have no selection
 mouse listeners or clipboard implementation.
 
-The selection controller uses cell-boundary anchor/head ranges and recognizes
-laid-out single-line text rows; pre-projected Markdown rows provide optional
-logical soft-wrap annotations. The box painter highlights text without
-altering layout. Grapheme boundaries preserve wide and combining characters.
+The selection controller uses cell-boundary anchor/head ranges. In retained
+blocks, each text fragment records its column in the inline text. Hit testing
+chooses the nearest line and fragment, and the painter translates the range
+back to that fragment's screen cells. Image widths and margins contribute
+no text columns. Soft wraps preserve the original spaces in preformatted text.
+Pre-projected Markdown rows supply their own cell ranges and soft-wrap
+annotations. Grapheme boundaries preserve wide and combining characters.
+In the standalone Markdown example and gallery, the example host writes
+selected plain text with OSC 52 on Ctrl+C or Ctrl+Insert.
 Virtualized Markdown preview and extension-detail documents use the same
 UI-owned `Projection` controller with a row source and viewport: copy reads
 off-screen source rows, not painted cells, and scrolling preserves the range.

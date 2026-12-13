@@ -2935,6 +2935,10 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   selects rendered text, not Markdown markup; Ctrl+C writes the selected
   text through `IClipboardService`. Soft wrapping retains its separator so
   copied paragraphs do not acquire viewport-dependent line breaks.
+  The standalone Markdown example uses the UI document's retained selection.
+  Layout fragments map text columns to screen cells across wraps and inline
+  images, so the example can use the same DOM drag and copy actions as other
+  selectable text.
   A double-click selects a word and detail >= 3 selects a paragraph, following
   Chrome/WebKit granularity. `markdown.preview.doubleClickToSwitchToEditor`
   keeps its upstream meaning: when enabled, the word is selected on the press

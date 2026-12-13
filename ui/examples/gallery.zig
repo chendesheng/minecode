@@ -404,7 +404,7 @@ const Gallery = struct {
             else => false,
         };
         if (self.scene) |scene| {
-            if (scene.wants_keys and !alt_nav) {
+            if ((scene.wants_keys and !alt_nav) or ui.text_selection.isCopyKey(event)) {
                 self.surface.document().dispatchEvent(event);
                 if (scene.rebuild_after_event) try self.rebuild();
                 return true;
@@ -451,7 +451,8 @@ const Gallery = struct {
                 }
             }
         }
-        if (event.x < self.sidebarCells()) {
+        const dragging = self.surface.document().text_selection.selection.dragging;
+        if (event.x < self.sidebarCells() and !(dragging and (event.kind == .move or event.kind == .up))) {
             switch (event.kind) {
                 .move => {
                     const hovered = self.itemAt(event.x, event.y);
@@ -501,6 +502,8 @@ const Gallery = struct {
         var buffer: [16384]u8 = undefined;
         var stdout = std.Io.File.stdout().writer(io, &buffer);
         const out = &stdout.interface;
+        self.surface.document().selection_clipboard = common.terminalClipboard(out);
+        defer self.surface.document().selection_clipboard = null;
 
         try out.writeAll("\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h");
         defer {
@@ -576,7 +579,10 @@ const Gallery = struct {
                 switch (item.*) {
                     .focus => {},
                     .key => |*key| _ = try self.handleKey(key),
-                    .mouse => |*event| _ = try self.handleMouse(event),
+                    .mouse => |*event| {
+                        self.router.clicks.stamp(std.Io.Timestamp.now(io, .awake).toMilliseconds(), event);
+                        _ = try self.handleMouse(event);
+                    },
                 }
                 if (self.quit) return;
             }

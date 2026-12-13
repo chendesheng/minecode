@@ -47,6 +47,9 @@ const Unit = style_mod.LayoutUnit;
 
 pub const TextFragment = struct {
     text: []const u8 = "",
+    /// Column in the inline run's text, excluding images and box edges.
+    /// Soft wraps change x/y without restarting this offset.
+    text_column: Unit = Unit.zero,
     x: Unit = Unit.zero,
     y: Unit = Unit.zero,
     width: Unit = Unit.zero,
@@ -292,7 +295,38 @@ pub const BoxTree = struct {
     /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
     /// before destroying this tree, as `Surface.deinit` does.
     pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
-        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell };
+        return .{ .context = self, .bounding_rect = boundingRect, .element_from_point = hitCell, .text_column_at = textColumnAt };
+    }
+
+    // Like WebKit's RenderText::positionForPoint, pick the nearest line
+    // first, then clamp the pointer to the text fragment on that line.
+    const TextHit = struct {
+        column: ?usize = null,
+        dy: u32 = std.math.maxInt(u32),
+        dx: u32 = std.math.maxInt(u32),
+
+        fn visit(self: *TextHit, current: *const LayoutBox, x: Unit, y: Unit) void {
+            for (current.text_fragments) |fragment| {
+                const dy = @abs(y.sub(fragment.y).raw);
+                const local = x.sub(fragment.x);
+                const offset = local.clamp(Unit.zero, fragment.width);
+                const dx = @abs(local.sub(offset).raw);
+                if (dy > self.dy or (dy == self.dy and dx >= self.dx)) continue;
+                self.* = .{ .column = fragment.text_column.add(offset).snap(), .dy = dy, .dx = dx };
+            }
+            for (current.children.items) |child| {
+                if (child.kind == .text or child.displayInline()) self.visit(child, x, y);
+            }
+        }
+    };
+
+    fn textColumnAt(context: *anyopaque, row: *const dom.Node, col: usize, line: usize) ?usize {
+        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return null;
+        const current = self.node_boxes.get(@constCast(row)) orelse return null;
+        var hit = TextHit{};
+        hit.visit(current, Unit.fromUsize(col), Unit.fromUsize(line));
+        return hit.column;
     }
 
     fn hitCell(context: *anyopaque, col: usize, row: usize) ?*dom.Node {
