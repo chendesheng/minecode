@@ -10,7 +10,6 @@ const ui = @import("ui");
 const markdown = @import("markdown");
 const common = @import("common.zig");
 
-const background = common.rgb(18, 18, 24);
 const panel_background = common.rgb(24, 26, 34);
 const text_color = common.rgb(204, 204, 204);
 const dim = common.rgb(140, 140, 160);
@@ -118,26 +117,13 @@ fn build(
 ) !void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
 
-    const root = try common.addBox(doc, parent, .{
-        .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = 0 },
-        .width = .{ .percent = 100 },
-        .height = .{ .percent = 100 },
-        .background = background,
-    });
-
-    const panel_width: usize = @max(@min(size.width -| 4, 58), 1);
-    const panel_height: usize = @max(@min(size.height -| 2, 24), 1);
     const previous_scroll = if (scene.initialized) scene.scroll_view.scrollTop() else 0;
-    try scene.scroll_view.init(doc, root, .{
-        .left = 2,
-        .top = 1,
-        .width = panel_width,
-        .height = panel_height,
+    try scene.scroll_view.init(doc, parent, .{
+        .width = size.width,
+        .height = size.height,
         // Reserve the scrollbar before measuring the wrapping document.
-        .content_width = ui.ScrollView.contentWidth(panel_width, panel_height, panel_height + 1),
-        .content_height = panel_height + 1,
+        .content_width = ui.ScrollView.contentWidth(size.width, size.height, size.height + 1),
+        .content_height = size.height + 1,
         .background = panel_background,
         .track_color = scrollbar_track_color,
         .thumb_color = scrollbar_thumb_color,
@@ -478,6 +464,37 @@ const FullMarkdown = struct {
     }
 };
 
+test "Markdown fills the gallery pane and keeps the scrollbar at its right edge on resize" {
+    const t = std.testing;
+    const example = try markdownExample(t.allocator);
+    defer example.deinit.?(example.context);
+    const scene: *Scene = @ptrCast(@alignCast(example.context.?));
+    var window = try ui.Window.init(t.allocator, .{ .cols = 100, .rows = 42 });
+    defer window.deinit();
+    const doc = window.document();
+    const sidebar = 16;
+    for ([_]common.Size{ .{ .width = 100, .height = 42 }, .{ .width = 64, .height = 20 } }) |size| {
+        try window.resize(size.width, size.height);
+        doc.clear();
+        const root = try doc.createElement(.div);
+        doc.setRoot(root);
+        const pane = try common.addBox(doc, root, .{
+            .position = .absolute,
+            .left = .{ .cells = sidebar },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(size.width - sidebar) },
+            .height = .{ .cells = @floatFromInt(size.height) },
+        });
+        try example.build(example.context, doc, pane, .{ .width = size.width - sidebar, .height = size.height });
+        try window.paintFrame();
+        const grid = window.grid();
+        try t.expectEqual(size.width - sidebar - 1, scene.scroll_view.viewportWidth());
+        try t.expectEqual(size.height, scene.scroll_view.viewport_height);
+        try t.expectEqual(ui.cell.packColor(panel_background), grid.bg[grid.index(sidebar, 0)]);
+        try t.expectEqual(ui.cell.packColor(scrollbar_track_color), grid.bg[grid.index(size.width - 1, size.height - 1)]);
+    }
+}
+
 test "Quick Open icons stay inline with their labels and keys as cell size changes" {
     if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
     const allocator = std.testing.allocator;
@@ -575,7 +592,7 @@ test "Markdown selection spans styled runs, wrapped text and separate paragraphs
     const allocator = std.testing.allocator;
     const example = try markdownExample(allocator);
     defer example.deinit.?(example.context);
-    var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 24 });
+    var window = try ui.Window.init(allocator, .{ .cols = 26, .rows = 24 });
     defer window.deinit();
     const doc = window.document();
     const root = try doc.createElement(.div);
@@ -584,8 +601,8 @@ test "Markdown selection spans styled runs, wrapped text and separate paragraphs
     try window.paintFrame();
 
     // "Type a file name and" wraps before "press Enter." on this viewport.
-    try expectDrag(&window, 10, 10, 3, 9, "Type a file name and press E");
-    try expectDrag(&window, 12, 1, 20, 3, "Markdown\nLaunch Quick Open");
+    try expectDrag(&window, 8, 9, 1, 8, "Type a file name and press E");
+    try expectDrag(&window, 10, 0, 18, 2, "Markdown\nLaunch Quick Open");
 }
 
 test "Markdown table selection stays in the column under the pointer" {
