@@ -219,6 +219,8 @@ const TerminalViewHost = @import("../../../codeEditor/terminalViewHost.zig").Ter
 const ViewLine = @import("../../../../viewParts/viewLines/viewLine.zig").ViewLine;
 const ViewEventHandler = @import("../../../../../common/viewEventHandler.zig").ViewEventHandler;
 const events = @import("../../../../../common/viewEvents.zig");
+const SignalSubscription = @import("../../../../../../base/common/event.zig").SignalSubscription;
+const ConfigurationChangedEvent = @import("../../../../../common/config/editorOptions.zig").ConfigurationChangedEvent;
 
 /// Port of allowsTrueInlineDiffRendering: original and modified inner
 /// changes must be single-line, except a deletion anchor at document start.
@@ -254,6 +256,7 @@ pub const DiffEditorViewZones = struct {
     updating: bool = false,
     syncing_scroll: bool = false,
     batch_depth: usize = 0,
+    update_immediately: window_dispatch.Task = .{},
     colors: Colors = .{},
     hovered_deleted: ?*DeletedData = null,
     selected_deleted: ?*DeletedData = null,
@@ -276,7 +279,11 @@ pub const DiffEditorViewZones = struct {
     };
 
     pub fn attachWindow(self: *DiffEditorViewZones, window: *window_dispatch.Queue, host: DeletedCaptureHost) void {
-        if (self.capture_window != window) self.finishDeletedSelection();
+        if (self.capture_window != window) {
+            self.finishDeletedSelection();
+            self.update_immediately.cancel();
+            self.update_immediately.queue = window;
+        }
         self.capture_window = window;
         self.capture_host = host;
     }
@@ -330,11 +337,14 @@ pub const DiffEditorViewZones = struct {
         editor: *Editor,
         view_zones: *ZoneView.ViewZones,
         handler: ViewEventHandler = .{},
+        zones_listener: ?SignalSubscription = null,
+        configuration_listener: ?SignalSubscription = null,
         records: std.ArrayList(ZoneRecord) = .empty,
     };
 
-    pub fn init(self: *DiffEditorViewZones, allocator: Allocator, original: *Editor, original_zones: *ZoneView.ViewZones, modified: *Editor, modified_zones: *ZoneView.ViewZones, modified_host: *TerminalViewHost, style_fn: ViewLine.PartStyleFn, decoration_bits_fn: *const fn ([]const u8) u32, render_indicators: bool, mappings: []const diff_model.DiffMapping) void {
+    pub fn init(self: *DiffEditorViewZones, allocator: Allocator, original: *Editor, original_zones: *ZoneView.ViewZones, modified: *Editor, modified_zones: *ZoneView.ViewZones, modified_host: *TerminalViewHost, style_fn: ViewLine.PartStyleFn, decoration_bits_fn: *const fn ([]const u8) u32, render_indicators: bool, mappings: []const diff_model.DiffMapping) !void {
         self.* = .{
+            .update_immediately = .{ .context = self, .run = invalidateAlignments, .queue = original.window_queue },
             .allocator = allocator,
             .original = .{ .owner = self, .editor = original, .view_zones = original_zones },
             .modified = .{ .owner = self, .editor = modified, .view_zones = modified_zones },
@@ -344,11 +354,14 @@ pub const DiffEditorViewZones = struct {
             .decoration_bits_fn = decoration_bits_fn,
             .render_indicators = render_indicators,
         };
+        errdefer self.detachListeners();
+        for ([_]*Pane{ &self.original, &self.modified }) |pane| {
+            pane.zones_listener = try pane.editor.on_did_change_view_zones.listenDisposable(self, onZonesChanged);
+            pane.configuration_listener = try pane.editor.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        }
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
             pane.handler = ViewEventHandler.init(pane, .{
                 .onLineMappingChanged = onLineMappingChanged,
-                .onConfigurationChanged = onConfigurationChanged,
-                .onZonesChanged = onZonesChanged,
                 .onScrollChanged = onScrollChanged,
                 .onTokensChanged = onTokensChanged,
             });
@@ -356,7 +369,16 @@ pub const DiffEditorViewZones = struct {
         }
     }
 
+    fn detachListeners(self: *DiffEditorViewZones) void {
+        self.update_immediately.cancel();
+        for ([_]*Pane{ &self.original, &self.modified }) |pane| {
+            if (pane.zones_listener) |listener| listener.dispose();
+            if (pane.configuration_listener) |listener| listener.dispose();
+        }
+    }
+
     pub fn deinit(self: *DiffEditorViewZones) void {
+        self.detachListeners();
         self.finishDeletedSelection();
         self.original.editor.removeViewEventHandler(&self.original.handler);
         self.modified.editor.removeViewEventHandler(&self.modified.handler);
@@ -441,16 +463,26 @@ pub const DiffEditorViewZones = struct {
         return false;
     }
 
-    fn onZonesChanged(context: *anyopaque, _: *const events.ViewZonesChangedEvent) bool {
-        const pane: *Pane = @ptrCast(@alignCast(context));
-        pane.owner.updateAfterEvent();
-        return false;
+    // RunOnceScheduler(0) coalesces foreign zone changes on the owning
+    // window. Standalone editors have no event loop to deliver a deadline.
+    fn scheduleUpdate(self: *DiffEditorViewZones) void {
+        if (self.updating or self.batch_depth > 0) return;
+        if (self.update_immediately.queue == null) return self.updateAfterEvent();
+        self.update_immediately.post();
     }
 
-    fn onConfigurationChanged(context: *anyopaque, _: *const events.ViewConfigurationChangedEvent) bool {
-        const pane: *Pane = @ptrCast(@alignCast(context));
-        if (pane.owner.mode == .inline_view) pane.owner.updateAfterEvent();
-        return false;
+    fn invalidateAlignments(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *DiffEditorViewZones = @ptrCast(@alignCast(context));
+        self.updateAfterEvent();
+        return true;
+    }
+
+    fn onZonesChanged(_: void, self: *DiffEditorViewZones) !void {
+        self.scheduleUpdate();
+    }
+
+    fn onConfigurationChanged(change: ConfigurationChangedEvent, self: *DiffEditorViewZones) !void {
+        if (change.hasChanged(.wrappingInfo) or change.hasChanged(.lineHeight)) self.scheduleUpdate();
     }
 
     fn onTokensChanged(context: *anyopaque, _: *const events.ViewTokensChangedEvent) bool {

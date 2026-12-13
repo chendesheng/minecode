@@ -87,11 +87,18 @@ pub fn Tests(comptime View: type) type {
             const modified_view = widget.modified_view;
             try widget.original_editor.setSelections(&.{Selection.init(3, 1, 3, 1)});
             try widget.modified_editor.setSelections(&.{Selection.init(2, 1, 2, 1)});
+            const SizeChange = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
             const Changes = struct {
+                size_events: usize = 0,
+                last_size: ?SizeChange = null,
                 original: usize = 0,
                 modified: usize = 0,
                 direct: bool = false,
                 diff: usize = 0,
+                fn sizeChanged(change: SizeChange, self: *@This()) !void {
+                    self.last_size = change;
+                    self.size_events += 1;
+                }
                 fn originalChanged(_: ModelEvent, self: *@This()) !void {
                     self.original += 1;
                 }
@@ -110,6 +117,9 @@ pub fn Tests(comptime View: type) type {
             defer modified_control.on_did_change_model.unlisten(modified_listener);
             const diff_listener = try widget.on_did_change_model.listen(&changes, Changes.diffChanged);
             defer widget.on_did_change_model.unlisten(diff_listener);
+
+            const size_listener = try widget.onDidContentSizeChange().listenDisposable(&changes, Changes.sizeChanged);
+            defer size_listener.dispose();
 
             // A new diff view model over the same two text models does not
             // replace either code-editor View, nor reset their selections.
@@ -135,6 +145,17 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), changes.modified);
             try testing.expect(changes.direct);
             try testing.expectEqual(@as(usize, 2), changes.diff);
+
+            const left = original_control.viewLayout();
+            const right = modified_control.viewLayout();
+            changes.size_events = 0;
+            left.setMaxLineWidth(120);
+            right.setMaxLineWidth(190);
+            try testing.expectEqual(@as(usize, 2), changes.size_events);
+            const size = changes.last_size.?;
+            try testing.expect(size.content_width_changed);
+            try testing.expectEqual(left.getContentWidth() + right.getContentWidth() + @import("../../../browser/widget/diffEditor/features/overviewRulerFeature.zig").width, size.content_width);
+            try testing.expectEqual(@max(left.getContentHeight(), right.getContentHeight()), size.content_height);
 
             try widget.accessibleDiffViewerNext();
             try testing.expect(widget.accessible_viewer.visible());
@@ -517,6 +538,33 @@ pub fn Tests(comptime View: type) type {
             alive = false;
             worker.waitForReply();
             _ = worker.dispatchReplies();
+        }
+
+        test "diffEditorWidget: foreign zones align on the next window turn and detach cancels the callback" {
+            const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
+            const Accessor = @import("../../../common/viewModel.zig").IWhitespaceChangeAccessor;
+            const time = @import("../../../../base/common/timeCompat.zig");
+            var window: Queue = .{ .io = testing.io };
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nb\nc", "", "", 80, 10, .{});
+            defer widget.destroy();
+            widget.attachWindow(&window);
+            const Zones = struct {
+                fn add(_: void, accessor: Accessor) !void {
+                    _ = try accessor.insert(1, 0, 2, 0);
+                }
+            };
+            const original = widget.original_editor;
+            const modified = widget.modified_editor;
+            const top = modified.viewLayout().getVerticalOffsetForLineNumber(2, false);
+            try original.changeWhitespace({}, Zones.add);
+            try original.changeWhitespace({}, Zones.add);
+            try testing.expectEqual(top, modified.viewLayout().getVerticalOffsetForLineNumber(2, false));
+            _ = try window.dispatchChecked(time.milliTimestamp(testing.io));
+            try testing.expectEqual(top + 4, modified.viewLayout().getVerticalOffsetForLineNumber(2, false));
+            try original.changeWhitespace({}, Zones.add);
+            try widget.setDiffModel(null);
+            _ = try window.dispatchChecked(time.milliTimestamp(testing.io));
+            try testing.expect(!widget.hasModel());
         }
 
         test "diffEditorWidget: real snapshot models align through view zones" {

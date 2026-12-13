@@ -132,6 +132,7 @@ pub const DiffEditorItemTemplate = struct {
         measured_height: usize,
         observed_height: usize,
         measured_max_scroll: usize = 0,
+        observed_max_scroll: usize = 0,
         width: usize = 0,
         rendered_range: OffsetRange = .init(0, 0),
         rendered_viewport: OffsetRange = .init(0, 0),
@@ -143,8 +144,7 @@ pub const DiffEditorItemTemplate = struct {
         highlight_timeout: dispatch.Task = .{},
         highlighted_model: ?*TextModel = null,
         options_listener: ?*@import("../../../../base/common/observableInternal/utils/runOnChange.zig").RunOnChange(void, void) = null,
-        original_size_listener: ?usize = null,
-        modified_size_listener: ?usize = null,
+        size_listener: ?SignalSubscription = null,
         editor_focus_listener: ?SignalSubscription = null,
         toolbar_menu: ?*menu_mod.Menu = null,
         toolbar_listener: ?SignalSubscription = null,
@@ -203,28 +203,32 @@ pub const DiffEditorItemTemplate = struct {
             }
         }
         fn observeHeight(self: *Binding) void {
-            if (self.editor) |editor| {
-                const original = editor.original_editor.viewLayout();
-                const modified = editor.modified_editor.viewLayout();
-                if (self.item.diffEditorViewModel.isDiffUpToDate()) {
-                    self.observed_height = @max(@as(usize, 1), @as(usize, @intFromFloat(@max(original.getContentHeight(), modified.getContentHeight()))));
-                }
-                const original_overflow: usize = @intFromFloat(@max(0, original.getContentWidth() - original.viewport_width));
-                const modified_overflow: usize = @intFromFloat(@max(0, modified.getContentWidth() - modified.viewport_width));
-                self.measured_max_scroll = @max(original_overflow, modified_overflow);
+            const editor = self.editor orelse return;
+            self.observeWidth(editor);
+            if (self.item.diffEditorViewModel.isDiffUpToDate()) {
+                self.observed_height = @max(@as(usize, 1), @as(usize, @intFromFloat(editor.getContentHeight())));
             }
+        }
+        fn observeWidth(self: *Binding, editor: *Widget) void {
+            const original = editor.original_editor.viewLayout();
+            const modified = editor.modified_editor.viewLayout();
+            const original_overflow: usize = @intFromFloat(@max(0, original.getContentWidth() - original.viewport_width));
+            const modified_overflow: usize = @intFromFloat(@max(0, modified.getContentWidth() - modified.viewport_width));
+            self.observed_max_scroll = @max(original_overflow, modified_overflow);
         }
         fn onFocusedSideChanged(_: @import("../diffEditor/diffEditorWidget.zig").Side, self: *Binding) !void {
             try self.context.notifyControlChanged();
         }
-        fn onContentSizeChanged(_: ContentSizeChangedEvent, self: *Binding) !void {
-            if (!self.setting_data) self.vertical_update.post();
+        fn onContentSizeChanged(change: ContentSizeChangedEvent, self: *Binding) !void {
+            self.observeWidth(self.editor orelse return);
+            if (self.setting_data or self.item.isBinary() or !self.item.diffEditorViewModel.isDiffUpToDate()) return;
+            self.observed_height = @max(@as(usize, 1), @as(usize, @intFromFloat(change.content_height)));
+            self.vertical_update.post();
         }
         fn onVerticalUpdate(context: *anyopaque, _: i64, _: bool) bool {
             const self: *Binding = @ptrCast(@alignCast(context));
             const old_height = self.measured_height;
             const old_max_scroll = self.measured_max_scroll;
-            self.observeHeight();
             self.flushHeight();
             if (old_height != self.measured_height or old_max_scroll != self.measured_max_scroll) self.context.notifyChanged() catch {};
             // The callback may have caused unbinding; do not use self.
@@ -233,6 +237,7 @@ pub const DiffEditorItemTemplate = struct {
         fn flushHeight(self: *Binding) void {
             self.vertical_update.schedule(null);
             self.measured_height = self.observed_height;
+            self.measured_max_scroll = self.observed_max_scroll;
         }
         fn onOptionsChangedSignal(self: *Binding, _: void, _: void, _: []const void) !void {
             try self.updateOptions();
@@ -590,8 +595,7 @@ pub const DiffEditorItemTemplate = struct {
             if (self.editor_focus_listener) |listener| listener.dispose();
             if (self.options_listener) |listener| listener.destroy();
             if (self.editor) |editor| {
-                if (self.original_size_listener) |id| editor.original_editor.viewLayout().onDidContentSizeChange().unlisten(id);
-                if (self.modified_size_listener) |id| editor.modified_editor.viewLayout().onDidContentSizeChange().unlisten(id);
+                if (self.size_listener) |listener| listener.dispose();
                 if (self.template.host.dispose_diff) |dispose| dispose(self.template.host.context, editor);
                 editor.setDiffModel(null) catch {};
                 self.editor = null;
@@ -1004,8 +1008,7 @@ pub const DiffEditorItemTemplate = struct {
             editor.setThemeColors(self.config.theme);
             if (self.host.configure_diff) |configure| try configure(self.host.context, editor);
             if (item.lastTemplateData().selections) |selections| try editor.modified_editor.setSelections(selections);
-            binding.original_size_listener = try editor.original_editor.viewLayout().onDidContentSizeChange().listen(binding, Binding.onContentSizeChanged);
-            binding.modified_size_listener = try editor.modified_editor.viewLayout().onDidContentSizeChange().listen(binding, Binding.onContentSizeChanged);
+            binding.size_listener = try editor.onDidContentSizeChange().listenDisposable(binding, Binding.onContentSizeChanged);
             binding.editor_focus_listener = try editor.on_did_change_focused_side.listenDisposable(binding, Binding.onFocusedSideChanged);
             binding.observeHeight();
             binding.flushHeight();

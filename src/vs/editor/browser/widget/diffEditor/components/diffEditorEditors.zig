@@ -1,16 +1,69 @@
-// Port of the pane geometry/synchronization subset of
-// `src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts`.
-//
-// Terminal adaptation: the widget owns the two real-model `Editor`/`View`
-// instances directly (the terminal `Editor` bundles model, undo and view, and a
-// separate editor-pane wrapper would add no behavior). This module keeps the
-// portable pane math and top-line synchronization shared by the widget and its
-// tests.
+// Port of `src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts`.
+// Terminal ViewLayouts live only while a model is attached. The pair's
+// public event emitter outlives the subscriptions to those layouts.
 const std = @import("std");
 
 const DiffWordWrap = @import("../diffEditorOptions.zig").DiffWordWrap;
 const WordWrapOverride = @import("../../../../common/config/editorOptions.zig").WordWrapOverride;
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
+
+const event = @import("../../../../../base/common/event.zig");
+const ContentSizeChangedEvent = @import("../../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
+const overview_width = @import("../features/overviewRulerFeature.zig").width;
+
+pub const DiffEditorEditors = struct {
+    original: *Editor,
+    modified: *Editor,
+    on_did_content_size_change: event.Emitter(ContentSizeChangedEvent),
+    original_size: ?event.SignalSubscription = null,
+    modified_size: ?event.SignalSubscription = null,
+
+    pub fn init(allocator: std.mem.Allocator, original: *Editor, modified: *Editor) DiffEditorEditors {
+        return .{ .original = original, .modified = modified, .on_did_content_size_change = .init(allocator) };
+    }
+
+    pub fn deinit(self: *DiffEditorEditors) void {
+        self.detach();
+        self.on_did_content_size_change.deinit();
+    }
+
+    pub fn attach(self: *DiffEditorEditors) !void {
+        self.original_size = try self.original.on_did_content_size_change.listenDisposable(self, originalSizeChanged);
+        errdefer self.detach();
+        self.modified_size = try self.modified.on_did_content_size_change.listenDisposable(self, modifiedSizeChanged);
+    }
+
+    pub fn detach(self: *DiffEditorEditors) void {
+        if (self.original_size) |listener| listener.dispose();
+        if (self.modified_size) |listener| listener.dispose();
+        self.original_size = null;
+        self.modified_size = null;
+    }
+
+    pub fn getContentHeight(self: *const DiffEditorEditors) f64 {
+        return @max(self.modified.viewLayout().getContentHeight(), self.original.viewLayout().getContentHeight());
+    }
+
+    fn originalSizeChanged(change: ContentSizeChangedEvent, self: *DiffEditorEditors) !void {
+        try self.onContentSizeChange(change, self.modified);
+    }
+
+    fn modifiedSizeChanged(change: ContentSizeChangedEvent, self: *DiffEditorEditors) !void {
+        try self.onContentSizeChange(change, self.original);
+    }
+
+    fn onContentSizeChange(self: *DiffEditorEditors, change: ContentSizeChangedEvent, other: *Editor) !void {
+        const width = self.original.viewLayout().getContentWidth() + self.modified.viewLayout().getContentWidth() + overview_width;
+        try self.on_did_content_size_change.fire(.{
+            .content_height = self.getContentHeight(),
+            .content_width = width,
+            .content_height_changed = change.content_height_changed,
+            .content_width_changed = change.content_width_changed,
+            .old_content_height = @max(change.old_content_height, other.viewLayout().getContentHeight()),
+            .old_content_width = change.old_content_width + other.viewLayout().getContentWidth() + overview_width,
+        });
+    }
+};
 
 /// _adjustOptionsForLeftHandSide/_adjustOptionsForRightHandSide: the
 /// original editor never wraps when hidden; both visible editors inherit

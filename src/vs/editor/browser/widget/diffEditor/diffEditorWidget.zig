@@ -219,6 +219,7 @@ pub const DiffEditorWidget = struct {
     laying_out: bool = false,
     layout_pending: bool = false,
 
+    editors: diff_editor_editors.DiffEditorEditors,
     original_editor: *Editor,
     modified_editor: *Editor,
     original_view: *View,
@@ -548,6 +549,7 @@ pub const DiffEditorWidget = struct {
             .accessible_viewer = accessible_module.AccessibleDiffViewer.init(allocator),
             .inline_margin_menu = .{ .allocator = allocator },
             .chrome = diff_chrome.Chrome.init(allocator),
+            .editors = .init(allocator, original, modified),
             .original_editor = original,
             .modified_editor = modified,
             .original_view = undefined,
@@ -577,6 +579,14 @@ pub const DiffEditorWidget = struct {
         view_model: ?*DiffEditorViewModel = null,
         computed: ?IDocumentDiff = null,
     };
+
+    pub fn onDidContentSizeChange(self: *Self) *Emitter(@import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent) {
+        return &self.editors.on_did_content_size_change;
+    }
+
+    pub fn getContentHeight(self: *const Self) f64 {
+        return if (self.hasModel()) self.editors.getContentHeight() else 0;
+    }
 
     pub fn hasModel(self: *const Self) bool {
         return self.model_attached;
@@ -745,14 +755,16 @@ pub const DiffEditorWidget = struct {
         self.modified_view = modified_view;
         self.model_attached = true;
         errdefer self.model_attached = false;
+        try self.editors.attach();
+        errdefer self.editors.detach();
         self.gutter_toolbar = .{ .allocator = allocator, .model = self.view_model, .original = original_editor, .modified = modified_editor };
         errdefer self.gutter_toolbar.deinit();
         try self.view_model.initializeUnchangedRegions(normalized_options.hide_unchanged_regions, normalized_options.hide_unchanged_regions_minimum_line_count, normalized_options.hide_unchanged_regions_context_line_count);
         try self.overview.init(allocator, original_editor, modified_editor);
-        self.zones.init(allocator, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), modified_view.terminal_view_host, modified_view.lineStyleFunction(), modified_view.decorationBitsFunction(), normalized_options.render_indicators, self.state().?.mappings);
+        errdefer self.overview.deinit(original_editor, modified_editor);
+        try self.zones.init(allocator, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), modified_view.terminal_view_host, modified_view.lineStyleFunction(), modified_view.decorationBitsFunction(), normalized_options.render_indicators, self.state().?.mappings);
         self.zones.setRevertHandler(self, revertZoneArrow);
         errdefer self.zones.deinit();
-        errdefer self.overview.deinit(original_editor, modified_editor);
         try self.hide_unchanged.init(allocator, self.view_model, &self.zones, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), normalized_options);
         errdefer self.hide_unchanged.deinit();
         if (self.original_editor.window_queue) |window| self.attachModelPointerCapture(window);
@@ -806,6 +818,7 @@ pub const DiffEditorWidget = struct {
         self.on_did_change_context.deinit();
         self.on_did_change_focused_side.deinit();
         self.on_did_update_diff.deinit();
+        self.editors.deinit();
         destroyEditor(self.original_editor);
         destroyEditor(self.modified_editor);
         if (self.accessibility_help_keybinding) |key| allocator.free(key);
@@ -832,6 +845,7 @@ pub const DiffEditorWidget = struct {
             services.dispose(services.context);
         }
         self.detachContributions();
+        self.editors.detach();
         self.sash.cancelDrag();
         self.gutter_toolbar.deinit();
         self.revert_buttons.deinit();
@@ -1398,7 +1412,10 @@ pub const DiffEditorWidget = struct {
         self.zones.deinit();
         self.decorations.detach();
 
+        self.editors.detach();
         std.mem.swap(*Editor, &self.original_editor, &self.modified_editor);
+        std.mem.swap(*Editor, &self.editors.original, &self.editors.modified);
+        try self.editors.attach();
         std.mem.swap(*View, &self.original_view, &self.modified_view);
         self.original_editor.setReadOnly(!self.currentOptions().original_editable);
         self.modified_editor.setReadOnly(self.currentOptions().read_only);
@@ -1413,7 +1430,7 @@ pub const DiffEditorWidget = struct {
         }
         self.decorations.original_model = self.original_editor.model;
         self.decorations.modified_model = self.modified_editor.model;
-        self.zones.init(self.allocator, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.modified_view.terminal_view_host, self.modified_view.lineStyleFunction(), self.modified_view.decorationBitsFunction(), self.currentOptions().render_indicators, diff_state.mappings);
+        try self.zones.init(self.allocator, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.modified_view.terminal_view_host, self.modified_view.lineStyleFunction(), self.modified_view.decorationBitsFunction(), self.currentOptions().render_indicators, diff_state.mappings);
         self.zones.setRevertHandler(self, revertZoneArrow);
         try self.hide_unchanged.init(self.allocator, self.view_model, &self.zones, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.currentOptions());
         if (self.original_editor.window_queue) |window| self.attachModelPointerCapture(window);

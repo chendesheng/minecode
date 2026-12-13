@@ -39,6 +39,8 @@ const languages = @import("../../../common/languages.zig");
 const ProjectedViewModelLines = @import("../../../common/viewModel/viewModelLines.zig").ProjectedViewModelLines;
 const ViewLayout = @import("../../../common/viewLayout/viewLayout.zig").ViewLayout;
 const scrollable_mod = @import("../../../../base/common/scrollable.zig");
+const OutgoingViewModelEvent = @import("../../../common/viewModelEventDispatcher.zig").OutgoingViewModelEvent;
+const ContentSizeChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
 const ViewModelEventDispatcher = @import("../../../common/viewModelEventDispatcher.zig").ViewModelEventDispatcher;
 const ViewEventHandler = @import("../../../common/viewEventHandler.zig").ViewEventHandler;
 const view_events = @import("../../../common/viewEvents.zig");
@@ -362,6 +364,8 @@ pub const Editor = struct {
     is_word_wrap_minified: bool = false,
     is_dominated_by_long_lines: bool = false,
     on_did_change_configuration: Emitter(ConfigurationChangedEvent),
+    on_did_change_view_zones: Emitter(void),
+    on_did_content_size_change: Emitter(ContentSizeChangedEvent),
     // The extension host owns the override; the editor owns its local options.
     cursor_style_override: ?struct { owner: *const anyopaque, style: TextEditorCursorStyle } = null,
     cursor_style_options: ?struct {
@@ -682,6 +686,8 @@ pub const Editor = struct {
             .on_did_key_down = .init(allocator),
             .on_did_change_quick_diff_context = .init(allocator),
             .on_did_change_configuration = .init(allocator),
+            .on_did_change_view_zones = .init(allocator),
+            .on_did_content_size_change = .init(allocator),
             .screen_width = @max(width, 1),
             .screen_height = @max(height, 1),
             .status_row = true,
@@ -1076,6 +1082,7 @@ pub const Editor = struct {
         errdefer self.view_lines.deinit();
         self.view_event_dispatcher = .init(allocator);
         errdefer self.view_event_dispatcher.deinit();
+        _ = try self.view_event_dispatcher.on_event.listen(self, onViewModelEvent);
         self.converter = CoordinatesConverter.init(&self.view_lines);
         self.model_adapter = TextModelCursorSimpleModel.init(allocator, model);
         errdefer self.model_adapter.deinit();
@@ -1712,6 +1719,8 @@ pub const Editor = struct {
         self.on_did_type.deinit();
         self.on_did_change_read_only.deinit();
         self.on_did_change_configuration.deinit();
+        self.on_did_change_view_zones.deinit();
+        self.on_did_content_size_change.deinit();
         self.working_copy_dirty_listeners.deinit(self.allocator);
         self.working_copy_content_listeners.deinit(self.allocator);
         self.scroll_listeners.deinit(self.allocator);
@@ -2460,7 +2469,17 @@ pub const Editor = struct {
         }
     }
 
-    fn onContentSizeChanged(event: @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent, editor: *Editor) anyerror!void {
+    // CodeEditorWidget forwards outgoing events after the view has finished
+    // handling the batch. Internal view invalidations are not public events.
+    fn onViewModelEvent(event: OutgoingViewModelEvent, editor: *Editor) !void {
+        switch (event) {
+            .ViewZonesChanged => try editor.on_did_change_view_zones.fire({}),
+            .ContentSizeChanged => |change| try editor.on_did_content_size_change.fire(change),
+            else => {},
+        }
+    }
+
+    fn onContentSizeChanged(event: ContentSizeChangedEvent, editor: *Editor) anyerror!void {
         editor.view_event_dispatcher.emitOutgoingEvent(.{ .ContentSizeChanged = event });
     }
 
