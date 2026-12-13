@@ -339,8 +339,12 @@ fn measureAtomic(
     const border = style_mod.borderWidths(child.style);
     const extra_width = padding.horizontal().add(border.horizontal());
     const inner = available_width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
-    const content = resolveDimension(child.style.width, available_width) orelse
-        contentMaxWidth(ctx, child).min(inner).max(Unit.zero);
+    // Let layoutElement derive an auto width from a definite image height.
+    // Forcing the intrinsic width here would also give the line the wrong advance.
+    const content = if (child.image != null and resolveDimension(child.style.height, owner_height) != null)
+        null
+    else
+        resolveDimension(child.style.width, available_width) orelse contentMaxWidth(ctx, child).min(inner).max(Unit.zero);
     const size = try layoutElement(
         ctx,
         child,
@@ -492,7 +496,7 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
             if (segment.kind == .edge) continue;
             const left = segment.x;
             const right = segment.x.add(segment.width);
-            var ancestor = segment.box.parent;
+            var ancestor = segment.box.?.parent;
             while (ancestor) |current| : (ancestor = current.parent) {
                 if (current == run) break;
                 // Fragmented wrappers (including anonymous runs inside an
@@ -624,9 +628,9 @@ fn applyWrapped(
                         single_fragments[single_write] = frag;
                         single_write += 1;
                     } else {
-                        try addTextFragment(ctx, segment.box, frag);
+                        try addTextFragment(ctx, segment.box.?, frag);
                     }
-                    const current = segment.box;
+                    const current = segment.box.?;
                     current.rect = Rect.unite(current.rect, .{
                         .x = segment.x,
                         .y = segment.y,
@@ -637,7 +641,7 @@ fn applyWrapped(
                     current.content_rect = current.rect;
                 },
                 .atomic => {
-                    const child = segment.box;
+                    const child = segment.box.?;
                     const padding = child.style.padding.nonNegative();
                     const border = style_mod.borderWidthsPtr(&child.style);
                     const content_width = segment.width.sub(padding.horizontal()).sub(border.horizontal()).max(Unit.zero);
@@ -769,10 +773,11 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
             if (current.style.width == .cells) {
                 break :blk current.style.width.cells;
             }
-            // Replaced content contributes its intrinsic width; the style
-            // width (if any) only affects the used size, not the content's
-            // max-content contribution.
+            // A definite height transfers through the intrinsic ratio even
+            // when probing the width of an enclosing inline-block.
             if (replacedCells(current)) |cells| {
+                if (current.style.width == .auto and current.style.height == .cells)
+                    break :blk scaledCells(cells.width, current.style.height.cells, cells.height);
                 break :blk Unit.fromUsize(cells.width);
             }
             const style = current.style;

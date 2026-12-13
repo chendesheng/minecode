@@ -1107,9 +1107,10 @@ viewport is simply not painted, and a partially visible image uses the full
 grid's row/column indices for the cells that remain.
 
 `ui.image.Runtime` owns the id allocator, the pending escape-code buffer and
-the cell pixel size. Hosts flush it before the frame body inside the same
-synchronized update (`Workbench.render` opens `CSI ? 2026 h`,
-writes image commands and the frame diff, then closes it). A view keeps a
+the cell pixel size. `Window.renderWithOverlay` flushes image commands after
+painting has determined each placement and before sending placeholder cells.
+For a composite frame, `Workbench.render` opens `CSI ? 2026 h`, flushes the
+runtime, writes the frame diff and closes the synchronized update. A view keeps a
 `vs/workbench/contrib/mediaPreview/browser/terminalImage.zig` handle: the encoded payload stays in memory so a resize
 or `CSI 2J` can invalidate and re-upload the image; zooming only changes the
 virtual placement. Image ids are 24-bit because the foreground color carries

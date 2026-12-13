@@ -2347,6 +2347,34 @@ test "layout: an inline image is atomic and raises the line box" {
     try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, line).floatH());
 }
 
+test "layout: inline image with a definite height shares the row with styled text" {
+    var doc = try dom.Document.init(std.testing.allocator, .{ .cols = 12, .rows = 5 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("• "));
+    const img = try doc.createElement(.img);
+    try img.setImage(.{ .image_id = 5, .width = 8, .height = 4 });
+    try img.setStyle(.{ .height = .{ .cells = 1 } });
+    _ = try root.appendChild(img);
+    _ = try root.appendChild(try doc.createText(" "));
+    const link = try doc.createElement(.span);
+    try link.setStyle(.{ .underline = true });
+    _ = try link.appendChild(try doc.createText("Linux"));
+    _ = try root.appendChild(link);
+    const key = try doc.createText(" P");
+    try key.setStyle(.{ .bold = true });
+    _ = try root.appendChild(key);
+
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, img).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, img).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, link).floatX());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, key).floatX());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, key).floatY());
+}
+
 test "layout: a narrow line scales an inline image to fit" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });

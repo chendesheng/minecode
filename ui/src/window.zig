@@ -278,6 +278,9 @@ pub const Window = struct {
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
         if (overlay) |value| value.paint(value.context, &self.backing.frame.next);
 
+        // Painting a loaded img can queue a placement for its new geometry.
+        // Send it before this frame's placeholder cells, even on a resize.
+        if (self.doc.images.runtime) |runtime| try runtime.flush(writer);
         try self.present(writer, options);
         const cursor = self.backing.frame.prev.text_cursor;
         if (cursor) |position| {

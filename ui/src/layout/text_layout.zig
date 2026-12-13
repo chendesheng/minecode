@@ -6,6 +6,8 @@
 //! and `placeOnLine`). Keeping it in its own file keeps the box-model solver
 //! out of the line-breaking business: layout.zig collects leaves and places
 //! atomic inline boxes, this module turns them into lines and text fragments.
+//! Row-based views can supply measured leaves without a DOM. The same line
+//! breaker and baseline placement return the source leaf for each fragment.
 //!
 //! The engine works in UTF-8 byte offsets and whole terminal cells. It has no
 //! bidi reordering or grapheme segmentation (documented POC limits); cell
@@ -38,7 +40,7 @@ pub const Leaf = union(enum) {
 };
 
 pub const TextLeaf = struct {
-    box: *box.LayoutBox,
+    box: ?*box.LayoutBox = null,
     data: []const u8,
     text_style: style.TextStyle,
 };
@@ -47,12 +49,12 @@ pub const TextLeaf = struct {
 /// breaking. `width` is the margin-box advance; the painted segment is the
 /// border box inset by the margins.
 pub const AtomicLeaf = struct {
-    box: *box.LayoutBox,
+    box: ?*box.LayoutBox = null,
     width: Unit,
     height: Unit,
     baseline: Unit,
-    margin_left: Unit,
-    margin_right: Unit,
+    margin_left: Unit = Unit.zero,
+    margin_right: Unit = Unit.zero,
 };
 
 /// A start/end edge of a non-atomic inline element. It contributes its
@@ -74,7 +76,9 @@ pub const SegmentKind = enum { text, atomic, edge };
 
 pub const Segment = struct {
     kind: SegmentKind,
-    box: *box.LayoutBox,
+    box: ?*box.LayoutBox,
+    /// Index in the input run, including when a text leaf spans several lines.
+    leaf_index: usize = 0,
     /// Painted bytes for a text segment, a slice of the processed run.
     text: []const u8 = "",
     /// Absolute cell position.
@@ -84,7 +88,7 @@ pub const Segment = struct {
     height: Unit = Unit.one,
     dy: Unit = Unit.zero,
     edge_side: EdgeSide = .start,
-    /// Margin-box advance for atomic/edge segments.
+    /// Text advance before hanging-space trim, or margin-box advance.
     advance: Unit = Unit.zero,
     margin_left: Unit = Unit.zero,
 };
@@ -99,6 +103,8 @@ pub const Line = struct {
     height: Unit,
     /// Row of the line's text from its top.
     text_top: Unit = Unit.zero,
+    /// A soft wrap dropped a separator that text selection should restore.
+    trailing_space: bool = false,
 };
 
 pub const Wrapped = struct {
@@ -166,9 +172,11 @@ pub fn lineEllipses(
     return records.toOwnedSlice(allocator);
 }
 
+const MeasureWidth = *const fn (u21) u2;
+
 pub const Options = struct {
     allocator: std.mem.Allocator,
-    doc: *const dom.Document,
+    doc: ?*const dom.Document = null,
     tables: *const linebreak.LineBreakTables,
     text_style: style.TextStyle,
     text_align: style.TextAlign,
@@ -176,6 +184,10 @@ pub const Options = struct {
     tab_size: usize,
     origin_x: Unit,
     origin_y: Unit,
+
+    fn measureWidth(self: Options) MeasureWidth {
+        return if (self.doc) |doc| doc.measure_width else dom.defaultMeasureWidth;
+    }
 };
 
 const ItemKind = enum { text, atomic, edge, newline };
@@ -263,7 +275,7 @@ fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped 
     if (data.len == 0) {
         return .{ .lines = &.{}, .max_line_width = Unit.zero, .height = Unit.zero, .wrapped = false };
     }
-    if (options.doc.measure_width != dom.defaultMeasureWidth) return null;
+    if (options.measureWidth() != dom.defaultMeasureWidth) return null;
     if (data[0] == ' ' or data[data.len - 1] == ' ') return null;
 
     const width = Unit.fromUsize(data.len);
@@ -295,6 +307,7 @@ fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped 
         .x = options.origin_x.add(offset),
         .y = options.origin_y,
         .width = width,
+        .advance = width,
     };
     const lines = try allocator.alloc(Line, 1);
     lines[0] = .{
@@ -351,7 +364,7 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
                     start > 0 and processing.text.items[start - 1] == ' ';
                 try renderLeaf(
                     allocator,
-                    options.doc,
+                    options.measureWidth(),
                     text_leaf.data,
                     text_leaf.text_style,
                     options.tab_size,
@@ -446,7 +459,7 @@ fn removeByte(list: *std.ArrayList(u8), index: usize) void {
 /// the per-byte width prefix keeps summing terminal cells.
 fn renderLeafUnicode(
     allocator: std.mem.Allocator,
-    doc: *const dom.Document,
+    measure_width: MeasureWidth,
     data: []const u8,
     text_style: style.TextStyle,
     tab_size: usize,
@@ -454,7 +467,7 @@ fn renderLeafUnicode(
 ) Error!void {
     const preserving = text_style.preservesSpaces();
     const pre_line = text_style.white_space == .pre_line;
-    const space_width: u8 = @intCast(doc.measure_width(' '));
+    const space_width: u8 = @intCast(measure_width(' '));
 
     var iterator = terminal_width.iterator(data);
     defer iterator.deinit();
@@ -549,7 +562,7 @@ fn renderLeafUnicode(
 
 fn renderLeaf(
     allocator: std.mem.Allocator,
-    doc: *const dom.Document,
+    measure_width: MeasureWidth,
     data: []const u8,
     text_style: style.TextStyle,
     tab_size: usize,
@@ -559,19 +572,19 @@ fn renderLeaf(
     // grapheme-cluster path so a two-column CJK glyph, a combining sequence or
     // an emoji ZWJ sequence contributes exactly its terminal width. Custom
     // measurers keep the historical per-codepoint path below.
-    if (doc.measure_width == dom.defaultMeasureWidth and terminal_width.hasNonAscii(data)) {
-        return renderLeafUnicode(allocator, doc, data, text_style, tab_size, processing);
+    if (measure_width == dom.defaultMeasureWidth and terminal_width.hasNonAscii(data)) {
+        return renderLeafUnicode(allocator, measure_width, data, text_style, tab_size, processing);
     }
 
     const preserving = text_style.preservesSpaces();
     const pre_line = text_style.white_space == .pre_line;
-    const space_width: u8 = @intCast(doc.measure_width(' '));
+    const space_width: u8 = @intCast(measure_width(' '));
 
     // Verbatim fast path: a preserving, single-line, pure-ASCII leaf whose
     // document measures every codepoint as one cell. Every byte is then one
     // codepoint, re-encoding is the identity, and the width is 1 (0 for
     // control bytes) — exactly what the decoder loop below produces.
-    if (preserving and doc.measure_width == dom.defaultMeasureWidth and
+    if (preserving and measure_width == dom.defaultMeasureWidth and
         isPlainSingleLineAscii(data))
     {
         const base = processing.widths.items.len;
@@ -584,7 +597,7 @@ fn renderLeaf(
         return;
     }
 
-    const default_width = doc.measure_width == dom.defaultMeasureWidth;
+    const default_width = measure_width == dom.defaultMeasureWidth;
     var offset: usize = 0;
     var collapsed = false;
     while (offset < data.len) {
@@ -606,7 +619,7 @@ fn renderLeaf(
                 } else {
                     var total_w: usize = 0;
                     for (run, 0..) |ch, idx| {
-                        const w = doc.measure_width(ch);
+                        const w = measure_width(ch);
                         processing.widths.items[base + idx] = @intCast(w);
                         total_w += w;
                     }
@@ -650,7 +663,7 @@ fn renderLeaf(
             if (byte == ' ' or byte == '\r' or byte == 0x0c) {
                 if (preserving) {
                     try appendByte(processing, allocator, byte, if (byte == ' ') space_width else 0);
-                    processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else doc.measure_width(byte)));
+                    processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else measure_width(byte)));
                     collapsed = false;
                 } else {
                     if (!collapsed) {
@@ -663,7 +676,7 @@ fn renderLeaf(
             }
             // Control ASCII byte (< 0x20 or 0x7f).
             try appendByte(processing, allocator, byte, 0);
-            processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else doc.measure_width(byte)));
+            processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else measure_width(byte)));
             collapsed = false;
             continue;
         }
@@ -673,7 +686,7 @@ fn renderLeaf(
         if (decoded.len == 0) break;
         offset += decoded.len;
         const cp = decoded.cp;
-        const width: u8 = @intCast(if (default_width) @as(u2, 1) else doc.measure_width(cp));
+        const width: u8 = @intCast(if (default_width) @as(u2, 1) else measure_width(cp));
         if (decoded.len > 1) {
             // `decodeAt` already validated the multi-byte UTF-8 sequence;
             // copy the source bytes directly instead of re-encoding.
@@ -681,7 +694,7 @@ fn renderLeaf(
             try processing.widths.append(allocator, width);
             try processing.widths.appendNTimes(allocator, 0, decoded.len - 1);
         } else {
-            try appendCodepoint(processing, allocator, doc, cp, width);
+            try appendCodepoint(processing, allocator, measure_width, cp, width);
         }
         processing.column = processing.column.add(Unit.fromUsize(width));
         collapsed = false;
@@ -722,7 +735,7 @@ fn appendSpaces(
 fn appendCodepoint(
     processing: *Processing,
     allocator: std.mem.Allocator,
-    doc: *const dom.Document,
+    measure_width: MeasureWidth,
     cp: u21,
     width: u8,
 ) Error!void {
@@ -730,7 +743,7 @@ fn appendCodepoint(
     const length = std.unicode.utf8Encode(cp, &buffer) catch {
         // `decodeAt` yields either a valid scalar value or a raw byte, so this
         // fallback is defensive; keep the historical `?` substitution.
-        try appendByte(processing, allocator, '?', @intCast(doc.measure_width('?')));
+        try appendByte(processing, allocator, '?', @intCast(measure_width('?')));
         return;
     };
     try processing.text.appendSlice(allocator, buffer[0..length]);
@@ -1246,6 +1259,7 @@ fn placeLine(
         .width = line_width,
         .height = line_height,
         .text_top = text_top,
+        .trailing_space = hang > 0,
     };
 }
 
@@ -1341,14 +1355,17 @@ fn appendItemSegment(
             }
             try out.append(allocator, .{
                 .kind = .text,
+                .leaf_index = item.leaf_index,
                 .box = text_leaf.box,
                 .text = portion,
                 .width = text_width,
+                .advance = text_width,
             });
         },
         .atomic => |atomic| {
             try out.append(allocator, .{
                 .kind = .atomic,
+                .leaf_index = item.leaf_index,
                 .box = atomic.box,
                 .width = atomic.width.sub(atomic.margin_left).sub(atomic.margin_right).max(Unit.zero),
                 .height = atomic.height.max(Unit.one),
@@ -1360,6 +1377,7 @@ fn appendItemSegment(
         .edge => |edge| {
             try out.append(allocator, .{
                 .kind = .edge,
+                .leaf_index = item.leaf_index,
                 .box = edge.box,
                 .width = edge.width(),
                 .advance = edge.width(),

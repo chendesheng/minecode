@@ -43,7 +43,7 @@ pub const FetchResponse = http_cache.Response;
 
 pub const Status = enum { unknown, loading, ready, failed };
 
-pub const ImageCells = struct { width: usize, height: usize };
+pub const ImageCells = kitty.FittedCells;
 
 /// One decoded source, cached for the document's lifetime. `payload` is kept so
 /// a cleared terminal or protocol change can re-upload without reading again.
@@ -269,13 +269,7 @@ pub const Store = struct {
     pub fn intrinsicCells(self: *const Store, entry: *const Entry) ?ImageCells {
         const runtime = self.runtime orelse return null;
         if (!runtime.enabled()) return null;
-        const cell_width = @max(runtime.cell_width_px, 1);
-        const cell_height = @max(runtime.cell_height_px, 1);
-        const max_cells = kitty.max_grid_index + 1;
-        return .{
-            .width = @min(max_cells, @max(1, (entry.width_px + cell_width - 1) / cell_width)),
-            .height = @min(max_cells, @max(1, (entry.height_px + cell_height - 1) / cell_height)),
-        };
+        return kitty.fitCells(entry.width_px, entry.height_px, runtime.cell_width_px, runtime.cell_height_px, kitty.max_grid_index + 1);
     }
 
     /// Drops terminal placements and upload state; the retained payload is

@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
 const Allocator = std.mem.Allocator;
+const fallback_cell_size = @import("ui").image.fallback_cell_size;
 
 const is_windows = builtin.os.tag == .windows;
 const windows = std.os.windows;
@@ -360,8 +361,8 @@ pub const Size = struct {
     height: usize,
     /// Cell pixel size when the terminal reports it through `TIOCGWINSZ`
     /// (`ws_xpixel`/`ws_ypixel`); the terminal UI uses it to size images.
-    cell_width_px: usize = 8,
-    cell_height_px: usize = 16,
+    cell_width_px: usize = fallback_cell_size.width_px,
+    cell_height_px: usize = fallback_cell_size.height_px,
 
     pub fn equals(self: *const Size, other: Size) bool {
         return self.width == other.width and self.height == other.height;
@@ -377,8 +378,8 @@ pub fn getTerminalSize() !Size {
     return .{
         .width = width,
         .height = height,
-        .cell_width_px = if (size.xpixel > 0 and size.col > 0) @max(size.xpixel / size.col, 1) else 8,
-        .cell_height_px = if (size.ypixel > 0 and size.row > 0) @max(size.ypixel / size.row, 1) else 16,
+        .cell_width_px = if (size.xpixel > 0 and size.col > 0) @max(size.xpixel / size.col, 1) else fallback_cell_size.width_px,
+        .cell_height_px = if (size.ypixel > 0 and size.row > 0) @max(size.ypixel / size.row, 1) else fallback_cell_size.height_px,
     };
 }
 

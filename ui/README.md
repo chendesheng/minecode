@@ -140,8 +140,10 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
 - Kitty graphics support in `ui/src/terminal/image.zig`: capability probe, PNG/RGBA
   transmission, virtual placements, image deletion and Unicode-placeholder
   cells (`U+10EEEE` + row/column diacritics + the image id in the foreground
-  color). `Runtime` owns the id space and queues escape codes for the host to
-  flush before the frame body; `putPlaceholder` writes ordinary cells so the
+  color). `Runtime` owns the id space. `Window.render` flushes queued uploads
+  and placements after painting and before sending the frame. Hosts composing
+  their own frames flush the runtime before `Window.present`.
+  `putPlaceholder` writes ordinary cells so the
   frame diff, clipping and scrolling need no special image layer.
 - An image pipeline for the DOM: `Node.setSrc(uri, io)` resolves the source
   against the document's base path, reads or fetches it (file, `data:` and

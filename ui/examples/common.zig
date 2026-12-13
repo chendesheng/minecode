@@ -5,6 +5,7 @@ const ui = @import("ui");
 pub const Size = struct {
     width: usize,
     height: usize,
+    cell: ui.image.CellSize = ui.image.fallback_cell_size,
 };
 
 /// The terminal's cells, or 80x24 when stdout is not a terminal.
@@ -15,30 +16,15 @@ pub fn terminalSize() Size {
         std.posix.T.IOCGWINSZ,
         @intFromPtr(&size),
     );
+    // TIOCGWINSZ reports pixels for the whole terminal.
+    const fallback = ui.image.fallback_cell_size;
     return .{
         .width = if (size.col == 0) 80 else size.col,
         .height = if (size.row == 0) 24 else size.row,
-    };
-}
-
-/// Cell pixel size from `TIOCGWINSZ`; 8x16 when the terminal does not report
-/// pixels. Terminal images place whole cell grids, so the size decides how
-/// many rows an image occupies.
-pub const CellPixels = struct {
-    width_px: usize = 8,
-    height_px: usize = 16,
-};
-
-pub fn cellPixelSize() CellPixels {
-    var size: std.posix.winsize = std.mem.zeroes(std.posix.winsize);
-    _ = std.posix.system.ioctl(
-        std.posix.STDOUT_FILENO,
-        std.posix.T.IOCGWINSZ,
-        @intFromPtr(&size),
-    );
-    return .{
-        .width_px = if (size.xpixel == 0) 8 else size.xpixel,
-        .height_px = if (size.ypixel == 0) 16 else size.ypixel,
+        .cell = .{
+            .width_px = if (size.xpixel > 0 and size.col > 0) @max(size.xpixel / size.col, 1) else fallback.width_px,
+            .height_px = if (size.ypixel > 0 and size.row > 0) @max(size.ypixel / size.row, 1) else fallback.height_px,
+        },
     };
 }
 
@@ -364,7 +350,6 @@ const Runner = struct {
     /// Queued image commands are written before the frame body so the terminal
     /// knows the placements when the placeholder cells arrive.
     fn present(self: *Runner, out: *std.Io.Writer) !void {
-        if (self.example.images) |images| try images.flush(out);
         const overlay = if (self.example.overlay) |value|
             ui.Overlay{ .context = value.context, .paint = value.paint }
         else
@@ -383,7 +368,7 @@ const Runner = struct {
             out,
             self.example.placeholder_hint,
         );
-        const cell = cellPixelSize();
+        const cell = terminalSize().cell;
         images.setProtocol(capability);
         images.setCellSize(cell.width_px, cell.height_px);
         try self.rebuildScene();
@@ -394,6 +379,7 @@ const Runner = struct {
     /// No-op for scenes without an image runtime.
     fn finishImages(self: *Runner, out: *std.Io.Writer) void {
         const images = self.example.images orelse return;
+        self.surface.setImageRuntime(null);
         if (self.example.shutdown) |shutdown| shutdown(self.example.context);
         images.flush(out) catch return;
         out.flush() catch {};
@@ -422,7 +408,10 @@ const Runner = struct {
     fn resizeIfNeeded(self: *Runner) !bool {
         const size = terminalSize();
         const doc = self.surface.document();
-        if (size.width == doc.cols and size.height == doc.rows) return false;
+        const images = self.example.images;
+        const cell_changed = if (images) |runtime| !std.meta.eql(runtime.cellSize(), size.cell) else false;
+        if (!cell_changed and size.width == doc.cols and size.height == doc.rows) return false;
+        if (images) |runtime| runtime.setCellSize(size.cell.width_px, size.cell.height_px);
         try self.surface.resize(size.width, size.height);
         try self.rebuildScene();
         return true;

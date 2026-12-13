@@ -77,6 +77,8 @@ fn dirPath(dir: std.Io.Dir, io: std.Io, buffer: []u8) ![]const u8 {
 test "image loader: fits images into the available cell grid" {
     const cells = ui.image.fitCells;
     try std.testing.expectEqual(ui.image.FittedCells{ .width = 2, .height = 2 }, cells(16, 32, 8, 16, 80));
+    // Rounding 16px up to two columns must not stretch it into a second row.
+    try std.testing.expectEqual(ui.image.FittedCells{ .width = 2, .height = 1 }, cells(16, 16, 9, 16, 80));
     try std.testing.expectEqual(ui.image.FittedCells{ .width = 4, .height = 1 }, cells(64, 32, 8, 16, 4));
     try std.testing.expectEqual(ui.image.FittedCells{ .width = 1, .height = 1 }, cells(1, 1, 8, 16, 80));
     try std.testing.expectEqual(ui.image.FittedCells{ .width = 297, .height = 297 }, cells(100_000, 100_000, 1, 1, 1000));
@@ -157,11 +159,20 @@ test "image loader: data URLs decode without a base path" {
     const img = try doc.createElement(.img);
     try img.setSrc(url, std.testing.io);
     _ = try root.appendChild(img);
-    try surface.paintFrame();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
 
     try std.testing.expect(doc.images.entryForSrc(url) != null);
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expect(!runtime.hasPending());
+
+    // Resizing the box requires a new placement without a new upload.
+    try img.setStyle(.{ .height = .{ .cells = 1 } });
+    try surface.render(&out.writer, .{});
+    try std.testing.expect(!runtime.hasPending());
+    try std.testing.expectEqual(@as(usize, 1), doc.images.entryForSrc(url).?.placed_rows);
 }
 
 test "image loader: a failed source paints the alt text" {

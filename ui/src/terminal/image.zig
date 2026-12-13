@@ -35,6 +35,15 @@ pub const max_image_id: u32 = 0xFFFFFF;
 /// be addressed and callers cap their rendered size to this value.
 pub const max_grid_index: usize = 296;
 
+/// Measured terminal cell size. Only terminals that omit pixel geometry
+/// need the fallback. Inline line heights are computed from the contents.
+pub const CellSize = struct {
+    width_px: usize,
+    height_px: usize,
+};
+
+pub const fallback_cell_size = CellSize{ .width_px = 8, .height_px = 16 };
+
 /// The cell grid an image occupies after being fitted into available columns.
 pub const FittedCells = struct { width: usize, height: usize };
 
@@ -49,26 +58,39 @@ pub fn fitCells(
     cell_height_px: usize,
     available_cols: usize,
 ) FittedCells {
-    const cell_width = @max(cell_width_px, 1);
-    const cell_height = @max(cell_height_px, 1);
-    const max_cells = max_grid_index + 1;
-    const image_width = @max(width_px, 1);
-    const image_height = @max(height_px, 1);
-    const available = @max(available_cols, 1);
-
-    const natural_cols = @max((image_width + cell_width - 1) / cell_width, 1);
-    var cols = @min(@min(available, natural_cols), max_cells);
-    cols = @max(cols, 1);
-
-    const scaled_width_px: f64 = @floatFromInt(cols * cell_width);
-    const natural_width_px: f64 = @floatFromInt(image_width);
-    const natural_height_px: f64 = @floatFromInt(image_height);
-    const cell_height_float: f64 = @floatFromInt(cell_height);
-    const rows_float = (natural_height_px * scaled_width_px / natural_width_px) / cell_height_float;
-    var rows: usize = @intFromFloat(@max(1, @ceil(rows_float)));
-    rows = @min(@max(rows, 1), max_cells);
-    return .{ .width = cols, .height = rows };
+    return SizeHints.fit(.{}, width_px, height_px, .{ .width_px = cell_width_px, .height_px = cell_height_px }, available_cols);
 }
+
+/// Author-specified pixel sizes of a replaced element. Resolve its auto axis
+/// from the decoded ratio before rounding either axis to terminal cells.
+/// Rounding the width first would stretch a small icon into an extra row.
+pub const SizeHints = struct {
+    width_px: ?usize = null,
+    height_px: ?usize = null,
+
+    pub fn fit(
+        self: SizeHints,
+        width_px: usize,
+        height_px: usize,
+        cell_size: CellSize,
+        available_cols: usize,
+    ) FittedCells {
+        if (self.width_px == 0 or self.height_px == 0) return .{ .width = 0, .height = 0 };
+        const cell_w: f64 = @floatFromInt(@max(cell_size.width_px, 1));
+        const cell_h: f64 = @floatFromInt(@max(cell_size.height_px, 1));
+        const natural_w: f64 = @floatFromInt(@max(width_px, 1));
+        const natural_h: f64 = @floatFromInt(@max(height_px, 1));
+        const h: f64 = if (self.height_px) |height| @floatFromInt(height) else natural_h;
+        const w: f64 = if (self.width_px) |width| @floatFromInt(width) else h * natural_w / natural_h;
+        const max_cols = std.math.clamp(available_cols, 1, max_grid_index + 1);
+        const used_w = @min(w, @as(f64, @floatFromInt(max_cols)) * cell_w);
+        const used_h = if (self.height_px != null) h * (used_w / w) else used_w * natural_h / natural_w;
+        return .{
+            .width = @intFromFloat(@max(1, @ceil(used_w / cell_w))),
+            .height = @intFromFloat(std.math.clamp(@ceil(used_h / cell_h), 1, @as(f64, @floatFromInt(max_grid_index + 1)))),
+        };
+    }
+};
 
 pub const placeholder_codepoint: u21 = 0x10EEEE;
 
@@ -362,8 +384,8 @@ fn controlHasId(control: []const u8, id: u32) bool {
 pub const Runtime = struct {
     allocator: std.mem.Allocator,
     protocol: Capability = .none,
-    cell_width_px: usize = 8,
-    cell_height_px: usize = 16,
+    cell_width_px: usize = fallback_cell_size.width_px,
+    cell_height_px: usize = fallback_cell_size.height_px,
     next_id: u32 = 1,
     pending: std.ArrayList(u8) = .empty,
     /// HTTP responses for remote image sources, shared by every image store
@@ -412,6 +434,10 @@ pub const Runtime = struct {
         self.protocol = protocol;
         // Pending image commands belong to the old capability; drop them.
         self.pending.clearRetainingCapacity();
+    }
+
+    pub fn cellSize(self: *const Runtime) CellSize {
+        return .{ .width_px = self.cell_width_px, .height_px = self.cell_height_px };
     }
 
     pub fn setCellSize(self: *Runtime, width_px: usize, height_px: usize) void {

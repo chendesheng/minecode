@@ -130,7 +130,7 @@ const Gallery = struct {
     /// that publish `img` elements receive it in `prepareScene`.
     placeholder_hint: bool = false,
     image_capability: ui.image.Capability = .none,
-    image_cell: common.CellPixels = .{},
+    image_cell: ui.image.CellSize = ui.image.fallback_cell_size,
     /// A scene replaced by a selection change. It is shut down and destroyed
     /// on the next frame, when the output stream is available to flush the
     /// image deletion its shutdown hook queued.
@@ -195,6 +195,7 @@ const Gallery = struct {
     fn finishScene(self: *Gallery, out: *std.Io.Writer) void {
         const scene = self.scene orelse return;
         if (scene.images == null) return;
+        self.surface.setImageRuntime(null);
         if (scene.shutdown) |shutdown| shutdown(scene.context);
         if (scene.images) |images| images.flush(out) catch return;
         out.flush() catch {};
@@ -218,7 +219,9 @@ const Gallery = struct {
     fn resizeIfNeeded(self: *Gallery) !bool {
         const size = common.terminalSize();
         const doc = self.surface.document();
-        if (size.width == doc.cols and size.height == doc.rows) return false;
+        if (size.width == doc.cols and size.height == doc.rows and std.meta.eql(self.image_cell, size.cell)) return false;
+        self.image_cell = size.cell;
+        try self.prepareScene();
         try self.surface.resize(size.width, size.height);
         self.ensureVisible();
         try self.rebuild();
@@ -485,9 +488,6 @@ const Gallery = struct {
 
     fn presentFrame(self: *Gallery, out: *std.Io.Writer) !void {
         try self.flushPrevious(out);
-        if (self.scene) |scene| {
-            if (scene.images) |images| try images.flush(out);
-        }
         var overlay: ?ui.Overlay = null;
         if (self.scene) |scene| {
             if (scene.overlay) |value| {
@@ -522,13 +522,10 @@ const Gallery = struct {
             out,
             self.placeholder_hint,
         );
-        self.image_cell = common.cellPixelSize();
-        if (self.scene) |scene| {
-            if (scene.images) |images| {
-                images.setProtocol(self.image_capability);
-                images.setCellSize(self.image_cell.width_px, self.image_cell.height_px);
-                try self.rebuild();
-            }
+        self.image_cell = common.terminalSize().cell;
+        if (self.scene != null and self.scene.?.images != null) {
+            try self.prepareScene();
+            try self.rebuild();
         }
 
         try self.presentFrame(out);
