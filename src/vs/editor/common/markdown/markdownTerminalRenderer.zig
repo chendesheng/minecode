@@ -18,7 +18,8 @@
 //!    file and web links are actionable. Other consumers can retain a URL
 //!    suffix when they cannot activate the destination;
 //!  * hover images render their alt text; the document preview keeps the alt
-//!    text as its fallback and publishes displayable images as `img` elements;
+//!    text as its fallback and publishes displayable images as inline `img`
+//!    elements with pixel dimensions resolved at the terminal boundary;
 //!  * tables render as box-drawing grids; a cell wraps within its column at
 //!    browser break opportunities, and a word that cannot fit ends in the
 //!    shared text-overflow marker. The hover caps columns because it does not
@@ -101,6 +102,7 @@ pub const Image = struct {
     url: []const u8,
     alt: []const u8,
     title: ?[]const u8 = null,
+    size: ui.image.SizeHints = .{},
 };
 
 /// Resolves a `var(--vscode-*)` reference or a keybinding-label color through
@@ -136,7 +138,7 @@ pub const Span = struct {
     /// Destination metadata for document and interactive hover links.
     link: ?[]const u8 = null,
     /// Present on document-mode image spans. The preview document layout
-    /// replaces the alt text with an image block when the file is displayable.
+    /// replaces the alt text with an atomic inline when the file is displayable.
     image: ?Image = null,
 };
 
@@ -255,7 +257,7 @@ pub const TextRenderer = struct {
 
 /// A rendered Mermaid fence. Text keeps the terminal diagram rendering; image
 /// is a displayable source (the preview uses a `data:` URL) that takes the same
-/// image-block path as a Markdown image.
+/// inline layout as a Markdown image.
 pub const Rendered = union(enum) {
     text: []const u8,
     image: []const u8,
@@ -1785,14 +1787,16 @@ const InlineBuilder = struct {
         });
     }
 
-    fn appendImage(self: *InlineBuilder, url: []const u8, alt: []const u8, title: ?[]const u8) !void {
+    fn appendImage(self: *InlineBuilder, image: Image) !void {
         if (self.hiddenDepth() > 0) return;
-        const expanded_alt = try expandTabs(self.allocator, alt);
+        self.suppress_space = false;
+        var expanded = image;
+        expanded.alt = try expandTabs(self.allocator, image.alt);
         try self.spans.append(self.allocator, .{
-            .text = expanded_alt,
+            .text = expanded.alt,
             .style = .{ .dim = true, .color = text_color },
             .link = self.link,
-            .image = .{ .url = url, .alt = expanded_alt, .title = title },
+            .image = expanded,
         });
     }
 
@@ -2012,12 +2016,28 @@ fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed:
     return style;
 }
 
+/// HTML's unquoted attribute syntax includes the slash in `height=16/>`.
+/// Read the pixel dimension without modifying URL or other attribute values.
+fn imagePixels(raw: ?[]const u8) ?usize {
+    const value = std.mem.trim(u8, raw orelse return null, " \t\r\n");
+    var end: usize = 0;
+    while (end < value.len and std.ascii.isDigit(value[end])) end += 1;
+    const suffix = std.mem.trimEnd(u8, value[end..], "/");
+    if (end == 0 or (suffix.len != 0 and !std.ascii.eqlIgnoreCase(suffix, "px"))) return null;
+    return std.fmt.parseUnsigned(usize, value[0..end], 10) catch null;
+}
+
 fn appendHtmlImage(builder: *InlineBuilder, element: *const html.Element) !void {
     const src = element.attribute("src") orelse return;
     const alt = element.attribute("alt") orelse "";
     const title = element.attribute("title");
     if (isDocument(builder.ctx)) {
-        try builder.appendImage(src, alt, title);
+        const size = ui.image.SizeHints{
+            .width_px = imagePixels(element.attribute("width")),
+            .height_px = imagePixels(element.attribute("height")),
+        };
+        if (size.width_px == 0 or size.height_px == 0) return;
+        try builder.appendImage(.{ .url = src, .alt = alt, .title = title, .size = size });
     } else if (alt.len > 0) {
         try builder.appendHtmlText(alt, .{ .dim = true, .color = text_color });
     }
@@ -2909,7 +2929,7 @@ fn renderInline(
         },
         .image => |image| {
             if (isDocument(builder.ctx)) {
-                try builder.appendImage(image.url, image.alt, image.title);
+                try builder.appendImage(.{ .url = image.url, .alt = image.alt, .title = image.title });
             } else if (image.alt.len > 0) {
                 try builder.appendText(image.alt, .{ .dim = true, .color = text_color });
             }
@@ -2917,7 +2937,7 @@ fn renderInline(
         .image_reference => |image| {
             if (isDocument(builder.ctx)) {
                 if (definitions.get(image.identifier)) |definition| {
-                    try builder.appendImage(definition.url, image.alt, definition.title);
+                    try builder.appendImage(.{ .url = definition.url, .alt = image.alt, .title = definition.title });
                 } else if (image.alt.len > 0) {
                     try builder.appendText(image.alt, .{ .dim = true, .color = text_color });
                 }

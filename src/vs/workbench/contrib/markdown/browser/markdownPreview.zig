@@ -527,7 +527,7 @@ pub const MarkdownPreview = struct {
     /// Native webviews scroll the focused document with navigation keys.
     pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
         if (self.document) |*document| {
-            if (try self.selection.handleKey(document.rowSource(false), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
+            if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
         }
         if (event.mods.alt or event.mods.ctrl) return;
         const target = switch (event.key) {
@@ -582,7 +582,7 @@ pub const MarkdownPreview = struct {
                 return .{ .show_source = self.sourceLineAt(row) orelse return null };
             }
         }
-        switch (self.selection.handleMouse(document.rowSource(false), self.allocator, .{
+        switch (self.selection.handleMouse(document.rowSource(), self.allocator, .{
             .left = 1,
             .width = self.content_width,
             .height = self.height,
@@ -726,13 +726,6 @@ pub const MarkdownPreview = struct {
         return allocator.dupe(u8, directory);
     }
 
-    fn cellSize(self: *const MarkdownPreview) preview_doc.CellSize {
-        if (self.runtime) |runtime| {
-            return .{ .width_px = runtime.cell_width_px, .height_px = runtime.cell_height_px };
-        }
-        return .{};
-    }
-
     fn rebuildDocumentAfterImages(self: *MarkdownPreview) void {
         const content = if (self.content) |*value| value else return;
         const replacement = self.buildDocument(content) catch |err| {
@@ -750,7 +743,7 @@ pub const MarkdownPreview = struct {
         try self.syncImages(content);
         return preview_doc.build(self.allocator, content, self.content_width, .{
             .images = self.image_specs.items,
-            .cell = self.cellSize(),
+            .cell = if (self.runtime) |runtime| runtime.cellSize() else ui.image.fallback_cell_size,
         });
     }
 
@@ -958,8 +951,8 @@ pub const MarkdownPreview = struct {
             if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
             try node.setStyle(.{
                 .position = .absolute,
-                // CSS blockifies an absolutely positioned element; the image
-                // is a block in the preview's row layout.
+                // The inline formatting context already placed the image.
+                // Absolute positioning lets the viewport clip its top rows.
                 .display = .block,
                 .left = .{ .cells = @floatFromInt(1 + placement.col) },
                 .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll))) },
@@ -1390,7 +1383,7 @@ test "markdownPreview: double and triple click select word and paragraph units" 
     up.kind = .up;
     try std.testing.expect(preview.handleMouse(&down) == null);
     try std.testing.expect(preview.handleMouse(&up) == null);
-    const word = try preview.selection.copyText(preview.document.?.rowSource(false), allocator);
+    const word = try preview.selection.copyText(preview.document.?.rowSource(), allocator);
     defer allocator.free(word);
     try std.testing.expectEqualStrings("beta", word);
 
@@ -1400,7 +1393,7 @@ test "markdownPreview: double and triple click select word and paragraph units" 
     up.x = 7;
     _ = preview.handleMouse(&down);
     _ = preview.handleMouse(&up);
-    const paragraph = try preview.selection.copyText(preview.document.?.rowSource(false), allocator);
+    const paragraph = try preview.selection.copyText(preview.document.?.rowSource(), allocator);
     defer allocator.free(paragraph);
     try std.testing.expectEqualStrings("alpha beta gamma. Second sentence.", paragraph);
 

@@ -1058,6 +1058,13 @@ the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
 
+In Markdown previews and extension READMEs, icons and badges flow alongside
+text and links. Use `<img src="icon.png" width="16" height="16">` to request
+a 16-pixel square in a local preview. On an 8×16 cell grid, this occupies
+two columns and one row. Specifying just one dimension preserves the image's
+aspect ratio. Images without dimensions use their natural size, limited by
+the available width. A terminal without kitty graphics shows the alt text.
+
 Click a link in a Markdown preview to follow it. A heading link scrolls the
 preview, a link to another Markdown file opens its preview, and a web link
 opens in your browser. To open linked Markdown files as source, set

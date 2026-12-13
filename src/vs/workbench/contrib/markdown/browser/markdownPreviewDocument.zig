@@ -6,7 +6,9 @@
 //! renders HTML blocks with `code-line`/`data-line` attributes and reads their
 //! DOM rectangles. Here the renderer's block metadata is wrapped into cell rows
 //! and grouped into `Element`s with the same geometry contract: `top`,
-//! `height`, `line`, and code content bounds.
+//! `height`, `line`, and code content bounds. Mixed image/text runs use the
+//! UI inline formatting context. The visible window paints each image over
+//! its inline cells so scrolling can clip even a multi-row image.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -62,17 +64,15 @@ pub const ImageSpec = struct {
     height: usize,
 };
 
-pub const CellSize = struct {
-    width_px: usize = 8,
-    height_px: usize = 16,
-};
-
 pub const BuildOptions = struct {
     images: []const ImageSpec = &.{},
-    cell: CellSize = .{},
+    cell: ui.image.CellSize = ui.image.fallback_cell_size,
+    /// Extension details inset list and quote prefixes. Resolve that margin
+    /// before wrapping so images, text, selection and links use the same origin.
+    indent_prefixes: bool = false,
 };
 
-/// A block of rows reserved for an image. `row` is the document row of the
+/// The inline rectangle reserved for an image. `row` is the document row of the
 /// image's top-left cell; placeholders use the full `cols x rows` grid so a
 /// partially scrolled image still lines up. `url`/`alt` are the upstream `src`
 /// and `alt` attributes, carried so the preview can publish a complete `img`
@@ -112,20 +112,17 @@ pub const Document = struct {
 
     /// The UI projection owns selection and copy; Markdown supplies only
     /// its rendered row text and soft-wrap metadata.
-    pub fn rowSource(self: *const Document, indented: bool) ui.text_selection.RowSource {
-        return .{ .context = self, .count = self.rows.len, .get = if (indented) getIndentedRow else getRow };
+    pub fn rowSource(self: *const Document) ui.text_selection.RowSource {
+        return .{ .context = self, .count = self.rows.len, .get = getRow };
     }
 
     fn getRow(context: *const anyopaque, allocator: Allocator, index: usize) !ui.text_selection.ProjectedRow {
         const self: *const Document = @ptrCast(@alignCast(context));
-        return .{ .text = try self.rowText(allocator, index), .info = self.rows[index].copy_info };
-    }
-
-    fn getIndentedRow(context: *const anyopaque, allocator: Allocator, index: usize) !ui.text_selection.ProjectedRow {
-        const self: *const Document = @ptrCast(@alignCast(context));
-        var row = try getRow(context, allocator, index);
-        row.indent = self.rows[index].indent;
-        return row;
+        return .{
+            .text = try self.rowText(allocator, index),
+            .info = self.rows[index].copy_info,
+            .indent = self.rows[index].indent,
+        };
     }
 
     pub fn rowCount(self: *const Document) usize {
@@ -266,11 +263,13 @@ fn appendLineRows(
     links: *std.array_list.Managed(LinkHit),
     images: *std.array_list.Managed(ImagePlacement),
     line: Line,
-    width: usize,
+    total_width: usize,
     options: BuildOptions,
 ) !void {
+    const inset = if (options.indent_prefixes) line.indent else 0;
+    const width = @max(total_width -| inset, 1);
     if (!line.rule and !line.no_wrap and hasDisplayableImage(line, options.images)) {
-        try appendLineSegments(allocator, rows, links, images, line, width, options);
+        try appendInlineRows(allocator, rows, links, images, line, width, inset, options);
         return;
     }
     if (line.rule) {
@@ -284,7 +283,7 @@ fn appendLineRows(
             .text_align = line.text_align,
             .background = line.background,
         });
-        try collectLinks(allocator, links, row_index, line.spans);
+        try collectLinks(allocator, links, row_index, inset, line.spans);
         return;
     }
     if (line.no_wrap) {
@@ -292,13 +291,13 @@ fn appendLineRows(
         try rows.append(.{
             .spans = line.spans,
             .continuation = line.continuation,
-            .indent = line.indent,
+            .indent = inset,
             .no_wrap = true,
             .block = line.block,
             .text_align = line.text_align,
             .background = line.background,
         });
-        try collectLinks(allocator, links, row_index, line.spans);
+        try collectLinks(allocator, links, row_index, inset, line.spans);
         return;
     }
 
@@ -314,12 +313,12 @@ fn appendLineRows(
             .spans = row_spans,
             .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(line) },
             .continuation = line.continuation,
-            .indent = line.indent,
+            .indent = inset,
             .block = line.block,
             .text_align = line.text_align,
             .background = line.background,
         });
-        try collectLinks(allocator, links, row_index, row_spans);
+        try collectLinks(allocator, links, row_index, inset, row_spans);
     }
 }
 
@@ -338,119 +337,115 @@ fn findSpec(specs: []const ImageSpec, url: []const u8) ?*const ImageSpec {
     return null;
 }
 
-/// Splits a line at displayable images: text before an image wraps as usual,
-/// the image reserves a block of blank rows at the content left edge, and text
-/// after it continues on the next row. The browser flows an `<img>` inline; the
-/// preview body is a text-row projection for scroll sync rather than a ui box
-/// tree, so it uses a block substitution and publishes the ui replaced `img`
-/// element over the reserved grid (documented in docs/terminal-ui.md).
-fn appendLineSegments(
+/// The list marker or quote prefix is outside the wrapping width. Its first
+/// line and continuation forms occupy the same columns on the text baseline.
+fn appendInlineRows(
     allocator: Allocator,
     rows: *std.array_list.Managed(Row),
     links: *std.array_list.Managed(LinkHit),
     images: *std.array_list.Managed(ImagePlacement),
     line: Line,
     width: usize,
+    inset: usize,
     options: BuildOptions,
 ) !void {
-    var segment: std.ArrayList(Span) = .empty;
-    defer segment.deinit(allocator);
-
-    for (line.spans) |span| {
+    const prefix = line.spans[0..line.continuation.len];
+    const spans = line.spans[prefix.len..];
+    const indent = continuationWidth(line);
+    const available = @max(1, width -| indent);
+    const Unit = ui.LayoutUnit;
+    const prose = ui.TextStyle{ .overflow_wrap = .break_word };
+    const leaves = try allocator.alloc(ui.text_layout.Leaf, spans.len);
+    for (spans, leaves) |span, *leaf| {
         if (span.image) |image| {
             if (findSpec(options.images, image.url)) |spec| {
-                if (segment.items.len > 0) {
-                    try flushLineSegment(allocator, rows, links, line, segment.items, width);
-                    segment.clearRetainingCapacity();
-                }
-                try appendImageBlock(rows, images, line, image, span.link, spec, width, options);
+                const cells = image.size.fit(spec.width, spec.height, options.cell, available);
+                leaf.* = .{ .atomic = .{
+                    .width = Unit.fromUsize(cells.width),
+                    .height = Unit.fromUsize(cells.height),
+                    .baseline = Unit.fromUsize(cells.height),
+                } };
                 continue;
             }
         }
-        try segment.append(allocator, span);
+        leaf.* = .{ .text = .{
+            .data = span.text,
+            .text_style = if (span.is_code) .{ .white_space = .pre_wrap, .overflow_wrap = .break_word } else prose,
+        } };
     }
-    if (segment.items.len > 0) {
-        try flushLineSegment(allocator, rows, links, line, segment.items, width);
+    const wrapped = try ui.text_layout.layoutRun(.{
+        .allocator = allocator,
+        .tables = &ui.linebreak.LineBreakTables.value(),
+        .text_style = prose,
+        .text_align = line.text_align,
+        .max_width = Unit.fromUsize(available),
+        .tab_size = 4,
+        .origin_x = Unit.fromUsize(indent),
+        .origin_y = Unit.zero,
+    }, leaves);
+
+    const start = rows.items.len;
+    var join: ui.text_selection.Join = .newline;
+    for (wrapped.lines, 0..) |box, index| {
+        const baseline = start + box.y.snap() + box.text_top.snap();
+        var projected: std.ArrayList(Span) = .empty;
+        try projected.appendSlice(allocator, if (index == 0) prefix else line.continuation);
+        // Text and image placeholders share one cell coordinate system for
+        // painting, selection, hit testing and scroll synchronization.
+        var col = indent;
+        for (box.segments) |segment| {
+            const span = spans[segment.leaf_index];
+            const x = segment.x.snap();
+            const cells = segment.width.snap();
+            if (x > col) try appendGap(allocator, &projected, x - col);
+            switch (segment.kind) {
+                .text => {
+                    if (segment.text.len != 0) {
+                        try projected.append(allocator, .{ .text = segment.text, .style = span.style, .link = span.link, .is_code = span.is_code });
+                        if (span.link) |href| {
+                            if (href.len != 0) try links.append(.{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
+                        }
+                    }
+                },
+                .atomic => {
+                    const image = span.image.?;
+                    try images.append(.{
+                        .row = start + segment.y.snap(),
+                        .col = inset + x,
+                        .cols = cells,
+                        .rows = segment.height.snap(),
+                        .url = image.url,
+                        .alt = image.alt,
+                        .href = span.link,
+                    });
+                    try appendGap(allocator, &projected, cells);
+                },
+                .edge => unreachable, // The projection supplies only text and replaced elements.
+            }
+            col = x + cells;
+        }
+        for (0..box.height.snap()) |_| {
+            const is_baseline = rows.items.len == baseline;
+            try rows.append(.{
+                .spans = if (is_baseline) projected.items else &.{},
+                .block = line.block,
+                .indent = inset,
+                .background = line.background,
+                .copy_info = .{
+                    .join = join,
+                    .synthetic_prefix = if (is_baseline and index != 0) indent else 0,
+                },
+            });
+            join = .contiguous;
+        }
+        if (box.trailing_space) join = .space;
     }
 }
 
-fn flushLineSegment(
-    allocator: Allocator,
-    rows: *std.array_list.Managed(Row),
-    links: *std.array_list.Managed(LinkHit),
-    line: Line,
-    spans: []const Span,
-    width: usize,
-) !void {
-    var segment_line = line;
-    segment_line.spans = try allocator.dupe(Span, spans);
-    segment_line.rule = false;
-    segment_line.no_wrap = false;
-    var joins: std.ArrayList(ui.text_selection.Join) = .empty;
-    const wrapped = try markdown.wrapLineWithJoins(allocator, segment_line, width, &joins);
-    for (wrapped, 0..) |row_spans, row_index_in_line| {
-        const row_spans_final = if (row_index_in_line == 0)
-            row_spans
-        else
-            try continuationRow(allocator, segment_line, row_spans);
-        const row_index = rows.items.len;
-        try rows.append(.{
-            .spans = row_spans_final,
-            .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(segment_line) },
-            .continuation = segment_line.continuation,
-            .indent = segment_line.indent,
-            .block = segment_line.block,
-            .text_align = segment_line.text_align,
-            .background = segment_line.background,
-        });
-        try collectLinks(allocator, links, row_index, row_spans_final);
-    }
-}
-
-fn appendImageBlock(
-    rows: *std.array_list.Managed(Row),
-    images: *std.array_list.Managed(ImagePlacement),
-    line: Line,
-    image: markdown.Image,
-    href: ?[]const u8,
-    spec: *const ImageSpec,
-    width: usize,
-    options: BuildOptions,
-) !void {
-    const cells = imageCells(spec, width, options);
-    const col = if (width > cells.cols) switch (line.text_align) {
-        .center => (width - cells.cols) / 2,
-        .right => width - cells.cols,
-        else => 0,
-    } else 0;
-    const start_row = rows.items.len;
-    var index: usize = 0;
-    while (index < cells.rows) : (index += 1) {
-        try rows.append(.{
-            .spans = &.{},
-            .block = line.block,
-            .text_align = line.text_align,
-            .background = line.background,
-        });
-    }
-    try images.append(.{
-        .row = start_row,
-        .col = col,
-        .cols = cells.cols,
-        .rows = cells.rows,
-        .url = image.url,
-        .alt = image.alt,
-        .href = href,
-    });
-}
-
-const ImageCells = struct { cols: usize, rows: usize };
-
-/// Uses the ui image element's placement rule so the reserved row grid and the
-/// `img` element the preview publishes cannot drift apart.
-fn imageCells(spec: *const ImageSpec, width: usize, options: BuildOptions) ImageCells {
-    const cells = ui.image.fitCells(spec.width, spec.height, options.cell.width_px, options.cell.height_px, width);
-    return .{ .cols = cells.width, .rows = cells.height };
+fn appendGap(allocator: Allocator, spans: *std.ArrayList(Span), cells: usize) !void {
+    const spaces = try allocator.alloc(u8, cells);
+    @memset(spaces, ' ');
+    try spans.append(allocator, .{ .text = spaces });
 }
 
 fn continuationWidth(line: Line) usize {
@@ -478,9 +473,10 @@ fn collectLinks(
     allocator: Allocator,
     links: *std.array_list.Managed(LinkHit),
     row: usize,
+    inset: usize,
     spans: []const Span,
 ) !void {
-    var column: usize = 0;
+    var column = inset;
     for (spans) |span| {
         const width = markdown.textWidth(span.text);
         if (span.link) |href| {
@@ -521,7 +517,7 @@ test "previewDocument: an align=center wrapper centers its images" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\<div align="center">
         \\
-        \\<img src="images/logo.jpg" alt="logo" width="300">
+        \\<img src="images/logo.jpg" alt="logo">
         \\
         \\</div>
         \\
@@ -654,7 +650,36 @@ test "previewDocument: long lines wrap and keep block geometry" {
     try std.testing.expect(document.elements[1].height > 1);
 }
 
-test "previewDocument: a raw HTML image reserves a block" {
+test "previewDocument: Quick Open icons share the list marker, link and shortcut row" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\- <img src="linux.png" width=16 height=16/> <a href="https://example.com/linux">Linux</a> `Ctrl+P`
+        \\- <img src="apple.ico" width=16 height=16/> <a href="https://example.com/mac">macOS</a> `⌘P`
+        \\- <img src="windows.ico" width=16 height=16/> <a href="https://example.com/win">Windows</a> `Ctrl+P`
+    , .{});
+    defer content.deinit();
+    var document = try build(std.testing.allocator, &content, 40, .{ .images = &.{
+        .{ .url = "linux.png", .width = 64, .height = 64 },
+        .{ .url = "apple.ico", .width = 64, .height = 64 },
+        .{ .url = "windows.ico", .width = 128, .height = 128 },
+    } });
+    defer document.deinit();
+    try std.testing.expectEqual(3, document.images.len);
+    try std.testing.expectEqual(3, document.rowCount());
+    for (document.images, 0..) |icon, index| {
+        try std.testing.expectEqual(index, icon.row);
+        try std.testing.expectEqual(2, icon.col);
+        try std.testing.expectEqual(2, icon.cols);
+        try std.testing.expectEqual(1, icon.rows);
+    }
+    const text = try document.rowText(std.testing.allocator, 0);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("•    Linux Ctrl+P", text);
+    try std.testing.expect(document.linkAt(0, 4) == null);
+    try std.testing.expectEqualStrings("https://example.com/linux", document.linkAt(0, 5).?);
+    try std.testing.expect(document.linkAt(0, 10) == null);
+}
+
+test "previewDocument: an HTML width scales the auto height before cell rounding" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\<img src="images/logo.jpg" alt="logo" width="300">
     , .{});
@@ -672,10 +697,12 @@ test "previewDocument: a raw HTML image reserves a block" {
     defer document.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), document.images.len);
-    try std.testing.expectEqual(@as(usize, 10), document.images[0].cols);
+    // 300 × 150 pixels in 8 × 16 cells.
+    try std.testing.expectEqual(38, document.images[0].cols);
+    try std.testing.expectEqual(10, document.images[0].rows);
 }
 
-test "previewDocument: displayable images reserve block rows and placements" {
+test "previewDocument: text shares the baseline of a tall linked image" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\before [![shot](images/shot.png)](https://example.com/) after
         \\
@@ -698,31 +725,64 @@ test "previewDocument: displayable images reserve block rows and placements" {
     const placement = document.images[0];
     try std.testing.expectEqual(@as(usize, 10), placement.cols);
     try std.testing.expectEqual(@as(usize, 3), placement.rows);
-    try std.testing.expect(placement.row > 0);
+    try std.testing.expectEqual(0, placement.row);
+    try std.testing.expectEqual(7, placement.col);
     for (placement.row..placement.row + placement.rows) |row| {
-        try std.testing.expectEqualStrings("https://example.com/", document.linkAt(row, placement.cols - 1).?);
-        try std.testing.expect(document.linkAt(row, placement.cols) == null);
+        try std.testing.expect(document.linkAt(row, placement.col - 1) == null);
+        try std.testing.expectEqualStrings("https://example.com/", document.linkAt(row, placement.col).?);
+        try std.testing.expectEqualStrings("https://example.com/", document.linkAt(row, placement.col + placement.cols - 1).?);
+        try std.testing.expect(document.linkAt(row, placement.col + placement.cols) == null);
+        try std.testing.expectEqual(document.elements[1].block_id, document.rows[row].block.id);
     }
     // The preview publishes the upstream `src` and `alt` attributes on the
     // image element, including the alt-text fallback.
     try std.testing.expectEqualStrings("images/shot.png", placement.url);
     try std.testing.expectEqualStrings("shot", placement.alt);
 
-    // The text before and after the image survives on separate rows, and the
-    // image rows carry the paragraph block for source-line mapping.
-    var saw_before = false;
-    var saw_after = false;
-    for (document.rows, 0..) |row, index| {
-        for (row.spans) |span| {
-            if (std.mem.indexOf(u8, span.text, "before") != null) saw_before = true;
-            if (std.mem.indexOf(u8, span.text, "after") != null) saw_after = true;
-        }
-        if (index >= placement.row and index < placement.row + placement.rows) {
-            try std.testing.expectEqual(placement.row > 0, row.block.id != 0);
-        }
-    }
-    try std.testing.expect(saw_before);
-    try std.testing.expect(saw_after);
+    try std.testing.expectEqual(@as(f64, 3), document.elements[1].height);
+    const text = try document.rowText(std.testing.allocator, 2);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("before            after", text);
+}
+
+test "previewDocument: a list wraps around an atomic image and keeps its hanging indent" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\- abc [![icon](img)](icon-link) [more](text-link)
+    , .{});
+    defer content.deinit();
+    var document = try build(std.testing.allocator, &content, 8, .{
+        .images = &.{.{ .url = "img", .width = 32, .height = 16 }},
+    });
+    defer document.deinit();
+    try std.testing.expectEqual(3, document.rowCount());
+    try std.testing.expectEqual(1, document.images[0].row);
+    try std.testing.expectEqual(2, document.images[0].col);
+    try std.testing.expectEqualStrings("icon-link", document.linkAt(1, 2).?);
+    try std.testing.expectEqualStrings("text-link", document.linkAt(2, 2).?);
+    try std.testing.expectEqual(ui.text_selection.Join.space, document.rows[2].copy_info.join);
+    try std.testing.expectEqual(2, document.rows[2].copy_info.synthetic_prefix);
+    const text = try document.rowText(std.testing.allocator, 2);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("  more", text);
+}
+
+test "previewDocument: centered images share a line with text and align at the bottom" {
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\<p align="center"><img src="one" height="16"> <a href="link">ok</a> <img src="two" width="32"></p>
+    , .{});
+    defer content.deinit();
+    var document = try build(std.testing.allocator, &content, 20, .{ .images = &.{
+        .{ .url = "one", .width = 128, .height = 128 },
+        .{ .url = "two", .width = 64, .height = 64 },
+    } });
+    defer document.deinit();
+    try std.testing.expectEqual(2, document.rowCount());
+    try std.testing.expectEqual(2, document.images.len);
+    try std.testing.expectEqual(5, document.images[0].col);
+    try std.testing.expectEqual(1, document.images[0].row);
+    try std.testing.expectEqual(11, document.images[1].col);
+    try std.testing.expectEqual(0, document.images[1].row);
+    try std.testing.expectEqualStrings("link", document.linkAt(1, 8).?);
 }
 
 test "previewDocument: images without a catalog spec keep their alt text" {
@@ -748,7 +808,7 @@ test "markdown selection flashes copied prose across wraps without introducing l
     defer document.deinit();
     var projection: ui.text_selection.Projection = .{};
     projection.selection.begin(.{ .row = 0, .column = 0 }, false);
-    projection.selection.update((try ui.text_selection.Projection.positionAt(document.rowSource(false), a, document.rows.len - 1, 100)).?);
+    projection.selection.update((try ui.text_selection.Projection.positionAt(document.rowSource(), a, document.rows.len - 1, 100)).?);
     const Probe = struct {
         fn write(_: *anyopaque, text: []const u8) !void {
             try std.testing.expectEqualStrings("alpha beta gamma extraordinarilylongword", text);
@@ -764,7 +824,7 @@ test "markdown selection flashes copied prose across wraps without introducing l
         .repaint = .{ .context = &projection, .notify = Probe.repaint },
     } };
     projection.feedback = feedback;
-    try std.testing.expect(try projection.handleKey(document.rowSource(false), a, &event, .{ .context = &projection, .write = Probe.write }));
+    try std.testing.expect(try projection.handleKey(document.rowSource(), a, &event, .{ .context = &projection, .write = Probe.write }));
     // Mount just one continuation row after copying the entire document.
     // Moving the selection must leave the copy highlight on this row.
     projection.selection.begin(.{ .row = 0, .column = 0 }, false);

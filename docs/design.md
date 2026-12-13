@@ -2955,9 +2955,8 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
 - Raw HTML blocks keep the preview's contract: their lines carry source line
   ranges and block ids, `Line.text_align`/`Line.background` reach the row
   nodes, HTML tables join `Content.tables` and re-lay at the pane width, and
-  HTML images use the same image-block path as Markdown images.
-- Images render as image blocks through the same kitty
-  Unicode-placeholder path as the image preview: PNG is sent unchanged and
+  HTML and Markdown images participate in the same inline layout.
+- Images use the image preview's kitty Unicode placeholders. PNG is sent unchanged and
   JPEG/GIF/BMP/ICO/TIFF are decoded by the pinned ImageMagick MagickWand static
   build. LunaSVG rasterizes static SVG to PNG. The decode and load pipeline
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
@@ -2975,17 +2974,18 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   its alt text, as does any image when the terminal has no placeholder support.
   Remote images use the ported request service as the host fetch (30 s
   deadline, proxy settings, 32 MiB body cap) and are fetched only for sources a
-  visible row needs. Because the preview body is a text-row projection for
-  scroll sync (not the ui box layout), an image occupies its own rows at the
-  content left edge and the ui `img` element is positioned over that grid;
-  text before and after continues on the surrounding rows. Completed loads
-  rebuild the row projection so the reserved grid follows the decoded size.
+  visible row needs. On load, `markdownPreviewDocument.zig` lays out text
+  and images together with `ui.text_layout.layoutRun`. Each image is an
+  atomic inline with its baseline at its bottom edge. All rows of a tall
+  image belong to the same source block for scroll sync. HTML pixel
+  dimensions apply per occurrence. The terminal rounds to whole cells and
+  positions the visible `img` over its measured rectangle for clipping.
 - Mermaid fences are rendered by the external `merman-cli`, a direct native
   process with no browser or Node host. The renderer tries PNG
   (`--theme dark|default`, transparent background) when the terminal supports
   image placeholders, then Unicode and ASCII when it does not. The PNG becomes
   a `data:image/png` source on a document-mode span, so it uses the same
-  image-block path and alt-text fallback as Markdown images. Results are cached
+  inline layout and alt-text fallback as Markdown images. Results are cached
   by fence source; a document version, image-mode, or theme change invalidates
   them. `MINECODE_MERMAN_CLI`, the app sibling (`lib/minecode/merman-cli`), and
   PATH are probed in that order. A missing renderer or unparseable diagram
@@ -3504,8 +3504,8 @@ a palette item.
   the new preview before disposing the old one. The window event fiber waits
   for canceled gallery I/O while other input and frame delivery continue.
   The README/changelog body is a Markdown row projection like the preview.
-  Images the details webview CSP allows (`https:` and `data:`) reserve block
-  rows and are published as ui `img` elements through a pane-owned
+  Images the details webview CSP allows (`https:` and `data:`) share line
+  boxes with text and links and are published as ui `img` elements through a pane-owned
   `ui.ImageStore`; the host fetch uses the ported request service with the
   same 30 s deadline, so README screenshots on CDNs render as terminal images.
   Mermaid fences in README and Changelog use the shared `merman-cli` renderer

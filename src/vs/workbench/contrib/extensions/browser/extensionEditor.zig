@@ -108,8 +108,7 @@ pub const ExtensionEditor = struct {
     /// outside it keep their alt text, exactly as the browser webview does.
     images: *ui.ImageStore,
     image_runtime: ?*ui.image.Runtime = null,
-    /// Sizes the store resolved. The row projection reserves these images as
-    /// blocks; unresolved sources keep the Markdown alt text.
+    /// Decoded pixel sizes for inline layout. Unresolved sources keep their alt text.
     image_specs: std.array_list.Managed(document.ImageSpec),
     request_service: ?RequestService = null,
     image_changed: bool = false,
@@ -275,7 +274,7 @@ pub const ExtensionEditor = struct {
         const self: *ExtensionEditor = @ptrCast(@alignCast(context));
         if (!self.image_changed) return false;
         self.image_changed = false;
-        self.rebuildImageBlocks();
+        self.rebuildDocumentAfterImages();
         return true;
     }
 
@@ -291,13 +290,12 @@ pub const ExtensionEditor = struct {
         return true;
     }
 
-    fn cellSize(self: *const ExtensionEditor) document.CellSize {
-        if (self.image_runtime) |runtime| return .{ .width_px = runtime.cell_width_px, .height_px = runtime.cell_height_px };
-        return .{};
-    }
-
     fn buildOptions(self: *const ExtensionEditor) document.BuildOptions {
-        return .{ .images = self.image_specs.items, .cell = self.cellSize() };
+        return .{
+            .images = self.image_specs.items,
+            .indent_prefixes = true,
+            .cell = if (self.image_runtime) |runtime| runtime.cellSize() else ui.image.fallback_cell_size,
+        };
     }
 
     /// Queries the store for the README images the row projection can display.
@@ -330,26 +328,20 @@ pub const ExtensionEditor = struct {
     }
 
     /// Rebuilds the Markdown row projection after the image store resolved a
-    /// source or the terminal image protocol/cell size changed. The image rows
-    /// stay part of the same document, so scrolling keeps using the shared
-    /// layout; a row-count change resets the body selection.
-    fn rebuildImageBlocks(self: *ExtensionEditor) void {
+    /// source or the terminal image protocol/cell size changed.
+    fn rebuildDocumentAfterImages(self: *ExtensionEditor) void {
         self.syncImages() catch {
             self.status = "Unable to load extension details.";
             return;
         };
         if (self.width == 0) return;
         const content = if (self.content) |*value| value else return;
-        const previous_rows = if (self.layout) |*layout| layout.rows.len else 0;
         if (self.layout) |*layout| layout.deinit();
         self.layout = null;
         self.layout = document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions()) catch null;
-        // Resolving an image inserts its block rows, which invalidates the
-        // body selection's row indices. An unchanged row count (protocol or
-        // cell-size refresh) keeps the selection.
-        if (self.layout == null or self.layout.?.rows.len != previous_rows) {
-            if (self.selection_area == .body) self.selection.clear();
-        }
+        // Inline images can move a selection's columns even when the number
+        // of rows stays the same, just as in MarkdownPreview.
+        if (self.selection_area == .body) self.selection.clear();
         self.clampScroll();
     }
 
@@ -357,7 +349,7 @@ pub const ExtensionEditor = struct {
     /// recomputes the reserved rows; the next paint re-uploads the images.
     pub fn invalidateImages(self: *ExtensionEditor) void {
         self.images.invalidateTerminal();
-        self.rebuildImageBlocks();
+        self.rebuildDocumentAfterImages();
     }
 
     fn clearContent(self: *ExtensionEditor) void {
@@ -411,7 +403,7 @@ pub const ExtensionEditor = struct {
         defer self.allocator.free(source);
         self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         const width = self.additionalWidth();
-        if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{});
+        if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{ .indent_prefixes = true });
     }
 
     fn readFile(self: *ExtensionEditor, location: []const u8, names: []const []const u8) ?[]const u8 {
@@ -576,7 +568,7 @@ pub const ExtensionEditor = struct {
     pub fn handleKey(self: *ExtensionEditor, event: *const ui.KeyEvent) !bool {
         if (self.clipboard) |clipboard| {
             if (self.selectionDocument()) |layout| {
-                if (try self.selection.handleKey(layout.rowSource(true), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
+                if (try self.selection.handleKey(layout.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
             }
         }
         switch (event.key) {
@@ -791,7 +783,7 @@ pub const ExtensionEditor = struct {
         }
         const kind = kind: {
             if (self.selectionDocument()) |layout| {
-                switch (try self.selection.handleMouse(layout.rowSource(true), self.allocator, self.selectionViewport(), event)) {
+                switch (try self.selection.handleMouse(layout.rowSource(), self.allocator, self.selectionViewport(), event)) {
                     .ignored => {},
                     .changed => {
                         self.focus_area = if (self.selection_area == .additional) .additional else .body;
@@ -905,7 +897,7 @@ pub const ExtensionEditor = struct {
             if (self.additional_layout) |*layout| layout.deinit();
             self.additional_layout = null;
             if (self.additionalWidth() > 0) if (self.additional_content) |*content| {
-                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{});
+                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{ .indent_prefixes = true });
             };
             if (self.additionalWidth() == 0 and self.focus_area == .additional) self.focus_area = .body;
         }
@@ -1038,8 +1030,7 @@ pub const ExtensionEditor = struct {
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
         if (self.layout) |*layout| {
             try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
-            // The row projection reserves image blocks; publish the replaced
-            // `img` elements over those grids, as the preview does.
+            // Publish the visible images over their measured inline rectangles.
             try self.appendImageNodes(doc, body, layout, self.scroll, self.viewport, document_x);
         }
         if (self.additional_layout) |*layout| {

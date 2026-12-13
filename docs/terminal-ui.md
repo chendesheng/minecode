@@ -1181,16 +1181,24 @@ sixel or iTerm2 path: unsupported terminals keep the caller's text fallback
 (Markdown alt text or an image-pane message). Input decoding swallows
 `ESC _ G ... ST` replies while keeping a bare `ESC _` (Alt+Shift+-) as a key.
 
-The Markdown preview consumes this contract: each displayable image in the
-visible row window becomes an absolutely positioned `img` node whose explicit
-size is the `cols x rows` grid the preview document reserved, with `src` set
-through the surface image store. The preview no longer reads files, fetches
-URLs, decodes images or writes placeholder cells; it only resolves row sizes
-from the store and rebuilds the rows when a load completes. The document layout
-still reserves the image's own rows because the preview body is a text-row
-projection for scroll sync rather than a ui box tree, and publishes the ui
-replaced `img` element over that grid; an image whose file is missing,
-unsupported or not yet loaded keeps its alt text.
+The Markdown preview and extension editor project the visible window of
+the document into rows. For lines containing loaded images they pass text
+and measured atomic leaves to `ui.text_layout.layoutRun` without building
+offscreen DOM nodes. Each segment identifies its original leaf, preserving
+link targets and styles through wrapping. The line box aligns the text and
+images on one baseline and supplies the block height for scroll sync.
+
+`ui.image.SizeHints` resolves HTML pixel widths and heights against the
+decoded aspect ratio and the available columns before rounding to cells.
+The runtime uses the cell dimensions reported by the terminal at startup
+and on resize. Only missing measurements use the 8×16 pixel fallback.
+The tallest content above and below the baseline determines line height.
+An image moves intact to the next line if it cannot fit the remaining space.
+The viewport publishes an absolutely positioned `img` over the measured
+inline cells so even a partly visible image retains its original placeholder
+indices. The store's completion triggers reflow. Missing, unsupported or
+pending images keep their alt text. Percentage dimensions and subcell
+image placement are outside this terminal adaptation.
 
 The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
 validates the path pattern and LFS pointers, the `ui` image decoder
@@ -1802,7 +1810,7 @@ Library constraints:
   pointer/keyboard activation through the opener; unsupported destinations are
   plain labels, never activated. Hover images show their alt text, tables
   render as width-capped box-drawing grids, and script/style/template content
-  is dropped. The Markdown *preview* adds local image blocks through the kitty
+  is dropped. The Markdown *preview* adds inline images through the kitty
   placeholder path described in §6.9. Nested/task lists, setext/indented code, autolinks and reference
   links are supported; wide table rows are clipped to the hover width. Fenced
   code blocks use the editor's TextMate tokenizer: the fence info string is

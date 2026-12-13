@@ -8452,7 +8452,13 @@ test "Workbench: extension detail shows README images" {
     _ = std.base64.standard.Encoder.encode(encoded, &test_png_1x1);
     const image_url = try std.fmt.allocPrint(allocator, "data:image/png;base64,{s}", .{encoded});
     defer allocator.free(image_url);
-    const readme = try std.fmt.allocPrint(allocator, "# Image guide\n\n![shot]({s})\n\n![local](shot.png)\n", .{image_url});
+    const readme = try std.fmt.allocPrint(allocator,
+        \\# Image guide
+        \\
+        \\- <img src="{s}" alt="shot" width=16 height=16/> <a href="https://example.com/linux">Linux</a> `Ctrl+P`
+        \\
+        \\![local](shot.png)
+    , .{image_url});
     defer allocator.free(readme);
 
     try tmp.dir.createDirPath(io, "system");
@@ -8491,13 +8497,16 @@ test "Workbench: extension detail shows README images" {
     const detail = detail_mod.fromTab(workbench.activeTab() orelse return error.TestUnexpectedResult) orelse return error.TestUnexpectedResult;
 
     // Before the terminal image probe the Markdown alt text is laid out and no
-    // image block is reserved.
+    // image cells are reserved.
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(detail.layout != null);
     try std.testing.expectEqual(@as(usize, 0), detail.layout.?.images.len);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "shot") != null);
+    const grid_before = workbench.ui_window.grid();
+    const bullet = std.mem.indexOfScalar(u32, grid_before.cluster, '•') orelse return error.MissingListMarker;
+    const marker_x = bullet % grid_before.cols;
 
     // The protocol and cell-size change invalidates the pane through the
     // registered-pane hook, which re-syncs the store and reserves the rows.
@@ -8519,6 +8528,8 @@ test "Workbench: extension detail shows README images" {
     try std.testing.expectEqual(@as(usize, 1), detail.layout.?.images.len);
     const placement = detail.layout.?.images[0];
     try std.testing.expectEqualStrings(image_url, placement.url);
+    try std.testing.expectEqual(2, placement.cols);
+    try std.testing.expectEqual(1, placement.rows);
     try std.testing.expect(detail.images.entryForSrc(image_url) != null);
     var image_nodes: usize = 0;
     if (detail.body) |body| {
@@ -8530,10 +8541,33 @@ test "Workbench: extension detail shows README images" {
                 image_nodes += 1;
                 try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
                 try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
+                const grid = workbench.ui_window.grid();
+                const x = candidate.boundingRect().x.snap();
+                const y = candidate.boundingRect().y.snap();
+                try std.testing.expectEqual(marker_x, x - 2);
+                try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(x - 2, y)]);
+                for (0..2) |col| try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(x + col, y)]);
+                for (" Linux Ctrl+P", 0..) |ch, col| try std.testing.expectEqual(ch, grid.cluster[grid.index(x + 2 + col, y)]);
+                try std.testing.expect(grid.attrs[grid.index(x + 3, y)] & ui.cell.Attr.underline != 0);
             }
         }
     }
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
+
+    // Changing the cell metrics alone must reflow the same README. The
+    // authored icon is now three columns by two rows, then one cell.
+    terminal_workbench.setCellPixelSize(workbench, 6, 12);
+    try renderFrame(workbench, &out.writer);
+    const small_cells = detail.layout.?.images[0];
+    try std.testing.expectEqual(3, small_cells.cols);
+    try std.testing.expectEqual(2, small_cells.rows);
+    try std.testing.expectEqualStrings("https://example.com/linux", detail.layout.?.linkAt(small_cells.row + 1, small_cells.col + 4).?);
+    terminal_workbench.setCellPixelSize(workbench, 18, 36);
+    try renderFrame(workbench, &out.writer);
+    const large_cells = detail.layout.?.images[0];
+    try std.testing.expectEqual(1, large_cells.cols);
+    try std.testing.expectEqual(1, large_cells.rows);
+    try std.testing.expectEqualStrings("https://example.com/linux", detail.layout.?.linkAt(large_cells.row, large_cells.col + 2).?);
 }
 
 test "Workbench: closing an image tab releases the terminal image" {

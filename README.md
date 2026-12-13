@@ -64,6 +64,10 @@ or `gN` to select a search match.
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
 
+In terminals with kitty graphics support, Markdown previews and extension
+READMEs show images inline with text and links. HTML image dimensions are
+rounded to terminal cells. Other terminals show the alt text.
+
 ## Architecture
 
 | Path | Role |
