@@ -47,3 +47,14 @@ void minecode_wait_for_process_exit(pid_t pid, int wake_fd) {
     while (write(wake_fd, &ready, 1) < 0 && errno == EINTR) {}
     close(wake_fd);
 }
+
+int minecode_process_has_exited(pid_t pid) {
+    siginfo_t info;
+    info.si_pid = 0;
+    int result;
+    do {
+        result = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) return errno == ECHILD ? 1 : 0;
+    return info.si_pid == pid ? 1 : 0;
+}

@@ -128,6 +128,7 @@ pub const TerminalHostLoop = struct {
     fn hostPollingRequired(self: *TerminalHostLoop) bool {
         const service = self.workbench.terminal_service orelse return false;
         const host = service.options.pty_host orelse return false;
+        if (!host.isStarted()) return false;
         return host.processCount() > 0 or service.instanceCount() > 0;
     }
 
@@ -168,6 +169,7 @@ pub const TerminalHostLoop = struct {
     fn pumpPtyHost(self: *TerminalHostLoop) void {
         const service = self.workbench.terminal_service orelse return;
         const host = service.options.pty_host orelse return;
+        if (!host.isStarted()) return;
         const polled = host.poll() catch |err| {
             self.failure = err;
             return;

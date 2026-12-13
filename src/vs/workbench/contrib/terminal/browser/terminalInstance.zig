@@ -131,16 +131,30 @@ pub const TerminalInstance = struct {
         var host_process: ?*pty_host.Process = null;
         if (options.extension_pty == null) {
             if (options.pty_host) |host| {
-                host_process = try host.spawn(.{
-                    .shell = options.shell,
-                    .args = options.args,
-                    .raw_args = options.raw_args,
-                    .cwd = options.cwd,
-                    .env = options.env,
-                    .inherit_env = options.inherit_env,
-                    .cols = options.cols,
-                    .rows = options.rows,
-                });
+                if (host.ensureStarted()) {
+                    host_process = try host.spawn(.{
+                        .shell = options.shell,
+                        .args = options.args,
+                        .raw_args = options.raw_args,
+                        .cwd = options.cwd,
+                        .env = options.env,
+                        .inherit_env = options.inherit_env,
+                        .cols = options.cols,
+                        .rows = options.rows,
+                    });
+                } else |err| {
+                    std.log.warn("pty host unavailable, using in-process terminal: {s}", .{@errorName(err)});
+                    process = try pty.PtyProcess.spawn(allocator, .{
+                        .executable = options.shell,
+                        .args = options.args,
+                        .raw_args = options.raw_args,
+                        .cwd = options.cwd,
+                        .env = options.env,
+                        .inherit_env = options.inherit_env,
+                        .cols = options.cols,
+                        .rows = options.rows,
+                    });
+                }
             } else {
                 process = try pty.PtyProcess.spawn(allocator, .{
                     .executable = options.shell,

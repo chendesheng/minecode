@@ -16,16 +16,101 @@ const ipc = @import("../../../base/parts/ipc/node/ipc.net.zig");
 const protocol = @import("../common/ptyHostProtocol.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const time_compat = @import("../../../base/common/timeCompat.zig");
+
+const shutdown_timeout_ms: u32 = 200;
+
+extern "c" fn minecode_process_exit_fd(pid: std.posix.pid_t) c_int;
+extern "c" fn minecode_process_has_exited(pid: std.posix.pid_t) c_int;
+extern "kernel32" fn WaitForSingleObject(std.os.windows.HANDLE, u32) callconv(.winapi) u32;
+
+const ChildExitMonitor = struct {
+    fd: ?std.posix.fd_t = null,
+
+    fn arm(child: *const std.process.Child) ChildExitMonitor {
+        if (comptime builtin.os.tag == .windows) return .{};
+        const pid = child.id orelse return .{};
+        switch (builtin.os.tag) {
+            .macos, .freebsd, .netbsd, .openbsd, .dragonfly => {
+                const fd = minecode_process_exit_fd(pid);
+                if (fd >= 0) return .{ .fd = fd };
+            },
+            .linux => {
+                const fd = std.os.linux.pidfd_open(pid, 0);
+                switch (std.os.linux.errno(fd)) {
+                    .SUCCESS => return .{ .fd = @intCast(fd) },
+                    else => {},
+                }
+            },
+            else => {},
+        }
+        return .{};
+    }
+
+    fn deinit(self: *ChildExitMonitor) void {
+        if (comptime builtin.os.tag == .windows) return;
+        if (self.fd) |fd| {
+            _ = std.c.close(fd);
+            self.fd = null;
+        }
+    }
+
+    /// Waits for `child` to exit via OS process-exit notification up to
+    /// `timeout_ms`. Returns true once the child has exited (still waitable).
+    fn wait(self: *const ChildExitMonitor, io: Io, child: *const std.process.Child, timeout_ms: u32) bool {
+        const id = child.id orelse return true;
+        if (comptime builtin.os.tag == .windows) {
+            return WaitForSingleObject(id, timeout_ms) == 0;
+        }
+        if (self.fd) |fd| {
+            var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            return (std.posix.poll(&fds, @intCast(timeout_ms)) catch return false) > 0;
+        }
+        // Fallback when neither kqueue EVFILT_PROC nor Linux pidfd_open is
+        // available: poll waitid(WNOWAIT | WNOHANG) up to the bounded timeout.
+        const deadline = time_compat.milliTimestamp(io) + timeout_ms;
+        while (true) {
+            if (minecode_process_has_exited(id) != 0) return true;
+            if (time_compat.milliTimestamp(io) >= deadline) return false;
+            io.sleep(.fromMilliseconds(1), .awake) catch return false;
+        }
+    }
+};
 
 pub const PtyHostService = struct {
     allocator: Allocator,
     io: Io,
-    endpoint: []u8,
+    endpoint: ?[]u8 = null,
     child: ?std.process.Child = null,
-    connection: ipc.Connection,
+    connection: ?ipc.Connection = null,
     processes: std.AutoHashMapUnmanaged(u32, *Process) = .empty,
     next_request: i64 = 1,
     closed: bool = false,
+
+    /// Creates a lazy host client matching upstream `PtyHostService._ensurePtyHost`:
+    /// the pty host child process is not spawned until a terminal process is
+    /// actually created.
+    pub fn initLazy(allocator: Allocator, io: Io) !*PtyHostService {
+        const self = try allocator.create(PtyHostService);
+        self.* = .{
+            .allocator = allocator,
+            .io = io,
+        };
+        return self;
+    }
+
+    pub fn isStarted(self: *const PtyHostService) bool {
+        return self.connection != null;
+    }
+
+    /// Ensures the pty host process is started and connected. Idempotent.
+    pub fn ensureStarted(self: *PtyHostService) !void {
+        if (self.connection != null) return;
+        if (self.closed) return error.PtyHostClosed;
+        const executable = try std.process.executablePathAlloc(self.io, self.allocator);
+        defer self.allocator.free(executable);
+        try self.startChildWithExecutable(executable);
+    }
 
     pub fn start(allocator: Allocator, io: Io) !*PtyHostService {
         const executable = try std.process.executablePathAlloc(io, allocator);
@@ -36,40 +121,46 @@ pub const PtyHostService = struct {
     /// Starts the host from an explicit binary. Tests use this to point at the
     /// built application instead of the test runner executable.
     pub fn startWithExecutable(allocator: Allocator, io: Io, executable: []const u8) !*PtyHostService {
-        const endpoint = try randomEndpoint(allocator, io);
-        errdefer allocator.free(endpoint);
-        var child = try std.process.spawn(io, .{
+        const self = try initLazy(allocator, io);
+        errdefer self.deinit();
+        try self.startChildWithExecutable(executable);
+        return self;
+    }
+
+    fn startChildWithExecutable(self: *PtyHostService, executable: []const u8) !void {
+        const endpoint = try randomEndpoint(self.allocator, self.io);
+        errdefer self.allocator.free(endpoint);
+        var child = try std.process.spawn(self.io, .{
             .argv = &.{ executable, "--minecode-pty-host", endpoint },
             .stdin = .ignore,
             .stdout = .ignore,
             .stderr = .ignore,
         });
-        errdefer child.kill(io);
+        errdefer child.kill(self.io);
         var connection: ipc.Connection = undefined;
         var attempts: usize = 0;
         while (attempts < 500) : (attempts += 1) {
-            connection = ipc.Connection.connect(allocator, io, endpoint) catch {
-                io.sleep(.fromMilliseconds(10), .awake) catch {};
+            connection = ipc.Connection.connect(self.allocator, self.io, endpoint) catch {
+                self.io.sleep(.fromMilliseconds(if (attempts < 25) 2 else 10), .awake) catch {};
                 continue;
             };
             break;
         } else return error.PtyHostConnectFailed;
-        const self = try allocator.create(PtyHostService);
-        self.* = .{
-            .allocator = allocator,
-            .io = io,
-            .endpoint = endpoint,
-            .child = child,
-            .connection = connection,
-        };
-        return self;
+        self.endpoint = endpoint;
+        self.child = child;
+        self.connection = connection;
     }
 
     /// Connects to an existing host endpoint. Used by tests and, later, the
     /// window-reload handoff that keeps the host process alive.
     pub fn connect(allocator: Allocator, io: Io, endpoint: []const u8) !*PtyHostService {
         const connection = try ipc.Connection.connect(allocator, io, endpoint);
+        errdefer {
+            var owned = connection;
+            owned.close(io);
+        }
         const self = try allocator.create(PtyHostService);
+        errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -80,25 +171,37 @@ pub const PtyHostService = struct {
     }
 
     pub fn deinit(self: *PtyHostService) void {
-        if (!self.closed) {
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            var object: std.json.ObjectMap = .empty;
-            object.put(arena.allocator(), "type", .{ .string = "shutdown" }) catch {};
-            protocol.writeValue(arena.allocator(), self.io, self.connection, .{ .object = object }) catch {};
+        var exit_monitor = if (self.child) |*child| ChildExitMonitor.arm(child) else ChildExitMonitor{};
+        defer exit_monitor.deinit();
+
+        if (self.connection) |*connection| {
+            if (!self.closed) {
+                var arena = std.heap.ArenaAllocator.init(self.allocator);
+                defer arena.deinit();
+                var object: std.json.ObjectMap = .empty;
+                object.put(arena.allocator(), "type", .{ .string = "shutdown" }) catch {};
+                protocol.writeValue(arena.allocator(), self.io, connection.*, .{ .object = object }) catch {};
+                self.closed = true;
+            }
+            connection.close(self.io);
+            self.connection = null;
+        } else {
             self.closed = true;
         }
-        self.connection.close(self.io);
         if (self.child) |*child| {
-            // Let the host consume the shutdown frame and reap its children
-            // before the starter forcibly tears it down.
-            self.io.sleep(.fromMilliseconds(50), .awake) catch {};
-            child.kill(self.io);
+            // Wait for OS process-exit notification up to a bounded timeout so
+            // clean shutdown returns immediately without a fixed sleep, while a
+            // hung host is still forcibly terminated.
+            if (exit_monitor.wait(self.io, child, shutdown_timeout_ms)) {
+                _ = child.wait(self.io) catch child.kill(self.io);
+            } else {
+                child.kill(self.io);
+            }
         }
         var it = self.processes.valueIterator();
         while (it.next()) |process| process.*.destroy(self.allocator);
         self.processes.deinit(self.allocator);
-        self.allocator.free(self.endpoint);
+        if (self.endpoint) |endpoint| self.allocator.free(endpoint);
         self.allocator.destroy(self);
     }
 
@@ -107,10 +210,11 @@ pub const PtyHostService = struct {
     /// an idle host never blocks the window thread in `readValue`.
     pub fn poll(self: *PtyHostService) !bool {
         if (self.closed) return false;
+        const connection = self.connection orelse return true;
         if (comptime builtin.os.tag == .windows) {
             // A closed peer fails the peek immediately, which keeps the
             // previous "host died, stop the window" behavior.
-            const pending = self.connection.pendingBytes() catch {
+            const pending = connection.pendingBytes() catch {
                 self.closed = true;
                 return false;
             };
@@ -118,7 +222,7 @@ pub const PtyHostService = struct {
         }
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const message = (try protocol.readValue(arena.allocator(), self.io, self.connection)) orelse {
+        const message = (try protocol.readValue(arena.allocator(), self.io, connection)) orelse {
             self.closed = true;
             return false;
         };
@@ -142,6 +246,7 @@ pub const PtyHostService = struct {
 
     fn writeControl(self: *PtyHostService, kind: []const u8, id: u32, cols: ?u16, rows: ?u16) void {
         if (self.closed) return;
+        const connection = self.connection orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -150,10 +255,12 @@ pub const PtyHostService = struct {
         object.put(a, "id", .{ .integer = id }) catch return;
         if (cols) |value| object.put(a, "cols", .{ .integer = value }) catch return;
         if (rows) |value| object.put(a, "rows", .{ .integer = value }) catch return;
-        protocol.writeValue(self.allocator, self.io, self.connection, .{ .object = object }) catch {};
+        protocol.writeValue(self.allocator, self.io, connection, .{ .object = object }) catch {};
     }
 
     pub fn spawn(self: *PtyHostService, options: SpawnOptions) !*Process {
+        try self.ensureStarted();
+        const connection = self.connection orelse return error.PtyHostClosed;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -181,7 +288,7 @@ pub const PtyHostService = struct {
         try message.put(a, "type", .{ .string = "create" });
         try message.put(a, "requestId", .{ .integer = request_id });
         try message.put(a, "process", .{ .object = process_object });
-        try protocol.writeValue(self.allocator, self.io, self.connection, .{ .object = message });
+        try protocol.writeValue(self.allocator, self.io, connection, .{ .object = message });
         const response = try self.waitResponse(request_id, a);
         if (jsonString(response, "error")) |error_text| {
             _ = error_text;
@@ -196,10 +303,11 @@ pub const PtyHostService = struct {
     }
 
     fn waitResponse(self: *PtyHostService, request_id: i64, result_arena: Allocator) !std.json.Value {
+        const connection = self.connection orelse return error.PtyHostClosed;
         while (true) {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
-            const message = (try protocol.readValue(arena.allocator(), self.io, self.connection)) orelse return error.PtyHostClosed;
+            const message = (try protocol.readValue(arena.allocator(), self.io, connection)) orelse return error.PtyHostClosed;
             if (jsonString(message, "type")) |kind| {
                 if (std.mem.eql(u8, kind, "response") and (jsonInt(message, "requestId") orelse -1) == request_id) {
                     return try cloneValue(result_arena, message);
@@ -229,7 +337,8 @@ pub const PtyHostService = struct {
 
     pub fn fd(self: *const PtyHostService) ?i32 {
         if (comptime builtin.os.tag == .windows) return null;
-        return @intCast(self.connection.stream.socket.handle);
+        const connection = self.connection orelse return null;
+        return @intCast(connection.stream.socket.handle);
     }
 
     pub const SpawnOptions = struct {
@@ -268,6 +377,7 @@ pub const Process = struct {
 
     pub fn write(self: *Process, bytes: []const u8) !void {
         if (self.disposed or bytes.len == 0) return;
+        const connection = self.host.connection orelse return;
         var arena = std.heap.ArenaAllocator.init(self.host.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -276,7 +386,7 @@ pub const Process = struct {
         try object.put(a, "id", .{ .integer = self.id });
         const encoded = try protocol.encodeBytes(a, bytes);
         try object.put(a, "data", .{ .string = encoded });
-        try protocol.writeValue(self.host.allocator, self.host.io, self.host.connection, .{ .object = object });
+        try protocol.writeValue(self.host.allocator, self.host.io, connection, .{ .object = object });
     }
 
     pub fn resize(self: *Process, cols: u16, rows: u16) !void {
@@ -331,4 +441,38 @@ fn cloneValue(allocator: Allocator, value: std.json.Value) !std.json.Value {
 fn objectField(value: std.json.Value, key: []const u8) ?std.json.Value {
     if (value != .object) return null;
     return value.object.get(key);
+}
+
+test "PtyHostService: lazy init avoids spawning a host until needed" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const service = try PtyHostService.initLazy(allocator, io);
+    defer service.deinit();
+    try std.testing.expect(!service.isStarted());
+    try std.testing.expect(service.fd() == null);
+    try std.testing.expectEqual(@as(usize, 0), service.processCount());
+    try std.testing.expect(try service.poll());
+}
+
+test "ChildExitMonitor: wakes on process exit instead of waiting full timeout" {
+    const io = std.testing.io;
+    const argv: []const []const u8 = if (comptime builtin.os.tag == .windows)
+        &.{ "cmd.exe", "/c", "exit", "0" }
+    else
+        &.{ "/bin/sh", "-c", "exit 0" };
+    var child = try std.process.spawn(io, .{
+        .argv = argv,
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    });
+    errdefer child.kill(io);
+    var monitor = ChildExitMonitor.arm(&child);
+    defer monitor.deinit();
+    const start_ms = time_compat.milliTimestamp(io);
+    try std.testing.expect(monitor.wait(io, &child, 2_000));
+    const elapsed_ms = time_compat.milliTimestamp(io) - start_ms;
+    _ = try child.wait(io);
+    // An event-driven wait completes well before the 2s timeout bound.
+    try std.testing.expect(elapsed_ms < 1_000);
 }

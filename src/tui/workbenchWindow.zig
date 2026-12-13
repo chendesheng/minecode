@@ -3548,10 +3548,7 @@ pub const TerminalWorkbench = struct {
     pub fn ensureTerminalService(self: *TerminalWorkbench) !*TerminalService {
         if (self.terminal_service) |service| return service;
         if (self.pty_host == null and self.pty_host_enabled) {
-            self.pty_host = @import("../vs/platform/terminal/node/ptyHostService.zig").PtyHostService.start(self.allocator, self.io) catch |err| blk: {
-                std.log.warn("pty host unavailable, using in-process terminal: {s}", .{@errorName(err)});
-                break :blk null;
-            };
+            self.pty_host = try @import("../vs/platform/terminal/node/ptyHostService.zig").PtyHostService.initLazy(self.allocator, self.io);
         }
         const service = try TerminalService.init(self.allocator, self.io, .{
             .workspace_root = self.workspaceFolderPath(),

@@ -65,7 +65,7 @@ test "pty host poll does not block while the host is idle" {
     if (!finished.load(.acquire)) {
         // Release a read that regressed to blocking before joining, so the
         // test reports the regression instead of hanging the runner.
-        client.connection.shutdown(io);
+        if (client.connection) |*conn| conn.shutdown(io);
         poll_thread.join();
         return error.PollBlocked;
     }
