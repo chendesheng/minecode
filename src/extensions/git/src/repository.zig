@@ -1035,7 +1035,7 @@ pub const Repository = struct {
         if (self.history) |history| {
             if (job.history_error) |err| history.last_error = err;
             if (status_succeeded) if (job.refs) |refs| {
-                _ = history.applyRefs(refs, .{ .captured = job.base }, true) catch |err| blk: {
+                _ = history.applyRefs(refs, .{ .captured = job.base }, false) catch |err| blk: {
                     history.last_error = err;
                     break :blk false;
                 };
@@ -2080,4 +2080,19 @@ test "repository: automatic status publishes detached reads on the window and co
     provider.cancelStatusJob();
     try testing.expect(provider.status_job == null);
     try testing.expect(!window.dispatch(time.milliTimestamp(std.testing.io)));
+
+    // A commit can land between the status and ref reads. The first read
+    // sees the new branch tip but the previous HEAD. When HEAD catches up
+    // the graph still needs a notification, even with an empty ref delta.
+    const history = provider.history.?;
+    const previous = try allocator.dupe(u8, history.interface().currentRef().?.revision.?);
+    defer allocator.free(previous);
+    try Setup.gitCommand(allocator, root, &.{ "git", "-c", "user.name=Test User", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "external" });
+    try testing.expect(try history.refreshRefs(false));
+    try testing.expectEqualStrings(previous, history.interface().currentRef().?.revision.?);
+    host.refs_changed = false;
+    try git.refresh(repository);
+    try testing.expect(try history.refreshRefs(false));
+    try testing.expect(!std.mem.eql(u8, previous, history.interface().currentRef().?.revision.?));
+    try testing.expect(host.refs_changed);
 }

@@ -199,11 +199,9 @@ pub const GitHistoryProvider = struct {
             !refsEqual(self.base_ref_observable.get(), base);
         const changed_delta = delta.added.items.len > 0 or delta.removed.items.len > 0 or delta.modified.items.len > 0;
 
-        // Clone the delta payload before mutating provider state so an
-        // allocation failure leaves the previous generation untouched.
-        var change_event: ?scm_history.ISCMHistoryItemRefsChangeEvent = null;
-        if (changed_delta) change_event = try cloneRefChanges(self.allocator, delta.added.items, delta.removed.items, delta.modified.items, silent);
-        errdefer if (change_event) |event| disposeRefChanges(null, self.allocator, event);
+        // Like onDidRunWriteOperation, publish even an empty delta. HEAD
+        // can change independently of the list of branch and tag refs.
+        const change_event = try cloneRefChanges(self.allocator, delta.added.items, delta.removed.items, delta.modified.items, silent);
 
         // Replace the provider state before publishing the delta so a delta
         // subscriber observes the new current refs, matching upstream.
@@ -216,10 +214,7 @@ pub const GitHistoryProvider = struct {
         remote_owned = false;
         base_owned = false;
 
-        if (change_event) |event| {
-            self.ref_changes_observable.set(event, null, {});
-            change_event = null;
-        }
+        self.ref_changes_observable.set(change_event, null, {});
 
         for (old_refs.items) |*ref| ref.deinit(self.allocator);
         old_refs.deinit(self.allocator);
