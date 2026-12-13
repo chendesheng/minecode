@@ -296,13 +296,10 @@ pub const RegExp = struct {
 
     pub fn initWithSyntax(pattern: []const u8, option: Options, syntax_: OnigSyntax) !RegExp {
         var regex: c.OnigRegex = undefined;
-        var errorInfos: c.OnigErrorInfo = undefined;
-        const res = c.onig_new(&regex, pattern.ptr, pattern.ptr + pattern.len, @bitCast(option), &c.OnigEncodingUTF8, syntax_, &errorInfos);
-        errdefer c.onig_free(regex);
-        if (res != c.ONIG_NORMAL) {
-            printError(res, &errorInfos);
-            return errorCodeToError(res);
-        }
+        // Incomplete patterns are routine during live input. Let the caller
+        // report validation errors without writing into the terminal frame.
+        const res = c.onig_new(&regex, pattern.ptr, pattern.ptr + pattern.len, @bitCast(option), &c.OnigEncodingUTF8, syntax_, null);
+        if (res != c.ONIG_NORMAL) return errorCodeToError(res);
 
         return RegExp{
             .regex = regex,

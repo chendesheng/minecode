@@ -1289,6 +1289,14 @@ and the deliberate non-goals (Vimscript, plugins and `.vimrc`).
 
 ## Helix
 
+Press `/` or `?` to search forward or backward in the status bar. Press
+`s` to select matches inside the current selections or `S` to split them
+at each match. For example, press `%` to select the file, then `s` and
+type `[0-9]+` to preview a selection for each number. Edit the pattern
+with the same controls as `:`. Enter accepts the preview and Escape
+restores the original selections. `K` and `Alt-K` also preview which
+selections a pattern will keep or remove.
+
 Helix is the second compiled-in modal editor (`minecode.helix`),
 enabled with `"helix.enabled": true` or with the `Helix: Enable` /
 `Helix: Disable` commands; both persist the user-level `helix.enabled`

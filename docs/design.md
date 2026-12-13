@@ -384,6 +384,15 @@ uses the line of the preceding grapheme even at an empty EOF point.
 Joins map the original selection offsets before changing the document.
 `Alt-J` selects each space inserted by the join.
 
+Helix follows `ui::raw_regex_prompt` in `helix-term/src/ui/mod.rs`.
+The status input's `on_change` callback drives live previews for `/`, `?`,
+`s`, `S`, `K` and `Alt-K`. Each edit and Enter use the selections saved
+when the prompt opened. Escape restores them and the saved top view line.
+The modal host exposes vertical scrolling only. Minecode clears a preview
+on empty input and reports invalid regexes on submission in the status
+area. The pinned Helix prompt skips empty updates and uses a popup for
+invalid regexes.
+
 Helix prompt previews, committed searches and repeats use the same match
 selection logic. The ordered edges of the primary selection determine
 where to start, and the editor model handles wraparound. The direction of
@@ -1799,9 +1808,10 @@ in [terminal-ui.md](terminal-ui.md).
   `ModeConfig` (`NOR`, `SEL`, `INS`). It shows `NOR` on a newly activated
   editor before the first key creates its engine.
   The built-in extensions publish pending keys as a second status entry.
-  For `:`, the mode entry mounts the engine's `ui.InputBox` after a fixed
-  prompt label. The native extension API lends the widget to `StatusbarPart`
-  for layout and focus. The engine handles submit and cancel and reads the
+  For `:` and Helix's search, select, split, keep and remove prompts, the
+  mode entry mounts the engine's `ui.InputBox` after a fixed prompt label.
+  The native extension API lends the widget to `StatusbarPart` for layout
+  and focus. The engine handles submit and cancel and reads the
   same input value used by headless replay. The status bar releases the
   widget and returns focus to the invoking element if it still owns focus.
   This is a native extension capability. The Node status bar protocol is

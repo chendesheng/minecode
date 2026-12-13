@@ -1,6 +1,6 @@
 // Shared command prompt for Minecode's native modal extensions. The same
 // InputBox owns editing and byte offsets in headless replay and in the DOM.
-// The fixed ":" belongs to the mode label, outside the editable value.
+// The fixed prompt label belongs to the mode entry, outside the editable value.
 const std = @import("std");
 const ui = @import("ui");
 

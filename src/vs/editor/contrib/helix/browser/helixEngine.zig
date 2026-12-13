@@ -5,6 +5,9 @@
 // the last inserted text. Selections, cursor state, viewport and undo/redo stay
 // in the editor (`ITextEditor`). Helix is selection-first: movements build a
 // selection, and `d`/`c`/`y` act on that selection.
+// Helix's ui::raw_regex_prompt uses the status InputBox for edits and the
+// model matcher for regexes. The host exposes vertical view lines for abort
+// and a status message in place of Helix's invalid-regex popup.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -14,6 +17,7 @@ const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const eol_counter = @import("../../../common/core/misc/eolCounter.zig");
 const text_model_search = @import("../../../common/model/textModelSearch.zig");
+const SearchData = @import("../../../common/model.zig").SearchData;
 const FindMatch = @import("../../../common/model.zig").FindMatch;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const helixSelection = @import("./helixSelection.zig");
@@ -242,8 +246,6 @@ pub const HelixEngine = struct {
     last_motion: ?LastMotion = null,
     last_macro: ?usize = null,
     command_line: CommandLine,
-    search_buffer: std.ArrayList(u8),
-    regex_buffer: std.ArrayList(u8),
     last_search: std.ArrayList(u8),
     search_is_regex: bool = true,
     case_mode: CaseMode = .smart,
@@ -262,9 +264,9 @@ pub const HelixEngine = struct {
     /// compared when an external action (pointer, undo, command) changes the
     /// editor's cursor state.
     projected: std.ArrayList(Selection),
-    /// Selections when the `/` or `?` prompt opened. Incremental previews
-    /// always search from this head, and Escape restores these selections.
-    search_origin: ?[]Selection = null,
+    /// Helix ui::raw_regex_prompt saves the ranges and viewport once, before
+    /// any edits. Each update and validation operates on these same ranges.
+    prompt_origin: ?struct { selections: []Selection, top: usize } = null,
     last_selections: std.ArrayList(Selection),
     last_insert_text: std.ArrayList(u8),
     insert_buffer: std.ArrayList(u8),
@@ -287,7 +289,6 @@ pub const HelixEngine = struct {
     macro_depth: usize = 0,
     replaying: bool = false,
     pending_buf: [96]u8 = undefined,
-    status_buf: [256]u8 = undefined,
 
     const InsertSegment = struct {
         model_start: usize,
@@ -314,8 +315,6 @@ pub const HelixEngine = struct {
             .window = window,
             .commands = commands,
             .command_line = CommandLine.init(allocator),
-            .search_buffer = .empty,
-            .regex_buffer = .empty,
             .last_search = .empty,
             .last_selections = .empty,
             .selections = .empty,
@@ -335,10 +334,8 @@ pub const HelixEngine = struct {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
         self.command_line.input.deinit();
-        self.search_buffer.deinit(self.allocator);
-        self.regex_buffer.deinit(self.allocator);
         self.last_search.deinit(self.allocator);
-        self.freeSearchOrigin();
+        self.freePromptOrigin();
         self.last_selections.deinit(self.allocator);
         self.selections.deinit(self.allocator);
         self.projected.deinit(self.allocator);
@@ -398,18 +395,17 @@ pub const HelixEngine = struct {
             .insert => "INS",
             .select => "SEL",
             .command_line => if (self.prompt_select) "SEL :" else "NOR :",
-            .search_forward => std.fmt.bufPrint(&self.status_buf, "/{s}", .{self.search_buffer.items}) catch "/",
-            .search_backward => std.fmt.bufPrint(&self.status_buf, "?{s}", .{self.search_buffer.items}) catch "?",
-            .select_regex => std.fmt.bufPrint(&self.status_buf, "s/{s}", .{self.regex_buffer.items}) catch "s/",
-            .split_regex => std.fmt.bufPrint(&self.status_buf, "S/{s}", .{self.regex_buffer.items}) catch "S/",
-            .keep_selections => std.fmt.bufPrint(&self.status_buf, "keep:{s}", .{self.regex_buffer.items}) catch "keep:",
-            .remove_selections => std.fmt.bufPrint(&self.status_buf, "remove:{s}", .{self.regex_buffer.items}) catch "remove:",
+            .search_forward, .search_backward => if (self.prompt_select) "SEL search:" else "NOR search:",
+            .select_regex => if (self.prompt_select) "SEL select:" else "NOR select:",
+            .split_regex => if (self.prompt_select) "SEL split:" else "NOR split:",
+            .keep_selections => if (self.prompt_select) "SEL keep:" else "NOR keep:",
+            .remove_selections => if (self.prompt_select) "SEL remove:" else "NOR remove:",
             else => if (self.minor_select) "SEL" else "NOR",
         };
     }
 
     pub fn pendingStatus(self: *HelixEngine) []const u8 {
-        if (self.mode == .command_line) return "";
+        if (self.hasPrompt()) return "";
         var out = std.Io.Writer.fixed(&self.pending_buf);
         if (self.count_active) out.print("{d}", .{self.count}) catch return "";
         if (self.waiting_register) out.writeByte('"') catch return "";
@@ -437,12 +433,8 @@ pub const HelixEngine = struct {
     }
 
     pub fn resetInteractionState(self: *HelixEngine) void {
-        self.cancelCommandLine();
+        if (self.hasPrompt()) self.cancelPrompt() catch {};
         self.resetPending();
-        if (self.mode == .search_forward or self.mode == .search_backward) {
-            self.restoreSearchOrigin() catch {};
-            self.freeSearchOrigin();
-        }
         if (self.mode == .insert) {
             self.finishInsert() catch {};
         }
@@ -496,10 +488,7 @@ pub const HelixEngine = struct {
     fn dispatchKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         return switch (self.mode) {
             .insert => self.handleInsert(event),
-            .command_line => self.handleCommandLine(event),
-            .search_forward, .search_backward => self.handleSearchInput(event),
-            .select_regex, .split_regex => self.handleRegexInput(event),
-            .keep_selections, .remove_selections => self.handleSelectionFilterInput(event),
+            .command_line, .search_forward, .search_backward, .select_regex, .split_regex, .keep_selections, .remove_selections => self.handlePrompt(event),
             .surround_add, .surround_delete, .surround_replace => self.handleSurroundInput(event),
             else => self.handleNormalKey(event),
         };
@@ -1550,26 +1539,14 @@ pub const HelixEngine = struct {
                 self.sticky_view = true;
                 self.mode = .view_mode;
             },
-            ':' => {
-                self.command_line.begin();
-                self.prompt_select = self.extendMode();
-                self.mode = .command_line;
-            },
-            '/' => try self.beginSearch(true),
-            '?' => try self.beginSearch(false),
+            ':' => try self.beginPrompt(.command_line),
+            '/' => try self.beginPrompt(.search_forward),
+            '?' => try self.beginPrompt(.search_backward),
             'n' => try self.searchAgain(self.takeCount(), true),
             'N' => try self.searchAgain(self.takeCount(), false),
             '*' => try self.searchSelection(true),
-            's' => {
-                self.regex_buffer.clearRetainingCapacity();
-                self.prompt_select = self.extendMode();
-                self.mode = .select_regex;
-            },
-            'S' => {
-                self.regex_buffer.clearRetainingCapacity();
-                self.prompt_select = self.extendMode();
-                self.mode = .split_regex;
-            },
+            's' => try self.beginPrompt(.select_regex),
+            'S' => try self.beginPrompt(.split_regex),
             'x' => try self.selectLines(self.takeCount()),
             'X' => try self.extendToLineBounds(),
             'V' => try self.extendToLineBounds(),
@@ -1578,7 +1555,7 @@ pub const HelixEngine = struct {
             '_' => try self.trimSelections(),
             ',' => try self.keepPrimary(),
             'C' => try self.copySelection(true),
-            'K' => try self.beginSelectionFilter(false),
+            'K' => try self.beginPrompt(.keep_selections),
             '&' => try self.alignSelections(),
             '(' => try self.rotatePrimary(false, self.takeCount()),
             ')' => try self.rotatePrimary(true, self.takeCount()),
@@ -1675,7 +1652,7 @@ pub const HelixEngine = struct {
             '!' => self.window.setMessage("Helix: shell commands unavailable"),
             ',' => try self.removePrimary(),
             'C' => try self.copySelection(false),
-            'K' => try self.beginSelectionFilter(true),
+            'K' => try self.beginPrompt(.remove_selections),
             '(' => try self.rotateSelectionContents(false, self.takeOptionalCount()),
             ')' => try self.rotateSelectionContents(true, self.takeOptionalCount()),
             'J' => try self.joinSelections(true),
@@ -3621,46 +3598,27 @@ pub const HelixEngine = struct {
         return range;
     }
 
-    fn regexSelection(self: *HelixEngine, pattern: []const u8, split: bool) !void {
+    fn regexSelection(self: *HelixEngine, search_data: SearchData, split: bool, validate: bool) !void {
         const model = self.editor.model;
-        const selections = try self.getSelections();
-        defer self.allocator.free(selections);
-        const normalized = try self.normalizeSelections(selections);
+        const normalized = try self.normalizeSelections(self.selections.items);
         defer self.allocator.free(normalized);
         var result: std.ArrayList(Selection) = .empty;
         defer result.deinit(self.allocator);
-        const match_case = self.matchCase(pattern);
         const cap: usize = 10000;
-
-        var search_params = text_model_search.SearchParams.init(pattern, true, match_case, null);
-        const search_data = (search_params.parseSearchRequest(model.getAllocator()) catch |err| {
-            var message_buffer: [128]u8 = undefined;
-            const message = std.fmt.bufPrint(&message_buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix: error";
-            self.window.setMessage(message);
-            return;
-        }) orelse {
-            self.window.setMessage("Helix: no matches");
-            return;
-        };
-        defer search_data.regex.deinit();
-
         for (normalized) |selection| {
             if (result.items.len >= cap) break;
             const selection_start = selection.getStartPosition();
             const selection_end = selection.getEndPosition();
             const scope_range = Range.fromPositions(selection_start, selection_end);
             const remaining = cap - result.items.len;
-            var matches = text_model_search.TextModelSearch.findMatchesWithData(model, search_data, scope_range, false, remaining) catch |err| {
-                var message_buffer: [128]u8 = undefined;
-                const message = std.fmt.bufPrint(&message_buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix: error";
-                self.window.setMessage(message);
-                return;
-            };
+            var matches = try text_model_search.TextModelSearch.findMatchesWithData(model, search_data, scope_range, false, remaining);
             defer FindMatch.freeList(&matches, model.getAllocator());
 
             if (!split) {
                 try result.ensureUnusedCapacity(self.allocator, matches.items.len);
                 for (matches.items) |found_match| {
+                    // A zero-width anchor at the exclusive end is outside the selection.
+                    if (found_match.range.startPosition().equals(selection_end)) continue;
                     result.appendAssumeCapacity(Selection.init(
                         found_match.range.startLineNumber,
                         found_match.range.startColumn,
@@ -3669,38 +3627,22 @@ pub const HelixEngine = struct {
                     ));
                 }
             } else {
+                // Helix split_on_matches keeps leading and interior empty
+                // ranges, but excludes a trailing empty range.
                 var piece_pos = selection_start;
                 for (matches.items) |found_match| {
-                    const match_start = found_match.range.startPosition();
-                    const match_end = found_match.range.endPosition();
-                    if (Position.compare(match_start, piece_pos) > 0) {
-                        try result.append(self.allocator, Selection.init(
-                            piece_pos.lineNumber,
-                            piece_pos.column,
-                            match_start.lineNumber,
-                            match_start.column,
-                        ));
-                        if (result.items.len >= cap) break;
-                    }
-                    piece_pos = match_end;
+                    try result.append(self.allocator, Selection.fromPositions(piece_pos, found_match.range.startPosition()));
+                    if (result.items.len >= cap) break;
+                    piece_pos = found_match.range.endPosition();
                 }
-                if (matches.items.len > 0) {
-                    if (Position.compare(piece_pos, selection_end) < 0 and result.items.len < cap) {
-                        try result.append(self.allocator, Selection.init(
-                            piece_pos.lineNumber,
-                            piece_pos.column,
-                            selection_end.lineNumber,
-                            selection_end.column,
-                        ));
-                    }
-                } else {
-                    try result.append(self.allocator, selection);
+                if (result.items.len < cap and (selection.isEmpty() or Position.compare(piece_pos, selection_end) < 0)) {
+                    try result.append(self.allocator, Selection.fromPositions(piece_pos, selection_end));
                 }
             }
         }
 
         if (result.items.len == 0) {
-            self.window.setMessage("Helix: no matches");
+            if (validate) self.window.setMessage("Helix: no matches");
             return;
         }
         try self.setMovedSelections(result.items);
@@ -3710,7 +3652,34 @@ pub const HelixEngine = struct {
     // Prompts and command line
     // ------------------------------------------------------------------
 
-    fn finishPrompt(self: *HelixEngine) void {
+    pub fn hasPrompt(self: *const HelixEngine) bool {
+        return self.mode == .command_line or self.prompt_origin != null;
+    }
+
+    fn beginPrompt(self: *HelixEngine, mode: Mode) !void {
+        if (mode != .command_line) {
+            self.prompt_origin = .{ .selections = try self.getSelections(), .top = self.editor.topViewLine() };
+        }
+        self.command_line.begin();
+        if (self.prompt_origin != null) {
+            self.command_line.input.callback_context = self;
+            self.command_line.input.on_change = onPatternChanged;
+        }
+        self.prompt_select = self.extendMode();
+        self.mode = mode;
+    }
+
+    fn freePromptOrigin(self: *HelixEngine) void {
+        if (self.prompt_origin) |origin| self.allocator.free(origin.selections);
+        self.prompt_origin = null;
+    }
+
+    /// Detach without calling into a possibly closed editor.
+    pub fn finishPrompt(self: *HelixEngine) void {
+        if (!self.hasPrompt()) return;
+        self.command_line.input.focused = false;
+        self.command_line.input.on_change = null;
+        self.freePromptOrigin();
         self.mode = if (self.prompt_select) .select else .normal;
         self.prompt_select = false;
         self.minor_select = false;
@@ -3718,111 +3687,78 @@ pub const HelixEngine = struct {
         self.count_active = false;
     }
 
-    pub fn cancelCommandLine(self: *HelixEngine) void {
-        if (self.mode != .command_line) return;
-        self.command_line.input.focused = false;
-        self.finishPrompt();
+    fn cancelPrompt(self: *HelixEngine) !void {
+        defer self.finishPrompt();
+        if (self.prompt_origin != null) try self.restorePromptOrigin();
     }
 
-    fn handleCommandLine(self: *HelixEngine, event: *const KeyInputEvent) !bool {
-        const action = self.command_line.handleKey(event, .helix);
-        if (action == .editing) return true;
-        self.cancelCommandLine();
-        if (action == .accept) try self.executeCommandLine();
-        return true;
+    fn restorePromptOrigin(self: *HelixEngine) !void {
+        const origin = self.prompt_origin.?;
+        try self.setSelections(origin.selections);
+        _ = self.editor.setTopViewLine(origin.top);
+        if (self.mode == .search_forward or self.mode == .search_backward) try self.refreshCommittedHighlight();
     }
 
-    fn handleSearchInput(self: *HelixEngine, event: *const KeyInputEvent) !bool {
-        switch (event.key) {
-            .escape => {
-                self.search_buffer.clearRetainingCapacity();
-                try self.restoreSearchOrigin();
-                self.freeSearchOrigin();
+    fn handlePrompt(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+        switch (self.command_line.handleKey(event, .helix)) {
+            .editing => {},
+            .cancel => try self.cancelPrompt(),
+            .accept => if (self.mode == .command_line) {
+                // An Ex command can close this editor or switch panes.
                 self.finishPrompt();
-                // Helix restores the previous pattern's highlights; the
-                // abandoned preview must not keep them.
-                try self.refreshCommittedHighlight();
+                try self.executeCommandLine();
+            } else {
+                defer self.finishPrompt();
+                try self.updatePattern(self.command_line.input.getValue(), true);
             },
-            .enter => {
-                const forward = self.mode == .search_forward;
-                if (self.search_buffer.items.len > 0) {
-                    self.last_search.clearRetainingCapacity();
-                    try self.last_search.appendSlice(self.allocator, self.search_buffer.items);
-                }
-                self.finishPrompt();
-                self.recordJump();
-                self.last_search_match = null;
-                // Commit from the prompt-start selections so searchAgain does
-                // not skip the previewed match.
-                try self.restoreSearchOrigin();
-                self.freeSearchOrigin();
-                try self.searchAgain(1, forward);
-            },
-            .backspace => {
-                removeLastCodepoint(&self.search_buffer);
-                try self.updateSearchPreview();
-            },
-            .char => |char| {
-                if (event.mods.ctrl) {
-                    switch (char) {
-                        'u' => self.search_buffer.clearRetainingCapacity(),
-                        'w' => removeLastWord(&self.search_buffer),
-                        else => {},
-                    }
-                    try self.updateSearchPreview();
-                    return true;
-                }
-                if (event.mods.alt) return true;
-                var buffer: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.search_buffer.appendSlice(self.allocator, buffer[0..len]);
-                try self.updateSearchPreview();
-            },
-            .text => |text| {
-                try self.search_buffer.appendSlice(self.allocator, text);
-                try self.updateSearchPreview();
-            },
-            else => return false,
         }
         return true;
     }
 
-    fn beginSearch(self: *HelixEngine, forward: bool) !void {
-        self.freeSearchOrigin();
-        self.search_origin = try self.getSelections();
-        self.search_buffer.clearRetainingCapacity();
-        self.prompt_select = self.extendMode();
-        self.mode = if (forward) .search_forward else .search_backward;
+    fn onPatternChanged(context: ?*anyopaque, pattern: []const u8) void {
+        const self: *HelixEngine = @ptrCast(@alignCast(context.?));
+        self.updatePattern(pattern, false) catch |err| self.window.setMessage(@errorName(err));
     }
 
-    fn freeSearchOrigin(self: *HelixEngine) void {
-        if (self.search_origin) |origin| self.allocator.free(origin);
-        self.search_origin = null;
-    }
+    /// Helix PromptEvent::Update and Validate share a snapshot. Moving the
+    /// input caret alone does not emit a change or repeat a search.
+    fn updatePattern(self: *HelixEngine, input: []const u8, validate: bool) !void {
+        const search = self.mode == .search_forward or self.mode == .search_backward;
+        const pattern = if (search and validate and input.len == 0) self.last_search.items else input;
+        if (pattern.len == 0) return self.restorePromptOrigin();
 
-    fn restoreSearchOrigin(self: *HelixEngine) !void {
-        const origin = self.search_origin orelse return;
-        try self.setSelections(origin);
-    }
-
-    /// Helix previews search results live: every prompt edit moves the
-    /// selection to the match (or, in select mode, extends to it) and
-    /// highlights all matches with the find-match colors.
-    fn updateSearchPreview(self: *HelixEngine) !void {
-        const origin = self.search_origin orelse return;
-        if (self.search_buffer.items.len == 0) {
-            try self.setSelections(origin);
-            try self.refreshCommittedHighlight();
-            return;
+        const origin = self.prompt_origin.?;
+        try self.setSelections(origin.selections);
+        if (search and !validate) {
+            const range = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select) orelse {
+                _ = self.editor.setTopViewLine(origin.top);
+                self.editor.setSearchHighlights(&.{}, null);
+                return;
+            };
+            return self.refreshSearchHighlights(pattern, range);
         }
 
-        const pattern = self.search_buffer.items;
-        const range = try self.searchFrom(origin, pattern, self.mode == .search_forward, self.prompt_select) orelse {
-            try self.setSelections(origin);
-            self.editor.setSearchHighlights(&.{}, null);
+        var params = text_model_search.SearchParams.init(pattern, !search or self.search_is_regex, self.matchCase(pattern), null);
+        const data = try params.parseSearchRequest(self.editor.model.getAllocator()) orelse {
+            _ = self.editor.setTopViewLine(origin.top);
+            if (search) try self.refreshCommittedHighlight();
+            if (validate) self.window.setMessage("invalid regex");
             return;
         };
-        try self.refreshSearchHighlights(pattern, range);
+        defer data.regex.deinit();
+        if (validate) self.recordJump();
+        switch (self.mode) {
+            .search_forward, .search_backward => {
+                if (input.len > 0) {
+                    try self.last_search.replaceRange(self.allocator, 0, self.last_search.items.len, input);
+                }
+                self.last_search_match = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select);
+                try self.refreshCommittedHighlight();
+            },
+            .select_regex, .split_regex => try self.regexSelection(data, self.mode == .split_regex, validate),
+            .keep_selections, .remove_selections => try self.applySelectionFilter(data, self.mode == .remove_selections, validate),
+            else => unreachable,
+        }
     }
 
     /// Repaints the highlights for the committed pattern and current match.
@@ -3865,97 +3801,11 @@ pub const HelixEngine = struct {
         self.editor.setSearchHighlights(ranges.items, current);
     }
 
-    fn handleRegexInput(self: *HelixEngine, event: *const KeyInputEvent) !bool {
-        switch (event.key) {
-            .escape => {
-                self.regex_buffer.clearRetainingCapacity();
-                self.finishPrompt();
-            },
-            .enter => {
-                const split = self.mode == .split_regex;
-                const pattern_copy = try self.allocator.dupe(u8, self.regex_buffer.items);
-                defer self.allocator.free(pattern_copy);
-                self.finishPrompt();
-                if (pattern_copy.len > 0) try self.regexSelection(pattern_copy, split);
-            },
-            .backspace => removeLastCodepoint(&self.regex_buffer),
-            .char => |char| {
-                if (event.mods.ctrl) {
-                    switch (char) {
-                        'u' => self.regex_buffer.clearRetainingCapacity(),
-                        'w' => removeLastWord(&self.regex_buffer),
-                        else => {},
-                    }
-                    return true;
-                }
-                if (event.mods.alt) return true;
-                var buffer: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.regex_buffer.appendSlice(self.allocator, buffer[0..len]);
-            },
-            .text => |text| try self.regex_buffer.appendSlice(self.allocator, text),
-            else => return false,
-        }
-        return true;
-    }
-
-    fn beginSelectionFilter(self: *HelixEngine, remove: bool) !void {
-        self.regex_buffer.clearRetainingCapacity();
-        self.prompt_select = self.extendMode();
-        self.mode = if (remove) .remove_selections else .keep_selections;
-    }
-
-    fn handleSelectionFilterInput(self: *HelixEngine, event: *const KeyInputEvent) !bool {
-        switch (event.key) {
-            .escape => {
-                self.regex_buffer.clearRetainingCapacity();
-                self.finishPrompt();
-            },
-            .enter => {
-                const remove = self.mode == .remove_selections;
-                const pattern = try self.allocator.dupe(u8, self.regex_buffer.items);
-                defer self.allocator.free(pattern);
-                self.finishPrompt();
-                if (pattern.len > 0) try self.applySelectionFilter(pattern, remove);
-            },
-            .backspace => removeLastCodepoint(&self.regex_buffer),
-            .char => |char| {
-                if (event.mods.ctrl) {
-                    switch (char) {
-                        'u' => self.regex_buffer.clearRetainingCapacity(),
-                        'w' => removeLastWord(&self.regex_buffer),
-                        else => {},
-                    }
-                    return true;
-                }
-                if (event.mods.alt) return true;
-                var buffer: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.regex_buffer.appendSlice(self.allocator, buffer[0..len]);
-            },
-            .text => |text| try self.regex_buffer.appendSlice(self.allocator, text),
-            else => return false,
-        }
-        return true;
-    }
-
     /// Helix `keep_or_remove_matches`: keep or drop each selection whose
     /// fragment matches the regex.
-    fn applySelectionFilter(self: *HelixEngine, pattern: []const u8, remove: bool) !void {
+    fn applySelectionFilter(self: *HelixEngine, search_data: SearchData, remove: bool, validate: bool) !void {
         const model = self.editor.model;
-        const selections = try self.getSelections();
-        defer self.allocator.free(selections);
-        const match_case = self.matchCase(pattern);
-        var search_params = text_model_search.SearchParams.init(pattern, true, match_case, null);
-        const search_data = (search_params.parseSearchRequest(model.getAllocator()) catch {
-            self.window.setMessage("invalid regex");
-            return;
-        }) orelse {
-            if (!remove) self.window.setMessage("no selections remaining");
-            return;
-        };
-        defer search_data.regex.deinit();
-
+        const selections = self.selections.items;
         var result: std.ArrayList(Selection) = .empty;
         defer result.deinit(self.allocator);
         try result.ensureTotalCapacity(self.allocator, selections.len);
@@ -3966,16 +3816,13 @@ pub const HelixEngine = struct {
                 selection.endLineNumber,
                 selection.endColumn,
             );
-            var matches = text_model_search.TextModelSearch.findMatchesWithData(model, search_data, range, false, 1) catch {
-                self.window.setMessage("invalid regex");
-                return;
-            };
+            var matches = try text_model_search.TextModelSearch.findMatchesWithData(model, search_data, range, false, 1);
             defer FindMatch.freeList(&matches, model.getAllocator());
             const matched = matches.items.len > 0;
             if (matched != remove) result.appendAssumeCapacity(selection);
         }
         if (result.items.len == 0) {
-            self.window.setMessage("no selections remaining");
+            if (validate) self.window.setMessage("no selections remaining");
             return;
         }
         try self.setMovedSelections(result.items);
@@ -4131,6 +3978,8 @@ pub const HelixEngine = struct {
             .search_backward,
             .select_regex,
             .split_regex,
+            .keep_selections,
+            .remove_selections,
             .surround_add,
             .surround_delete,
             .surround_replace,
@@ -5627,10 +5476,6 @@ pub const HelixEngine = struct {
     }
 
     fn cancelTransient(self: *HelixEngine) !void {
-        self.search_buffer.clearRetainingCapacity();
-        self.regex_buffer.clearRetainingCapacity();
-        try self.restoreSearchOrigin();
-        self.freeSearchOrigin();
         self.prompt_select = false;
         self.minor_select = false;
         self.sticky_view = false;
@@ -5668,36 +5513,6 @@ fn isMacroStopKey(event: *const KeyInputEvent) bool {
         .text => |text| text.len == 1 and text[0] == 'Q',
         else => false,
     };
-}
-
-fn removeLastCodepoint(buffer: *std.ArrayList(u8)) void {
-    if (buffer.items.len == 0) return;
-    var index = buffer.items.len - 1;
-    while (index > 0 and (buffer.items[index] & 0xC0) == 0x80) index -= 1;
-    buffer.items.len = index;
-}
-
-fn removeLastWord(buffer: *std.ArrayList(u8)) void {
-    if (buffer.items.len == 0) return;
-    var index = buffer.items.len;
-    while (index > 0) {
-        const previous = previousCodepointStart(buffer.items, index);
-        if (!isWhitespaceByte(buffer.items[previous])) break;
-        index = previous;
-    }
-    while (index > 0) {
-        const previous = previousCodepointStart(buffer.items, index);
-        if (isWhitespaceByte(buffer.items[previous])) break;
-        index = previous;
-    }
-    buffer.items.len = index;
-}
-
-fn previousCodepointStart(buffer: []const u8, index: usize) usize {
-    if (index == 0) return 0;
-    var result = index - 1;
-    while (result > 0 and (buffer[result] & 0xC0) == 0x80) result -= 1;
-    return result;
 }
 
 fn isWhitespaceByte(byte: u8) bool {

@@ -199,6 +199,27 @@ test "Helix: cancelling a prompt restores the committed highlights" {
     try std.testing.expectEqual(Range.init(1, 1, 1, 4), h.currentHighlight().?);
 }
 
+test "Helix: search input edits refresh decorations and invalid submission preserves the last search" {
+    const h = try Harness.init(std.testing.allocator, "foo bar foo");
+    defer h.deinit();
+    try h.sendChar('/');
+    try h.sendText("foo");
+    try h.send(.enter);
+    const committed = h.currentHighlight().?;
+    try h.sendChar('?');
+    try h.sendText("br");
+    try h.send(.left);
+    try h.sendChar('a');
+    try std.testing.expectEqual(Range.init(1, 5, 1, 8), h.currentHighlight().?);
+    try h.sendChar('[');
+    try std.testing.expect(h.window.message == null);
+    try h.send(.enter);
+    try std.testing.expectEqualStrings("invalid regex", h.window.message.?);
+    try std.testing.expectEqualStrings("foo", h.engine.last_search.items);
+    try std.testing.expectEqual(committed, h.currentHighlight().?);
+    try std.testing.expectEqual(2, h.highlightCount());
+}
+
 test "Helix: search in select mode previews and commits an extended selection" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
@@ -771,6 +792,54 @@ test "Helix: C keeps hundreds of selections correct" {
     }
 }
 
+test "Helix: select previews input edits against the initial selection" {
+    // helix-core selection::test_select_on_matches, with the pattern
+    // delivered in two batches through the status input.
+    const h = try Harness.init(std.testing.allocator, "Nobody expects the Spanish inquisition");
+    defer h.deinit();
+    try h.sendChar('%');
+    const original = h.primarySelection();
+    try h.sendChar('v');
+    try h.sendChar('s');
+    try h.sendText("[A-Z]");
+    try std.testing.expectEqual(2, try h.selectionCount());
+    try h.sendText("[a-z]*");
+    const expected = [_]Selection{ Selection.init(1, 1, 1, 7), Selection.init(1, 20, 1, 27) };
+    try std.testing.expectEqualSlices(Selection, &expected, h.engine.selections.items);
+    try h.sendChar('[');
+    try std.testing.expectEqualSlices(Selection, &.{original}, h.engine.selections.items);
+    try std.testing.expect(h.window.message == null);
+    try h.send(.backspace);
+    try std.testing.expectEqualSlices(Selection, &expected, h.engine.selections.items);
+    try h.sendCtrl('u');
+    try std.testing.expectEqualSlices(Selection, &.{original}, h.engine.selections.items);
+    try h.sendText("missing");
+    try std.testing.expectEqualSlices(Selection, &.{original}, h.engine.selections.items);
+    try h.sendCtrl('u');
+    try h.sendText("[A-Z][a-z]*");
+    try h.send(.escape);
+    try std.testing.expectEqual(Mode.select, h.mode());
+    try std.testing.expectEqualSlices(Selection, &.{original}, h.engine.selections.items);
+}
+
+test "Helix: split preview matches split_regex before Enter and survives caret edits" {
+    const h = try Harness.init(std.testing.allocator, "ab,cd,ef\n");
+    defer h.deinit();
+    try h.sendChar('f');
+    try h.sendChar('f');
+    try h.sendChar('S');
+    try h.sendChar(',');
+    const expected = [_]Selection{ Selection.init(1, 1, 1, 3), Selection.init(1, 4, 1, 6), Selection.init(1, 7, 1, 9) };
+    try std.testing.expectEqualSlices(Selection, &expected, h.engine.selections.items);
+    try h.send(.home);
+    try h.sendChar('x');
+    try std.testing.expectEqual(1, try h.selectionCount());
+    try h.send(.backspace);
+    try std.testing.expectEqualSlices(Selection, &expected, h.engine.selections.items);
+    try h.send(.enter);
+    try std.testing.expectEqualSlices(Selection, &expected, h.engine.selections.items);
+}
+
 test "Helix: select regex adds one selection per match" {
     const allocator = std.testing.allocator;
     const line_count = 300;
@@ -1028,6 +1097,27 @@ test "Helix: space mode dispatches its commands" {
         try h.sendChar(' ');
         try h.sendChar(case.key);
         try std.testing.expectEqualStrings(case.command, h.commands.last.?);
+    }
+}
+
+test "Helix: keep and remove preview multiple selections and reset cancels the input" {
+    // Preview the key_keep_selections and key_remove_selections cassettes
+    // before submission, then simulate a click outside the input.
+    const h = try Harness.init(std.testing.allocator, "a b c");
+    defer h.deinit();
+    try h.sendChar('%');
+    try h.sendChar('s');
+    try h.sendText("a|b|c");
+    try h.send(.enter);
+    const original = try h.selections();
+    defer h.allocator.free(original);
+    for ([_]bool{ false, true }) |remove| {
+        if (remove) try h.sendAlt('K') else try h.sendChar('K');
+        try h.sendChar('a');
+        try std.testing.expectEqualSlices(Selection, if (remove) original[1..] else original[0..1], h.engine.selections.items);
+        h.engine.resetInteractionState();
+        try std.testing.expect(!h.engine.hasPrompt());
+        try std.testing.expectEqualSlices(Selection, original, h.engine.selections.items);
     }
 }
 

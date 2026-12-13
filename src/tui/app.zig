@@ -3234,6 +3234,43 @@ test "app: Helix mouse reset keeps wrapped sticky header and body click targets"
     try std.testing.expectEqual(body_top, editor.scrollTop());
 }
 
+test "app: Helix pattern prompts mount an editable status input and release focus" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "prompt.txt", .data = "hello world" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "prompt.txt", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 92, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    const host = helix.host.?;
+    const part = workbench.statusbar.main_part;
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    for ("/?sS", [_][]const u8{ "NOR search:", "NOR search:", "NOR select:", "NOR split:" }) |key, label| {
+        try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = key } }));
+        try terminal_workbench.renderFrame(workbench, &out.writer);
+        const box = part.activeInput() orelse return error.MissingPrompt;
+        const node = box.currentNode() orelse return error.MissingPromptNode;
+        try std.testing.expect(node.ownerDocument().focusedElement() == node);
+        try std.testing.expectEqualStrings(label, part.model.findEntry("helix.status").?.item.text());
+        try std.testing.expect(box.isEmpty());
+        try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "h猫" } }));
+        try std.testing.expect(host.dispatchKey(&.{ .key = .left }));
+        try std.testing.expect(host.dispatchKey(&.{ .key = .delete }));
+        try terminal_workbench.renderFrame(workbench, &out.writer);
+        try std.testing.expectEqualStrings("h", box.getValue());
+        try std.testing.expect(box.focused);
+        try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+        try std.testing.expect(part.activeInput() == null);
+    }
+}
+
 test "app: Helix and Vim modal runtimes disable each other" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

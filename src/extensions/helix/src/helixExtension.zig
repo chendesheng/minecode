@@ -65,7 +65,7 @@ const HelixExtensionState = struct {
         const pending = self.pending orelse return;
         const active_editor = self.context.editors.activeTextEditor();
         if (self.prompt_engine) |previous| {
-            if (active_editor == null or previous.editor.model != active_editor.?.model) previous.cancelCommandLine();
+            if (active_editor == null or previous.editor.context != active_editor.?.context) previous.finishPrompt();
             self.prompt_engine = null;
         }
         const editor = active_editor orelse {
@@ -82,7 +82,7 @@ const HelixExtensionState = struct {
             else => .Block,
         }) catch |err| std.log.warn("Helix cursor style: {s}", .{@errorName(err)});
         if (engine) |value| {
-            if (value.mode == .command_line) {
+            if (value.hasPrompt()) {
                 self.prompt_engine = value;
                 status.setInput(value.statusText(), &value.command_line.input);
             } else {

@@ -73,9 +73,10 @@ lines or a rectangle. Use `gv` to restore the previous selection and `gn`
 or `gN` to select a search match.
 
 Press `:` in [Helix](docs/helix.md) or Vim to edit a command in the status
-bar. Enter runs it and Escape returns to the file. Helix also shows the
-primary selection and total beside the cursor position, for example
-`2/3 sels`.
+bar. Helix uses the same input for live search (`/`, `?`), selection (`s`)
+and splitting (`S`). Enter accepts the result and Escape cancels. Helix
+shows the primary selection and total beside the cursor position, for
+example `2/3 sels`.
 
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.

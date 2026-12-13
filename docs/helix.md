@@ -322,10 +322,12 @@ service, the registers fall back to the internal unnamed/named storage.
   A separate item shows pending keys and counts. The position item shows
   `1 sel` or the primary selection and total in document order, such as
   `3/3 sels`. Use `(` and `)` to cycle the primary selection.
-- Press `:` to open an input beside the mode. Left, Right, Home, End and
-  clicks move the caret. Delete removes the next character. Enter executes
-  the edited command and Escape cancels it. Handler failures report
-  `Helix: <error>`.
+- `:`, `/`, `?`, `s`, `S`, `K` and `Alt-K` share an input beside the mode.
+  Left, Right, Home, End and clicks move the caret. Delete removes the
+  next character. Each pattern edit previews the result against the
+  selections you started with. Clearing the pattern restores them.
+  Enter accepts the result or executes the edited command. Escape cancels
+  and restores the original selections.
 
 ## Deliberate non-goals
 
