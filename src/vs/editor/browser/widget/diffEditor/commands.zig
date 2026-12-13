@@ -92,7 +92,7 @@ fn toggleSetting(comptime setting: []const u8, comptime default: bool) actions.A
     return struct {
         fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
             const config = (try accessor.get(configuration.configuration_service_id)).*;
-            try config.updateValue(setting, .{ .bool = !config.getBool(setting, default) }, .USER);
+            try config.updateValue(setting, .{ .bool = !config.getBool(setting, default) }, null);
         }
     }.run;
 }

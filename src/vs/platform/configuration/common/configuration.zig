@@ -131,9 +131,23 @@ pub const IConfigurationService = struct {
     request_update: ?*const fn (*anyopaque, []const u8, ?Value, Overrides, ?ConfigurationTarget, ?UpdateListener) anyerror!?UpdateDisposable = null,
     on_did_change_configuration: ?*@import("../../../base/common/event.zig").Emitter(Change) = null,
 
-    pub fn updateValue(self: IConfigurationService, key: []const u8, value: ?Value, target: ConfigurationTarget) !void {
-        const update = self.update_value orelse return error.ConfigurationReadOnly;
-        try update(self.context, key, value, target);
+    /// A null target represents VS Code's updateValue(key, value) overload.
+    /// With no resource or language overrides the writable scopes are the
+    /// workspace and the local user. Explicit targets keep their own rules.
+    pub fn updateValue(self: IConfigurationService, key: []const u8, value: ?Value, target: ?ConfigurationTarget) !void {
+        if (target) |explicit| {
+            const update = self.update_value orelse return error.ConfigurationReadOnly;
+            return update(self.context, key, value, explicit);
+        }
+        const current = self.inspect(key, .{});
+        if (value) |next| {
+            if (current.value) |previous| if (jsonValuesEqual(previous.*, next)) return;
+            if (current.workspace != null) return self.updateResourceValue(key, next, .{}, .WORKSPACE);
+            const reset = if (current.default) |default| jsonValuesEqual(default.*, next) else false;
+            return self.updateResourceValue(key, if (reset) null else next, .{}, .USER);
+        }
+        if (current.workspace != null) try self.updateResourceValue(key, null, .{}, .WORKSPACE);
+        if (current.user != null) try self.updateResourceValue(key, null, .{}, .USER);
     }
 
     /// Updates the effective configuration location for a resource and its

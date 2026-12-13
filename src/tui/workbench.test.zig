@@ -13646,6 +13646,34 @@ test "Zen tab actions derive palette preconditions from configuration context ev
     try std.testing.expect(keys.contextMatchesRules(hide.command.precondition));
 }
 
+test "Diff editor commands: collapse toggle follows the workspace setting" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "file.txt", "one\ntwo\n");
+    defer a.free(path);
+    const settings = try seedFile(a, io, &tmp, "settings.json", "{}");
+    defer a.free(settings);
+    try tmp.dir.createDirPath(io, ".minecode");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".minecode/settings.json", .data = "{\"diffEditor.hideUnchangedRegions.enabled\":true}" });
+    const window = try TestWindow.init(a, io, &.{}, 100, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    try wb.setWorkspaceFolders(&.{std.fs.path.dirname(path).?});
+    wb.ensureConfigurationReady();
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\n", "ONE\ntwo\nthree\n", "commit-a", "commit-b");
+    const widget = wb.activeTab().?.diff.?.widget;
+    try std.testing.expect(widget.currentOptions().hide_unchanged_regions);
+    try wb.commands.execute("diffEditor.toggleCollapseUnchangedRegions");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(!widget.currentOptions().hide_unchanged_regions);
+    const user = try tmp.dir.readFileAlloc(io, "settings.json", a, .limited(1024));
+    defer a.free(user);
+    try std.testing.expectEqualStrings("{}", user);
+}
+
 test "Diff editor commands resolve the active snapshot pane through their service" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
