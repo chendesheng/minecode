@@ -1,0 +1,69 @@
+{
+  "case": "break_open_redo",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "2",
+    "l",
+    "o",
+    "X",
+    "<Esc>",
+    "u",
+    "U"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "ab\ncd\nef\ngh\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            2
+          ],
+          "cursors": [
+            [
+              2,
+              2
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                2,
+                2
+              ],
+              "head": [
+                3,
+                1
+              ]
+            }
+          ],
+          "text": "ab\nX\ncd\nef\ngh\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -1,0 +1,64 @@
+{
+  "case": "grapheme_combining_extend",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "l"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "aéb\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                5
+              ]
+            }
+          ],
+          "text": "aéb\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

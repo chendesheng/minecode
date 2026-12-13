@@ -1,0 +1,64 @@
+{
+  "case": "grapheme_flag_delete",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "l",
+    "d"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "a🇯🇵bc\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                2
+              ],
+              "head": [
+                1,
+                3
+              ]
+            }
+          ],
+          "text": "abc\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

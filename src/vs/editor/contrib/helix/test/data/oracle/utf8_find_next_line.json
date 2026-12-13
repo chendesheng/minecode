@@ -1,0 +1,64 @@
+{
+  "case": "utf8_find_next_line",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "f",
+    "川"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "海岸\n山川\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            4
+          ],
+          "cursors": [
+            [
+              2,
+              4
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                2,
+                7
+              ]
+            }
+          ],
+          "text": "海岸\n山川\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

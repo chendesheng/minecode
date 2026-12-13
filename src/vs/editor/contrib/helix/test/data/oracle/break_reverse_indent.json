@@ -1,0 +1,66 @@
+{
+  "case": "break_reverse_indent",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "x",
+    "x",
+    "<A-;>",
+    ">"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "ab\ncd\nef\ngh\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                3,
+                1
+              ],
+              "head": [
+                1,
+                2
+              ]
+            }
+          ],
+          "text": "\tab\n\tcd\nef\ngh\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

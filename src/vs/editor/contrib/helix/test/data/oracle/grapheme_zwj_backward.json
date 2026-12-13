@@ -1,0 +1,66 @@
+{
+  "case": "grapheme_zwj_backward",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "l",
+    "l",
+    "v",
+    "h"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "a👩‍💻b\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                14
+              ],
+              "head": [
+                1,
+                2
+              ]
+            }
+          ],
+          "text": "a👩‍💻b\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

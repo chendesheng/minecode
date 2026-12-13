@@ -52,6 +52,13 @@ In `open_o_on_line_break`, the selected newline after `abc` ends line 1.
 Pressing `o` opens line 2 in Insert mode at column 1. Join cases check the
 mapped selection after `J` and each space selected by `Alt-J`.
 
+Further local captures from the same pinned release cover line-break edits
+with multiple cursors, undo and redo, numeric edits, regex selections and
+search direction after `?`, `*` and `Alt-*`. The `grapheme_*` and `utf8_*`
+cases check combining marks, emoji sequences and wide characters. Terminal
+grapheme positions were converted to one-based UTF-8 byte columns using the
+saved text. These captures also await verification by the pinned recorder.
+
 The `goto_line_*` cases record `G` with no count (`G` is a no-op), a counted
 jump (`2G`) and the trailing-line clamp (`9G`). They were captured locally from
 the installed pinned Helix 25.07.1 binary (`a05c151b`): the resulting block
