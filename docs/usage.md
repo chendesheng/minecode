@@ -380,9 +380,12 @@ require a message in Source Control. If Git requests a username or password,
 enter it in Quick Input or press Escape to cancel. Set `git.useIntegratedAskPass`
 to false to leave authentication to your Git configuration.
 Open a folder to see its repositories and Git gutter markers.
-When you open a file without a workspace, Git can ask you to trust its
-folder. Approval applies to that repository in the current window. The repository
-stays hidden in a single-file window. In a workspace with multiple
+When you open a file without a workspace, Git can ask you to trust the
+folder containing its Git metadata. Minecode remembers approval for that
+folder and its descendants across launches using the same user data directory.
+This covers submodules stored under the approved repository's `.git/modules`.
+Cancel leaves the file open without granting trust. The repository stays
+hidden in a single-file window. In a workspace with multiple
 repositories, `scm.repositories.selectionMode` controls whether one or
 multiple repositories can be visible together.
 

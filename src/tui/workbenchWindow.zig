@@ -1959,6 +1959,7 @@ pub const TerminalWorkbench = struct {
         self.secrets_service = try secrets_mod.SecretStorageService.init(self.allocator, if (self.secret_backend) |*backend| backend.backend() else null);
         errdefer self.secrets_service.deinit();
         if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
+        if (options.shared_storage_path) |path| self.notification_storage.attachApplicationSharedStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Shared storage unavailable: {s}", .{@errorName(err)});
         if (options.profile_storage_path) |path| self.notification_storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
         if (options.workspace_storage_path) |path| self.notification_storage.attachWorkspaceStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Workspace storage unavailable: {s}", .{@errorName(err)});
         self.notification_storage.initialize();
@@ -5065,6 +5066,7 @@ pub const TerminalWorkbench = struct {
         self.git_extension = .{
             .model = &self.git_model,
             .commands = &self.git_commands,
+            .trust = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_api },
             .provider = &self.git_file_provider,
             .workspace = self.workspace,
             .editors = self.editor_api,

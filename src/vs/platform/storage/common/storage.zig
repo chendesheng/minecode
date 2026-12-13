@@ -4,8 +4,8 @@
 // cache over an `IStorageDatabase`. WORKSPACE uses its per-folder
 // `state.vscdb`; PROFILE and APPLICATION use `state.vscdb` and
 // `application.state.vscdb` in the profile's global storage and import the
-// terminal's former JSON files once. APPLICATION_SHARED is in-memory (the
-// terminal has no shared-storage DB).
+// terminal's former JSON files once. APPLICATION_SHARED uses a separate
+// sharedStorage/state.vscdb under the terminal's user data directory.
 // Profile/workspace switching, cross-window propagation and the periodic
 // flush-when-idle scheduler are not ported: the terminal flushes on window
 // focus loss and during shutdown.
@@ -362,6 +362,19 @@ pub const StorageService = struct {
         try self.replaceScope(.application, .{ .sqlite = database });
         self.attached[index] = true;
         self.importLegacyStorageJson(io, .application, path, "application.state.json") catch {};
+    }
+
+    /// ApplicationSharedStorageMain uses its own database across workspaces.
+    pub fn attachApplicationSharedStorage(self: *Self, io: std.Io, path: []const u8) !void {
+        const index = scopeIndex(.application_shared);
+        if (self.attached[index]) return error.ApplicationSharedStorageAlreadyAttached;
+        const database = try self.openScopeDatabase(io, path);
+        errdefer {
+            database.deinit();
+            self.allocator.destroy(database);
+        }
+        try self.replaceScope(.application_shared, .{ .sqlite = database });
+        self.attached[index] = true;
     }
 
     /// Workspace values are persisted in the per-workspace SQLite database

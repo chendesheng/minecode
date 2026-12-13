@@ -716,7 +716,12 @@ pub const Extensions = struct {
         };
 
         self.secret_state.secrets = services.secrets;
-        self.trust_requests = .{ .allocator = allocator, .handler = .{ .dialog = services.dialog } };
+        self.trust_requests = .{
+            .allocator = allocator,
+            .handler = .{ .dialog = services.dialog },
+            .trust = .{ .io = self.io, .workspace = services.workspace, .storage = services.storage },
+            .notifications = services.notification,
+        };
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
@@ -2771,7 +2776,7 @@ pub const Extensions = struct {
         if (std.mem.eql(u8, method, "$startFileSearch")) {
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
-        if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, self.io, arena, self.services.workspace, method, args)) |reply| return reply;
+        if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, arena, method, args)) |reply| return reply;
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
     }
 

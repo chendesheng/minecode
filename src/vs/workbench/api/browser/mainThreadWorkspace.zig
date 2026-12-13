@@ -2,7 +2,7 @@
 // `src/vs/workbench/api/browser/mainThreadWorkspace.ts`.
 // The window owns a single local workspace context; queries reuse the
 // native ripgrep walker. Selected local roots inherit existing workspace trust;
-// explicit grants last for the host session. Remote and workspace editing APIs remain gaps.
+// explicit grants use shared application storage. Remote and workspace editing APIs remain gaps.
 const std = @import("std");
 const search = @import("../../services/search/common/search.zig");
 const FileWalker = @import("../../services/search/node/fileSearch.zig").FileWalker;
@@ -11,7 +11,8 @@ const manager = @import("../../services/extensions/common/extensionHostManager.z
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const std_uri = @import("../../../base/common/stdUri.zig");
 const WorkspaceContextService = @import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const WorkspaceTrust = @import("../../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
+const workspace_trust = @import("../../services/workspaces/common/workspaceTrust.zig");
+const WorkspaceTrust = workspace_trust.WorkspaceTrustManagementService;
 const CancellationToken = @import("../../../base/common/cancellation.zig").CancellationToken;
 
 /// Deferred `$saveAll` uses the shared editor service and awaits its real
@@ -96,7 +97,8 @@ pub const ResourceTrustRequests = struct {
     allocator: std.mem.Allocator,
     handler: @import("../../contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler,
     pending: std.StringHashMapUnmanaged(*Request) = .empty,
-    granted: std.StringHashMapUnmanaged(void) = .empty,
+    trust: WorkspaceTrust,
+    notifications: @import("../../../platform/notification/common/notification.zig").INotificationService,
 
     pub fn deinit(self: *@This()) void {
         while (self.pending.count() > 0) {
@@ -105,9 +107,6 @@ pub const ResourceTrustRequests = struct {
             if (request.handle) |handle| handle.cancel() else Request.dispose(request);
         }
         self.pending.deinit(self.allocator);
-        var keys = self.granted.keyIterator();
-        while (keys.next()) |key| self.allocator.free(key.*);
-        self.granted.deinit(self.allocator);
     }
 
     fn requestFolder(self: *@This(), path: []const u8, message: ?[]const u8) !rpc.HandlerReply {
@@ -150,12 +149,11 @@ pub const ResourceTrustRequests = struct {
         fn complete(context: *anyopaque, selected: ?usize) void {
             const self: *Request = @ptrCast(@alignCast(context));
             const accepted = selected == 0;
-            if (accepted) {
-                const a = self.owner.allocator;
-                if (a.dupe(u8, self.path)) |key| {
-                    self.owner.granted.put(a, key, {}) catch a.free(key);
-                } else |_| {}
-            }
+            if (accepted) self.owner.trust.grantTrust(self.arena.allocator(), self.path) catch {
+                for (self.ids.items) |id| self.channel.sendReply(id, .empty);
+                self.owner.notifications.err(.{ .text = "Could not save folder trust." });
+                return;
+            };
             for (self.ids.items) |id| self.channel.sendReply(id, .{ .json = .{ .bool = accepted } });
         }
 
@@ -168,19 +166,18 @@ pub const ResourceTrustRequests = struct {
     };
 };
 
-pub fn trustRequest(requests: *ResourceTrustRequests, io: std.Io, arena: std.mem.Allocator, context: *WorkspaceContextService, method: []const u8, args: []const rpc.Arg) !?rpc.HandlerReply {
-    const trust: WorkspaceTrust = .{ .io = io, .workspace = context };
+pub fn trustRequest(requests: *ResourceTrustRequests, arena: std.mem.Allocator, method: []const u8, args: []const rpc.Arg) !?rpc.HandlerReply {
+    const trust = requests.trust;
     if (std.mem.eql(u8, method, "$requestWorkspaceTrust")) return .{ .json = .{ .bool = trust.isWorkspaceTrusted() } };
     const request = std.mem.eql(u8, method, "$requestResourceTrust");
     if (!request and !std.mem.eql(u8, method, "$isResourceTrusted")) return null;
     if (args.len == 0 or args[0] != .json or args[0].json != .object) return error.InvalidArguments;
     const resource = if (request) args[0].json.object.get("uri") orelse return error.InvalidArguments else args[0].json;
     const uri = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, resource));
-    if (try trust.getUriTrustInfo(arena, uri)) return .{ .json = .{ .bool = true } };
     if (!std.mem.eql(u8, uri.scheme, "file")) return .{ .json = .{ .bool = false } };
     const path = try std_uri.fsPath(uri, arena);
-    const canonical = std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch return .{ .json = .{ .bool = false } };
-    if (requests.granted.contains(canonical)) return .{ .json = .{ .bool = true } };
+    const canonical = workspace_trust.canonicalPath(trust.io, arena, path) catch return .{ .json = .{ .bool = false } };
+    if (try trust.isTrustedPath(arena, canonical)) return .{ .json = .{ .bool = true } };
     if (!request) return .{ .json = .{ .bool = false } };
     const message = args[0].json.object.get("message") orelse .null;
     return try requests.requestFolder(canonical, if (message == .string) message.string else null);

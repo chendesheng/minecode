@@ -674,8 +674,11 @@ and icons. The native extensions use the same registration path in windows
 with and without a JavaScript host. The pager skips Git activation.
 
 The model scans workspace folders on workers and listens for visible
-editors, workspace folders and possible new repositories. A root outside
-the workspace requires approval before the initial status read. The
+editors, workspace folders and possible new repositories. As in Git's
+`Model.openRepository`, the worker resolves the common Git directory.
+Its parent is the trust target before the initial status read. Linked
+worktrees and submodules can therefore share a grant while each status
+read still runs in its own checkout. The
 workbench keeps SCM views available to other providers. `MainThreadSCM`
 continues to register independent providers from third-party extensions.
 The Git repository clears its input after a successful commit, so a
@@ -707,11 +710,13 @@ remote-source callbacks run in the JavaScript host. SSH prompts, integrated
 terminal Git helpers, third-party history, artifact UI, input validation,
 timeline and file decorations remain incomplete.
 
-The extension host's existing trusted local workspace initialization now uses
-its workspace trust adapter. Resource trust queries resolve canonical native
-paths and only inherit trust inside selected workspace roots. Requests for
-other local folders show a trust dialog. An explicit grant lasts for the
-extension host session. Persisted trust and restricted mode remain unported.
+The built-in Git extension and extension host use `WorkspaceTrustManagementService`
+to check canonical local paths. Selected workspace roots confer trust in the
+current window. Approving a resource request stores the displayed folder URI
+in `content.trust.model.key` at application-shared machine scope before
+continuing. Descendants inherit the grant. Cancel stores nothing. The terminal
+uses the user data directory as its shared data home. Live changes between
+running processes, trust management UI and restricted mode remain unported.
 The workspace `saveAll` request resolves through
 `IEditorService`, deduplicates modified documents across editor groups and
 awaits their ordinary save participants and disk writes before replying. Untitled
@@ -1799,10 +1804,10 @@ in [terminal-ui.md](terminal-ui.md).
   (`User/globalStorage/application.state.vscdb`) scopes use SQLite as well;
   their former JSON state files are imported once and renamed `.migrated`.
   `MigratingStorage` is ported (lazy per-key migration with a marker) but the
-  terminal keeps the one-shot import instead. Not applicable in the terminal:
-  profile/workspace switching, application-shared storage and cross-window
-  propagation (one profile, no shared-storage database, one window per
-  process), and the periodic flush-when-idle scheduler.
+  terminal keeps the one-shot import instead. APPLICATION_SHARED uses
+  `<user-data-dir>/sharedStorage/state.vscdb`. Profile/workspace switching,
+  cross-window propagation and the periodic flush-when-idle scheduler remain
+  unported.
   Storage flushes on window focus loss and during shutdown
   (`WillSaveStateReason.SHUTDOWN`), when services such as `HistoryService`
   persist their state.

@@ -20,6 +20,7 @@ pub const GitExtension = struct {
     commands: *@import("commands.zig").CommandContribution,
     provider: *FileSystem,
     workspace: *workspace.WorkspaceContextService,
+    trust: trust.WorkspaceTrustManagementService,
     editors: editor.IEditorService,
     file_service: files.IFileService,
     open_documents: FileSystem.OpenDocuments,
@@ -102,17 +103,30 @@ pub const GitExtension = struct {
     const Prompt = struct {
         owner: *GitExtension,
         arena: std.heap.ArenaAllocator,
-        root: []const u8,
+        folder: []const u8,
+        roots: std.ArrayList([]const u8) = .empty,
         handle: ?dialogs.IDialogHandle = null,
+
+        fn addRoot(self: *Prompt, root: []const u8) !void {
+            for (self.roots.items) |existing| if (std.mem.eql(u8, existing, root)) return;
+            const a = self.arena.allocator();
+            try self.roots.append(a, try a.dupe(u8, root));
+        }
+
         fn complete(context: *anyopaque, choice: ?usize) void {
             const self: *Prompt = @ptrCast(@alignCast(context));
             if (choice != 0 or !self.owner.enabled) return;
-            self.owner.model.requestRepositoryOpen(self.root, self.owner.optionsForOpen(.read_trusted_root), .{ .context = self.owner, .publish = publishTrusted }) catch {};
+            self.owner.trust.grantTrust(self.arena.allocator(), self.folder) catch {
+                if (self.owner.options.notifications) |notifications| notifications.err(.{ .text = "Could not save folder trust." });
+                return;
+            };
+            for (self.roots.items) |root| self.owner.openTrusted(root) catch {};
         }
+
         fn dispose(context: *anyopaque) void {
             const self: *Prompt = @ptrCast(@alignCast(context));
             const a = self.owner.model.allocator;
-            _ = self.owner.prompts.remove(self.root);
+            _ = self.owner.prompts.remove(self.folder);
             self.arena.deinit();
             a.destroy(self);
         }
@@ -120,32 +134,43 @@ pub const GitExtension = struct {
 
     fn publish(context: *anyopaque, request: *Request) !void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
-        if (request.discovered_root) |root| {
-            const a = self.model.allocator;
-            const service = trust.WorkspaceTrustManagementService{ .io = self.options.io, .workspace = self.workspace };
-            if (!try service.getUriTrustInfo(a, .{ .scheme = "file", .path = .{ .raw = root } })) {
-                if (self.model.repositoryForRoot(root) != null or self.prompts.contains(root)) return;
-                if (self.workspace.hasWorkspaceData()) {
-                    const policy = self.commands.configuration.getString("git.openRepositoryInParentFolders") orelse "prompt";
-                    if (std.mem.eql(u8, policy, "never")) return;
+        if (request.discovered) |discovered| {
+            const root = discovered.root;
+            if (self.model.repositoryForRoot(root) != null) return;
+            const arena = request.arena.allocator();
+            if (self.workspace.hasWorkspaceData()) {
+                const policy = self.commands.configuration.getString("git.openRepositoryInParentFolders") orelse "prompt";
+                if (std.mem.eql(u8, policy, "never")) {
+                    const canonical_root = try trust.canonicalPath(self.options.io, arena, root);
+                    if (!try self.trust.isInsideWorkspace(arena, canonical_root)) return;
                 }
-                const prompt = try a.create(Prompt);
-                errdefer a.destroy(prompt);
-                prompt.* = .{ .owner = self, .root = undefined, .arena = .init(a) };
-                errdefer prompt.arena.deinit();
-                prompt.root = try prompt.arena.allocator().dupe(u8, root);
-                try self.prompts.put(a, prompt.root, prompt);
-                errdefer _ = self.prompts.remove(prompt.root);
-                const handler = TrustHandler{ .dialog = self.commands.dialogs.* };
-                prompt.handle = try handler.prompt(prompt.arena.allocator(), prompt.root, null, .{ .context = prompt, .complete = Prompt.complete, .dispose = Prompt.dispose });
-                return;
             }
-            try self.model.requestRepositoryOpen(root, self.optionsForOpen(.read_trusted_root), .{ .context = self, .publish = publishTrusted });
+            const folder = try trust.canonicalPath(self.options.io, arena, discovered.trust_folder);
+            if (try self.trust.isTrustedPath(arena, folder)) return self.openTrusted(root);
+
+            // Several worktrees or submodules can share one trust request.
+            if (self.prompts.get(folder)) |prompt| return prompt.addRoot(root);
+            const a = self.model.allocator;
+            const prompt = try a.create(Prompt);
+            errdefer a.destroy(prompt);
+            prompt.* = .{ .owner = self, .folder = undefined, .arena = .init(a) };
+            errdefer prompt.arena.deinit();
+            prompt.folder = try prompt.arena.allocator().dupe(u8, folder);
+            try prompt.addRoot(root);
+            try self.prompts.put(a, prompt.folder, prompt);
+            errdefer _ = self.prompts.remove(prompt.folder);
+            const handler = TrustHandler{ .dialog = self.commands.dialogs.* };
+            const message = "You are opening a repository from a location that is not trusted. Do you trust the authors of the files in the repository you are opening?";
+            prompt.handle = try handler.prompt(prompt.arena.allocator(), prompt.folder, message, .{ .context = prompt, .complete = Prompt.complete, .dispose = Prompt.dispose });
         } else if (request.init_branch != null) {
             self.commands.host.report_status(self.commands.host.context, "Git initialization failed");
         } else if (request.disabled_reason != null) {
             try publishTrusted(context, request);
         }
+    }
+
+    fn openTrusted(self: *GitExtension, root: []const u8) !void {
+        try self.model.requestRepositoryOpen(root, self.optionsForOpen(.read_trusted_root), .{ .context = self, .publish = publishTrusted });
     }
 
     fn publishTrusted(context: *anyopaque, request: *Request) !void {

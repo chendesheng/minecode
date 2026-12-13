@@ -861,6 +861,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer if (profile_storage_path) |path| allocator.free(path);
     const application_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
     defer if (application_storage_path) |path| allocator.free(path);
+    const shared_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "sharedStorage", "state.vscdb" }) else null;
+    defer if (shared_storage_path) |path| allocator.free(path);
     const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
         .initial_workspace_folders = folders.items,
@@ -870,6 +872,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .initial_declarative = if (declarative) |*decl_ext| decl_ext else null,
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
+        .shared_storage_path = shared_storage_path,
         .workspace_storage_path = workspace_storage_path,
         .pty_host = !args.pager,
     };

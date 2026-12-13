@@ -154,6 +154,7 @@ comptime {
     _ = @import("./vs/workbench/browser/parts/statusbar/statusbarActions.zig");
     _ = @import("./vs/workbench/services/workspaces/common/workspaceContextService.zig");
     _ = @import("./vs/workbench/services/workspaces/common/workspaceTrust.zig");
+    _ = @import("./vs/workbench/services/workspaces/test/common/workspaceTrust.test.zig");
     _ = @import("./vs/workbench/services/configuration/browser/configurationService.zig");
     _ = @import("./vs/workbench/services/configuration/common/experimentalSettings.zig");
     _ = @import("./vs/workbench/services/configuration/test/common/experimentalSettings.test.zig");

@@ -152,7 +152,7 @@ pub const RepositoryOpenRequest = struct {
     max_file_size: usize,
     path: []const u8,
     phase: OpenPhase = .discover_and_read,
-    discovered_root: ?[]const u8 = null,
+    discovered: ?struct { root: []const u8, trust_folder: []const u8 } = null,
     init_branch: ?[]const u8 = null,
     result: ?struct { root: []const u8, state: git.GitRepositoryState } = null,
     disabled_reason: ?[]const u8 = null,
@@ -180,7 +180,11 @@ pub const RepositoryOpenRequest = struct {
         if (self.init_branch) |branch| try reader.initRepository(self.path, branch);
         const root = if (self.phase == .read_trusted_root) self.path else try reader.discover(self.path) orelse return error.NoRepository;
         if (self.phase == .discover_root) {
-            self.discovered_root = root;
+            // Model.openRepository asks about the folder containing the common
+            // Git directory, which can differ from the checkout for submodules
+            // and linked worktrees. Keep Git I/O on the discovery worker.
+            const dot_git = try reader.getRepositoryDotGit(root);
+            self.discovered = .{ .root = root, .trust_folder = std.fs.path.dirname(dot_git.common_path) orelse return error.NoRepository };
             return;
         }
         const state = try reader.status(root);

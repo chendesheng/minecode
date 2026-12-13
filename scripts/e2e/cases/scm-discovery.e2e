@@ -31,6 +31,78 @@ expect-all
 end
 type Alt+Q
 expect app() stopped
+
+# Open one file in a repository with two submodules. Wait for both Git
+# status reads so a late dialog cannot pass a negative screen assertion.
+file project/tracked.txt "parent file\n"
+file source/child.txt "submodule file\n"
+sh <<SETUP
+    set -e
+    git init -q source
+    git -C source add child.txt
+    git -C source commit -qm child
+    git init -q project
+    git -C project -c protocol.file.allow=always submodule add -q ../source first
+    git -C project -c protocol.file.allow=always submodule add -q ../source second
+    git -C project config diff.ignoreSubmodules all
+    git -C project add tracked.txt
+    git -C project commit -qm parent
+    mkdir -p ../profile/logs
+    git config --global trace2.eventTarget "$PWD/../profile/logs/git-trust.log"
+SETUP
+launch project/tracked.txt --no-workspace
+expect screen() "Do you trust the authors"
+expect screen() "project"
+click text="Trust Folder & Continue"
+expect log("git-trust.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
+expect-not screen() "Do you trust the authors"
+type Alt+Q
+expect app() stopped
+
+# The same profile remembers the approval on the next single-file launch.
+sh "git config --global trace2.eventTarget \"$PWD/../profile/logs/git-reopen.log\""
+launch project/tracked.txt --no-workspace
+expect log("git-reopen.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
+expect-not screen() "Do you trust the authors"
+type Alt+Q
+expect app() stopped
+
+# Opening a file directly inside a trusted submodule also skips the dialog.
+sh "git config --global trace2.eventTarget \"$PWD/../profile/logs/git-direct.log\""
+launch project/first/child.txt --no-workspace
+expect log("git-direct.log") contains "/.git/modules/first/index"
+expect-all
+    expect screen(.editor) "submodule file"
+    expect-not screen() "Do you trust the authors"
+end
+type Alt+Q
+expect app() stopped
+
+# A linked checkout outside project uses the same trusted common Git directory.
+sh <<SETUP
+    set -e
+    git -C project worktree add -q -b topic ../linked
+    git config --global trace2.eventTarget "$PWD/../profile/logs/git-linked.log"
+SETUP
+launch linked/tracked.txt --no-workspace
+expect log("git-linked.log") contains "/.git/worktrees/linked/index"
+expect-not screen() "Do you trust the authors"
+type Alt+Q
+expect app() stopped
+sh "git config --global --unset trace2.eventTarget"
+
+# A sibling repository still needs its own decision. Cancel grants nothing.
+launch source/child.txt --no-workspace
+expect screen() "Do you trust the authors"
+click text="Cancel"
+type Alt+Q
+expect app() stopped
+launch source/child.txt --no-workspace
+expect screen() "Do you trust the authors"
+click text="Cancel"
+type Alt+Q
+expect app() stopped
+
 settings {"git.enabled":false}
 launch visible/first.txt --cols 180 --rows 50
 expect screen(.editor) "Alpha"

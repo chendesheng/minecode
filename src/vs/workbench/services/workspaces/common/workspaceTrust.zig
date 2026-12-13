@@ -1,18 +1,17 @@
 // Port of the resource trust lookup/request boundary in
 // src/vs/workbench/services/workspaces/common/workspaceTrust.ts.
-// Minecode currently initializes the local extension host with a trusted
-// workspace. Only the selected workspace roots and their canonical local
-// descendants inherit that trust. MainThreadWorkspace handles explicit
-// grants for other local folders for the lifetime of the extension host.
-// Persistent trust management and restricted mode are not yet ported.
+// Selected workspace roots remain implicitly trusted for this window.
+// Explicit local grants use the shared machine store. Canonical native paths
+// replace the browser URI resolver. Restricted mode remains unported.
 const std = @import("std");
 const builtin = @import("builtin");
 const std_uri = @import("../../../../base/common/stdUri.zig");
+const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const WorkspaceContextService = @import("workspaceContextService.zig").WorkspaceContextService;
 
 extern "kernel32" fn GetLongPathNameW([*:0]const u16, [*]u16, u32) callconv(.winapi) u32;
 
-fn canonicalPath(io: std.Io, arena: std.mem.Allocator, path: []const u8) ![]const u8 {
+pub fn canonicalPath(io: std.Io, arena: std.mem.Allocator, path: []const u8) ![]const u8 {
     const resolved = try std.Io.Dir.cwd().realPathFileAlloc(io, path, arena);
     if (builtin.os.tag != .windows or std.mem.indexOfScalar(u8, resolved, '~') == null) return resolved;
 
@@ -25,9 +24,18 @@ fn canonicalPath(io: std.Io, arena: std.mem.Allocator, path: []const u8) ![]cons
     return std.unicode.wtf16LeToWtf8Alloc(arena, buffer[0..len]);
 }
 
+const storage_key = "content.trust.model.key";
+const Entry = struct { uri: std_uri.Components, trusted: bool };
+const TrustInfo = struct { uriTrustInfo: []const Entry = &.{} };
+
+fn fileUri(path: []const u8) std.Uri {
+    return .{ .scheme = "file", .path = .{ .raw = path } };
+}
+
 pub const WorkspaceTrustManagementService = struct {
     io: std.Io,
     workspace: *WorkspaceContextService,
+    storage: ?storage_mod.IStorageService = null,
 
     pub fn isWorkspaceTrusted(_: WorkspaceTrustManagementService) bool {
         return true;
@@ -40,17 +48,63 @@ pub const WorkspaceTrustManagementService = struct {
         const a = scratch.allocator();
         const path = try std_uri.fsPath(resource, a);
         const canonical = canonicalPath(self.io, a, path) catch return false;
-        const canonical_uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = canonical } };
+        return self.isTrustedPath(a, canonical);
+    }
+
+    pub fn isInsideWorkspace(self: WorkspaceTrustManagementService, arena: std.mem.Allocator, canonical: []const u8) !bool {
         for (self.workspace.getWorkspace().folders.items) |folder| {
-            const root = canonicalPath(self.io, a, folder.resource) catch continue;
-            if (try std_uri.isEqualOrParent(canonical_uri, .{ .scheme = "file", .path = .{ .raw = root } }, a, builtin.os.tag == .windows)) return true;
+            const root = canonicalPath(self.io, arena, folder.resource) catch continue;
+            if (try std_uri.isEqualOrParent(fileUri(canonical), fileUri(root), arena, builtin.os.tag == .windows)) return true;
         }
         return false;
     }
 
+    fn loadTrustInfo(self: WorkspaceTrustManagementService, arena: std.mem.Allocator) !TrustInfo {
+        const storage = self.storage orelse return .{};
+        const raw = storage.get(storage_key, .application_shared, null) orelse return .{};
+        return std.json.parseFromSliceLeaky(TrustInfo, arena, raw, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return .{},
+        };
+    }
+
+    // Compare the resolved resource with the original grant. Resolving the
+    // saved path again could follow a replacement symlink outside that grant.
+    pub fn isTrustedPath(self: WorkspaceTrustManagementService, arena: std.mem.Allocator, canonical: []const u8) !bool {
+        if (try self.isInsideWorkspace(arena, canonical)) return true;
+        const info = try self.loadTrustInfo(arena);
+        for (info.uriTrustInfo) |entry| {
+            const uri = entry.uri;
+            if (!entry.trusted or !std.mem.eql(u8, uri.scheme, "file") or uri.path.len == 0) continue;
+            if (uri.authority.len != 0 and builtin.os.tag != .windows) continue;
+            const root = try std_uri.fsPath(.{ .scheme = uri.scheme, .host = .{ .raw = uri.authority }, .path = .{ .raw = uri.path } }, arena);
+            if (!std.fs.path.isAbsolute(root)) continue;
+            if (try std_uri.isEqualOrParent(fileUri(canonical), fileUri(root), arena, builtin.os.tag == .windows)) return true;
+        }
+        return false;
+    }
+
+    /// Local affirmative branch of completeResourcesTrustRequest / setUrisTrust.
+    /// The displayed canonical path is the only grant, never its parent.
+    pub fn grantTrust(self: WorkspaceTrustManagementService, arena: std.mem.Allocator, canonical: []const u8) !void {
+        const storage = self.storage orelse return error.StorageUnavailable;
+        const resolved = try canonicalPath(self.io, arena, canonical);
+        if (!std.mem.eql(u8, resolved, canonical)) return error.ResourceChanged;
+        if (try self.isTrustedPath(arena, canonical)) return;
+        const info = try self.loadTrustInfo(arena);
+        const entries = try arena.alloc(Entry, info.uriTrustInfo.len + 1);
+        @memcpy(entries[0..info.uriTrustInfo.len], info.uriTrustInfo);
+        const uri = try std_uri.fileUriComponents(arena, fileUri(canonical), .components);
+        entries[info.uriTrustInfo.len] = .{
+            .uri = .{ .scheme = uri.scheme, .authority = try std_uri.authority(uri, arena), .path = try std_uri.path(uri, arena) },
+            .trusted = true,
+        };
+        const value = try std.json.Stringify.valueAlloc(arena, TrustInfo{ .uriTrustInfo = entries }, .{});
+        try storage.store(storage_key, .{ .string = value }, .application_shared, .machine);
+    }
+
     pub fn requestResourcesTrust(self: WorkspaceTrustManagementService, allocator: std.mem.Allocator, resource: std.Uri) !?bool {
         if (try self.getUriTrustInfo(allocator, resource)) return true;
-        // No persisted trust decision or external path confirmation was made.
         return null;
     }
 };

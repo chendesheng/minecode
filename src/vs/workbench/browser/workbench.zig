@@ -42,6 +42,7 @@ pub const IWorkbenchOptions = struct {
     initial_declarative: ?*const @import("../services/extensions/common/extensionsRegistry.zig").Registry = null,
     profile_storage_path: ?[]const u8 = null,
     application_storage_path: ?[]const u8 = null,
+    shared_storage_path: ?[]const u8 = null,
     workspace_storage_path: ?[]const u8 = null,
     /// Run terminal processes through the native out-of-process pty host.
     pty_host: bool = false,
