@@ -365,8 +365,12 @@ configured `git.path`. You can build it without Node.js with
 For untracked files, `git.untrackedChanges` accepts `mixed`, `separate` and
 `hidden`. Use the Git commands in the Command Palette to create or check
 out branches, stash changes, and apply or pop the latest stash.
-For remote operations, configure authentication in your system Git client.
-The native extension does not yet supply an interactive password prompt.
+With staged changes, leave the message blank and choose **Commit** to edit
+`COMMIT_EDITMSG`. Save and close the editor to finish. Closing an empty
+message aborts the commit. Set `git.useEditorAsCommitInput` to false to
+require a message in Source Control. If Git requests a username or password,
+enter it in Quick Input or press Escape to cancel. Set `git.useIntegratedAskPass`
+to false to leave authentication to your Git configuration.
 Open a folder to see its repositories and Git gutter markers.
 When you open a file without a workspace, Git can ask you to trust its
 folder. Approval applies to that repository in the current window. The repository

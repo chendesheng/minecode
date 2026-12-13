@@ -786,10 +786,6 @@ pub const SCMViewPane = struct {
         // Upstream executes the provider's accept command; the Git command owns
         // the no-changes/empty-commit prompt instead of the view.
         const message = std.mem.trim(u8, input.value(), " \t\r\n");
-        if (action != .amend and message.len == 0) {
-            self.host.status(self.host.context, "Commit message is required");
-            return false;
-        }
         self.host.commit(self.host.context, message, action) catch return false;
         // The provider updates its input after the asynchronous commit succeeds.
         self.host.refresh(self.host.context);
@@ -3553,9 +3549,9 @@ test "scmView: commit message input and commit button" {
     input.setValue("", false);
     view.refresh();
 
-    // An empty message reports through the host status hint.
-    try testing.expect(!view.commitInput());
-    try testing.expectEqualStrings("Commit message is required", fixture.host.last_status.?);
+    // An empty input can open the provider's commit message editor.
+    try testing.expect(view.commitInput());
+    try testing.expectEqualStrings("", fixture.host.last_commit.?);
 
     // A failed commit keeps the typed message so it can be retried.
     input.setValue("keep", false);

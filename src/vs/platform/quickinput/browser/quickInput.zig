@@ -129,10 +129,12 @@ pub const QuickPick = struct {
         self.checked_ids.deinit(self.allocator);
         self.rows.deinit(self.allocator);
         self.items.deinit(self.allocator);
+        if (self.password) std.crypto.secureZero(u8, self.value.allocatedSlice());
         self.value.deinit(self.allocator);
     }
 
     pub fn reset(self: *QuickPick) void {
+        if (self.password) std.crypto.secureZero(u8, self.value.allocatedSlice());
         self.value.clearRetainingCapacity();
         self.rows.clearRetainingCapacity();
         self.items.clearRetainingCapacity();

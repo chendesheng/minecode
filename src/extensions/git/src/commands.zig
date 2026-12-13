@@ -732,7 +732,7 @@ pub const CommandContribution = struct {
     fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
         const state = repository.repository.stateRef();
         const action = request.action;
-        if (message.len == 0 and action != .amend) {
+        if (message.len == 0 and action != .amend and (repository.host.helpers == null or !self.configBool("git.useEditorAsCommitInput", true))) {
             self.status("Commit message is required", .{});
             return;
         }

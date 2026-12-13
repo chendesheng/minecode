@@ -5067,6 +5067,10 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn activateGit(self: *TerminalWorkbench) !void {
+        try self.activateGitWithHelpers(null);
+    }
+
+    pub fn activateGitWithHelpers(self: *TerminalWorkbench, helpers: ?@import("../extensions/git/src/ipc/ipcServer.zig").Host) !void {
         if (self.language_features) |features| {
             self.git_base_extension = .{ .features = features };
             try self.builtin_host.registerBuiltin(self.git_base_extension.interface());
@@ -5084,7 +5088,7 @@ pub const TerminalWorkbench = struct {
                 .window = &self.window_events,
                 .host_service = self.host_api,
                 .context_keys = (try self.ensureContextKeys()).interface(),
-                .host = .{ .context = self },
+                .host = .{ .context = self, .helpers = helpers },
                 .notifications = self.notification_api,
                 .on_disabled = gitDisabled,
                 .on_disabled_context = self,

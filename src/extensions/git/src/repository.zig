@@ -43,7 +43,10 @@ const dispatch = @import("../../../vs/base/common/windowDispatch.zig");
 const files = @import("../../../vs/platform/files/common/files.zig");
 const time = @import("../../../vs/base/common/timeCompat.zig");
 
+const ipc = @import("ipc/ipcServer.zig");
+
 pub const Host = struct {
+    helpers: ?ipc.Host = null,
     auto_refresh: ?*const fn (*anyopaque) bool = null,
     refresh: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
@@ -273,6 +276,8 @@ const OperationJob = struct {
     canceled: bool = false,
     cancellation: git_mod.ProcessCancellation = .{},
 
+    helper: ?*ipc.Server = null,
+
     fn create(owner: *Repository, queued: *QueuedOperation, window: *dispatch.Queue) !*OperationJob {
         const git = owner.git orelse return error.NoGit;
         const job = try std.heap.page_allocator.create(OperationJob);
@@ -303,6 +308,7 @@ const OperationJob = struct {
         defer git.deinit();
         git.timeout = job.timeout;
         git.max_file_size = job.max_file_size;
+        if (job.helper) |helper| git.environ_map = &helper.env;
         runRequest(job, git) catch |err| {
             job.result = err;
         };
@@ -772,6 +778,18 @@ pub const Repository = struct {
         const window = self.operation_window orelse return error.WindowUnavailable;
         const job = try OperationJob.create(self, queued, window);
         errdefer std.heap.page_allocator.destroy(job);
+        if (self.host.helpers) |host| {
+            const askpass = switch (queued.request) {
+                .commit, .remote, .sync_check, .sync_transfer, .checkout => if (self.configuration_service) |config| config.getBool("git.useIntegratedAskPass", true) else true,
+                else => false,
+            };
+            const directory = if (queued.request == .commit and queued.request.commit.message.len == 0 and !queued.request.commit.options.amend)
+                (self.dot_git orelse return error.NoGit).path
+            else
+                null;
+            if (askpass or directory != null) job.helper = try ipc.Server.start(host, window, askpass, directory);
+        }
+        errdefer if (job.helper) |helper| helper.destroy();
         job.future = window.io.concurrent(OperationJob.run, .{job}) catch return error.OperationStartFailed;
         self.operation_job = job;
         self.updateOperationUi();
@@ -795,6 +813,8 @@ pub const Repository = struct {
         self.operation_completion_idle.reset();
         defer self.operation_completion_idle.set(io);
         job.future.await(io);
+        if (job.helper) |helper| helper.destroy();
+        job.helper = null;
         const result: anyerror!void = if (job.canceled) error.CancellationError else if (job.result) |err| err else {};
         const queued = job.queued;
         // Repository.commitOperationCleanup runs only after Git accepts the commit.
@@ -826,6 +846,7 @@ pub const Repository = struct {
         // Terminate the running child directly. This does not cancel the
         // WorkerIo future, so the window thread never waits on backing I/O.
         job.cancellation.cancel();
+        if (job.helper) |helper| helper.cancel();
         return true;
     }
 
@@ -1010,7 +1031,9 @@ pub const Repository = struct {
         if (self.operation_job) |job| {
             job.completion.detach();
             job.cancellation.cancel();
+            if (job.helper) |helper| helper.cancel();
             job.future.await(job.io);
+            if (job.helper) |helper| helper.destroy();
             job.queued.handler.dispose(job.queued.handler.context);
             job.queued.destroy(allocator);
             std.heap.page_allocator.destroy(job);

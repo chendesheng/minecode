@@ -34,7 +34,8 @@ pub const GitExtension = struct {
 
     fn activate(context: *anyopaque, _: *const api.IExtensionContext) !void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
-        self.options.host = .{ .context = self, .open_change = openChange };
+        self.options.host.context = self;
+        self.options.host.open_change = openChange;
         self.options.scan_repository = scan;
         try self.model.bindWorkspace(self.workspace, self.editors, .{ .context = self, .open_repository = scan, .close_repository = close, .init_repository = initRepository, .configuration_changed = configure });
         try configure(self);

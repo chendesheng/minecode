@@ -258,6 +258,7 @@ pub const Git = struct {
     owns_io: bool,
     timeout: std.Io.Timeout,
     max_file_size: usize,
+    environ_map: ?*const std.process.Environ.Map = null,
     cancellation: ?*ProcessCancellation,
 
     cache: Cache,
@@ -461,7 +462,7 @@ pub const Git = struct {
         // Keep spawn, pipe collection and wait on one backing worker rather
         // than forwarding individual operations through the window fiber.
         return WorkerIo.workerCall(self.io, runCancelableOnBackend, .{
-            self.allocator, WorkerIo.backingIo(self.io), self.timeout, cancellation, argv, cwd, stdout_limit,
+            self.allocator, WorkerIo.backingIo(self.io), self.timeout, cancellation, argv, cwd, stdout_limit, self.environ_map,
         });
     }
 
@@ -473,8 +474,10 @@ pub const Git = struct {
         argv: []const []const u8,
         cwd: []const u8,
         stdout_limit: usize,
+        environ_map: ?*const std.process.Environ.Map,
     ) !std.process.RunResult {
         var child = try processes.spawn(io, .{
+            .environ_map = environ_map,
             .argv = argv,
             .cwd = .{ .path = cwd },
             .progress_node = std.Progress.Node.none,
@@ -1526,7 +1529,7 @@ pub const Git = struct {
         if (options.amend) try argv.append(self.allocator, "--amend");
         if (options.amend and message.len == 0) {
             try argv.append(self.allocator, "--no-edit");
-        } else {
+        } else if (message.len > 0 or self.environ_map == null or self.environ_map.?.get("GIT_EDITOR") == null) {
             try argv.appendSlice(self.allocator, &.{ "-m", message });
         }
         if (options.no_verify orelse false) try argv.append(self.allocator, "--no-verify");

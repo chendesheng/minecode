@@ -362,6 +362,12 @@ pub fn main(init: std.process.Init) !u8 {
     defer raw_args.deinit(allocator);
     while (argument_iterator.next()) |arg| try raw_args.append(allocator, arg);
 
+    if (raw_args.items.len == 2) {
+        const client = @import("../extensions/git/src/ipc/ipcClient.zig");
+        const kind: ?client.Kind = if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-askpass")) .askpass else if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-editor")) .editor else null;
+        if (kind) |k| return client.run(allocator, io, init.environ_map, k, raw_args.items[1]) catch 1;
+    }
+
     // The terminal host is a detached child of the workbench process. It is
     // launched with a private IPC endpoint and never touches the TUI.
     if (raw_args.items.len >= 2 and std.mem.eql(u8, raw_args.items[0], "--minecode-pty-host")) {
@@ -1077,7 +1083,12 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     _ = workbench.ensureContextKeys() catch {};
     if (!args.pager) {
         try workbench.initSCM();
-        try workbench.activateGit();
+        try workbench.activateGitWithHelpers(.{
+            .environ = init.minimal.environ,
+            .map = init.environ_map,
+            .editors = workbench.editor_api,
+            .input = workbench.git_commands.quick_input,
+        });
     }
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     if (workbench.activeTab()) |active| {

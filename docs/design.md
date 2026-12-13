@@ -685,8 +685,8 @@ Optional JavaScript dependents load small API adapters. The Git adapter
 gets repository snapshots and events from `MainThreadGitExtensionService`.
 It supports repository lookup, status and change events. Other Git API
 methods and the full upstream command set remain incomplete. Git Base
-remote-source callbacks run in the JavaScript host. Native askpass and
-Git editor integration, third-party history, artifact UI, input validation,
+remote-source callbacks run in the JavaScript host. SSH prompts, integrated
+terminal Git helpers, third-party history, artifact UI, input validation,
 timeline and file decorations remain incomplete.
 
 The extension host's existing trusted local workspace initialization now uses
@@ -2030,8 +2030,13 @@ in [terminal-ui.md](terminal-ui.md).
   interrupted only by cancellation: the terminal-only `git.cancelOperation`
   command or repository disposal kills the child and unblocks the operation
   fiber. A remote that never answers therefore stays in the running state
-  until cancelled, as it does upstream; there is no askpass flow yet, so a
-  credential-requiring remote has to be cancelled rather than prompting. The
+  until cancelled, as it does upstream. The Git operation owns a random
+  local endpoint and passes a per-operation token to native helper modes of
+  the executable. The helpers send Git prompts to Quick Input and wait for
+  the commit editor to close. Only the current repository's canonical
+  `COMMIT_EDITMSG` is eligible. Cancellation detaches the UI and interrupts
+  pending IPC before releasing the operation. These helpers apply to
+  extension-launched Git, leaving terminal environments unchanged. The
   status bars
   project the running checkout/commit/sync state with a loading glyph,
   disabled command and the upstream `Checking Out Branch/Tag...` /
