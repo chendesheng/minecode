@@ -158,7 +158,7 @@ Rules:
   | `scm.css` | `0x00b0` | commit input and split action button, Graph labels and badges |
   | Workbench `style.css` | `0x00c0` | main container, platform and modal-dialog visibility classes |
   | Workbench `part.css` | `0x00d0` | part containers, main window part names and position classes |
-  | Diff editor `style.css` | `0x00e0` | diagonal fill for alignment gaps, unchanged-region row, fold glyph pointer, drag controls, center label, compact placeholder and breadcrumbs |
+  | Diff editor `style.css` | `0x00e0` | diagonal fill for alignment gaps, unchanged-region row, fold glyph pointer, drag controls, center label, Show all button, compact placeholder and breadcrumbs |
   | `codelensWidget.css` | `0x00f0` | one-row CodeLens content and clickable command links |
   | `zoneWidget.css` | `0x0100` | model-anchored zone widget and frame container |
   | `peekViewWidget.css` | `0x0110` | peek header, title, actions and body |
@@ -177,6 +177,7 @@ Rules:
   | Quick input `quickInput.css` | `0x01e0` | Flex rows with checkboxes, theme or file icons, labels, descriptions, keybindings, separators and actions. The count badge, OK button and description hover use single-row labels. Cell geometry and text ellipsis replace pixel sizing. Opacity, corner radii and selectors are omitted. Registered by the quick pick surface |
   | Settings `settingsEditor2.css` | `0x01f0` | Centered search action icons, the underlined Clear Filters link, row backgrounds, group titles, setting names, descriptions and the current-scope modified border. The row container uses the UI hover style for its descendant chain. The Settings pane registers the sheet on its own surface and measures wrapped text in cells. |
   | Workbench `modalEditorPart.css` | `0x0200` | One-row header, clipped bold title and actions. Cell shading and paint order replace the translucent backdrop, selector rules, shadow, radii, transitions and browser stacking. |
+  | Diff editor `components/accessibleDiffViewer.css` | `0x0210` | Review rows, summary, line numbers, change markers and close action. Positioned cell rows replace the CSS table. The terminal omits browser text selection, shadows, icon font metrics and selectors. |
 
   The multi-diff changed-files list's
   `media/multiDiffEditorWithFileList.css` is projected by the converted DOM

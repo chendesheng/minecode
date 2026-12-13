@@ -2111,6 +2111,8 @@ VS Code constructs the original and modified code editors in sibling elements of
 one document. Minecode passes the owning terminal window’s dispatcher to both
 constructors before contributions are installed or models are attached. This
 applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
+The [diff editor audit](diff-editor-audit.md) maps these paths to the pinned
+implementation and records remaining differences.
 
 - The diff editor view (`src/vs/editor/browser/widget/diffEditor/` plus
   `src/vs/workbench/browser/parts/editor/textDiffEditor.zig`) opens a
@@ -2147,6 +2149,23 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   Hide-unchanged uses the upstream unchanged-region range model, direct model
   hidden areas, and model-anchored disclosures with keyboard support, tracked
   ranges across edits, and lower-edge scroll anchoring during reveal.
+  Each document's diff view model publishes the tracked unchanged regions
+  and the new diff together. It transfers visible lines across edits and
+  context or minimum-line changes, including when the previous set of
+  hidden ranges was empty. This continues while the document is offscreen.
+  Both panes use `onDidChangeCursorPosition` to reveal selection endpoints
+  outside content flushes. Replaying the cursor on the first frame of a
+  recycled multi-diff pane leaves the file's collapsed regions intact.
+  Attaching a model preserves the cursor. A fresh text comparison without
+  saved state and explicit navigation to the first change call
+  `revealFirstDiff`. A pending reveal ends when the diff arrives or the
+  widget detaches the model.
+  The code editor forwards outgoing view-zone and content-size events.
+  `DiffEditorEditors` reports the greater content height of the two panes
+  and their combined width plus the overview ruler. A multi-diff template
+  listens once to this event. Foreign zone changes and changes to wrapping
+  or line height schedule alignment on the next window turn. Standalone
+  editors without a window dispatcher apply the change synchronously.
   Symbol breadcrumbs use the shared outline service and reveal the selected
   symbol from the bottom of the hidden range.
   `renderSideBySide: false` inserts original deleted code in view zones above
@@ -2177,7 +2196,11 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   layer. Experimental true-inline mode uses injected deleted text and
   strikethrough; empty character ranges render a one-cell marker. The accessible
   diff viewer uses grouped unified review rows (F7/Shift-F7), arrow-key line
-  navigation, and Enter to reveal the selected source. The retained editor title
+  navigation, and Enter to reveal the selected source. Updating a diff
+  refreshes the groups while retaining the current row. The accessible-only
+  option and explicit user commands independently control visibility.
+  Cursor-based Revert requires modified editor text focus. Toolbar Revert
+  takes its mapping from the selected hunk. The retained editor title
   and gutter menus expose undoable block/selection revert, Git hunk and
   selected-inner-change staging without rewriting the working file, and the
   moved-code and accessible-viewer title actions. The two legacy review

@@ -51,7 +51,8 @@ Try `git -c core.pager='minecode --pager' diff` to review text changes in
 Minecode's diff editor. Use `git -c core.pager='minecode --pager' show <commit>`
 to review a commit the same way. Changes across multiple files open in the Multi Diff
 Editor. Hover over a file or focus it to see its actions. In Source Control,
-you can stage or unstage that file from its header.
+you can stage or unstage that file from its header. Each file keeps its
+[folded unchanged regions](docs/usage.md#diff-editor-settings) as you scroll.
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. Close the editor or press `Alt+Q` to quit.

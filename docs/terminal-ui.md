@@ -2638,7 +2638,15 @@ Terminal substitutions and their reasons:
   The diff gutter and action buttons, moved-block connectors, overview-ruler
   lanes and the multi-diff binary placeholder are mounted DOM nodes. Both
   code editors, their headers and the accessible diff viewer use the same
-  document and viewport clipping.
+  document and viewport clipping. The accessible viewer uses positioned
+  rows, two right-aligned line-number columns, and a one-cell change marker
+  in place of the browser table and icon font. Its close button occupies
+  the last three cells of the first row. In inline mode a deleted row
+  reveals the original position, while the visible pane retains keyboard
+  focus. A normal unchanged region has a **Show all** button in place of
+  the unfold icon. The count label uses the terminal mouse click count.
+  The compact variant keeps one keyboard target as the region opens and
+  closes. The terminal protocol supplies no key-repeat flag for that target.
   `scm.diffDecorationsGutterPattern` is represented by dimming; the pattern,
   minimap and gutter-width settings cannot be represented as cells.
 - **Changes rows as cells.** Upstream rows are 22px flex DOM rows with icons

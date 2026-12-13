@@ -774,6 +774,11 @@ cards and the file list.
   terminal columns. Disable the second option to keep side-by-side layout.
 - Enable **Hide Unchanged Regions** to fold unchanged lines. The context,
   minimum and reveal counts each accept whole numbers of at least one.
+  Click **Show all** or double-click the hidden-line count to expand a
+  region. Click its gutter arrow to collapse it again. On compact cards,
+  the same control expands and collapses the region. Scrolling another
+  file into view preserves these choices. Moving the cursor into a folded
+  region reveals the lines needed to show the cursor.
 - **Hide Original Line Numbers** opens `settings.json` so you can specify
   `true`, `false` or `null`. With `null`, compact multi-file comparisons hide
   the original numbers and other inline comparisons show them.
