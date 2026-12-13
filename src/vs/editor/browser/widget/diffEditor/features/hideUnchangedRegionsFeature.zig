@@ -1,6 +1,8 @@
 // Port of src/vs/editor/browser/widget/diffEditor/features/hideUnchangedRegionsFeature.ts.
 // The terminal displays the disclosure controls in a single cell row, attached
 // to the same model-anchored view zones as the upstream overlay widgets.
+// Native view-zone input delivers mouse-down with a click count. The unfold
+// icon is a "Show all" button and the count label requires a double click.
 const std = @import("std");
 const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const window_dispatch = @import("../../../../../base/common/windowDispatch.zig");
@@ -18,8 +20,8 @@ const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRa
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const languages = @import("../../../../common/languages.zig");
 const Range = @import("../../../../common/core/range.zig").Range;
-const EventHandler = @import("../../../../common/viewEventHandler.zig").ViewEventHandler;
-const events = @import("../../../../common/viewEvents.zig");
+const ICursorPositionChangedEvent = @import("../../../../common/cursorEvents.zig").ICursorPositionChangedEvent;
+const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 
 pub const BreadcrumbItem = struct {
     name: []const u8,
@@ -117,7 +119,7 @@ pub const HideUnchangedRegionsFeature = struct {
         original: bool,
         editor: *Editor,
         zones: *ViewZones,
-        handler: EventHandler = undefined,
+        cursor_listener: ?SignalSubscription = null,
         bindings: []Binding = &.{},
         decoration_ids: []u64 = &.{},
     };
@@ -133,13 +135,7 @@ pub const HideUnchangedRegionsFeature = struct {
         fn build(context: ?*anyopaque, doc: *ui.Document, info: browser.IViewZone.RenderInfo) anyerror!*ui.Node {
             const self: *Binding = @ptrCast(@alignCast(context.?));
             const node = try doc.createElement(.div);
-            node.asElement().focusable = true;
-            node.asElement().tab_index = 0;
-            try node.setAttribute("role", "button");
-            try node.setAttribute("class", "disclosure-toggle");
-            var index_buffer: [32]u8 = undefined;
-            try node.setAttribute("data-region-index", try std.fmt.bufPrint(&index_buffer, "{d}", .{self.index}));
-            try node.addEventListener(.{ .context = self, .mouse_down = onMouse, .key_down = onKey });
+            try node.addEventListener(.{ .context = self, .mouse_down = onCompactMouse, .key_down = onCompactKey });
             try update(context, node, info);
             return node;
         }
@@ -174,15 +170,17 @@ pub const HideUnchangedRegionsFeature = struct {
                     try std.fmt.bufPrint(&buffer, "{s} Collapse {d} unchanged lines", .{ glyph, r.line_count })
                 else
                     try std.fmt.bufPrint(&buffer, "{s} Show {d} unchanged lines", .{ glyph, count })
-            else if (compact_mode)
-                try std.fmt.bufPrint(&buffer, "{d} hidden lines", .{count})
             else
-                try std.fmt.bufPrint(&buffer, "{d} hidden lines  ·  Show all", .{count});
+                try std.fmt.bufPrint(&buffer, "{d} hidden lines", .{count});
             try node.addClass(css.Class.diff_hidden_lines);
             if (compact_mode) try node.addClass(css.Class.diff_hidden_lines_compact) else node.removeClass(css.Class.diff_hidden_lines_compact);
-            node.asElement().focusable = !compact_mode and !hidden_original;
-            node.asElement().tab_index = if (compact_mode or hidden_original) -1 else 0;
-            if (compact_mode or hidden_original) node.removeAttribute("role") else try node.setAttribute("role", "button");
+            node.asElement().focusable = compact and !hidden_original;
+            node.asElement().tab_index = if (node.asElement().focusable) 0 else -1;
+            try node.setAttribute("class", if (compact) "disclosure-toggle" else "diff-hidden-lines");
+            var index_buffer: [32]u8 = undefined;
+            const region_index = try std.fmt.bufPrint(&index_buffer, "{d}", .{self.index});
+            try node.setAttribute("data-region-index", region_index);
+            if (node.asElement().focusable) try node.setAttribute("role", "button") else node.removeAttribute("role");
             node.clearChildren();
             if (hidden_original) {
                 node.removeAttribute("aria-label");
@@ -196,10 +194,29 @@ pub const HideUnchangedRegionsFeature = struct {
                 .background = self.pane.owner.unchanged_region_background,
                 .color = self.pane.owner.unchanged_region_foreground,
             });
+            if (!compact and !compact_mode) {
+                try center.setAttribute("title", "Double click to unfold");
+                try center.addEventListener(.{ .context = self, .mouse_down = onCountMouse, .dblclick = onMouse });
+                const button = try appendLabel(node, "Show all");
+                try button.addClass(css.Class.default_control);
+                try button.setAttribute("class", "default-control");
+                try button.setAttribute("role", "button");
+                try button.setAttribute("aria-label", "Show Unchanged Region");
+                try button.setAttribute("data-region-index", region_index);
+                button.asElement().focusable = true;
+                button.asElement().tab_index = 0;
+                try button.addEventListener(.{ .context = self, .mouse_down = onMouse, .key_down = onKey });
+            }
             if (!compact_mode and count != 0) try self.appendBreadcrumbs(node, compact, r.getHiddenModifiedRange());
             if (!compact_mode) try self.appendControl(node, false);
-            try node.setAttribute("aria-label", label);
-            try node.setAttribute("aria-expanded", if (count == 0) "true" else "false");
+            if (compact) {
+                var action: [64]u8 = undefined;
+                try node.setAttribute("aria-label", if (count == 0) "Collapse unchanged lines" else try std.fmt.bufPrint(&action, "Show {d} hidden lines", .{count}));
+                try node.setAttribute("aria-expanded", if (count == 0) "true" else "false");
+            } else {
+                node.removeAttribute("aria-expanded");
+                try node.setAttribute("aria-label", label);
+            }
         }
 
         fn appendBreadcrumbs(self: *Binding, node: *ui.Node, compact: bool, range: LineRange) !void {
@@ -260,7 +277,7 @@ pub const HideUnchangedRegionsFeature = struct {
 
         fn toggle(self: *Binding) void {
             const r = self.region();
-            if (r.getHiddenModifiedRange().isEmpty()) r.collapseAll() else r.showAll();
+            if (self.pane.owner.options.variant == .compact and r.getHiddenModifiedRange().isEmpty()) r.collapseAll() else r.showAll();
             self.pane.owner.model.notifyUnchangedRegions() catch |err| self.pane.editor.setMessage("unchanged regions: {s}", .{@errorName(err)});
         }
 
@@ -284,10 +301,23 @@ pub const HideUnchangedRegionsFeature = struct {
             self.beginDrag(event, false);
         }
 
+        fn onCountMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            if (event.detail >= 2 and event.detail % 2 == 0) onMouse(context, event);
+        }
+
+        fn onCompactMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            const self: *Binding = @ptrCast(@alignCast(context.?));
+            if (self.pane.owner.options.variant == .compact) onMouse(context, event);
+        }
+
+        fn onCompactKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+            const self: *Binding = @ptrCast(@alignCast(context.?));
+            if (self.pane.owner.options.variant == .compact) onKey(context, event);
+        }
+
         fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
             if (event.button != .left) return;
             const self: *Binding = @ptrCast(@alignCast(context.?));
-            if (self.pane.owner.options.variant != .compact and self.pane.owner.options.compact_mode) return;
             if (event.current_target) |target| _ = target.focus();
             event.preventDefault();
             event.stopPropagation();
@@ -304,7 +334,6 @@ pub const HideUnchangedRegionsFeature = struct {
             event.preventDefault();
             event.stopPropagation();
             const self: *Binding = @ptrCast(@alignCast(context.?));
-            if (self.pane.owner.options.variant != .compact and self.pane.owner.options.compact_mode) return;
             self.toggle();
         }
     };
@@ -481,11 +510,12 @@ pub const HideUnchangedRegionsFeature = struct {
             .original = .{ .owner = self, .original = true, .editor = original, .zones = original_zones },
             .modified = .{ .owner = self, .original = false, .editor = modified, .zones = modified_zones },
         };
-        for ([_]*Pane{ &self.original, &self.modified }) |pane| {
-            pane.handler = EventHandler.init(pane, .{ .onCursorStateChanged = onCursorStateChanged });
-            pane.editor.addViewEventHandler(&pane.handler);
-        }
         errdefer self.deinit();
+        // A newly attached view replays its cursor state on first paint.
+        // Only a model cursor change should reveal hidden lines.
+        for ([_]*Pane{ &self.original, &self.modified }) |pane| {
+            pane.cursor_listener = try pane.editor.on_did_change_cursor_position.listenDisposable(pane, onCursorPositionChanged);
+        }
         self.subscription = try runOnChangeModule.runOnChange(void, vm.UnchangedRegionsChange, allocator, model.unchangedRegionsChangedObservable(), self, onRegionsChanged);
         try self.apply();
     }
@@ -500,7 +530,7 @@ pub const HideUnchangedRegionsFeature = struct {
         self.alignment.beginBatch();
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
-            pane.editor.removeViewEventHandler(&pane.handler);
+            if (pane.cursor_listener) |listener| listener.dispose();
             _ = pane.zones.changeViewZones(pane, removeZones) catch {};
             self.allocator.free(pane.bindings);
             const ids = pane.editor.model.deltaDecorations(pane.decoration_ids, &.{}, if (pane.original) 1002 else 1003) catch &.{};
@@ -576,17 +606,17 @@ pub const HideUnchangedRegionsFeature = struct {
         } else try self.apply();
     }
 
-    fn onCursorStateChanged(context: *anyopaque, event: *const events.ViewCursorStateChangedEvent) bool {
-        const pane: *Pane = @ptrCast(@alignCast(context));
+    fn onCursorPositionChanged(event: ICursorPositionChangedEvent, pane: *Pane) !void {
+        if (event.reason == .ContentFlush) return;
         const self = pane.owner;
-        if (self.updating or event.reason == .ContentFlush) return false;
+        const selections = try pane.editor.getSelections();
+        defer pane.editor.allocator.free(selections);
         var changed = false;
-        for (event.modelSelections) |selection| {
+        for (selections) |selection| {
             if (self.model.ensureLineVisible(pane.original, selection.startLineNumber)) changed = true;
             if (self.model.ensureLineVisible(pane.original, selection.endLineNumber)) changed = true;
         }
         if (changed) self.model.notifyUnchangedRegions() catch |err| pane.editor.setMessage("unchanged regions: {s}", .{@errorName(err)});
-        return false;
     }
 
     fn regionCount(self: *HideUnchangedRegionsFeature) usize {

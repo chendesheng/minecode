@@ -1,0 +1,55 @@
+settings {"diffEditor.renderSideBySide":true,"scm.alwaysShowActions":true,"multiDiffEditor.experimental.variant":"noCards","multiDiffEditor.experimental.fileList":false}
+file start.txt "Start here\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    # Only the second file changes at the end, so its 16-line fold is unique.
+    for j in 01 02 03 04 05 06 07 08; do
+        awk -v f="$j" 'BEGIN { for (i=1; i<=20; i++) print "doc" f "-row" i }' > "review$j.txt"
+    done
+    git add -- start.txt review*.txt
+    git commit -q -m "Seed files"
+    for j in 01 02 03 04 05 06 07 08; do
+        line=1
+        if [ "$j" = 02 ]; then line=20; fi
+        awk -v f="$j" -v line="$line" 'BEGIN {
+            for (i=1; i<=20; i++) print (i==line ? "EDIT" : "doc") f "-row" i
+        }' > "review$j.txt"
+    done
+SETUP
+launch start.txt --cols 144 --rows 32
+expect screen(.editor) "Start here"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidebar) "review08"
+click .sidebar, on-row="Changes", text="▤"
+expect screen(.editor) "EDIT02-row20"
+# The count takes a double click. The Show all button takes a single click.
+click .editor, text="16 hidden lines"
+expect screen(.editor) "16 hidden lines"
+click .editor, on-row="16 hidden lines", text="Show all"
+expect-not screen(.editor) "16 hidden lines"
+scroll .editor, text="review" up 20
+expect screen(.editor) "doc02-row11"
+click .editor, on-row="doc02-row1", text="▾"
+expect screen(.editor) "16 hidden lines"
+expect-not screen(.editor) "doc02-row11"
+expect screen(.editor) "EDIT02-row20"
+# Move focus off review02 so the virtualized list can recycle its editors.
+click .editor, text="EDIT01-row1"
+expect screen(.editor) "EDIT02-row20"
+expect-not screen(.editor) "doc02-row11"
+scroll .editor, text="EDIT01-row1" down 60
+expect screen(.editor) "EDIT08-row1"
+expect-not screen(.editor) "EDIT02-row20"
+scroll .editor, text="review08.txt" up 60
+expect-all
+    expect screen(.editor) "review02.txt"
+    expect screen(.editor) "EDIT02-row20"
+    expect screen(.editor) "16 hidden lines"
+    expect-not screen(.editor) "doc02-row11"
+end

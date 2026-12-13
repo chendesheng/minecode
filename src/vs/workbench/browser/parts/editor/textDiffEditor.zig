@@ -273,7 +273,7 @@ pub const DiffView = struct {
         defer allocator.free(title);
         const diff_input = try diff_editor_input.DiffEditorInput.init(allocator, title, null, original_input.interface(), modified_input.interface());
         errdefer diff_input.destroy();
-        return createResolved(host, allocator, io, model, original_text, modified_text, width, height, options, original_input, modified_input, diff_input, computed);
+        return createResolved(host, allocator, io, model, original_text, modified_text, width, height, options, original_input, modified_input, diff_input, computed, true);
     }
 
     /// Mount the same TextDiffEditor pane for a deserialized DiffEditorInput.
@@ -293,10 +293,10 @@ pub const DiffView = struct {
             .modified_path = modified_doc.path,
             .original_label = composite.original.getName(),
             .modified_label = composite.modified.getName(),
-        }, original_text.items, modified_text.items, width, height, options, original, modified, composite, null);
+        }, original_text.items, modified_text.items, width, height, options, original, modified, composite, null, false);
     }
 
-    fn createResolved(host: DiffEditorWidget.Host, allocator: Allocator, io: Io, model: DiffEditorModel, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, original_input: SideInput, modified_input: SideInput, diff_input: *diff_editor_input.DiffEditorInput, computed: ?IDocumentDiff) !*Self {
+    fn createResolved(host: DiffEditorWidget.Host, allocator: Allocator, io: Io, model: DiffEditorModel, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, original_input: SideInput, modified_input: SideInput, diff_input: *diff_editor_input.DiffEditorInput, computed: ?IDocumentDiff, reveal_first: bool) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
         const original_path = try allocator.dupe(u8, model.original_path);
@@ -310,6 +310,8 @@ pub const DiffView = struct {
         const valid_computed = if (computed != null and snapshotLinesEqual(allocator, original_input.resolve().model, original_text) and snapshotLinesEqual(allocator, modified_input.resolve().model, modified_text)) computed else null;
         const widget = try DiffEditorWidget.createWithModelSources(host, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
         errdefer widget.destroy();
+        // Restored inputs defer navigation until didRestore checks the memento.
+        if (reveal_first) try widget.revealFirstDiff();
         self.* = .{
             .factory = host.view_factory,
             .allocator = allocator,

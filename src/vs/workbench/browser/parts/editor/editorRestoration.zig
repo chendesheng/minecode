@@ -73,7 +73,9 @@ pub const RestoredEditorPanes = struct {
         if (tab.diff) |diff| {
             const resource = try diff.viewStateResource(tab.allocator);
             defer tab.allocator.free(resource);
-            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try diff.restoreEditorViewState(state);
+            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| {
+                try diff.restoreEditorViewState(state);
+            } else try diff.widget.revealFirstDiff();
         }
         if (tab.multi_diff) |multi| {
             const resource = multi.source_uri;

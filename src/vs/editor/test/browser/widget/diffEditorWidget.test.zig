@@ -73,6 +73,12 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), widget.state().?.moved_texts.len);
         }
 
+        test "diffEditorWidget: plain model attachment leaves modified cursor at start" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\nb\nc\nd\ne\nf\ng\nh\ni", "a\nb\nc\nd\ne\nf\ng\nh\nI", "Original", "Modified", 80, 10, .{});
+            defer widget.destroy();
+            try testing.expectEqual(@as(usize, 1), widget.modified_editor.modelCursorPosition().lineNumber);
+        }
+
         test "diffEditorWidget: accessible diff retains current row after recompute" {
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{});
             defer widget.destroy();
@@ -584,6 +590,8 @@ pub fn Tests(comptime View: type) type {
             options.ignore_trim_whitespace = false;
             try testing.expect(try widget.updateOptions(options));
             try testing.expect(!widget.view_model.isDiffUpToDate());
+            try widget.revealFirstDiff();
+            try testing.expect(widget.reveal_first_listener != null);
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             try testing.expect(widget.view_model.pending_request != null);
@@ -602,6 +610,7 @@ pub fn Tests(comptime View: type) type {
             _ = worker.dispatchReplies();
             try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
+            try testing.expect(widget.reveal_first_listener == null);
             widget.modified_editor.setReadOnly(false);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
             try widget.modified_editor.insertText("b");
@@ -834,7 +843,7 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
 
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
-            widget.current_change = 0;
+            try widget.revealFirstDiff();
             try testing.expect(widget.nextChange());
             try testing.expectEqual(@as(?usize, 1), widget.current_change);
             try testing.expect(widget.nextChange());
@@ -1702,6 +1711,46 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), widget.modified_editor.modelCursorPosition().lineNumber);
         }
 
+        test "diffEditorWidget: cursor changes reveal selection endpoints on either side except on content flush" {
+            const Selection = @import("../../../common/core/selection.zig").Selection;
+            const middle = "\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n";
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a" ++ middle ++ "z", "A" ++ middle ++ "Z", "Original", "Modified", 120, 8, .{ .hide_unchanged_regions = true });
+            defer widget.destroy();
+
+            const original = widget.original_editor;
+            const modified = widget.modified_editor;
+            try original.updateSelectionsWithReason(&.{Selection.init(6, 1, 6, 1)}, .ContentFlush);
+            try testing.expect(!original.isModelLineVisible(6));
+            try original.setSelections(&.{Selection.init(5, 1, 5, 1)});
+            try testing.expect(original.isModelLineVisible(5));
+            try testing.expect(modified.isModelLineVisible(5));
+
+            try widget.collapseAllUnchangedRegions();
+            try modified.setSelections(&.{ Selection.init(1, 1, 1, 1), Selection.init(13, 1, 6, 1) });
+            for ([_]@TypeOf(original){ original, modified }) |editor| {
+                try testing.expect(editor.isModelLineVisible(6));
+                try testing.expect(!editor.isModelLineVisible(8));
+                try testing.expect(editor.isModelLineVisible(13));
+            }
+        }
+
+        test "diffEditorWidget: normal disclosure label requires a double click" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{ .hide_unchanged_regions = true });
+            defer widget.destroy();
+            try widget.modified_view.paint();
+            const control = findByClass(viewOf(widget.modified_view).zone_content_root.?, "diff-hidden-lines").?;
+            const label = control.first_child.?.next.?;
+            const region = &widget.view_model.unchangedRegions()[0];
+            const hidden = region.getHiddenModifiedRange().length();
+            try testing.expect(hidden > 0);
+            var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .detail = 1 };
+            label.document.dispatchMouse(label, &mouse);
+            try testing.expectEqual(hidden, region.getHiddenModifiedRange().length());
+            mouse = .{ .kind = .down, .button = .left, .detail = 2 };
+            label.document.dispatchMouse(label, &mouse);
+            try testing.expect(region.getHiddenModifiedRange().isEmpty());
+        }
+
         test "diffEditorWidget: unchanged disclosure owns direct hidden areas and its fold glyph" {
             const allocator = testing.allocator;
             const io = std.testing.io;
@@ -1713,7 +1762,7 @@ pub fn Tests(comptime View: type) type {
             const initial = region.getHiddenModifiedRange().length();
             try testing.expect(initial > 0);
             try widget.modified_view.paint();
-            const toggle = findDisclosure(viewOf(widget.modified_view).zone_content_root.?).?;
+            const toggle = findByClass(viewOf(widget.modified_view).zone_content_root.?, "default-control").?;
             try testing.expect(toggle.focus());
             var key: ui.KeyEvent = .{ .key = .enter };
             try testing.expect(widget.dispatchKey(&key));

@@ -407,6 +407,52 @@ pub fn Tests(comptime View: type) type {
             }
         }
 
+        test "View: MultiDiffEditorWidget keeps leading unchanged lines collapsed when a pane is recycled" {
+            try checkLeadingRegionOnRecycle(20, 0);
+            try checkLeadingRegionOnRecycle(1, 0);
+            // Restoring a different model cursor really does reveal it.
+            try checkLeadingRegionOnRecycle(4, 4);
+        }
+
+        fn checkLeadingRegionOnRecycle(caret: usize, revealed: usize) !void {
+            const prefix = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n";
+            const first = try textItem("/first.txt", prefix ++ "old", prefix ++ "new");
+            defer first.release();
+            const second = try textItem("/second.txt", "a\nb\nc\nd\ne\nf\ng\nh", "A\nB\nC\nD\nE\nF\nG\nH");
+            defer second.release();
+            var f: Fixture = .{};
+            try f.init(&.{ first, second }, .noCards, 120, 8);
+            defer f.deinit();
+            try f.widget.setRenderSideBySide(true);
+            var frame = try ui.Frame.init(testing.allocator, 120, 8);
+            defer frame.deinit();
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 120, 8);
+
+            const item = f.vm.items()[0];
+            const editor = f.widget.impl.bindingFor(item).?.editor.?;
+            try editor.showAllUnchangedRegions();
+            try testing.expect(editor.modified_editor.isModelLineVisible(1));
+            try editor.modified_editor.setCursorPosition(.{ .lineNumber = caret, .column = 1 });
+            try editor.collapseAllUnchangedRegions();
+            const hidden = item.diffEditorViewModel.unchangedRegions()[0].getHiddenModifiedRange();
+            try testing.expectEqual(@as(usize, 16), hidden.length());
+
+            try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
+            try testing.expect(f.widget.impl.bindingFor(item) == null);
+            try f.scroll(0);
+            const restored = f.widget.impl.bindingFor(item).?.editor.?;
+            const expected = @TypeOf(hidden).init(hidden.startLineNumber + revealed, hidden.endLineNumberExclusive);
+            try testing.expectEqual(expected, item.diffEditorViewModel.unchangedRegions()[0].getHiddenModifiedRange());
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 120, 8);
+            try testing.expectEqual(expected, item.diffEditorViewModel.unchangedRegions()[0].getHiddenModifiedRange());
+            try testing.expectEqual(caret, restored.modified_editor.modelCursorPosition().lineNumber);
+            try testing.expectEqual(revealed > 0, restored.original_editor.isModelLineVisible(1));
+            try testing.expectEqual(revealed > 0, restored.modified_editor.isModelLineVisible(1));
+            try testing.expect(restored.modified_editor.isModelLineVisible(20));
+        }
+
         test "View: MultiDiffEditorWidget highlights the focused header with a background" {
             try checkHeaderFocus(true);
             try checkHeaderFocus(false);

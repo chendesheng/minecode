@@ -150,8 +150,13 @@ test "diffEditorWidget: F4 clicks the unchanged fold glyph instead of the contai
     try multi.widget.setVariant(.noCards);
     try terminal.renderFrame(wb, &out.writer);
     const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
+    try std.testing.expect(!control.original_editor.isModelLineVisible(1));
     for ([_]bool{ false, true }) |modified| {
         try control.showAllUnchangedRegions();
+        // Deliver the queued multi-diff height change before locating the
+        // first line's fold glyph in the expanded pane.
+        const now = time_compat.milliTimestamp(io);
+        while (wb.window_events.nextTimeout(now, 1) == 0) _ = try wb.window_events.dispatchChecked(now);
         try terminal.renderFrame(wb, &out.writer);
         const grid = &wb.frame.prev;
         try std.testing.expect(try wb.handleFocusHintsShortcut(&.{ .key = .f4 }));

@@ -725,8 +725,14 @@ pub const MultiDiffEditorWidgetImpl = struct {
             if (binding.editor) |editor| {
                 const mappings = editor.state().?.mappings;
                 if (mappings.len != 0) {
-                    const mapping = mappings[if (first) 0 else mappings.len - 1].line_range_mapping;
-                    try editor.modified_editor.setCursorPosition(.{ .lineNumber = @min(mapping.modified.startLineNumber, editor.modifiedModel().getLineCount()), .column = 1 });
+                    if (first) {
+                        try editor.revealFirstDiff();
+                    } else {
+                        const last = mappings[mappings.len - 1].line_range_mapping.modified;
+                        const line = @min(last.startLineNumber, editor.modifiedModel().getLineCount());
+                        try editor.modified_editor.setPosition(.{ .lineNumber = line, .column = 1 });
+                        _ = editor.modified_editor.revealRange(Range.init(line, 1, line, 1), .Center);
+                    }
                     try self.syncInnerScroll(binding, editor.modified_editor.scrollTop());
                 }
             }

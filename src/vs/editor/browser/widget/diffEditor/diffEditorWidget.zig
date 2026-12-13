@@ -208,6 +208,7 @@ pub const DiffEditorWidget = struct {
     move_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
     compare_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
     diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
+    reveal_first_listener: ?SignalSubscription = null,
     context_state: ContextState = .{},
     on_did_change_model: Emitter(void),
     on_did_change_context: Emitter(void),
@@ -706,7 +707,6 @@ pub const DiffEditorWidget = struct {
         } else if (computed != null) return error.SharedDiffModelAlreadyComputed;
         const diff_state = diff_model.stateRef() orelse return error.DiffUnavailable;
 
-        const reuse_modified_view = retained.modified != null;
         const original_view = retained.original orelse try self.view_factory(allocator, original_editor);
         retained.original = null;
         errdefer original_view.deinit();
@@ -783,7 +783,6 @@ pub const DiffEditorWidget = struct {
         try self.updateAccessibleGroups();
         // Keep the line views alive for layout changes and recomputation.
         self.layout(width, height);
-        if (!reuse_modified_view) self.selectInitialChange();
         if (retained.was_focused) {
             self.focusedView().focusEditor();
             self.setEditorFocused(true);
@@ -857,6 +856,8 @@ pub const DiffEditorWidget = struct {
             self.accessible_viewer.can_close = true;
         }
         self.inline_margin_menu.deinit();
+        if (self.reveal_first_listener) |listener| listener.dispose();
+        self.reveal_first_listener = null;
         if (self.diff_listener) |listener| listener.destroy();
         if (self.move_listener) |listener| listener.destroy();
         if (self.compare_listener) |listener| listener.destroy();
@@ -1309,7 +1310,25 @@ pub const DiffEditorWidget = struct {
         if (self.sideBySide()) self.syncScrollFromPane(self.focused);
     }
 
-    fn selectInitialChange(self: *Self) void {
+    /// The caller requests navigation after choosing whether to restore
+    /// state. A pending diff resumes on publication, never on a later model.
+    pub fn revealFirstDiff(self: *Self) !void {
+        if (!self.hasModel()) return;
+        if (!self.view_model.isDiffUpToDate()) {
+            if (self.reveal_first_listener == null)
+                self.reveal_first_listener = try self.on_did_update_diff.listenDisposable(self, onFirstDiff);
+            return;
+        }
+        self.goToFirstDiff();
+    }
+
+    fn onFirstDiff(_: void, self: *Self) !void {
+        if (self.view_model.isDiffUpToDate()) self.goToFirstDiff();
+    }
+
+    fn goToFirstDiff(self: *Self) void {
+        if (self.reveal_first_listener) |listener| listener.dispose();
+        self.reveal_first_listener = null;
         const diff_state = self.state() orelse return;
         if (diff_state.mappings.len == 0) return;
         self.current_change = 0;
@@ -1364,7 +1383,7 @@ pub const DiffEditorWidget = struct {
     fn revealChange(self: *Self, index: usize) void {
         if (index >= self.changeCount()) return;
         const mapping = self.state().?.mappings[index].line_range_mapping.modified;
-        self.modified_editor.setCursorPosition(.{
+        self.modified_editor.setPosition(.{
             .lineNumber = @min(mapping.startLineNumber, self.modified_editor.model.getLineCount()),
             .column = 1,
         }) catch {};
