@@ -130,7 +130,7 @@ pub fn build(b: *std.Build) void {
     const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
     const skip_boundaries = b.option(bool, "skip-boundaries", "Skip check-workbench when running `zig build test`") orelse false;
-    const magickwand = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only fast dev builds)") orelse !watcher_only;
+    const magickwand = b.option(bool, "magickwand", "Link ImageMagick and LunaSVG (disable for text-only fast dev builds)") orelse !watcher_only;
     const codegen = CodegenOptions{
         .strip = if (strip) true else null,
         .error_tracing = if (fast_dev) false else null,

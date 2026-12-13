@@ -331,7 +331,7 @@ tip at depth 1; that tip is not checked out.
 git clone <repo-url>
 cd minecode
 # Run in a new or existing checkout (normal development):
-git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
 ```
 
 Initialize `vscode-textmate/` only for upstream comparisons. The Zig port,
@@ -2902,10 +2902,10 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   ranges and block ids, `Line.text_align`/`Line.background` reach the row
   nodes, HTML tables join `Content.tables` and re-lay at the pane width, and
   HTML images use the same image-block path as Markdown images.
-- Local raster images render as image blocks through the same kitty
+- Images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
   JPEG/GIF/BMP/ICO/TIFF are decoded by the pinned ImageMagick MagickWand static
-  build. The decode and load pipeline now
+  build. LunaSVG rasterizes static SVG to PNG. The decode and load pipeline
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
   `ui/src/image/loader.zig`), so the preview follows the browser split: the
   preview only sets `img` sources and reserves rows. `ui` resolves the source
@@ -2917,7 +2917,7 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   from WebKit's `CacheValidation`/`NetworkCache` (private in-memory LRU, no disk
   tier); the host fetch now returns status and headers so the workbench request
   service can stay the transport. A
-  missing, failed or undecodable image (for example SVG, WebP or AVIF) keeps
+  missing, failed or undecodable image (for example WebP or AVIF) keeps
   its alt text, as does any image when the terminal has no placeholder support.
   Remote images use the ported request service as the host fetch (30 s
   deadline, proxy settings, 32 MiB body cap) and are fetched only for sources a
@@ -2935,8 +2935,8 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   by fence source; a document version, image-mode, or theme change invalidates
   them. `MINECODE_MERMAN_CLI`, the app sibling (`lib/minecode/merman-cli`), and
   PATH are probed in that order. A missing renderer or unparseable diagram
-  keeps the source fence. The design deliberately does not use the upstream
-  Mermaid preview script or a webview: the terminal has no SVG rasterizer.
+  keeps the source fence. Static SVG rendering does not execute the upstream
+  Mermaid preview script or provide a webview.
 - Terminal substitutions: the preview is a fixed 50/50 side pane rather than a
   webview; there is no HTML/CSS/script execution, external link opening,
   security selector, preview lock, in-place preview (`markdown.showPreview`),
@@ -2951,9 +2951,13 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 
 - Opening a file that matches the image preview pattern
   (`*.{jpg,jpe,jpeg,png,bmp,gif,ico,webp,avif,svg}`) creates a read-only image
-  tab instead of loading binary content into a text buffer. `.svg` opens in the
-  text editor because the terminal has no SVG rasterizer; an already-open image
-  is reused, and image tabs are restored from `--session`.
+  tab. Already-open images are reused and image tabs restore from `--session`.
+  The PNG-only build continues to open SVG as text.
+- LunaSVG renders static SVG once at its intrinsic size, using the viewBox
+  when available. The terminal scales that PNG on zoom. SVG text uses system
+  fonts. External image references, scripts, filters and animations are
+  unavailable. **Open in Text Editor** opens SVG source. The SVG-specific
+  upstream action for switching back to preview is still unported.
 - Images render with the kitty graphics protocol's Unicode placeholders
   (`U+10EEEE` plus row/column diacritics; the 24-bit image id is the cell
   foreground). The terminal is probed once at startup; kitty and Ghostty are
@@ -2979,7 +2983,7 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   U+FFFD, so it cannot break the text model.
 - Omitted or unsupported: clipboard image copy, image context menus, pinch
   zoom, browser scrollbars and pixelated rendering, remote/animated/video/audio
-  previews, image diffs, SVG/WebP/AVIF rendering, images over 32 MiB or
+  previews, image diffs, WebP/AVIF rendering, images over 32 MiB or
   16 megapixels, and placements wider/taller than the 297-entry placeholder
   table. The terminal position lookup expects truecolor.
 

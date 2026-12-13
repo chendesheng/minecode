@@ -10,14 +10,15 @@ const extension = media_preview.extension;
 const isGitLfsPointer = media_preview.isGitLfsPointer;
 const git_lfs_pointer_max_size = media_preview.git_lfs_pointer_max_size;
 
-test "mediaPreview: image pattern is case insensitive and excludes SVG preview" {
+test "mediaPreview: image pattern is case insensitive and previews SVG with native decoders" {
     try std.testing.expect(isImagePath("photo.PNG"));
     try std.testing.expect(isImagePath("/tmp/a.jpeg"));
     try std.testing.expect(isImagePath("icon.svg"));
     try std.testing.expect(!isImagePath("notes.md"));
     try std.testing.expect(!isImagePath("png"));
     try std.testing.expect(opensInImagePreview("photo.png"));
-    try std.testing.expect(!opensInImagePreview("icon.svg"));
+    try std.testing.expect(isSvgPath("icon.SVG"));
+    try std.testing.expectEqual(@import("../../common/mediaImage.zig").magickwand_available, opensInImagePreview("icon.SVG"));
     try std.testing.expectEqualStrings("PNG", extension("photo.PNG"));
 }
 

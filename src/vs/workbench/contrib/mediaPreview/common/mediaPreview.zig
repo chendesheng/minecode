@@ -42,16 +42,14 @@ pub fn isImagePath(path: []const u8) bool {
     return extensionMatches(path, &image_extensions);
 }
 
-/// SVG is a text format and the terminal has no SVG rasterizer, so it is opened
-/// in the text editor rather than in the image pane.
 pub fn isSvgPath(path: []const u8) bool {
     return extensionMatches(path, &.{"svg"});
 }
 
-/// True when the file can reach the image preview pane automatically. SVG is
-/// deliberately excluded; see `isSvgPath`.
+/// Match the upstream image editor registration. Text-only builds keep
+/// editable SVG source available when the rasterizer is compiled out.
 pub fn opensInImagePreview(path: []const u8) bool {
-    return isImagePath(path) and !isSvgPath(path);
+    return isImagePath(path) and (@import("mediaImage.zig").magickwand_available or !isSvgPath(path));
 }
 
 /// Port of upstream `isGitLfsPointer` for local files: an LFS pointer is a

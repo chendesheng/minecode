@@ -99,6 +99,14 @@ is included in `licenses/zlob-LICENSE`. [zlob project](https://github.com/dmtrKo
   coders registered. Initialize with
   `git submodule update --init --depth 1 ui/third_party/ImageMagick`.
 
+## LunaSVG and PlutoVG
+
+- Project: <https://github.com/sammycage/lunasvg>
+- Licenses: MIT (see `licenses/LunaSVG-LICENSE` and `licenses/PlutoVG-LICENSE`)
+- Use: static SVG rendering in the UI library with LunaSVG 3.5.0 and its
+  included PlutoVG 1.3.1, pinned at `83c58df` in `ui/third_party/lunasvg`.
+  Text uses installed system fonts. No fonts are distributed with the renderer.
+
 ## libjpeg-turbo
 
 - Project: <https://github.com/libjpeg-turbo/libjpeg-turbo>

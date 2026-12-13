@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
     const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds") orelse false;
     // Text-only fast development: keep PNG pass-through, drop the ~96 MB of
     // static ImageMagick/codec archives and every non-PNG decoder.
-    const magickwand_enabled = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only builds)") orelse true;
+    const magickwand_enabled = b.option(bool, "magickwand", "Link ImageMagick and LunaSVG (disable for text-only builds)") orelse true;
 
     const ui = b.addModule("ui", .{
         .root_source_file = b.path("src/ui.zig"),
@@ -52,6 +52,7 @@ pub fn build(b: *std.Build) void {
     else
         magickwand.addStubBinding(b, target, optimize);
     ui.addImport("magickwand", magickwand_binding);
+    if (magickwand_enabled) @import("native/lunasvg.zig").link(b, ui, target, optimize);
     const libwcwidth = wcwidthLibrary(b, target, optimize);
     const libwcwidth_c = wcwidthModule(b, target, optimize, libwcwidth);
     ui.addImport("libwcwidth", libwcwidth_c);

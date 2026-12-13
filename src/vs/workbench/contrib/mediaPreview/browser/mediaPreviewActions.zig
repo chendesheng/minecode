@@ -5,8 +5,7 @@
 // Their previous terminal palette availability is retained until the upstream
 // ActiveImagePreviewContext is ported completely. `imagePreview.openInTextEditor`
 // is the terminal counterpart of the upstream failed-load message button and
-// `reopenInTextEditor`; `reopenAsPreview` is not needed because SVG opens in
-// the text editor and raster images open in the preview.
+// `reopenInTextEditor`. The SVG-specific `reopenAsPreview` action is unported.
 
 pub const category = "Image Preview";
 

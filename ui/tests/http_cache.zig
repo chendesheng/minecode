@@ -264,6 +264,13 @@ test "image loader: extensionless remote ICO is decoded, uploaded and painted" {
     try expectRemoteImage(ico, "image/vnd.microsoft.icon", 1, 1);
 }
 
+test "image loader: extensionless SVG badge is rasterized, uploaded and painted" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const svg = "<!-- badge --><svg width='48' height='16' xmlns='http://www.w3.org/2000/svg'>" ++
+        "<rect width='48' height='16' fill='#087'/><text x='2' y='12' fill='white'>build</text></svg>";
+    try expectRemoteImage(svg, "image/svg+xml", 48, 16);
+}
+
 fn expectRemoteImage(body: []const u8, mime: []const u8, width: usize, height: usize) !void {
     const url = "https://example.test/images/abcdef";
     var fake = Fake{ .body = body, .extra_name = "Content-Type", .extra_value = mime };

@@ -15,6 +15,7 @@ Git, Emmet, tasks and Copilot need the optional Node host described below.
 - [Building and testing](#building-and-testing)
 - [Key reference](#key-reference)
 - [Integrated terminal](#integrated-terminal)
+- [Image preview](#image-preview)
 - [Settings, themes, and keybindings](#settings-themes-and-keybindings)
 - [Node extension host](#node-extension-host)
 - [Extensions side panel](#extensions-side-panel)
@@ -644,6 +645,18 @@ the panel and the editor area while keeping its PTY and scrollback.
 The full rationale and the phased scope are in
 [terminal-ui.md](terminal-ui.md). `zig build test-terminal` runs the
 terminal-specific tests without compiling the editor.
+
+## Image preview
+
+Markdown previews and extension READMEs can display PNG, JPEG, GIF, BMP, ICO,
+TIFF and static SVG images in terminals with kitty graphics support. The
+decoder uses the first image in GIF, ICO and TIFF files. Local `.ico` and
+`.svg` files open in the image preview. Use **Image Preview: Open in Text
+Editor** to edit the SVG source.
+
+SVG text uses installed system fonts. Labels may be missing on systems without
+a matching font or a suitable fallback. External images, filters, scripts and
+animation in SVG are unsupported.
 
 ## Settings, themes, and keybindings
 

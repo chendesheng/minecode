@@ -76,11 +76,63 @@ test "mediaImage: BMP is decoded and re-encoded as PNG" {
 }
 
 test "mediaImage: unsupported formats are distinguished from corrupt data" {
-    try std.testing.expect(unsupportedFormat("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"));
     try std.testing.expect(unsupportedFormat("RIFF\x00\x00\x00\x00WEBPVP8 "));
     try std.testing.expect(unsupportedFormat("\x00\x00\x00\x18ftypavif"));
-    try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, "<svg></svg>"));
+    try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, "RIFF\x00\x00\x00\x00WEBPVP8 "));
     try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "not an image at all"));
+}
+
+test "mediaImage: SVG uses its viewBox and preserves transparency" {
+    const svg = "\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- icon -->" ++
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 2 1\">" ++
+        "<rect width=\"1\" height=\"1\" fill=\"#ff0000\"/></svg>";
+    if (!mediaImage.magickwand_available) {
+        try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, svg));
+        return;
+    }
+    var decoded = try decode(std.testing.allocator, svg);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 1), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 0, 0, 0 }, image.rgba);
+}
+
+test "mediaImage: SVG rejects invalid and oversized images and propagates allocation failure" {
+    try requireMagickWand();
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.CorruptImage, decode(a, "<svg><g></svg>"));
+    try std.testing.expectError(error.ImageTooLarge, decode(a, "<svg width='20000' height='1'/>"));
+    try std.testing.expectError(error.ImageTooLarge, decode(a, "<svg width='4096' height='4097'/>"));
+    var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, decode(failing.allocator(), "<svg width='2' height='2'/>"));
+}
+
+test "mediaImage: SVG draws embedded pixels and ignores external file references" {
+    try requireMagickWand();
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const png = @embedFile("fixtures/rgba.png");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "external.png", .data = png });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPathFile(io, "external.png", &path);
+    const encoder = std.base64.standard.Encoder;
+    var encoded: [encoder.calcSize(png.len)]u8 = undefined;
+    const svg = try std.fmt.allocPrint(a, "<svg width='4' height='2'>" ++
+        "<image width='2' height='2' href='data:image/png;base64,{s}'/>" ++
+        "<image x='2' width='2' height='2' href='{s}'/></svg>", .{
+        encoder.encode(&encoded, png), path[0..length],
+    });
+    defer a.free(svg);
+    var decoded = try decode(a, svg);
+    defer decoded.deinit(a);
+    var image = try pngPixels(a, &decoded);
+    defer image.deinit(a);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, image.rgba[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, image.rgba[8..12]);
 }
 
 test "mediaImage: PNG inside an ICO preserves color and alpha" {

@@ -2,16 +2,17 @@
 //!
 //! Port of the image branch of `src/vs/workbench/contrib/mediaPreview/` where
 //! the browser's `HTMLImageElement` decoder is replaced by the pinned
-//! MagickWand static libraries. The terminal speaks either PNG (`f=100`) or
+//! MagickWand and LunaSVG libraries. The terminal speaks either PNG (`f=100`) or
 //! raw RGBA (`f=32`):
 //!
 //!  * a PNG file is passed through unchanged (its IHDR gives the dimensions);
 //!  * BMP/GIF/ICO/JPEG/TIFF are decoded by MagickWand, converted to PNG for a
 //!    compact upload, with a raw-RGBA fallback when the PNG encoder fails for
 //!    a recoverable reason;
-//!  * SVG, WebP and AVIF are not decodable here. SVG is a text format and
-//!    opens in the text editor; the other formats report an unsupported-format
-//!    message.
+//!  * static SVG is rasterized once at intrinsic size by LunaSVG, with
+//!    installed fonts and no external image references. Browser scripting,
+//!    filters and animation are unavailable. Zoom scales the resulting PNG;
+//!  * WebP and AVIF report an unsupported-format message.
 //!
 //! GIF, ICO and TIFF files show their first image. This module only
 //! decodes bytes; the image loader in `ui/src/image/loader.zig` decides where
@@ -91,20 +92,12 @@ pub fn pngSize(bytes: []const u8) ?Size {
 /// Recognises formats this port cannot display. Returning a distinct error lets
 /// the UI show "format not supported" instead of "image is corrupt".
 pub fn unsupportedFormat(bytes: []const u8) bool {
-    if (looksLikeSvg(bytes)) return true;
     if (bytes.len >= 12 and std.mem.eql(u8, bytes[0..4], "RIFF") and std.mem.eql(u8, bytes[8..12], "WEBP")) return true;
     if (bytes.len >= 12 and std.mem.eql(u8, bytes[4..8], "ftyp")) {
         const brand = bytes[8..12];
         if (std.mem.eql(u8, brand, "avif") or std.mem.eql(u8, brand, "avis")) return true;
     }
     return false;
-}
-
-fn looksLikeSvg(bytes: []const u8) bool {
-    const probe = bytes[0..@min(bytes.len, 512)];
-    const trimmed = std.mem.trimStart(u8, probe, " \t\r\n\u{FEFF}");
-    return std.mem.startsWith(u8, trimmed, "<svg") or
-        std.mem.startsWith(u8, trimmed, "<?xml") and std.mem.indexOf(u8, trimmed, "<svg") != null;
 }
 
 const Format = enum { bmp, gif, ico, jpeg, png, tiff };
@@ -194,10 +187,55 @@ pub fn decode(allocator: Allocator, bytes: []const u8) (Allocator.Error || Decod
         return .{ .width = size.width, .height = size.height, .payload = .{ .png = copy } };
     }
     if (unsupportedFormat(bytes)) return error.UnsupportedFormat;
+    // LunaSVG validates the XML root, including documents with long leading
+    // comments, processing instructions or a doctype. Strip only a UTF-8 BOM.
+    const xml = std.mem.trimStart(u8, if (std.mem.startsWith(u8, bytes, "\xef\xbb\xbf")) bytes[3..] else bytes, " \t\r\n");
+    if (std.mem.startsWith(u8, xml, "<svg") or std.mem.startsWith(u8, xml, "<?") or std.mem.startsWith(u8, xml, "<!")) {
+        if (comptime !magickwand_available) return error.UnsupportedFormat;
+        return decodeSvg(allocator, xml);
+    }
     const format = formatOf(bytes) orelse return error.CorruptImage;
     if (comptime !magickwand_available) return error.UnsupportedFormat;
 
     return decodeWithMagickWand(allocator, bytes, format);
+}
+
+const SvgResult = enum(c_int) { ok, invalid, too_large, out_of_memory };
+extern fn minecode_svg_render(
+    data: [*]const u8,
+    length: usize,
+    dimension_limit: usize,
+    pixel_limit: usize,
+    write: *const fn (*anyopaque, [*]const u8, c_int) callconv(.c) void,
+    context: *anyopaque,
+) SvgResult;
+
+fn decodeSvg(allocator: Allocator, xml: []const u8) (Allocator.Error || DecodeError)!Decoded {
+    const Output = struct {
+        allocator: Allocator,
+        png: std.ArrayList(u8) = .empty,
+        failed: bool = false,
+
+        fn write(context: *anyopaque, data: [*]const u8, length: c_int) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (self.failed or length <= 0) return;
+            self.png.appendSlice(self.allocator, data[0..@intCast(length)]) catch {
+                self.failed = true;
+            };
+        }
+    };
+    var output = Output{ .allocator = allocator };
+    defer output.png.deinit(allocator);
+    const result = minecode_svg_render(xml.ptr, xml.len, max_dimension, max_pixels, Output.write, &output);
+    if (output.failed) return error.OutOfMemory;
+    switch (result) {
+        .ok => {},
+        .invalid => return error.CorruptImage,
+        .too_large => return error.ImageTooLarge,
+        .out_of_memory => return error.OutOfMemory,
+    }
+    const size = pngSize(output.png.items) orelse return error.CorruptImage;
+    return .{ .width = size.width, .height = size.height, .payload = .{ .png = try output.png.toOwnedSlice(allocator) } };
 }
 
 fn decodeWithMagickWand(allocator: Allocator, bytes: []const u8, format: Format) (Allocator.Error || DecodeError)!Decoded {

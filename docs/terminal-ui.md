@@ -1135,7 +1135,7 @@ The document's image store (`ui/src/image/loader.zig`) resolves the source
 against the document base path, handles file paths, `file://`, `data:` URLs and
 `http(s)` (the host may replace the remote fetch with the ported request
 service for proxy and deadline policy), decodes with `ui/src/image/decode.zig`
-(the pinned static MagickWand build, shared with the media preview) and caches
+(shared with the media preview) and caches
 the result per document. Loads run on the passed `ui.WorkerIo` as
 fibers: blocking I/O suspends to the worker and the completion resumes on the
 window thread, where it updates the cache and invalidates the layout; a plain
@@ -1198,9 +1198,12 @@ decodes with the pinned MagickWand static build (PNG passes through;
 JPEG/GIF/BMP/ICO/TIFF are encoded as PNG, or RGBA when that encoder fails).
 For ICO, the decoder identifies the format from the file header even when
 the URL has no extension. It reads the first icon, which can contain a bitmap
-or an embedded PNG.
-`imageViewer.zig`
-and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
+or an embedded PNG. Static SVG goes through LunaSVG on the same worker.
+The adapter checks the rounded output size before rasterization. It streams
+PNG back to the UI and uses the terminal's existing image placement and zoom.
+SVG uses system fonts and supports embedded data images. External image files,
+scripts, filters and animation are disabled or unsupported.
+`imageViewer.zig` and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
 `src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Window` and the
 image through placeholder cells. Browser-only behavior (clipboard image copy,
 context menus, pinch zoom, CSS scrollbars, pixelated rendering) is omitted as
@@ -2001,7 +2004,7 @@ Library constraints:
   sheet, and the surface is blitted into the frame grid. Selection, hover,
   keyboard and wheel input still use the tree/list range map. Rows paint Nerd Font folder/file glyphs
   (`src/vs/workbench/services/themes/browser/fileIconThemeData.zig`), the terminal adaptation of
-  `workbench.iconTheme`: there is no SVG/image layer, so a Nerd Font configured
+  `workbench.iconTheme`: a Nerd Font configured
   in the terminal supplies the icons. Indent guides follow
   `workbench.tree.renderIndentGuides` (`none`, `onHover`, `always`; default
   `onHover`) and `workbench.tree.indent` is counted in cells (default 2).

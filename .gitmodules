@@ -38,3 +38,7 @@
 	path = ui/third_party/libtiff
 	url = https://gitlab.com/libtiff/libtiff.git
 	shallow = true
+[submodule "ui/third_party/lunasvg"]
+	path = ui/third_party/lunasvg
+	url = https://github.com/sammycage/lunasvg.git
+	shallow = true

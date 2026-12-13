@@ -90,8 +90,8 @@ test "imagePreviewEditor: reports read, format, LFS and empty failures" {
     try std.testing.expectEqualStrings(message_read_error, unreadable.message.?);
     try std.testing.expect(!unreadable.hasImage());
 
-    var svg = FakeHost{ .contents = "<svg></svg>" };
-    const unsupported = try createEditor(&svg);
+    var webp = FakeHost{ .contents = "RIFF\x00\x00\x00\x00WEBPVP8 " };
+    const unsupported = try createEditor(&webp);
     defer unsupported.deinit();
     try std.testing.expectEqualStrings(message_unsupported, unsupported.message.?);
 
@@ -104,6 +104,17 @@ test "imagePreviewEditor: reports read, format, LFS and empty failures" {
     const empty_editor = try createEditor(&empty);
     defer empty_editor.deinit();
     try std.testing.expectEqualStrings(message_empty, empty_editor.message.?);
+}
+
+test "imagePreviewEditor: SVG reports intrinsic dimensions and original file size" {
+    if (!mediaImage.magickwand_available) return error.SkipZigTest;
+    var fake = FakeHost{ .contents = "<svg width='48' height='16'><circle r='8'/></svg>" };
+    const editor = try ImagePreviewEditor.init(std.testing.allocator, fake.host(), "badge.svg");
+    defer editor.deinit();
+    try std.testing.expect(editor.hasImage());
+    try std.testing.expectEqual(fake.contents.len, editor.file_size.?);
+    try std.testing.expectEqual(@as(usize, 48), fake.shown_width);
+    try std.testing.expectEqual(@as(usize, 16), fake.shown_height);
 }
 
 test "imagePreviewEditor: reload preserves the view state for the view to apply" {
