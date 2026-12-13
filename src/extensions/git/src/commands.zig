@@ -292,6 +292,8 @@ const unstage_quick_diff_visible = Expr{ .False = {} };
 const stageable_diff_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open, &stageable_diff }) };
 const git_command_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open }) };
 
+const merge_active = Expr{ .And = @constCast(&[_]*const Expr{ &git_command_visible, &.{ .Equals = .{ .key = "gitMergeInProgress", .value = .{ .boolean = true } } } }) };
+const rebase_active = Expr{ .And = @constCast(&[_]*const Expr{ &git_command_visible, &.{ .Equals = .{ .key = "gitRebaseInProgress", .value = .{ .boolean = true } } } }) };
 const unstage_ranges_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_command_visible, &.{ .Equals = .{ .key = "resourceScheme", .value = .{ .string = "git" } } } }) };
 const unstage_ranges_editor = Expr{ .And = @constCast(&[_]*const Expr{ &unstage_ranges_palette, &.{ .Defined = "isInDiffEditor" }, &.{ .Defined = "isInDiffRightEditor" }, &.{ .Not = "isEmbeddedDiffEditor" } }) };
 const unstage_ranges_title = Expr{ .And = @constCast(&[_]*const Expr{ &unstage_ranges_editor, &.{ .Not = "isSessionsWindow" } }) };
@@ -505,6 +507,7 @@ pub const CommandContribution = struct {
                 self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (self.success) |message| self.contribution.status("{s}", .{message});
             } else |err| {
+                if (err == error.Conflict) self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (err == error.NoStashFound) return self.contribution.status("There are no stashes in the repository.", .{});
                 self.contribution.status("{s}: {s}", .{ self.failure, @errorName(err) });
             }
@@ -724,7 +727,7 @@ pub const CommandContribution = struct {
             return;
         }
         const smart_enabled = self.configBool("git.enableSmartCommit", false);
-        if (action != .amend and total == 0) {
+        if (action != .amend and total == 0 and !state.merge_in_progress and !state.rebase_in_progress) {
             self.promptEmptyCommit(repository, message, request);
             return;
         }
@@ -742,7 +745,7 @@ pub const CommandContribution = struct {
     fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
         const state = repository.repository.stateRef();
         const action = request.action;
-        if (message.len == 0 and action != .amend and (repository.host.helpers == null or !self.configBool("git.useEditorAsCommitInput", true))) {
+        if (message.len == 0 and action != .amend and !state.rebase_in_progress and (repository.host.helpers == null or !self.configBool("git.useEditorAsCommitInput", true))) {
             self.status("Commit message is required", .{});
             return;
         }
@@ -751,7 +754,7 @@ pub const CommandContribution = struct {
             return;
         }
         const total = state.index_changes.len + state.working_tree_changes.len + state.untracked_changes.len;
-        if (total == 0 and action != .amend and !request.empty) {
+        if (total == 0 and action != .amend and !request.empty and !state.merge_in_progress and !state.rebase_in_progress) {
             self.status("No changes to commit", .{});
             return;
         }
@@ -790,7 +793,7 @@ pub const CommandContribution = struct {
             }
         }
         const options = git_mod.GitCommitOptions{
-            .use_editor = message.len == 0 and action != .amend,
+            .use_editor = message.len == 0 and action != .amend and !state.rebase_in_progress,
             .verbose = self.configBool("git.verboseCommit", false),
             .require_user_config = self.configBool("git.requireGitUserConfig", true),
             .amend = action == .amend,
@@ -1038,7 +1041,10 @@ pub const CommandContribution = struct {
         detached: bool,
     };
 
+    const RefAction = enum { branch_from, merge, rebase };
+
     const BranchFromPresentation = struct {
+        action: RefAction,
         contribution: *CommandContribution,
         arena: std.heap.ArenaAllocator,
         root: []const u8,
@@ -1445,12 +1451,17 @@ pub const CommandContribution = struct {
     };
 
     fn openBranchFromPicker(self: *CommandContribution, root: []const u8) !void {
+        try self.pickRef(root, .branch_from);
+    }
+
+    fn pickRef(self: *CommandContribution, root: []const u8, action: RefAction) !void {
         const repository = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
         const git = repository.git orelse return error.NoGit;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
         const state = try self.allocator.create(BranchFromPresentation);
         state.* = .{
+            .action = action,
             .contribution = self,
             .arena = std.heap.ArenaAllocator.init(self.allocator),
             .root = "",
@@ -1462,20 +1473,48 @@ pub const CommandContribution = struct {
         const refs = try git.getRefs(arena, state.root, .{ .sort = self.branchSortOrder() }, git_mod.CancellationToken.None);
         const short_length = self.configInteger("git.commitShortHashLength", 7);
         var items: std.ArrayList(QuickPickItem) = .empty;
-        const head_commit = if (repository.repository.stateRef().head) |head| head.ref.commit else null;
-        try items.append(arena, .{ .item = .{
-            .id = "ref:head",
-            .label = "HEAD",
-            .description = try arena.dupe(u8, shortCommit(head_commit, short_length)),
-            .always_show = true,
-        } });
-        for (self.checkoutKinds(false)) |kind| {
-            const typed = kind orelse continue;
-            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false, null);
+        const current = repository.repository.stateRef().head;
+        if (action == .branch_from) {
+            const head_commit = if (current) |head| head.ref.commit else null;
+            try items.append(arena, .{ .item = .{
+                .id = "ref:head",
+                .label = "HEAD",
+                .description = try arena.dupe(u8, shortCommit(head_commit, short_length)),
+                .always_show = true,
+            } });
+            for (self.checkoutKinds(false)) |kind| {
+                const typed = kind orelse continue;
+                try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false, null);
+            }
+        } else {
+            const upstream = if (current) |head| head.upstream else null;
+            const remote = if (upstream) |u| try std.fmt.allocPrint(arena, "{s}/{s}", .{ u.remote, u.name }) else null;
+            var choices: std.ArrayList(git_mod.GitRef) = .empty;
+            for (refs) |ref| {
+                const name = ref.name orelse continue;
+                if (ref.ref_type == .head and current != null and std.mem.eql(u8, name, current.?.ref.name orelse "")) continue;
+                if (ref.ref_type == .remote_head and remote != null and std.mem.eql(u8, name, remote.?)) {
+                    if (action == .rebase) try items.append(arena, .{ .item = .{
+                        .id = try std.fmt.allocPrint(arena, "ref:remote:{s}", .{name}),
+                        .label = name,
+                        .description = try arena.dupe(u8, shortCommit(ref.commit, short_length)),
+                    } });
+                    continue;
+                }
+                try choices.append(arena, ref);
+            }
+            for ([_]CheckoutKind{ .local, .remote, .tag }) |kind| {
+                if (action == .rebase and kind == .tag) continue;
+                try self.appendCheckoutGroup(arena, &items, choices.items, kind, short_length, false, null);
+            }
         }
         const picks = try items.toOwnedSlice(arena);
         try self.quick_input.showPick(picks, .{
-            .placeholder = "Select a ref to create the branch from",
+            .placeholder = switch (action) {
+                .branch_from => "Select a ref to create the branch from",
+                .merge => "Select a branch or tag to merge from",
+                .rebase => "Select a branch to rebase onto",
+            },
             .cleanup = cleanupBranchFromPresentation,
             .cleanup_context = state,
         }, onBranchFromPick, state);
@@ -1504,7 +1543,31 @@ pub const CommandContribution = struct {
         } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
             target = id["ref:tag:".len..];
         }
-        self.promptCreateBranchName(state.root, target, "");
+        switch (state.action) {
+            .branch_from => self.promptCreateBranchName(state.root, target, ""),
+            .merge => try self.runBranchOperation(state.root, operation_mod.merge, .{ .merge = target orelse return }, "Merge failed"),
+            .rebase => try self.runBranchOperation(state.root, operation_mod.rebase, .{ .rebase = .{ .branch = target orelse return } }, "Rebase failed"),
+        }
+    }
+
+    fn runBranchOperation(self: *CommandContribution, root: []const u8, operation: operation_mod.Operation, request: repository_mod.OperationRequest, failure: []const u8) !void {
+        const handler = self.statusHandler(root, failure, null) orelse return error.OutOfMemory;
+        self.scheduleOperation(root, operation, request, handler);
+    }
+
+    fn mergeOrRebase(self: *CommandContribution, comptime action: RefAction) !void {
+        const repository = self.model.repository orelse return;
+        try self.pickRef(repository.root, action);
+    }
+
+    fn abortMerge(self: *CommandContribution) !void {
+        const repo = self.model.repository orelse return;
+        try self.runBranchOperation(repo.root, operation_mod.merge_abort, .merge_abort, "Abort merge failed");
+    }
+
+    fn abortRebase(self: *CommandContribution) !void {
+        const repo = self.model.repository orelse return;
+        try self.runBranchOperation(repo.root, operation_mod.rebase_abort, .rebase_abort, "Abort rebase failed");
     }
 
     fn promptCreateBranchName(self: *CommandContribution, root: []const u8, target: ?[]const u8, default_name: []const u8) void {
@@ -2162,12 +2225,20 @@ pub const CommandContribution = struct {
         _ = repository.cancelOperation();
     }
 
-    pub fn checkoutActions(self: *CommandContribution) [4]platform_actions.Action2 {
+    pub fn checkoutActions(self: *CommandContribution) [8]platform_actions.Action2 {
+        var merge_abort = self.visibleActionDescriptor("git.mergeAbort", "Abort Merge", abortMerge);
+        merge_abort.command.precondition = &merge_active;
+        var rebase_abort = self.visibleActionDescriptor("git.rebaseAbort", "Abort Rebase", abortRebase);
+        rebase_abort.command.precondition = &rebase_active;
         return .{
             self.visibleActionDescriptor("git.checkout", "Checkout to...", checkoutAction),
             self.visibleActionDescriptor("git.checkoutDetached", "Checkout to (Detached)...", checkoutDetachedAction),
             self.visibleActionDescriptor("git.branch", "Create Branch...", branchAction),
             self.visibleActionDescriptor("git.branchFrom", "Create Branch From...", branchFromAction),
+            self.gitAction("git.merge", "Merge...", mergeOrRebase, .{RefAction.merge}),
+            merge_abort,
+            self.gitAction("git.rebase", "Rebase Branch...", mergeOrRebase, .{RefAction.rebase}),
+            rebase_abort,
         };
     }
 

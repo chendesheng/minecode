@@ -242,9 +242,11 @@ pub const Operation = struct {
 
 /// The repository queue takes its own copy before the RPC arena expires.
 pub fn operation(a: Allocator, repo: *Repository, args: Value) !Operation {
-    const Action = enum { checkout, createBranch, createStash, applyStash, popStash, dropStash, commit };
+    const Action = enum { merge, mergeAbort, rebase, rebaseAbort, rebaseContinue, checkout, createBranch, createStash, applyStash, popStash, dropStash, commit };
     const opts = try std.json.parseFromValueLeaky(struct {
         action: Action,
+        onto: ?[]const u8 = null,
+        rebaseMerges: bool = false,
         ref: ?[]const u8 = null,
         name: ?[]const u8 = null,
         checkout: bool = false,
@@ -263,7 +265,13 @@ pub fn operation(a: Allocator, repo: *Repository, args: Value) !Operation {
         useEditor: bool = false,
     }, a, args, .{});
     if (opts.ref) |ref| try checkRevision(ref);
+    if (opts.onto) |onto| try checkRevision(onto);
     return switch (opts.action) {
+        .merge => .{ .operation = operations.merge, .request = .{ .merge = opts.ref orelse return error.InvalidArguments } },
+        .mergeAbort => .{ .operation = operations.merge_abort, .request = .merge_abort },
+        .rebase => .{ .operation = operations.rebase, .request = .{ .rebase = .{ .branch = opts.ref orelse return error.InvalidArguments, .onto = opts.onto, .rebase_merges = opts.rebaseMerges } } },
+        .rebaseAbort => .{ .operation = operations.rebase_abort, .request = .rebase_abort },
+        .rebaseContinue => .{ .operation = operations.rebase_continue, .request = .rebase_continue },
         .checkout => .{ .operation = operations.checkout(opts.ref), .request = .{ .checkout = .{ .treeish = opts.ref orelse return error.InvalidArguments, .options = .{}, .pull_before_checkout = false } } },
         .createBranch => .{ .operation = operations.branch, .request = .{ .create_branch = .{ .name = opts.name orelse return error.InvalidArguments, .checkout = opts.checkout, .ref = opts.ref } } },
         .createStash => .{ .operation = operations.stash, .request = .{ .stash = .{ .message = opts.message, .include_untracked = opts.includeUntracked, .staged = opts.staged } } },

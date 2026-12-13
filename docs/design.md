@@ -685,6 +685,13 @@ commit flow. An amend ends after the commit. Only the explicit push and
 sync actions queue transfers after committing. Fetch offers the upstream
 remote first when several are configured. Pruning, rebase and follow-tag
 commands use the repository operation queue.
+Merge and rebase share reference selection with branch creation. The
+selected repository's status controls the abort command context keys.
+During a merge or rebase the Git action button shows Continue and omits
+post-commit choices. A resolved rebase continues with the existing
+message using Git's noninteractive editor override. The status model
+currently checks the rebase directories instead of loading the full
+upstream rebase commit object.
 
 Optional JavaScript dependents load small API adapters. The Git adapter
 gets repository snapshots and events from `MainThreadGitExtensionService`.

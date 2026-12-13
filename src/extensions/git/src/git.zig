@@ -957,6 +957,55 @@ pub const Git = struct {
         return std.mem.startsWith(u8, result.stdout, "=");
     }
 
+    pub const RebaseOptions = struct {
+        branch: []const u8,
+        onto: ?[]const u8 = null,
+        rebase_merges: bool = false,
+    };
+
+    fn runBranchOperation(self: *Git, root: []const u8, argv: []const []const u8) !void {
+        const result = try self.run(argv, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (result.term.success()) return;
+        if (std.mem.indexOf(u8, result.stdout, "CONFLICT ") != null) return error.Conflict;
+        return error.GitFailed;
+    }
+
+    pub fn merge(self: *Git, root: []const u8, ref: []const u8) !void {
+        if (ref.len == 0 or ref[0] == '-') return error.InvalidGitReference;
+        try self.runBranchOperation(root, &.{ self.exe, "merge", ref });
+    }
+
+    pub fn mergeAbort(self: *Git, root: []const u8) !void {
+        try self.runBranchOperation(root, &.{ self.exe, "merge", "--abort" });
+    }
+
+    pub fn rebase(self: *Git, root: []const u8, options: RebaseOptions) !void {
+        if (options.branch.len == 0 or options.branch[0] == '-') return error.InvalidGitReference;
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "rebase" });
+        if (options.rebase_merges) try argv.append(self.allocator, "--rebase-merges");
+        if (options.onto) |onto| try argv.appendSlice(self.allocator, &.{ "--onto", onto });
+        try argv.append(self.allocator, options.branch);
+        try self.runBranchOperation(root, argv.items);
+    }
+
+    pub fn rebaseAbort(self: *Git, root: []const u8) !void {
+        try self.runBranchOperation(root, &.{ self.exe, "rebase", "--abort" });
+    }
+
+    pub fn rebaseContinue(self: *Git, root: []const u8, base: *const std.process.Environ.Map) !void {
+        var env = try base.clone(self.allocator);
+        defer env.deinit();
+        try env.put("GIT_EDITOR", "true");
+        const previous = self.environ_map;
+        self.environ_map = &env;
+        defer self.environ_map = previous;
+        try self.runBranchOperation(root, &.{ self.exe, "rebase", "--continue" });
+    }
+
     pub const PullOptions = struct {
         remote: ?[]const u8 = null,
         branch: ?[]const u8 = null,

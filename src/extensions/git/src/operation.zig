@@ -88,6 +88,11 @@ pub fn checkoutTracking(ref_label: ?[]const u8) Operation {
     return .{ .kind = .checkout_tracking, .blocking = true, .show_progress = true, .ref_label = ref_label };
 }
 
+pub const merge: Operation = .{ .kind = .merge, .blocking = true, .show_progress = true };
+pub const merge_abort: Operation = .{ .kind = .merge_abort, .blocking = true, .show_progress = true };
+pub const rebase: Operation = .{ .kind = .rebase, .blocking = true, .show_progress = true };
+pub const rebase_abort: Operation = .{ .kind = .rebase_abort, .blocking = true, .show_progress = true };
+pub const rebase_continue: Operation = .{ .kind = .rebase_continue, .blocking = true, .show_progress = true };
 pub const branch: Operation = .{ .kind = .branch, .show_progress = true };
 pub const commit: Operation = .{ .kind = .commit, .blocking = true, .show_progress = true };
 pub const fetch: Operation = .{ .kind = .fetch, .remote = true, .retry = true, .show_progress = true };

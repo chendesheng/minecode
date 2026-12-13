@@ -369,6 +369,10 @@ out branches, stash changes, and apply or pop the latest stash.
 already staged. The palette also offers staged, amended, signed-off and
 empty commits. **Git: Fetch** lets you select a remote if several exist.
 You can also fetch with pruning, pull with rebase or push with follow tags.
+**Git: Merge...** and **Git: Rebase Branch...** open a reference picker.
+Resolve conflicts, stage the files and choose **Continue**. A rebase
+keeps the original commit message. To restore the pre-operation state,
+use **Git: Abort Merge** or **Git: Abort Rebase**.
 With staged changes, leave the message blank and choose **Commit** to edit
 `COMMIT_EDITMSG`. Save and close the editor to finish. Closing an empty
 message aborts the commit. Set `git.useEditorAsCommitInput` to false to

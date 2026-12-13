@@ -689,7 +689,7 @@ pub const SCMViewPane = struct {
     fn canCommit(self: *const SCMViewPane) bool {
         const repository = self.activeRepository() orelse return false;
         const input = repository.input;
-        return input.enabled() and repositoryHasChanges(repository);
+        return input.enabled() and if (repository.provider.commit_button) |button| button.enabled else repositoryHasChanges(repository);
     }
 
     fn syncInput(self: *SCMViewPane) void {
@@ -1947,6 +1947,7 @@ pub const SCMViewPane = struct {
         if (self.showActionButton() and button_row >= first_row and button_row - first_row < rows) {
             const branch_action = self.activeBranchAction();
             const descriptor = self.providerButton();
+            const commit_title = if (self.activeRepository().?.provider.commit_button) |button| button.title else "Commit";
             const enabled = if (descriptor) |button| button.enabled else branch_action != null or self.canCommit();
             const background = if (enabled) palette.button_background else palette.button_secondary;
             var label_buffer: [96]u8 = undefined;
@@ -1959,7 +1960,7 @@ pub const SCMViewPane = struct {
                     counts.ahead,
                     self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑")),
                 }) catch "Sync Changes",
-            } else std.fmt.bufPrint(&label_buffer, "{s} Commit", .{self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓"))}) catch "Commit";
+            } else std.fmt.bufPrint(&label_buffer, "{s} {s}", .{ self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓")), commit_title }) catch commit_title;
             const split = try doc.createElement(.div);
             try split.addClass(css.Class.button_container);
             try split.setStyle(.{

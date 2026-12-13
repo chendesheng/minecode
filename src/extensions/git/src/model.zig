@@ -286,6 +286,8 @@ pub const Model = struct {
     configuration_listener: ?usize = null,
     repository_count_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     git_missing_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
+    merge_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
+    rebase_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     operation_in_progress_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
 
     pub fn init(allocator: Allocator) Model {
@@ -779,6 +781,8 @@ pub const Model = struct {
         if (open_options.context_keys) |keys| {
             if (self.repository_count_key == null) self.repository_count_key = try keys.createKey("gitOpenRepositoryCount", .{ .string = "0" });
             if (self.git_missing_key == null) self.git_missing_key = try keys.createKey("git.missing", .{ .boolean = false });
+            if (self.merge_key == null) self.merge_key = try keys.createKey("gitMergeInProgress", .{ .boolean = false });
+            if (self.rebase_key == null) self.rebase_key = try keys.createKey("gitRebaseInProgress", .{ .boolean = false });
             if (self.operation_in_progress_key == null) self.operation_in_progress_key = try keys.createKey("operationInProgress", .{ .boolean = false });
         }
         if (open_options.configuration) |configuration| {
@@ -861,6 +865,7 @@ pub const Model = struct {
         errdefer provider.destroy();
         provider.setOperationObserver(.{ .context = self, .notify = operationStateChanged });
         provider.attachWindow(open_options.window);
+        _ = try provider.on_did_run_git_status.listen(self, repositoryStatusChanged);
         if (open_options.host_service) |host| try provider.attachHostService(host);
         try provider.setConfiguration(open_options.configuration);
         try self.open_repositories.append(self.allocator, provider);
@@ -920,7 +925,18 @@ pub const Model = struct {
         return changed;
     }
 
+    fn repositoryStatusChanged(_: void, self: *Model) !void {
+        self.updateBranchContext();
+    }
+
+    fn updateBranchContext(self: *Model) void {
+        const state = if (self.repository) |repo| repo.repository.stateRef() else null;
+        if (self.merge_key) |key| key.set(.{ .boolean = if (state) |s| s.merge_in_progress else false });
+        if (self.rebase_key) |key| key.set(.{ .boolean = if (state) |s| s.rebase_in_progress else false });
+    }
+
     fn updateRepositoryCount(self: *Model) void {
+        self.updateBranchContext();
         if (self.repository_count_key) |key| {
             const value = std.fmt.bufPrint(&self.repository_count_buffer, "{d}", .{self.open_repositories.items.len}) catch return;
             key.set(.{ .string = value });
@@ -970,6 +986,7 @@ pub const Model = struct {
     }
 
     pub fn setActiveRepository(self: *Model, id: ?[]const u8) void {
+        defer self.updateBranchContext();
         self.repository = null;
         if (id) |provider_id| {
             for (self.open_repositories.items) |provider| {
@@ -1145,6 +1162,8 @@ pub const Model = struct {
         if (self.repository_count_key) |key| key.reset();
         if (self.git_missing_key) |key| key.reset();
         if (self.operation_in_progress_key) |key| key.reset();
+        if (self.merge_key) |key| key.reset();
+        if (self.rebase_key) |key| key.reset();
         self.cancelDiscovery();
         self.pending_repository_openings.deinit(self.allocator);
         for (self.repository_scans.items) |binding| binding.dispose();

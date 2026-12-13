@@ -138,6 +138,11 @@ const StatusJob = struct {
 /// A blocking Git request executed by an operation fiber. Process I/O suspends
 /// the fiber on the window WorkerIo; the backing worker performs the syscalls.
 pub const OperationRequest = union(enum) {
+    merge: []const u8,
+    merge_abort,
+    rebase: Git.RebaseOptions,
+    rebase_abort,
+    rebase_continue,
     checkout: struct {
         treeish: []const u8,
         options: git_mod.Git.CheckoutOptions,
@@ -182,6 +187,13 @@ fn cloneOperation(arena: Allocator, operation: operation_mod.Operation) !operati
 
 fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
     return switch (request) {
+        .merge => |ref| .{ .merge = try arena.dupe(u8, ref) },
+        .rebase => |options| .{ .rebase = .{
+            .branch = try arena.dupe(u8, options.branch),
+            .onto = if (options.onto) |onto| try arena.dupe(u8, onto) else null,
+            .rebase_merges = options.rebase_merges,
+        } },
+        .merge_abort, .rebase_abort, .rebase_continue => request,
         .checkout => |value| .{ .checkout = .{
             .treeish = try arena.dupe(u8, value.treeish),
             .options = value.options,
@@ -319,6 +331,11 @@ const OperationJob = struct {
         const root = job.owner.root;
         const request = job.queued.request;
         switch (request) {
+            .merge => |ref| try git.merge(root, ref),
+            .merge_abort => try git.mergeAbort(root),
+            .rebase => |options| try git.rebase(root, options),
+            .rebase_abort => try git.rebaseAbort(root),
+            .rebase_continue => try git.rebaseContinue(root, (job.owner.host.helpers orelse return error.WindowUnavailable).map),
             .checkout => |value| {
                 if (value.pull_before_checkout and !value.options.detached) {
                     fastForwardBranchWorker(git, job.owner.allocator, root, value.treeish) catch {};
@@ -340,7 +357,12 @@ const OperationJob = struct {
             .stash_pop => |index| try git.popStash(root, index),
             .stash_drop => |index| try git.dropStash(root, index),
             .discard_working_changes => try discardWorkingChanges(git, job.io, job.owner.allocator, root),
-            .commit => |value| try git.commitFiles(root, value.files, value.message, value.options),
+            .commit => |value| {
+                if (job.queued.operation.kind == .rebase_continue) {
+                    if (value.files.len > 0) try git.runResourceAction(root, .stage, value.files);
+                    try git.rebaseContinue(root, (job.owner.host.helpers orelse return error.WindowUnavailable).map);
+                } else try git.commitFiles(root, value.files, value.message, value.options);
+            },
             .remote => |value| try git.runRemoteAction(root, value.action, value.remote_name),
             .sync_check => |value| {
                 if (value.fetch_on_pull) try git.runRemoteAction(root, .fetch, null);
@@ -784,7 +806,8 @@ pub const Repository = struct {
     pub fn startOperation(self: *Repository, operation: operation_mod.Operation, request: OperationRequest, handler: OperationHandler) !void {
         if (self.git == null) return error.NoGit;
         if (self.operation_window == null) return error.RepositoryDisposed;
-        const queued = try QueuedOperation.create(self.allocator, operation, request, handler);
+        const continuing = request == .commit and self.repository.stateRef().rebase_in_progress;
+        const queued = try QueuedOperation.create(self.allocator, if (continuing) operation_mod.rebase_continue else operation, request, handler);
         if (self.operation_job != null) {
             errdefer queued.destroy(self.allocator);
             try self.operation_queue.append(queued);
@@ -881,7 +904,7 @@ pub const Repository = struct {
     }
 
     pub fn isCommitRunning(self: *const Repository) bool {
-        return self.operations.isRunning(.commit);
+        return self.operations.isRunning(.commit) or self.operations.isRunning(.rebase_continue);
     }
 
     pub fn isSyncRunning(self: *const Repository) bool {
@@ -903,6 +926,7 @@ pub const Repository = struct {
     }
 
     fn updateOperationUi(self: *Repository) void {
+        self.base.commit_button = @import("actionButton.zig").getCommitActionButton(self.repository.stateRef(), self.isCommitRunning());
         if (self.operation_observer) |observer| observer.notify(observer.context);
         self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
@@ -1343,6 +1367,7 @@ pub const Repository = struct {
             }
         }
         self.base.detail = self.branch;
+        self.base.commit_button = @import("actionButton.zig").getCommitActionButton(state, self.isCommitRunning());
         self.base.branch_action = @import("actionButton.zig").branchAction(state);
         self.base.action_button_secondary_commands = @import("actionButton.zig").getCommitActionButtonSecondaryCommands(state);
         self.base.fresh_repository = if (state.head) |head| head.ref.commit == null else true;

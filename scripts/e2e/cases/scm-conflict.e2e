@@ -15,13 +15,31 @@ sh <<SETUP
     git checkout -q main
     printf 'OurText\n' > note.txt
     git commit -qam OurChange
-    git merge --no-edit side || :
 SETUP
 settings {"scm.alwaysShowActions":true}
 launch note.txt --cols 164 --rows 48
-expect screen(.editor) "<<<<<<< HEAD"
+expect screen(.editor) "OurText"
 type Ctrl+P ">Show Source Control"
 click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.graph) "OurChange"
+type Ctrl+P ">Git: Merge..." Enter
+expect screen() "Select a branch or tag to merge from"
+click .picker, text="side"
+expect-all
+    expect screen(.editor) "<<<<<<< HEAD"
+    expect screen(.sidepanel.scm.merge) "note.txt"
+    expect screen(.sidepanel.scm) "Continue"
+end
+type Ctrl+P ">Git: Abort Merge" Enter
+expect-all
+    expect screen(.editor) "OurText"
+    expect-not screen(.editor) "TheirText"
+    expect-not screen(.sidepanel.scm) "Merge Changes"
+    expect screen(.sidepanel.scm) "Commit"
+end
+type Ctrl+P ">Git: Merge..." Enter
+expect screen() "Select a branch or tag to merge from"
+click .picker, text="side"
 expect screen(.sidepanel.scm.merge) "note.txt"
 file note.txt "BothResolved\n"
 expect screen(.editor) "BothResolved"
@@ -32,6 +50,6 @@ expect-all
 end
 click .sidepanel.scm.input, text="Message"
 type "Resolve"
-click .sidepanel.scm, text="Commit"
+click .sidepanel.scm, text="Continue"
 expect screen(.sidepanel.scm.graph) "Resolve"
 expect-not screen(.sidepanel.scm) "Staged Changes"

@@ -1,0 +1,59 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+    git checkout -qb side
+    printf 'TheirText\n' > note.txt
+    git commit -qam TheirChange
+    git checkout -q main
+    printf 'OurText\n' > note.txt
+    git commit -qam OurChange
+SETUP
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "OurText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.graph) "OurChange"
+type Ctrl+P ">Git: Rebase Branch..." Enter
+expect screen() "Select a branch to rebase onto"
+click .picker, text="side"
+expect-all
+    expect screen(.editor) "<<<<<<< HEAD"
+    expect screen(.sidepanel.scm.merge) "note.txt"
+    expect screen(.sidepanel.scm) "Continue"
+end
+type Ctrl+P ">Git: Abort Rebase" Enter
+expect-all
+    expect screen(.editor) "OurText"
+    expect-not screen(.editor) "TheirText"
+    expect-not screen(.sidepanel.scm) "Merge Changes"
+    expect screen(.sidepanel.scm) "Commit"
+end
+type Ctrl+P ">Git: Rebase Branch..." Enter
+expect screen() "Select a branch to rebase onto"
+click .picker, text="side"
+expect screen(.sidepanel.scm.merge) "note.txt"
+file note.txt "BothResolved\n"
+expect screen(.editor) "BothResolved"
+click .sidepanel.scm.merge, on-row="note.txt", text="+"
+expect-all
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect-not screen(.sidepanel.scm) "Merge Changes"
+end
+click .sidepanel.scm, text="Continue"
+expect-all
+    expect screen(.sidepanel.scm.graph) "OurChange"
+    expect screen(.sidepanel.scm.graph) "TheirChange"
+    expect screen(.sidepanel.scm) "Commit"
+    expect-not screen(.sidepanel.scm) "Continue"
+    expect screen(.status) "main"
+end
+expect-not screen(.sidepanel.scm) "Staged Changes"
