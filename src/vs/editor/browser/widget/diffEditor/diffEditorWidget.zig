@@ -1997,7 +1997,7 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn revertFocusedRangeMappings(self: *Self) !void {
-        if (!self.canRevert() or self.focused != .modified) return;
+        if (!self.hasModel() or !self.canRevert() or !self.modified_view.isFocused()) return;
         const state_value = self.state() orelse return;
         const selection = self.modified_editor.modelSelection();
         const selected_range = LineRange.init(selection.startLineNumber, selection.endLineNumber);

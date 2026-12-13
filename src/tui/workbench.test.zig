@@ -13646,6 +13646,33 @@ test "Zen tab actions derive palette preconditions from configuration context ev
     try std.testing.expect(keys.contextMatchesRules(hide.command.precondition));
 }
 
+test "Diff editor commands: cursor revert requires modified text focus" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(a, io, &tmp, "a.txt", "disk");
+    defer a.free(first);
+    const window = try TestWindow.init(a, io, &.{first}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const original = wb.activeTab().?.editor;
+    try original.insertText("edited ");
+    try wb.commands.execute("workbench.files.action.compareWithSaved");
+    try pumpDiffForTests(wb);
+    const widget = wb.activeTab().?.diff.?.widget;
+    try std.testing.expect(!widget.modified_editor.isReadOnly());
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    try wb.commands.execute("editor.action.accessibleDiffViewer.next");
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(widget.accessible_viewer.visible());
+    try std.testing.expect(!widget.modified_view.isFocused());
+    try wb.commands.execute("diffEditor.revert");
+    try expectLine(original.model, 1, "edited disk");
+}
+
 test "Diff editor commands: collapse toggle follows the workspace setting" {
     const a = std.testing.allocator;
     const io = std.testing.io;

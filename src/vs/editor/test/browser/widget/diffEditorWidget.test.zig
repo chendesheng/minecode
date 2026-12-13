@@ -1184,6 +1184,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.original_editor.isReadOnly());
             try testing.expect(!widget.modified_editor.isReadOnly());
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
+            widget.setEditorFocused(true);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
             try widget.interface().revertFocusedRangeMappings();
             {
