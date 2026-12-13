@@ -166,6 +166,7 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         .editors = .{ .part = self.part },
         .commands = &self.commands,
         .statusbar = &self.statusbar,
+        .editor_status = self.editor_status.?,
         .quick_input = self.quick_access.inputService(),
         .language_features = Host.languageFeatures,
         .configuration = Host.configuration,

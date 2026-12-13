@@ -29,12 +29,19 @@ pub const EditorChangeListener = struct {
     callback: *const fn (context: *anyopaque, editor: ?ITextEditor) void,
 };
 
+pub const SelectionStatus = @import("../../common/editor.zig").SelectionStatus;
+pub const SelectionFormatter = @import("../../common/editor.zig").SelectionFormatter;
+
 pub const IEditorService = struct {
+    register_selection_formatter_fn: *const fn (*anyopaque, SelectionFormatter) anyerror!IDisposable,
     context: *anyopaque,
     active_text_editor_fn: *const fn (context: *anyopaque) ?ITextEditor,
     on_did_change_active_editor_fn: *const fn (context: *anyopaque, listener: EditorChangeListener) anyerror!IDisposable,
     set_active_cursor_style_fn: *const fn (context: *anyopaque, style: ?TextEditorCursorStyle) anyerror!void,
 
+    pub fn registerSelectionFormatter(self: IEditorService, formatter: SelectionFormatter) !IDisposable {
+        return self.register_selection_formatter_fn(self.context, formatter);
+    }
     pub fn activeTextEditor(self: IEditorService) ?ITextEditor {
         return self.active_text_editor_fn(self.context);
     }

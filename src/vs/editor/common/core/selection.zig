@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/common/core/selection.ts`.
+// documentIndex adapts the editor’s primary-first array for native status labels.
 const std = @import("std");
 const Io = std.Io;
 const Position = @import("./position.zig").Position;
@@ -106,6 +107,17 @@ pub const Selection = struct {
 
     pub fn isEmpty(self: *const Selection) bool {
         return self.startLineNumber == self.endLineNumber and self.startColumn == self.endColumn;
+    }
+
+    /// Zero-based position among non-overlapping selections in document order.
+    /// The editor and its callers retain the original primary-first ordering.
+    pub fn documentIndex(self: *const Selection, selections: []const Selection) usize {
+        const start = self.getStartPosition();
+        var index: usize = 0;
+        for (selections) |other| {
+            if (other.getStartPosition().isBefore(start)) index += 1;
+        }
+        return index;
     }
 
     pub fn getStartPosition(self: *const Selection) Position {

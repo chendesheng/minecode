@@ -80,6 +80,7 @@ pub const Services = struct {
     editors: EditorService,
     commands: *CommandRegistry,
     statusbar: *statusbar_part.StatusbarService,
+    editor_status: *@import("../../browser/parts/editor/editorStatus.zig").EditorStatus,
     quick_input: *QuickInputService,
     language_features: *const fn (*anyopaque) ?*LanguageFeaturesService,
     configuration: *const fn (*anyopaque) ?*ConfigurationService,
@@ -135,6 +136,7 @@ pub const BuiltinExtensionHost = struct {
             .editors = .{
                 .context = self,
                 .active_text_editor_fn = activeTextEditor,
+                .register_selection_formatter_fn = registerSelectionFormatter,
                 .on_did_change_active_editor_fn = onDidChangeActiveEditor,
                 .set_active_cursor_style_fn = setActiveCursorStyle,
             },
@@ -518,6 +520,11 @@ fn requestLocationProvider(context: *anyopaque, arena: Allocator, id: []const u8
     errdefer model.removeDidChangeContentListener(request.content_listener.?);
     request.future = try window.io.concurrent(LocationRequest.run, .{request});
     return .{ .context = request, .disposeFn = LocationRequest.cancel };
+}
+
+fn registerSelectionFormatter(context: *anyopaque, formatter: extension_api.SelectionFormatter) !extension_api.IDisposable {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    return self.services.editor_status.registerSelectionFormatter(formatter);
 }
 
 const StatusEntryState = struct {

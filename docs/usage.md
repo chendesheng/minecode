@@ -1301,7 +1301,11 @@ operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
 persists the other off. Helix Insert mode uses the regular editor key dispatch
 for suggestions, snippets, auto-closing pairs, and indentation. The status
-bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. Helix uses
+bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. The
+position item shows `1 sel` for a single
+selection or, for example, `2/3 sels` for the second of three selections in
+document order. The line and column follow the primary selection. Clicking
+this item still opens Go to Line/Column. Helix uses
 a block caret in Normal and Select modes and a bar in Insert mode. Disabling
 Helix restores `editor.cursorStyle`.
 

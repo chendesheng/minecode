@@ -1,9 +1,17 @@
 settings {"helix.enabled": true}
-file modal.txt "ModalText\n"
+file modal.txt "ModalText\nsecond\nthird\n"
 launch modal.txt
 expect screen() "ModalText"
 expect screen(.status) " NOR "
 expect-not screen(.status) "-- NOR --"
+expect screen(.status) "1 sel  Ln 1, Col 1"
+type "CC"
+expect screen(.status) "3/3 sels  Ln 3, Col 1"
+expect-not screen(.status) "selections"
+type "("
+expect screen(.status) "2/3 sels  Ln 2, Col 1"
+type ",gg"
+expect screen(.status) "1 sel  Ln 1, Col 1"
 type "v"
 expect screen(.status) " SEL "
 expect-not screen(.status) "-- SEL --"
@@ -19,6 +27,6 @@ expect screen(.status) " NOR "
 type ":w"
 type Enter
 expect-all
-    expect file("modal.txt") equals "ModalEditModalText\n"
+    expect file("modal.txt") equals "ModalEditModalText\nsecond\nthird\n"
     expect screen(:2) "modal.txt ×"
 end

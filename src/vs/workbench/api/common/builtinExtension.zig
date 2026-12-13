@@ -180,6 +180,9 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         fn active(_: *anyopaque) ?extension_api.ITextEditor {
             return null;
         }
+        fn registerFormatter(_: *anyopaque, _: extension_api.SelectionFormatter) anyerror!extension_api.IDisposable {
+            return extension_api.IDisposable.none;
+        }
         fn setCursorStyle(_: *anyopaque, _: ?extension_api.TextEditorCursorStyle) anyerror!void {}
         fn listen(_: *anyopaque, _: extension_api.EditorChangeListener) anyerror!extension_api.IDisposable {
             return extension_api.IDisposable.none;
@@ -215,7 +218,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         .disposables = undefined,
         .commands = .{ .context = &commands, .register_fn = command_service.register, .execute_fn = command_service.execute },
         .key_input = .{ .context = &key_registry, .register_fn = key_service.register },
-        .editors = .{ .context = undefined, .active_text_editor_fn = no_editor.active, .on_did_change_active_editor_fn = no_editor.listen, .set_active_cursor_style_fn = no_editor.setCursorStyle },
+        .editors = .{ .context = undefined, .active_text_editor_fn = no_editor.active, .on_did_change_active_editor_fn = no_editor.listen, .register_selection_formatter_fn = no_editor.registerFormatter, .set_active_cursor_style_fn = no_editor.setCursorStyle },
         .window = .{
             .context = undefined,
             .create_status_entry_fn = no_window.create,

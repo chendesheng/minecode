@@ -161,6 +161,18 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
         allocator.free(actual.ranges);
     }
 
+    // The recorder emits ranges in document order. Check the ordinal shown
+    // by the status bar before comparing the cursor sets as unordered data.
+    if (state.cursors) |cursors| {
+        if (cursors.len > 1) {
+            const projected = try harness.editor.getSelections();
+            defer harness.editor.allocator.free(projected);
+            if (projected.len != cursors.len) return error.CassetteMismatch;
+            const index = projected[0].documentIndex(projected);
+            try std.testing.expectEqual(state.cursor orelse return error.InvalidCassette, cursors[index]);
+        }
+    }
+
     const expected_scroll = state.scroll orelse {
         std.debug.print("cassette {s}: missing recorded scroll\n", .{case.case});
         return error.MissingScroll;

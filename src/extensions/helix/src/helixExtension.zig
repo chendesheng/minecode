@@ -100,6 +100,7 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const status = try api.window.createStatusEntry("helix.status", "Helix");
     state.status = status;
     api.disposables.add(status.disposable());
+    api.disposables.add(try api.editors.registerSelectionFormatter(formatSelection));
     api.disposables.add(try api.key_input.register(.{
         .context = state,
         .priority = .builtin_extension,
@@ -112,6 +113,14 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
         .callback = activeEditorChanged,
     }));
     state.updateStatus();
+}
+
+fn formatSelection(buffer: []u8, status: extension_api.SelectionStatus) []const u8 {
+    if (status.selections == 1)
+        return std.fmt.bufPrint(buffer, "1 sel  Ln {d}, Col {d}", .{ status.line, status.column }) catch "";
+    return std.fmt.bufPrint(buffer, "{d}/{d} sels  Ln {d}, Col {d}", .{
+        status.primary_index + 1, status.selections, status.line, status.column,
+    }) catch "";
 }
 
 fn activeEditorChanged(context: *anyopaque, _: ?ITextEditor) void {

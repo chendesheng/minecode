@@ -37,12 +37,8 @@ pub const change_encoding_command = "workbench.action.editor.changeEncoding";
 pub const change_eol_command = "workbench.action.editor.changeEOL";
 pub const change_language_mode_command = "workbench.action.editor.changeLanguageMode";
 
-pub const SelectionStatus = struct {
-    line: usize = 1,
-    column: usize = 1,
-    selections: usize = 0,
-    characters: usize = 0,
-};
+pub const SelectionStatus = @import("../../../common/editor.zig").SelectionStatus;
+const SelectionFormatter = @import("../../../common/editor.zig").SelectionFormatter;
 
 pub const IndentationStatus = struct {
     tab_size: usize = 4,
@@ -108,6 +104,7 @@ pub const EditorStatus = struct {
     encoding_accessor: ?EntryAccessor = null,
     eol_accessor: ?EntryAccessor = null,
     language_accessor: ?EntryAccessor = null,
+    selection_formatter: ?SelectionFormatter = null,
     selection_buf: [128]u8 = undefined,
     indentation_buf: [64]u8 = undefined,
     picker_arena: std.heap.ArenaAllocator,
@@ -348,8 +345,23 @@ pub const EditorStatus = struct {
         }
     }
 
+    /// A native extension may change the label while this contribution
+    /// retains ownership of the entry, visibility, command and subscriptions.
+    pub fn registerSelectionFormatter(self: *EditorStatus, formatter: SelectionFormatter) !IDisposable {
+        if (self.selection_formatter != null) return error.SelectionFormatterAlreadyRegistered;
+        self.selection_formatter = formatter;
+        if (self.target) |target| self.updateStatusElement(target, .selection);
+        return IDisposable.from(EditorStatus, self, clearSelectionFormatter);
+    }
+
+    fn clearSelectionFormatter(self: *EditorStatus) void {
+        self.selection_formatter = null;
+        if (self.target) |target| self.updateStatusElement(target, .selection);
+    }
+
     fn selectionLabel(self: *EditorStatus, status: SelectionStatus) []const u8 {
         if (status.selections == 0) return "";
+        if (self.selection_formatter) |formatter| return formatter(&self.selection_buf, status);
         if (status.selections == 1) {
             if (status.characters > 0) {
                 return std.fmt.bufPrint(
@@ -799,10 +811,6 @@ fn statusSelection(context: *anyopaque) SelectionStatus {
         );
     }
 
-    if (selections.len != 1) {
-        return .{ .selections = selections.len, .characters = characters };
-    }
-
     const selection = selections[0];
     const position = Position.init(selection.positionLineNumber, selection.positionColumn);
     const line = editor.model.getLineContent(position.lineNumber) catch null;
@@ -821,7 +829,8 @@ fn statusSelection(context: *anyopaque) SelectionStatus {
     return .{
         .line = display_line,
         .column = column,
-        .selections = 1,
+        .selections = selections.len,
+        .primary_index = selection.documentIndex(selections),
         .characters = characters,
     };
 }

@@ -214,3 +214,15 @@ test "capabilities keep upstream bit values" {
     try std.testing.expectEqual(@as(u32, 2), EditorInputCapabilities.Readonly);
     try std.testing.expectEqual(@as(u32, 16), EditorInputCapabilities.RequiresTrust);
 }
+
+/// Active editor position and selection summary for the status bar.
+pub const SelectionStatus = struct {
+    line: usize = 1,
+    column: usize = 1,
+    selections: usize = 0,
+    /// Index of the primary selection in document order. The editor puts it first.
+    primary_index: usize = 0,
+    characters: usize = 0,
+};
+
+pub const SelectionFormatter = *const fn (buffer: []u8, status: SelectionStatus) []const u8;
