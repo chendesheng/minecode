@@ -154,6 +154,19 @@ test "paint: wide glyph writes a continuation cell" {
     try std.testing.expectEqualStrings("中x", row);
 }
 
+test "paint: drawText clips negative rows after rounding to cell coordinates" {
+    const t = std.testing;
+    var doc = try dom.Document.init(t.allocator, .{ .cols = 8, .rows = 1 });
+    defer doc.deinit();
+    var grid = try CellGrid.init(t.allocator, 8, 1);
+    defer grid.deinit();
+    const clip = Rect.fromFloats(0, 0, 8, 1);
+    drawText(&doc, &grid, "中", 0, -0.75, .{}, false, clip);
+    try t.expectEqual(0, grid.cluster[0]);
+    drawText(&doc, &grid, "A", 0, -0.5, .{}, false, clip);
+    try t.expectEqual(@as(u32, 'A'), grid.cluster[0]);
+}
+
 test "paint: drawText clips ASCII runs at negative x and the clip edges" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{

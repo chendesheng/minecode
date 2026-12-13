@@ -841,8 +841,11 @@ fn drawLayoutText(
     clip: Rect,
 ) void {
     if (text.len == 0) return;
-    const row = y.snap();
-    if (row >= grid.rows) return;
+    // Scrolling can place text above the grid. snap() would clamp every
+    // negative row to zero, overwriting the first visible line.
+    const signed_row = y.round();
+    if (signed_row < 0 or signed_row >= grid.rows) return;
+    const row: usize = @intCast(signed_row);
     const clip_top = clip.y.snap();
     const clip_bottom = @min(grid.rows, clip.bottom().snap());
     if (row < clip_top or row >= clip_bottom) return;

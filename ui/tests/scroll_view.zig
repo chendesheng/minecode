@@ -52,6 +52,33 @@ test "scroll view clamps, translates and tracks a thumb" {
     try testing.expectEqual(@as(f64, 6), thumb_top);
 }
 
+test "scrolling past a long line leaves the first screen row clear for a shorter heading" {
+    const t = std.testing;
+    var window = try ui.Window.init(t.allocator, .{ .cols = 32, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var view: ScrollView = undefined;
+    try view.init(doc, root, .{ .width = doc.cols, .height = doc.rows, .content_height = 4 });
+    const content = view.contentNode();
+    const code = try content.appendChild(try doc.createElement(.pre));
+    _ = try code.appendText("an underline-ish style");
+    const heading = try content.appendChild(try doc.createElement(.h6));
+    _ = try heading.appendText("h6 Heading");
+    const paragraph = try content.appendChild(try doc.createElement(.p));
+    try paragraph.setStyle(.{ .margin = .{ .top = .{ .cells = 1 } } });
+    _ = try paragraph.appendText("After");
+
+    for ([_]usize{ 0, 1, 2, 1 }, [_][]const u8{ "an underline-ish style", "h6 Heading", "", "h6 Heading" }) |offset, expected| {
+        _ = view.scrollTo(offset);
+        try window.paintFrame();
+        const first = try window.grid().rowText(t.allocator, 0);
+        defer t.allocator.free(first);
+        try t.expectEqualStrings(expected, std.mem.trimEnd(u8, first, " "));
+    }
+}
+
 test "scroll view preserves offsets and recomputes thumbs across extent changes" {
     const testing = std.testing;
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 20 });
