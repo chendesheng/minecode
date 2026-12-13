@@ -1,0 +1,69 @@
+{
+  "case": "select_pair_inside_then_outer",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "]",
+    "m",
+    "a",
+    "("
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          8
+        ],
+        "text": "a (b [one] c) d"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            13
+          ],
+          "cursors": [
+            [
+              1,
+              13
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                3
+              ],
+              "head": [
+                1,
+                14
+              ]
+            }
+          ],
+          "text": "a (b [one] c) d"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

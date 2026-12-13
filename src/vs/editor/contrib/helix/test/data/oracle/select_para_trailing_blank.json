@@ -1,0 +1,66 @@
+{
+  "case": "select_para_trailing_blank",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "p"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          2,
+          1
+        ],
+        "text": "last char\n\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            10
+          ],
+          "cursors": [
+            [
+              1,
+              10
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                2,
+                1
+              ]
+            }
+          ],
+          "text": "last char\n\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

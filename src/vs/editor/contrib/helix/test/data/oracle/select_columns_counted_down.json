@@ -1,0 +1,95 @@
+{
+  "case": "select_columns_counted_down",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "2",
+    "l",
+    "2",
+    "C"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          2
+        ],
+        "text": "aBcdef\naBc\naBcdef\naBcdef\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            3,
+            4
+          ],
+          "cursors": [
+            [
+              1,
+              4
+            ],
+            [
+              2,
+              4
+            ],
+            [
+              3,
+              4
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 3,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                2
+              ],
+              "head": [
+                1,
+                5
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                2
+              ],
+              "head": [
+                3,
+                1
+              ]
+            },
+            {
+              "anchor": [
+                3,
+                2
+              ],
+              "head": [
+                3,
+                5
+              ]
+            }
+          ],
+          "text": "aBcdef\naBc\naBcdef\naBcdef\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

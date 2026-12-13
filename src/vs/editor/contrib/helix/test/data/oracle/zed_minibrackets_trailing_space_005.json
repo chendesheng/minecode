@@ -1,0 +1,66 @@
+{
+  "case": "zed_minibrackets_trailing_space_005",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "("
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          10
+        ],
+        "text": "(trailing whitespace          )"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            30
+          ],
+          "cursors": [
+            [
+              1,
+              30
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                2
+              ],
+              "head": [
+                1,
+                31
+              ]
+            }
+          ],
+          "text": "(trailing whitespace          )"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

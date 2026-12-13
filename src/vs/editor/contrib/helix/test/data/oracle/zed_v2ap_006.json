@@ -1,0 +1,67 @@
+{
+  "case": "zed_v2ap_006",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "2",
+    "m",
+    "a",
+    "p"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          2,
+          5
+        ],
+        "text": "The\nquick\n\nbrown\nfox"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            5,
+            3
+          ],
+          "cursors": [
+            [
+              5,
+              3
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                5,
+                4
+              ]
+            }
+          ],
+          "text": "The\nquick\n\nbrown\nfox"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

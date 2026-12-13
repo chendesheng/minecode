@@ -1,0 +1,66 @@
+{
+  "case": "zed_increment_bin_wrapping_and_padding_005",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "%",
+    "_",
+    "<C-a>",
+    "<C-a>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          72
+        ],
+        "text": "0b1111111111111111111111111111111111111111111111111111111111111111111111\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            73
+          ],
+          "cursors": [
+            [
+              1,
+              73
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                74
+              ]
+            }
+          ],
+          "text": "0b10000000000000000000000000000000000000000000000000000000000000000000001\n"
+        }
+      ]
+    }
+  ],
+  "width": 86
+}

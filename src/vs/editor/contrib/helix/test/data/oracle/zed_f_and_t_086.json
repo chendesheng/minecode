@@ -1,0 +1,66 @@
+{
+  "case": "zed_f_and_t_086",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "1",
+    "f",
+    "b"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          4,
+          1
+        ],
+        "text": "aaab b   bb aaabaaa\n    baaa bbb\n\nb\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            4,
+            1
+          ],
+          "cursors": [
+            [
+              4,
+              1
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                4,
+                1
+              ],
+              "head": [
+                4,
+                2
+              ]
+            }
+          ],
+          "text": "aaab b   bb aaabaaa\n    baaa bbb\n\nb\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

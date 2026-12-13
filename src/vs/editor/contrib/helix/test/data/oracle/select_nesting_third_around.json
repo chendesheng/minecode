@@ -1,0 +1,67 @@
+{
+  "case": "select_nesting_third_around",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "3",
+    "m",
+    "a",
+    "m"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          12
+        ],
+        "text": "x (a (b [thing] c) d) y"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            21
+          ],
+          "cursors": [
+            [
+              1,
+              21
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                3
+              ],
+              "head": [
+                1,
+                22
+              ]
+            }
+          ],
+          "text": "x (a (b [thing] c) d) y"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

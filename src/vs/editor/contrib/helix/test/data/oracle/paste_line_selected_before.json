@@ -1,0 +1,68 @@
+{
+  "case": "paste_line_selected_before",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "x",
+    "y",
+    "j",
+    "v",
+    "l",
+    "P"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "ab\ncd\nef\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            4,
+            1
+          ],
+          "cursors": [
+            [
+              4,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                3,
+                3
+              ],
+              "head": [
+                4,
+                2
+              ]
+            }
+          ],
+          "text": "ab\nab\ncd\nef\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

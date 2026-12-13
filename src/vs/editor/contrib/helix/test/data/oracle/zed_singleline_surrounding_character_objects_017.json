@@ -1,0 +1,66 @@
+{
+  "case": "zed_singleline_surrounding_character_objects_017",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "\""
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          4
+        ],
+        "text": "hello \"world\"!"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            4
+          ],
+          "cursors": [
+            [
+              1,
+              4
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                4
+              ],
+              "head": [
+                1,
+                5
+              ]
+            }
+          ],
+          "text": "hello \"world\"!"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

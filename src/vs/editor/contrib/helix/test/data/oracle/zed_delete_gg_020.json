@@ -1,0 +1,66 @@
+{
+  "case": "zed_delete_gg_020",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "g",
+    "g",
+    "d"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "\nbrown fox\njumps over\nthe lazy"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            1
+          ],
+          "cursors": [
+            [
+              1,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                2
+              ]
+            }
+          ],
+          "text": "brown fox\njumps over\nthe lazy"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

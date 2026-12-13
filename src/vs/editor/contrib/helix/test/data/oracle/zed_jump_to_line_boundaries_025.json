@@ -1,0 +1,65 @@
+{
+  "case": "zed_jump_to_line_boundaries_025",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "g",
+    "h"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          2,
+          1
+        ],
+        "text": "The quick\nbrown"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            1
+          ],
+          "cursors": [
+            [
+              2,
+              1
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                2,
+                1
+              ],
+              "head": [
+                2,
+                2
+              ]
+            }
+          ],
+          "text": "The quick\nbrown"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -1,0 +1,99 @@
+{
+  "case": "select_matches_wrap",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "/",
+    "o",
+    "n",
+    "e",
+    "<CR>",
+    "v",
+    "n",
+    "n",
+    "n"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "one two one two one"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            11
+          ],
+          "cursors": [
+            [
+              1,
+              3
+            ],
+            [
+              1,
+              11
+            ],
+            [
+              1,
+              19
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 3,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                4
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                9
+              ],
+              "head": [
+                1,
+                12
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                17
+              ],
+              "head": [
+                1,
+                20
+              ]
+            }
+          ],
+          "text": "one two one two one"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

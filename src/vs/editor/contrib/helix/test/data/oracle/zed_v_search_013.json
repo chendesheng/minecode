@@ -1,0 +1,80 @@
+{
+  "case": "zed_v_search_013",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "/",
+    "a",
+    "<CR>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          6
+        ],
+        "text": "a a a a a a"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            7
+          ],
+          "cursors": [
+            [
+              1,
+              6
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 2,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                6
+              ],
+              "head": [
+                1,
+                7
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                7
+              ],
+              "head": [
+                1,
+                8
+              ]
+            }
+          ],
+          "text": "a a a a a a"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

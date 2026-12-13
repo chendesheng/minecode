@@ -1,0 +1,66 @@
+{
+  "case": "select_utf8_forward_count",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "2",
+    "f",
+    "海"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "a海b山c海\nz海c\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            10
+          ],
+          "cursors": [
+            [
+              1,
+              10
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                13
+              ]
+            }
+          ],
+          "text": "a海b山c海\nz海c\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -407,6 +407,12 @@ and clipped separately on each row. The Vim cassette harness compares
 both logical endpoints and the ranges stored by the editor.
 
 Helix and Vim key sequences are tested primarily through reference cassettes.
+The Helix corpus reuses selected Vim seeds with Helix-specific commands and
+independently captured selection endpoints. The host stores the primary
+selection first. Helix rotation, register paste and sequential numeric edits
+use document order and preserve the primary index across that conversion.
+Normal-mode paste selects the inserted ranges, while Select-mode paste maps
+the original ranges through the edits.
 Native Helix tests cover editor integration such as bare cursor positions,
 fresh undo history, clipboard state, wrapped lines, comment tokens and
 command dispatch. The remaining

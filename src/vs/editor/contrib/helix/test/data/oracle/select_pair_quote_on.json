@@ -1,0 +1,66 @@
+{
+  "case": "select_pair_quote_on",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "\""
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          4
+        ],
+        "text": "\"a \"word\" b\" x"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            4
+          ],
+          "cursors": [
+            [
+              1,
+              4
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                4
+              ],
+              "head": [
+                1,
+                5
+              ]
+            }
+          ],
+          "text": "\"a \"word\" b\" x"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

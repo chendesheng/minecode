@@ -129,7 +129,8 @@ Motions (normal mode replaces the selection; select mode extends it):
 - `w`, `b`, `e`, `W`, `B`, `E`.
 - `f`/`F`/`t`/`T` across the whole document, selecting from the block
   cursor. `f`/`F` include the match; `t`/`T` exclude it and skip an
-  immediately adjacent match. `Alt-.` repeats the last find or diagnostic
+  immediately adjacent match. If there are too few matches for the count,
+  the selection stays unchanged. `Alt-.` repeats the last find or diagnostic
   motion. Finds retain their count and extend behavior. Matching brackets
   with `mm` leaves the previous repeatable motion intact.
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
@@ -144,7 +145,9 @@ Motions (normal mode replaces the selection; select mode extends it):
 
 Selection manipulation:
 
-- `v` toggles select (extend) mode.
+- `v` toggles select (extend) mode. At an empty EOF cursor in a nonempty
+  document, entering Select mode selects the preceding grapheme. Extending
+  vertically onto the empty line after a final newline keeps the old range.
 - `x` selects the current line and repeated `x` extends down. `X` extends to
   whole-line bounds including the break. `Alt-x` drops partial lines at the
   ends of a multiline selection and leaves a single line alone. `%` selects
@@ -153,7 +156,7 @@ Selection manipulation:
   forward selection.
 - `,` keeps the primary selection; `Alt-,` removes it.
 - `C`/`Alt-C` copy the selection to the next/previous line.
-- `(`/`)` rotate the primary selection by the given count.
+- `(`/`)` rotate the primary selection in document order by the given count.
 - `K`/`Alt-K` keep/remove selections matching a regex prompt; `&` aligns the
   selections by cursor column; `Alt-(`/`Alt-)` rotate selection contents in
   groups of the given count.
@@ -171,6 +174,10 @@ Changes:
   `~`, `` ` ``, `Alt-``. `r` accepts Enter and Tab, replaces every grapheme of
   a multi-line selection and is a no-op for an empty selection. Register
   commands leave select mode and return to normal.
+  In Normal mode `p` and `P` select the pasted text in the original direction.
+  In Select mode they keep the original selection mapped through the edit.
+  Paste is linewise when any register fragment ends in a line ending.
+  Pasting at EOF preserves the fragment without adding a newline.
 - `i`, `a`, `I`, `A`, `o`, `O`; `.` replays the command that entered insert
   mode followed by the typed insert text (including `c`, `a`, `A` and
   `o`/`O`), and honors a count; `u`/`U` undo/redo; `Ctrl-R` is a TUI redo
@@ -187,7 +194,9 @@ Changes:
 - `Ctrl-a`/`Ctrl-x` increment/decrement a number when the whole selection is
   that number; surrounding text makes the command a no-op like the reference.
   Decimal, `0x`/`0o`/`0b` integers, `_` separators, zero padding, signs and
-  saturation are supported.
+  saturation are supported. Prefix either command with `"#` to increase the
+  amount by one for each selection in document order. For example, applying
+  `"#2<C-a>` to three selected zeros gives `2`, `3`, `4`.
 - `Ctrl-c` toggles line comments.
 - `g.` jumps to the end of the last change in the current undo-stack revision,
   including after undo. `gw` is editor-only word hints: two-character labels
@@ -252,12 +261,14 @@ service, the registers fall back to the internal unnamed/named storage.
   simple bracket or quote surround, and `mi`/`ma` select inside/around a
   text object. Text objects are `w`/`W` (word/WORD), `p` (paragraph), a
   specified bracket or quote (`(`, `[`, `{`, `"`, `'`, `` ` ``), or `m`
-  for the closest surround pair. `mip` includes the paragraph's final line
-  break. Bracket matching and bracket text objects use
-  the editor's token-aware bracket-pair AST, so they follow the language's
-  configured bracket pairs and skip brackets inside comments and strings.
-  `<`/`>` is available only when the language configuration declares it
-  (plaintext declares `()[]{}`). Tree-sitter-only objects (`f`, `t`, `a`, `c`,
+  for the closest surround pair. Pair objects preserve selection direction.
+  Use `2mim` for the next enclosing pair or `2map` for two paragraphs.
+  `mip` includes the paragraph's final line break. Lines containing only
+  spaces or tabs remain part of the paragraph. Bracket matching and bracket
+  text objects use the editor's token-aware bracket-pair AST for configured
+  pairs and skip brackets inside comments and strings.
+  Explicit pair objects also support plain-text delimiters such as `<`/`>`
+  outside the language configuration. Tree-sitter-only objects (`f`, `t`, `a`, `c`,
   `T`, `g`, `x`) report that the grammar object is unavailable.
 - `z` and `Z` view mode: `zc`/`zz` center, `zt` top, `zb` bottom, `zj`/`zk`
   scroll one line, `Ctrl-d`/`Ctrl-u`/`Ctrl-f`/`Ctrl-b`, `Backspace` and

@@ -1,0 +1,65 @@
+{
+  "case": "zed_jump_to_first_non_whitespace_018",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "g",
+    "s"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          4
+        ],
+        "text": "    \nThe quick"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            4
+          ],
+          "cursors": [
+            [
+              1,
+              4
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                4
+              ],
+              "head": [
+                1,
+                5
+              ]
+            }
+          ],
+          "text": "    \nThe quick"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

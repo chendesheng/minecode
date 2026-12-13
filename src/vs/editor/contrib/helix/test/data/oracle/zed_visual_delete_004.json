@@ -1,0 +1,64 @@
+{
+  "case": "zed_visual_delete_004",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "w"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          11
+        ],
+        "text": "The quick brown"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            15
+          ],
+          "cursors": [
+            [
+              1,
+              15
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                11
+              ],
+              "head": [
+                1,
+                16
+              ]
+            }
+          ],
+          "text": "The quick brown"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -1,0 +1,67 @@
+{
+  "case": "select_para_counted_around",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "2",
+    "m",
+    "a",
+    "p"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "one\n\ntwo\n\nthree"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            4,
+            1
+          ],
+          "cursors": [
+            [
+              4,
+              1
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                5,
+                1
+              ]
+            }
+          ],
+          "text": "one\n\ntwo\n\nthree"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -196,6 +196,7 @@ const SurroundState = struct {
 };
 
 const PendingEdit = struct {
+    reverse_selection: bool = false,
     range: Range,
     text: []const u8,
 };
@@ -1236,12 +1237,9 @@ pub const HelixEngine = struct {
             const selections = try self.allocator.alloc(Selection, edits.len);
             defer self.allocator.free(selections);
             for (selections, 0..) |*selection, index| {
-                selection.* = Selection.init(
-                    starts[index].lineNumber,
-                    starts[index].column,
-                    ends[index].lineNumber,
-                    ends[index].column,
-                );
+                const anchor = if (edits[index].reverse_selection) ends[index] else starts[index];
+                const head = if (edits[index].reverse_selection) starts[index] else ends[index];
+                selection.* = Selection.init(anchor.lineNumber, anchor.column, head.lineNumber, head.column);
             }
             try self.setSelections(selections);
         } else {
@@ -1464,7 +1462,11 @@ pub const HelixEngine = struct {
 
         switch (char) {
             'v' => {
-                self.mode = if (self.mode == .select) .normal else .select;
+                if (self.mode == .select) {
+                    self.mode = .normal;
+                } else {
+                    try self.enterSelectMode();
+                }
                 self.minor_select = false;
                 return true;
             },
@@ -1739,6 +1741,9 @@ pub const HelixEngine = struct {
                 @min(cursor.lineNumber + steps, line_count)
             else
                 @max(cursor.lineNumber -| steps, 1);
+            // Helix movement::move_vertically keeps the original range when
+            // extending onto the empty line after a final line ending.
+            if (extend and target_line == line_count and self.lineMaxColumn(target_line) == 1) continue;
             if (target_line != cursor.lineNumber) {
                 const target_column = @min(current_column, self.lineMaxColumn(target_line));
                 const target = self.editor.model.getOffsetAt(Position.init(target_line, target_column));
@@ -1926,8 +1931,9 @@ pub const HelixEngine = struct {
                 if (codepointAt(text.items, adjacent) == char) remaining +|= 1;
             }
             while (remaining > 0) : (remaining -= 1) {
-                found = findCharOffset(text.items, search_start, encoded[0..len], forward) orelse break;
-                search_start = found.? + (if (forward) len else 0);
+                found = findCharOffset(text.items, search_start, encoded[0..len], forward);
+                const match = found orelse break;
+                search_start = match + (if (forward) len else 0);
             }
             const target_offset = found orelse {
                 updated[index] = selection;
@@ -2200,6 +2206,26 @@ pub const HelixEngine = struct {
         try self.setNormalizedSelections(updated);
     }
 
+    // commands::select_mode widens an empty EOF point to the last grapheme.
+    fn enterSelectMode(self: *HelixEngine) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const end = self.modelLength();
+        for (selections) |*selection| {
+            const range = self.selectionRange(selection.*);
+            if (!range.isEmpty() or range.head != end or end == 0) continue;
+            var text = try TextReader.init(self.editor.model);
+            defer text.deinit();
+            selection.* = self.selectionFromRange(.{
+                .anchor = try helixSelection.readerPrevBoundary(&text, end),
+                .head = end,
+            });
+            try self.setNormalizedSelections(selections);
+            break;
+        }
+        self.mode = .select;
+    }
+
     fn flipSelections(self: *HelixEngine) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2246,23 +2272,38 @@ pub const HelixEngine = struct {
         try self.setNormalizedSelections(selections[1..]);
     }
 
+    // The host puts the primary selection first. Helix indexes selections
+    // in document order, keeping the primary index separately.
+    fn documentOrder(selections: []Selection) usize {
+        if (selections.len < 2) return 0;
+        const primary = selections[0].getStartPosition();
+        const lessThan = struct {
+            fn call(_: void, a: Selection, b: Selection) bool {
+                return a.getStartPosition().isBefore(b.getStartPosition());
+            }
+        }.call;
+        std.mem.sort(Selection, selections, {}, lessThan);
+        for (selections, 0..) |selection, i| {
+            if (!selection.getStartPosition().isBefore(primary)) return i;
+        }
+        unreachable;
+    }
+
+    fn primaryFirst(comptime T: type, items: []T, index: usize) void {
+        if (index == 0) return;
+        const primary = items[index];
+        std.mem.copyBackwards(T, items[1 .. index + 1], items[0..index]);
+        items[0] = primary;
+    }
+
     fn rotatePrimary(self: *HelixEngine, forward: bool, count: usize) !void {
-        // Selection order carries Helix's primary selection, so this command
-        // must not sort the selections the way normalization does.
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len <= 1) return;
-        const step = @max(count, 1) % selections.len;
-        const rotated = try self.allocator.alloc(Selection, selections.len);
-        defer self.allocator.free(rotated);
-        for (0..selections.len) |index| {
-            const source = if (forward)
-                (index + step) % selections.len
-            else
-                (index + selections.len - step) % selections.len;
-            rotated[index] = selections[source];
-        }
-        try self.setSelections(rotated);
+        const current = documentOrder(selections);
+        const step = if (forward) count % selections.len else selections.len -| count;
+        primaryFirst(Selection, selections, (current + step) % selections.len);
+        try self.setSelections(selections);
     }
 
     fn isLinewiseRange(self: *HelixEngine, selection: Selection) bool {
@@ -2588,39 +2629,42 @@ pub const HelixEngine = struct {
             owned.deinit(self.allocator);
         }
 
+        // commands::paste_impl treats all entries as linewise if any
+        // fragment ends in a line ending. Paste the fragments verbatim at EOF.
+        const linewise = for (register.entries.items) |entry| {
+            if (hasTrailingLineEnding(entry.text)) break true;
+        } else false;
+        const primary = documentOrder(normalized);
+        try owned.ensureTotalCapacity(self.allocator, normalized.len);
         for (normalized, 0..) |selection, index| {
-            const entry = register.entries.items[if (register.entries.items.len == 1) 0 else @min(index, register.entries.items.len - 1)];
-            const range = try self.effectiveRange(selection);
+            const entry = register.entries.items[@min(index, register.entries.items.len - 1)];
             const repeated = try self.repeatText(entry.text, count);
-            if (entry.linewise) {
+            owned.appendAssumeCapacity(repeated);
+            const range = self.selectionRange(selection);
+            const offset = if (linewise) blk: {
                 const lines = helixSelection.lineRange(selection);
-                const start_line = lines.first;
-                const end_line = lines.last;
-                const text = if (after and end_line < self.editor.model.getLineCount())
-                    try self.withTrailingNewline(repeated, true, false)
-                else if (after)
-                    try self.withTrailingNewline(repeated, true, true)
-                else
-                    try self.withTrailingNewline(repeated, true, false);
-                self.allocator.free(repeated);
-                try owned.append(self.allocator, text);
-                const position = if (after)
-                    if (end_line < self.editor.model.getLineCount())
-                        Position.init(end_line + 1, 1)
-                    else
-                        Position.init(end_line, self.lineMaxColumn(end_line))
-                else
-                    Position.init(start_line, 1);
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text });
-            } else {
-                try owned.append(self.allocator, repeated);
-                const position = if (after)
-                    (if (range.isEmpty()) try self.positionAfter(selection.getPosition()) else range.endPosition())
-                else
-                    selection.getStartPosition();
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = repeated });
-            }
+                break :blk self.lineStartOffset(if (after) lines.last + 1 else lines.first);
+            } else if (after) range.upper() else range.from();
+            const position = self.editor.model.getPositionAt(offset);
+            try edits.append(.{
+                .range = Range.fromPositions(position, position),
+                .text = repeated,
+                .reverse_selection = !range.forward(),
+            });
         }
+        // Normal mode selects the pasted text. Select mode maps the
+        // original directed ranges through the insertion transaction.
+        if (self.mode == .select) {
+            const changes = try self.allocator.alloc(helixSelection.Change, edits.items.len);
+            defer self.allocator.free(changes);
+            for (edits.items, changes) |edit, *change| {
+                const start = self.editor.model.getOffsetAt(edit.range.startPosition());
+                change.* = .{ .start = start, .end = start, .inserted_len = edit.text.len };
+            }
+            primaryFirst(Selection, normalized, primary);
+            return self.applyMappedEdits(normalized, edits.items, changes);
+        }
+        primaryFirst(PendingEdit, edits.items, primary);
         if (edits.items.len == 0) return;
         self.beginUndoGroup();
         defer self.endUndoGroup();
@@ -2635,10 +2679,9 @@ pub const HelixEngine = struct {
         return output;
     }
 
-    fn withTrailingNewline(self: *HelixEngine, text: []const u8, trailing: bool, leading: bool) ![]u8 {
+    fn withTrailingNewline(self: *HelixEngine, text: []const u8, trailing: bool) ![]u8 {
         var output: std.ArrayList(u8) = .empty;
         errdefer output.deinit(self.allocator);
-        if (leading) try output.append(self.allocator, '\n');
         try output.appendSlice(self.allocator, text);
         if (trailing and (output.items.len == 0 or output.items[output.items.len - 1] != '\n')) {
             try output.append(self.allocator, '\n');
@@ -2672,7 +2715,7 @@ pub const HelixEngine = struct {
                 range = try self.linewiseRange(lines.first, lines.last - lines.first + 1);
             }
             const repeated = try self.repeatText(entry.text, count);
-            const text = try self.withTrailingNewline(repeated, entry.linewise, false);
+            const text = try self.withTrailingNewline(repeated, entry.linewise);
             self.allocator.free(repeated);
             try owned.append(self.allocator, text);
             try edits.append(.{ .range = range, .text = text });
@@ -4220,36 +4263,28 @@ pub const HelixEngine = struct {
 
         const updated = try self.allocator.alloc(Selection, normalized.len);
         defer self.allocator.free(updated);
+        const count = self.takeCount();
         var found = false;
-        for (normalized, 0..) |selection, index| {
+        for (normalized, updated) |selection, *result| {
+            result.* = selection;
             const cursor = self.selectionCursor(selection);
-            const range = try self.textObjectRange(around, char, cursor) orelse {
-                updated[index] = selection;
-                continue;
-            };
-            updated[index] = Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+            if (char == 'p') {
+                result.* = self.paragraphObject(around, cursor, count);
+            } else {
+                const word = char == 'w' or char == 'W';
+                const object = if (word)
+                    try self.wordObject(around, char == 'W', cursor)
+                else
+                    try self.pairObject(around, @intCast(char), selection, count);
+                const range = object orelse continue;
+                result.* = if (!word and !self.selectionRange(selection).forward())
+                    Selection.init(range.endLineNumber, range.endColumn, range.startLineNumber, range.startColumn)
+                else
+                    Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+            }
             found = true;
         }
         if (found) try self.setNormalizedSelections(updated);
-    }
-
-    fn textObjectRange(self: *HelixEngine, around: bool, char: u21, cursor: Position) !?Range {
-        return switch (char) {
-            'w' => try self.wordObject(around, false, cursor),
-            'W' => try self.wordObject(around, true, cursor),
-            'p' => try self.paragraphObject(around, cursor),
-            '(' => try self.bracketObject(around, "(", ")", cursor),
-            ')' => try self.bracketObject(around, "(", ")", cursor),
-            '[' => try self.bracketObject(around, "[", "]", cursor),
-            ']' => try self.bracketObject(around, "[", "]", cursor),
-            '{' => try self.bracketObject(around, "{", "}", cursor),
-            '}' => try self.bracketObject(around, "{", "}", cursor),
-            '<' => try self.bracketObject(around, "<", ">", cursor),
-            '>' => try self.bracketObject(around, "<", ">", cursor),
-            '"', '\'', '`' => try self.quoteObject(around, @intCast(char), cursor),
-            'm' => try self.closestSurround(around, cursor),
-            else => null,
-        };
     }
 
     fn wordObject(self: *HelixEngine, around: bool, big: bool, cursor: Position) !?Range {
@@ -4331,56 +4366,83 @@ pub const HelixEngine = struct {
         }
     }
 
-    fn paragraphObject(self: *HelixEngine, around: bool, cursor: Position) !?Range {
-        const line_count = self.editor.model.getLineCount();
-        const current = @min(cursor.lineNumber, line_count);
-        const blank = try self.isBlankLine(current);
-        var start = current;
-        while (start > 1 and (try self.isBlankLine(start - 1)) == blank) start -= 1;
-        var end = current;
-        while (end < line_count and (try self.isBlankLine(end + 1)) == blank) end += 1;
+    // textobject::textobject_paragraph uses rope_is_line_ending. A bare
+    // line ending and the empty slice at EOF qualify, spaces and tabs do not.
+    fn paragraphLineEmpty(self: *HelixEngine, line: usize) bool {
+        return self.lineMaxColumn(line) == 1;
+    }
 
-        if (around and !blank) {
-            var extra = end;
-            while (extra < line_count and (try self.isBlankLine(extra + 1))) extra += 1;
-            if (extra > end) {
-                end = extra;
-            } else {
-                while (start > 1 and (try self.isBlankLine(start - 1))) start -= 1;
+    fn previousParagraphStart(self: *HelixEngine, start: usize) usize {
+        var line = start;
+        while (line > 1 and self.paragraphLineEmpty(line - 1)) line -= 1;
+        while (line > 1 and !self.paragraphLineEmpty(line - 1)) line -= 1;
+        return line;
+    }
+
+    fn paragraphObject(self: *HelixEngine, around: bool, cursor: Position, count: usize) Selection {
+        const last = self.editor.model.getLineCount();
+        var line = cursor.lineNumber;
+        // Helix 25.07.1 checks the preceding line for both transitions.
+        const previous = self.paragraphLineEmpty(@max(line - 1, 1));
+        const current = self.paragraphLineEmpty(line);
+        var start = line + @as(usize, @intFromBool(previous != current));
+        if (current and !previous) {
+            // The cursor is on the paragraph's terminating blank line.
+            line += 1;
+        } else {
+            start = self.previousParagraphStart(start);
+        }
+        var done: usize = 0;
+        for (0..count) |_| {
+            if (line > last) break;
+            const first = line;
+            while (line <= last and !self.paragraphLineEmpty(line)) line += 1;
+            if (line != first) done += 1;
+            while (line <= last and self.paragraphLineEmpty(line)) line += 1;
+        }
+        if (done != count and line > last) start = self.previousParagraphStart(start);
+        if (!around) {
+            while (line > 1 and self.paragraphLineEmpty(line - 1)) line -= 1;
+        }
+        return self.selectionFromRange(.{ .anchor = self.lineStartOffset(start), .head = self.lineStartOffset(line) });
+    }
+
+    fn pairObject(self: *HelixEngine, around: bool, char: u8, selection: Selection, count: usize) !?Range {
+        const cursor = self.selectionCursor(selection);
+        if (char == 'm') return self.closestSurround(around, cursor, count);
+        const pair = surroundPair(char);
+        if (pair.open != pair.close) {
+            if (try bracket_text_objects.ofType(self.editor.model, cursor, &.{pair.open}, &.{pair.close})) |inner| {
+                const result = try self.enclosingPair(inner, count, char) orelse return null;
+                return if (around) result.around() else result.inside();
             }
         }
-
-        // textobject_paragraph ends at the start of the next line. The
-        // inner object excludes blank lines, keeping its final line break.
-        if (end < line_count) return Range.init(start, 1, end + 1, 1);
-        return Range.init(start, 1, end, self.lineMaxColumn(end));
-    }
-
-    fn isBlankLine(self: *HelixEngine, line: usize) !bool {
-        const content = try self.editor.model.getLineContent(line);
-        defer content.deinit();
-        for (content.items) |byte| {
-            if (byte != ' ' and byte != '\t') return false;
-        }
-        return true;
-    }
-
-    fn bracketObject(self: *HelixEngine, around: bool, open_text: []const u8, close_text: []const u8, cursor: Position) !?Range {
-        if (try bracket_text_objects.ofType(self.editor.model, cursor, open_text, close_text)) |pair| {
-            return if (around) pair.around() else pair.inside();
-        }
-        // The editor's bracket-pair configuration does not know every pair
-        // Helix accepts (notably `<`/`>`); fall back to the plain-text pair
-        // search used by the surround commands.
-        if (open_text.len != 1 or close_text.len != 1) return null;
+        // Plain-text fallback for quotes and pairs outside the language
+        // configuration, shared with the delete/replace surround commands.
         var value = try self.modelValue();
         defer value.deinit();
-        const offset = self.editor.model.getOffsetAt(cursor);
-        const pair = try self.findSurroundOffsets(value.items, .{ .anchor = offset, .head = offset }, open_text[0]) orelse return null;
-        if (pair.open >= pair.close) return null;
-        const start = self.editor.model.getPositionAt(if (around) pair.open else pair.open + 1);
-        const end = self.editor.model.getPositionAt(if (around) pair.close + 1 else pair.close);
-        return Range.fromPositions(start, end);
+        const offsets = try self.findSurroundOffsets(value.items, self.selectionRange(selection), char, count) orelse return null;
+        const start = if (around) offsets.open else helixSelection.nextGraphemeBoundary(value.items, offsets.open);
+        const end = if (around) helixSelection.nextGraphemeBoundary(value.items, offsets.close) else offsets.close;
+        return Range.fromPositions(self.editor.model.getPositionAt(start), self.editor.model.getPositionAt(end));
+    }
+
+    fn enclosingPair(self: *HelixEngine, inner: bracket_text_objects.Pair, count: usize, char: ?u8) !?bracket_text_objects.Pair {
+        var pair = inner;
+        var remaining = count;
+        while (remaining > 1) {
+            const outside = pair.open.getStartPosition();
+            const parent = self.editor.model.bracketPairs().findEnclosingBrackets(outside, null) orelse return null;
+            if (!parent[0].getStartPosition().isBefore(outside)) return null;
+            pair = .{ .open = parent[0], .close = parent[1] };
+            if (char) |ch| {
+                const content = try self.editor.model.getValueInRange(pair.open, null);
+                defer content.deinit();
+                if (!std.mem.eql(u8, content.items, &.{surroundPair(ch).open})) continue;
+            }
+            remaining -= 1;
+        }
+        return pair;
     }
 
     fn quoteObject(self: *HelixEngine, around: bool, quote: u8, cursor: Position) !?Range {
@@ -4439,7 +4501,7 @@ pub const HelixEngine = struct {
         );
     }
 
-    fn closestSurround(self: *HelixEngine, around: bool, cursor: Position) !?Range {
+    fn closestSurround(self: *HelixEngine, around: bool, cursor: Position, count: usize) !?Range {
         var best_outer: ?Range = null;
         var best_inner: ?Range = null;
         var best_span: usize = std.math.maxInt(usize);
@@ -4466,7 +4528,14 @@ pub const HelixEngine = struct {
             best_inner = inner;
             best_span = span;
         }
-        return if (around) best_outer else best_inner;
+        if (count == 1) return if (around) best_outer else best_inner;
+        const outer = best_outer orelse return null;
+        const inner = best_inner orelse return null;
+        const pair = try self.enclosingPair(.{
+            .open = Range.fromPositions(outer.startPosition(), inner.startPosition()),
+            .close = Range.fromPositions(inner.endPosition(), outer.endPosition()),
+        }, count, null) orelse return null;
+        return if (around) pair.around() else pair.inside();
     }
 
     fn handleViewKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -4927,55 +4996,23 @@ pub const HelixEngine = struct {
     /// saturation. The whole selected fragment must be the number.
     fn incrementText(allocator: Allocator, text: []const u8, amount: i64) !?[]u8 {
         if (text.len == 0 or text[0] == '_' or text[text.len - 1] == '_') return null;
-        var radix: u8 = 10;
-        var index: usize = 0;
-        var negative = false;
-        if (text[0] == '-') {
-            negative = true;
-            index = 1;
-        }
-        if (text.len >= index + 2 and text[index] == '0') {
-            switch (text[index + 1]) {
-                'x' => {
-                    radix = 16;
-                    index += 2;
-                    negative = false;
-                },
-                'o' => {
-                    radix = 8;
-                    index += 2;
-                    negative = false;
-                },
-                'b' => {
-                    radix = 2;
-                    index += 2;
-                    negative = false;
-                },
-                else => {},
-            }
-        }
-        if (index >= text.len) return null;
-
+        const radix: u8 = if (text.len >= 2 and text[0] == '0') switch (text[1]) {
+            'x' => 16,
+            'o' => 8,
+            'b' => 2,
+            else => 10,
+        } else 10;
+        const prefix_len: usize = if (radix == 10) 0 else 2;
         var digits: std.ArrayList(u8) = .empty;
         defer digits.deinit(allocator);
         var separators: std.ArrayList(usize) = .empty;
         defer separators.deinit(allocator);
-        var rtl: usize = 0;
-        for (text[index..]) |byte| {
+        for (text[prefix_len..], prefix_len..) |byte, i| {
             if (byte == '_') {
-                try separators.append(allocator, rtl);
-                continue;
+                try separators.append(allocator, text.len - i - 1);
+            } else {
+                try digits.append(allocator, byte);
             }
-            const valid = switch (radix) {
-                2 => byte == '0' or byte == '1',
-                8 => byte >= '0' and byte <= '7',
-                10 => std.ascii.isDigit(byte),
-                16 => std.ascii.isHex(byte),
-                else => false,
-            };
-            if (!valid) return null;
-            try digits.append(allocator, byte);
-            rtl += 1;
         }
         if (digits.items.len == 0) return null;
 
@@ -4983,39 +5020,32 @@ pub const HelixEngine = struct {
         defer body.deinit(allocator);
         if (radix == 10) {
             const parsed = std.fmt.parseInt(i128, digits.items, 10) catch return null;
-            const signed: i128 = if (negative) -parsed else parsed;
             var buffer: [64]u8 = undefined;
-            const incremented = std.math.add(i128, signed, @as(i128, amount)) catch
-                (if (amount > 0) @as(i128, std.math.maxInt(i128)) else @as(i128, std.math.minInt(i128)));
+            const incremented = parsed +| @as(i128, amount);
             const rendered = std.fmt.bufPrint(&buffer, "{d}", .{incremented}) catch return null;
             var digit_part = rendered;
             if (digit_part.len > 0 and digit_part[0] == '-') {
                 try body.append(allocator, '-');
                 digit_part = digit_part[1..];
             }
-            // Preserve zero padding such as `007`.
-            const pad = if (digits.items.len > digit_part.len) digits.items.len - digit_part.len else 0;
-            try body.appendNTimes(allocator, '0', pad);
+            // Helix preserves decimal width only for explicitly padded numbers.
+            if (digits.items[0] == '0' or std.mem.startsWith(u8, digits.items, "-0")) {
+                const width = digits.items.len -| @as(usize, @intFromBool(parsed < 0)) -| separators.items.len;
+                try body.appendNTimes(allocator, '0', width -| digit_part.len);
+            }
             try body.appendSlice(allocator, digit_part);
         } else {
             const parsed = std.fmt.parseInt(u128, digits.items, radix) catch return null;
-            const signed: i128 = std.math.cast(i128, parsed) orelse return null;
-            const incremented = std.math.add(i128, signed, amount) catch std.math.maxInt(i128);
-            const value: u128 = if (incremented < 0) 0 else @intCast(incremented);
-            const prefix: []const u8 = switch (radix) {
-                2 => "0b",
-                8 => "0o",
-                16 => "0x",
-                else => unreachable,
-            };
-            try body.appendSlice(allocator, prefix);
+            const signed: i128 = @bitCast(parsed);
+            const value: u128 = @intCast(@max(0, signed +| @as(i128, amount)));
+            try body.appendSlice(allocator, text[0..prefix_len]);
             var lower: usize = 0;
             var upper: usize = 0;
             for (digits.items) |byte| {
                 if (std.ascii.isLower(byte)) lower += 1;
                 if (std.ascii.isUpper(byte)) upper += 1;
             }
-            var rendered_buffer: [64]u8 = undefined;
+            var rendered_buffer: [128]u8 = undefined;
             const rendered = switch (radix) {
                 2 => std.fmt.bufPrint(&rendered_buffer, "{b}", .{value}) catch return null,
                 8 => std.fmt.bufPrint(&rendered_buffer, "{o}", .{value}) catch return null,
@@ -5025,17 +5055,27 @@ pub const HelixEngine = struct {
                     std.fmt.bufPrint(&rendered_buffer, "{x}", .{value}) catch return null,
                 else => unreachable,
             };
-            const pad = if (digits.items.len > rendered.len) digits.items.len - rendered.len else 0;
+            const pad = digits.items.len -| rendered.len;
             try body.appendNTimes(allocator, '0', pad);
             try body.appendSlice(allocator, rendered);
         }
 
-        // Restore the original right-to-left separator positions.
-        for (separators.items) |digit_index| {
-            const rtl_index = digits.items.len - digit_index;
-            if (rtl_index >= body.items.len) continue;
-            const position = body.items.len - rtl_index;
-            if (position > 0 and position < body.items.len) try body.insert(allocator, position, '_');
+        // Restore separators from right to left, then extend the leftmost
+        // grouping when a carry adds digits (helix-core/increment/integer.rs).
+        const offsets = separators.items;
+        var remaining = offsets.len;
+        while (remaining > 0) {
+            remaining -= 1;
+            const offset = offsets[remaining];
+            if (offset < body.items.len) try body.insert(allocator, body.items.len - offset, '_');
+        }
+        if (body.items.len > text.len and offsets.len != 0) {
+            const spacing = if (offsets.len > 1) offsets[0] - offsets[1] - 1 else offsets[0];
+            var first = std.mem.indexOfScalar(u8, body.items, '_') orelse body.items.len;
+            while (spacing != 0 and first > prefix_len + spacing) {
+                first -= spacing;
+                try body.insert(allocator, first, '_');
+            }
         }
         return try body.toOwnedSlice(allocator);
     }
@@ -5054,22 +5094,39 @@ pub const HelixEngine = struct {
             for (owned.items) |text| self.allocator.free(text);
             owned.deinit(self.allocator);
         }
-        const amount = delta * @as(i64, @intCast(@max(count, 1)));
-        for (normalized) |selection| {
-            const range = try self.effectiveRange(selection);
-            // Helix increments the selected text only; an empty or non-numeric
-            // selection is a no-op instead of scanning around the cursor.
-            if (range.isEmpty()) continue;
-            const text = try self.rangeText(range);
+        try owned.ensureTotalCapacity(self.allocator, normalized.len);
+        // commands::increment_impl counts every range in document order,
+        // including non-numeric ranges that only need their positions mapped.
+        const step: i64 = if (self.takeRegister() == '#') delta else 0;
+        var amount = delta * @as(i64, @intCast(@max(count, 1)));
+        const primary = documentOrder(normalized);
+        const ranges = try self.allocator.alloc(helixSelection.Range, normalized.len);
+        defer self.allocator.free(ranges);
+        var old_end: usize = 0;
+        var new_end: usize = 0;
+        for (normalized, ranges) |selection, *updated| {
+            const range = self.selectionRange(selection);
+            const start = new_end + (range.from() - old_end);
+            old_end = range.upper();
+            const target = Range.fromPositions(selection.getStartPosition(), selection.getEndPosition());
+            const text = try self.rangeText(target);
             defer self.allocator.free(text);
-            const replacement = try incrementText(self.allocator, text, amount) orelse continue;
-            try owned.append(self.allocator, replacement);
-            try edits.append(.{ .range = range, .text = replacement });
+            const replacement = try incrementText(self.allocator, text, amount);
+            amount +|= step;
+            if (replacement) |value| {
+                owned.appendAssumeCapacity(value);
+                try edits.append(.{ .range = target, .text = value });
+            }
+            new_end = start + (replacement orelse text).len;
+            updated.* = .{ .anchor = start, .head = new_end };
         }
         if (edits.items.len == 0) return;
         self.beginUndoGroup();
         defer self.endUndoGroup();
-        try self.applyEditBatch(edits.items, .inserted_range);
+        try self.applyEditBatch(edits.items, .cursor_start);
+        for (normalized, ranges) |*selection, range| selection.* = self.selectionFromRange(range);
+        primaryFirst(Selection, normalized, primary);
+        try self.setSelections(normalized);
         self.exitSelectMode();
     }
 
@@ -5338,14 +5395,14 @@ pub const HelixEngine = struct {
 
     /// Helix `surround::get_surround_pos` plain-text behavior: find the pair
     /// characters surrounding `range`, or the closest pair when `ch` is null.
-    fn findSurroundOffsets(self: *HelixEngine, text: []const u8, range: helixSelection.Range, ch: ?u8) !?SurroundPairOffsets {
+    fn findSurroundOffsets(self: *HelixEngine, text: []const u8, range: helixSelection.Range, ch: ?u8, count: usize) !?SurroundPairOffsets {
         // Helix find_nth_pairs_pos rejects a range extending to EOF before
         // searching for the requested pair around its block cursor.
         if (ch != null and (text.len < 2 or range.upper() >= text.len)) return null;
         const cursor = range.cursor(text);
         if (ch == null) {
             const position = self.editor.model.getPositionAt(cursor);
-            const around = try self.closestSurround(true, position) orelse return null;
+            const around = try self.closestSurround(true, position, count) orelse return null;
             const open = self.editor.model.getOffsetAt(around.startPosition());
             const end = self.editor.model.getOffsetAt(around.endPosition());
             if (open >= end) return null;
@@ -5353,69 +5410,31 @@ pub const HelixEngine = struct {
         }
 
         const pair = surroundPair(ch.?);
-        if (pair.open == pair.close) {
-            if (cursor < text.len and text[cursor] == pair.open) return null;
-            var open: ?usize = null;
-            var index = cursor;
-            while (index > 0) {
-                index -= 1;
-                if (text[index] == pair.open and !isEscaped(text, index)) {
-                    open = index;
-                    break;
-                }
-            }
-            const open_at = open orelse return null;
-            var close: ?usize = null;
-            index = cursor;
-            while (index < text.len) : (index += 1) {
-                if (text[index] == pair.close and !isEscaped(text, index)) {
-                    close = index;
-                    break;
-                }
-            }
-            const close_at = close orelse return null;
-            if (open_at >= close_at) return null;
-            return .{ .open = open_at, .close = close_at };
-        }
+        // surround::find_nth_pairs_pos treats symmetric delimiters literally,
+        // including escaped quotes, and rejects a cursor on the delimiter.
+        if (pair.open == pair.close and text[cursor] == pair.open) return null;
+        const open = nthDelimiter(text, cursor, pair.open, pair.close, count, false) orelse return null;
+        const close = nthDelimiter(text, cursor, pair.close, pair.open, count, true) orelse return null;
+        return .{ .open = open, .close = close };
+    }
 
-        var open: ?usize = null;
-        if (cursor < text.len and text[cursor] == pair.open) {
-            open = cursor;
-        } else {
-            var depth: usize = 0;
-            var index = @min(cursor, text.len);
-            while (index > 0) {
-                index -= 1;
-                const byte = text[index];
-                if (byte == pair.close) {
-                    depth += 1;
-                } else if (byte == pair.open) {
-                    if (depth == 0) {
-                        open = index;
-                        break;
-                    }
-                    depth -= 1;
-                }
-            }
-        }
-        const open_at = open orelse return null;
-        var close: ?usize = null;
+    fn nthDelimiter(text: []const u8, cursor: usize, target: u8, opposite: u8, count: usize, forward: bool) ?usize {
+        if (text[cursor] == target) return cursor;
+        var index = cursor;
         var depth: usize = 0;
-        var index = open_at + 1;
-        while (index < text.len) : (index += 1) {
-            const byte = text[index];
-            if (byte == pair.open) {
-                depth += 1;
-            } else if (byte == pair.close) {
-                if (depth == 0) {
-                    close = index;
-                    break;
+        var remaining = count;
+        while (if (forward) index + 1 < text.len else index > 0) {
+            index = if (forward) index + 1 else index - 1;
+            if (text[index] == target) {
+                if (depth != 0) {
+                    depth -= 1;
+                } else {
+                    remaining -= 1;
+                    if (remaining == 0) return index;
                 }
-                depth -= 1;
-            }
+            } else if (text[index] == opposite) depth += 1;
         }
-        const close_at = close orelse return null;
-        return .{ .open = open_at, .close = close_at };
+        return null;
     }
 
     fn applySurround(self: *HelixEngine, kind: SurroundKind, from: u8, to: u8) !void {
@@ -5475,7 +5494,7 @@ pub const HelixEngine = struct {
         for (normalized, 0..) |selection, index| {
             const range = self.selectionRange(selection);
             const lookup: ?u8 = if (from == 'm') null else from;
-            const pair = try self.findSurroundOffsets(text, range, lookup) orelse continue;
+            const pair = try self.findSurroundOffsets(text, range, lookup, 1) orelse continue;
             if (pair.open + 1 > pair.close or pair.close + 1 > text.len) continue;
             try original_ranges.append(range);
             try found.append(self.allocator, index);

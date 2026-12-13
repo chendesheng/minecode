@@ -1,0 +1,64 @@
+{
+  "case": "zed_enter_visual_line_mode_003",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "x"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          5
+        ],
+        "text": "The quick brown\nfox jumps over\nthe lazy dog"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            16
+          ],
+          "cursors": [
+            [
+              1,
+              16
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                2,
+                1
+              ]
+            }
+          ],
+          "text": "The quick brown\nfox jumps over\nthe lazy dog"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

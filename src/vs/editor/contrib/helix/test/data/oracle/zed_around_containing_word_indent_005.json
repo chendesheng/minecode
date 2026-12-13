@@ -1,0 +1,66 @@
+{
+  "case": "zed_around_containing_word_indent_005",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "v",
+    "m",
+    "a",
+    "w"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          5
+        ],
+        "text": "    const f = (x: unknown) => {"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            10
+          ],
+          "cursors": [
+            [
+              1,
+              10
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                1,
+                11
+              ]
+            }
+          ],
+          "text": "    const f = (x: unknown) => {"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

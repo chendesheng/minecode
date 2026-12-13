@@ -1,0 +1,66 @@
+{
+  "case": "zed_visual_word_object_221",
+  "engine": "helix",
+  "height": 22,
+  "keys": [
+    "v",
+    "m",
+    "i",
+    "W"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          10,
+          1
+        ],
+        "text": "The quick brown   \nfox jumps over\nthe lazy dog  \n\n\n\nThe-quick brown \n  \n  \n  fox-jumps over\nthe lazy dog \n\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            10,
+            1
+          ],
+          "cursors": [
+            [
+              10,
+              1
+            ]
+          ],
+          "mode": "select",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                10,
+                1
+              ],
+              "head": [
+                10,
+                2
+              ]
+            }
+          ],
+          "text": "The quick brown   \nfox jumps over\nthe lazy dog  \n\n\n\nThe-quick brown \n  \n  \n  fox-jumps over\nthe lazy dog \n\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

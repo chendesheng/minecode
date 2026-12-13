@@ -80,3 +80,24 @@ group order, per-group tab order and active tab. They use the same buffer-array
 schema as the editor cases and run as part of the full `zig build test` suite
 plus the focused `zig build test-window-cassettes` lane. They are recorded by
 the same Helix recorder.
+
+## Scenarios adapted from Vim
+
+The 396 `zed_<group>_<line>.json` cases reuse the seed text and cursor
+from the [Vim cassette with the same name](../../../../vim/test/data/oracle/README.md#scenarios-from-zed).
+The suffix identifies the corresponding checkpoint in Zed's Vim recordings.
+Each case uses Helix commands and records the resulting Helix state.
+For example, `v2fb` extends to the second match, `vmiw` selects a word,
+and `vx` selects a line. Numeric cases select the whole number with `%`
+and trim a final newline with `_` before applying `Ctrl-a` or `Ctrl-x`.
+
+Another 258 cases exercise Helix behavior directly. They include reversing
+and crossing a selection, cycling the primary selection, counted nested
+pairs, paragraph boundaries, UTF-8 motions, paste in Normal and Select
+modes, and the `#` register for numeric sequences.
+
+All 654 cases were captured locally with Helix 25.07.1 (`a05c151b`).
+Flipping and rotating selections exposed the endpoints. For a single
+newline, pasting the filename in Normal mode made the direction visible
+in a longer range. These cases await verification by the pinned GitHub
+Actions recorder.
