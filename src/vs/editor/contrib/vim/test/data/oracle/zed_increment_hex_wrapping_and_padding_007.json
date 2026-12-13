@@ -1,0 +1,46 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_increment_hex_wrapping_and_padding_007",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "0xffffffffffffffffffff\n",
+        "cursor": [
+          1,
+          22
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-a>",
+    "<C-a>",
+    "<C-a>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "0x00000000000000000001\n",
+          "cursor": [
+            1,
+            22
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

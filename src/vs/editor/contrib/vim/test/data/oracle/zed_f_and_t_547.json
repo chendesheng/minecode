@@ -1,0 +1,46 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_f_and_t_547",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "aaab b   bb aaabaaa\n    baaa bbb\n\nb\n",
+        "cursor": [
+          2,
+          12
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "3",
+    "t",
+    "b"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "aaab b   bb aaabaaa\n    baaa bbb\n\nb\n",
+          "cursor": [
+            2,
+            12
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

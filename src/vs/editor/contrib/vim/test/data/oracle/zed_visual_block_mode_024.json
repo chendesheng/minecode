@@ -1,0 +1,82 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_block_mode_024",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The quick\nbrown\nfox\njumps over the\n\nlazy dog\n",
+        "cursor": [
+          1,
+          5
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-v>",
+    "<Down>",
+    "<Down>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The quick\nbrown\nfox\njumps over the\n\nlazy dog\n",
+          "cursor": [
+            3,
+            4
+          ],
+          "mode": "visual_block",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            5
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                6
+              ],
+              "head": [
+                1,
+                4
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                6
+              ],
+              "head": [
+                2,
+                4
+              ]
+            },
+            {
+              "anchor": [
+                3,
+                4
+              ],
+              "head": [
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -1,0 +1,63 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_singleline_surrounding_character_objects_027",
+  "width": 12,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "hello \"world\"!",
+        "cursor": [
+          1,
+          9
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "a",
+    "\""
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "hello \"world\"!",
+          "cursor": [
+            1,
+            13
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            6
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                6
+              ],
+              "head": [
+                1,
+                14
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor",
+  "wrap": true
+}

@@ -1,0 +1,49 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "edge_increment_vertical",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "hello 10\nworld",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "g",
+    "g",
+    "l",
+    "<C-a>",
+    "j",
+    "x"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "hello 11\nworl",
+          "cursor": [
+            2,
+            4
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

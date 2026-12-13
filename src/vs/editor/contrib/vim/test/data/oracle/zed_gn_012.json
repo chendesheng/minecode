@@ -1,0 +1,67 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_gn_012",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "aa aa aa aa aa",
+        "cursor": [
+          1,
+          3
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "/",
+    "a",
+    "a",
+    "<CR>",
+    "g",
+    "n",
+    "g",
+    "n"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "aa aa aa aa aa",
+          "cursor": [
+            1,
+            8
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            4
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                4
+              ],
+              "head": [
+                1,
+                9
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

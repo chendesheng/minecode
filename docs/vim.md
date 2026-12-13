@@ -32,9 +32,8 @@ write `vim.enabled` to the user settings file (the same file opened by
 
 ## Editor state ownership
 
-The Vim engine keeps only Vim command state: pending count/operator, registers,
-search pattern, mode and pending prefixes. Everything else belongs to the
-editor:
+The Vim engine keeps command state, registers, search state and Visual
+endpoints. It uses the editor for edits, selections and undo history.
 
 - `u` / `Ctrl-R` call `Editor.undo()` / `Editor.redo()`.
 - An insert session or an operator change is one editor undo group. The engine
@@ -43,13 +42,12 @@ editor:
   `leftoverVisibleColumns`. The remembered column survives short lines, tabs and
   wide characters. At the first/last line the motion is a no-op (as in
   VSCodeVim), so a repeated `k`/`j` does not clear the remembered column.
-- Visual selections are the editor's `Selection` values.
+- Visual mode keeps the inclusive anchor and active cursor, including the
+  desired display column across short rows. The editor receives directed
+  half-open ranges, one per row for a block.
 - Insert-mode typing, editing, and navigation use the regular editor key
   dispatch. This gives Insert mode the same suggestions, snippet navigation,
   auto-closing pairs, and auto-indent as editing with Vim disabled.
-
-There is no separate diff-based undo history and no Vim-owned desired-column
-field.
 
 ## Supported surface
 
@@ -59,9 +57,13 @@ Normal/edit:
   pending, command line, `/` and `?` search prompts.
 - Counts, `h j k l`, `w W b B e E`, `0 ^ $`, `gg G`, `f F t T ; ,`,
   `{`/`}`, `+`/`-`/`_`, `H`/`M`/`L`, `gj`/`gk`.
-- Operators `d c y`, `>`/`<` indentation, `f`/`t` operator motions,
-  doubled linewise forms (`dd`, `cc`, `yy`), `x X s S D C Y`.
-- `i I a A o O`, `p P`, `r`, `~`, `J`/`gJ`, `Ctrl-A`/`Ctrl-X`.
+- Operators `d c y`, `>`/`<` indentation, `f F t T` operator motions,
+  doubled linewise forms (`dd`, `cc`, `yy`), `x X s S D C Y`. Counts before
+  and after the operator multiply. For example, `2d3d` deletes six lines.
+- `i I a A o O`, `p P`, `r`, `~`, `J`/`gJ`.
+- `Ctrl-A` increments and `Ctrl-X` decrements the number under or after
+  the cursor. Normal mode supports signed decimal, binary and hexadecimal
+  numbers with zero padding.
 - Registers: unnamed, named (`"a`–`"z`), black hole (`"_`) and the system
   clipboard registers `"+`/`"*`.
 - Macro recording/replay (`q{a-z}`, `@{a-z}`, `@@`) with a recursion guard.
@@ -74,7 +76,12 @@ Normal/edit:
   dot-repeat for the last change. Local marks use `m` and the mark-jump
   keys. Visual-block `I`/`A` prefix/suffix every selected line in one undo
   group. `Ctrl-O`/`Ctrl-I` use the workbench editor navigation history.
-- Visual character/line/block operators and `o` to swap the selection anchor.
+- `v`, `V` and `Ctrl-V` start or switch Visual modes. `o` swaps endpoints
+  and `O` swaps horizontal corners of a block. `gv` restores the last
+  selection or exchanges it with the active selection.
+- Visual `ip` and `ap` select paragraphs. `gn` and `gN` select search
+  matches in either direction. Visual `g Ctrl-A` and `g Ctrl-X` increase
+  the step after each numeric replacement.
 - `u`, `Ctrl-R`.
 - Insert mode: text, Enter, Tab, Backspace, Delete, arrows, `Ctrl-W`, `Ctrl-U`,
   `Ctrl-R` register insert, `Esc`.
@@ -211,19 +218,22 @@ lives in `test/data/oracle/`. Replay is hermetic, needs no Neovim, and runs
 via `zig build test-oracle` (both lanes) or `zig build test-oracle-vim` (this
 lane only).
 
-The corpus covers ASCII documents, one seeded cursor, and final normal, insert
-and replace modes; the 346 cases are green and gate CI. Every cassette also
+The editor corpus covers UTF-8 text and one seeded cursor. The recorder
+supports Normal, Insert, Replace and all three Visual modes. Visual cases
+check the anchor, active cursor and direction of every selected range.
+The [corpus notes](../src/vs/editor/contrib/vim/test/data/oracle/README.md)
+map selected scenarios to Zed's Vim recordings. Every editor cassette also
 records `height` and the viewport `scroll.top_line`/`scroll.left` (captured
-from `winsaveview()` after a redraw), and the replay asserts them. Three
-additional workbench cases cover vertical splits and buffer switching
-(`:vsp`, `C-w` navigation, `:bn`); they use the same buffer-array schema with
+from `winsaveview()` after a redraw), and the replay asserts them.
+
+Workbench cases cover vertical splits and buffer switching
+(`:vsp`, `C-w` navigation, `:bn`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Vim
 extension active. Besides text/cursor, they assert split orientation, spatial
 group order, tab order and the active tab/group. They run in the full
 `zig build test` suite and the focused `zig build test-window-cassettes` lane.
-Visual
-selections are not a recorded final mode, and register contents are checked
-through their resulting text rather than as raw register state. To
-refresh or add recordings, see [scripts/oracle/README.md](../scripts/oracle/README.md):
-install the pinned Neovim, run the recorder, and regenerate the embedded index.
+Replay checks register contents
+through the text produced by pasting. To refresh or add recordings, follow
+[the recorder instructions](../scripts/oracle/README.md) to install the pinned
+Neovim, record the cases and regenerate the embedded index.
 The same recording/check also runs in the `Record cassettes` GitHub workflow.

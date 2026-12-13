@@ -1,0 +1,45 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_delete_end_of_line_004",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The quick\nbrown fox",
+        "cursor": [
+          1,
+          6
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "d",
+    "$"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The q\nbrown fox",
+          "cursor": [
+            1,
+            5
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

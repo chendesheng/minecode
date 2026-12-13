@@ -1,0 +1,45 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_dd_then_paste_without_trailing_newline_004",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "hello",
+        "cursor": [
+          1,
+          3
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "d",
+    "d"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -1,0 +1,65 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_gv_008",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The quick brown",
+        "cursor": [
+          1,
+          5
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "i",
+    "w",
+    "<Esc>",
+    "g",
+    "v"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The quick brown",
+          "cursor": [
+            1,
+            9
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            5
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                1,
+                10
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

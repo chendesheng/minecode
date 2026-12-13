@@ -91,12 +91,17 @@ through the terminal workbench. `zig build test-oracle-helix` and
 both. The replay asserts every recorded field: text, mode, selection count,
 the raw anchor/head `selections` ranges, the cursor set and the viewport
 `scroll.top_line`/`scroll.left` (plus `height`, the visible text rows). The
-cursor is the reference's `Range::cursor()` value (previous grapheme of a
+Helix cursor is the reference's `Range::cursor()` value (previous grapheme of a
 forward head, otherwise the head), and seeds use the reference's one-grapheme
 ranges. The Zig replay asserts both the raw `selections` and the **rendered
 caret**: the editor's view cursor and the selection it paints must match the
 reference cursor, so a caret placed on the selection head instead of the block
-cell fails the cassette rather than only the raw range comparison. The Neovim recorder sizes its window from `height`/`width` and captures
+cell fails the cassette rather than only the raw range comparison.
+
+The [Vim recorder](../../src/vs/editor/contrib/vim/test/data/oracle/README.md)
+captures the inclusive Visual anchor and active cursor alongside the
+directed ranges used by the editor. Blocks have one range per row.
+The Neovim recorder sizes its window from `height`/`width` and captures
 `winsaveview()` after a redraw; the Helix recorder sizes its inner viewport
 from `height`. Both suites gate CI in the `Linux (tests)` job. Cases are
 not removed or weakened to make either lane green.

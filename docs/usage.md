@@ -1198,8 +1198,13 @@ Vim uses the editor's own state instead of a parallel history:
 - `j`/`k` use the editor's `leftoverVisibleColumns`, so the visible column is
   preserved across tabs, wide characters and short lines; at the first and last
   line the motion is a no-op that keeps the remembered column.
-- Visual selections and cursor positions live in the editor's selection state.
-  Vim keeps only command state (pending count/operator, registers, search).
+- In Visual mode, `o` swaps the anchor and cursor. In a block, `O` moves to
+  the other corner on the same row. `gv` reselects the last Visual area.
+  Use `gn` or `gN` to select a search match or extend to another match.
+  `ip` selects the current paragraph and `ap` includes adjacent blank lines.
+- With multiple lines selected, `Ctrl-A` and `Ctrl-X` change the first
+  selected number on each line. Prefix either with `g` to increase the
+  amount on each successive line containing a number.
 
 Vim-style list navigation mirrors VSCodeVim and works regardless of
 `vim.enabled`: with the Explorer, Search results, Source Control, Outline or

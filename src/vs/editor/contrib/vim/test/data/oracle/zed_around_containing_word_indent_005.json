@@ -1,0 +1,62 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_around_containing_word_indent_005",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "    const f = (x: unknown) => {",
+        "cursor": [
+          1,
+          5
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "a",
+    "w"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "    const f = (x: unknown) => {",
+          "cursor": [
+            1,
+            10
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            5
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                1,
+                11
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

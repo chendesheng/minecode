@@ -1,0 +1,46 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_delete_to_line_010",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The quick\nbrown fox\njumps over\nthe lazy",
+        "cursor": [
+          4,
+          6
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "d",
+    "3",
+    "G"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The quick\nbrown fox",
+          "cursor": [
+            2,
+            6
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

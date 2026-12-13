@@ -1,0 +1,46 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_delete_to_adjacent_character_010",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "ax",
+        "cursor": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "d",
+    "t",
+    "x"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "ax",
+          "cursor": [
+            1,
+            2
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

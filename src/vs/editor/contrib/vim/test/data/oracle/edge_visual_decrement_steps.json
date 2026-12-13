@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "edge_visual_decrement_steps",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "a 01\nb 02\nc 03",
+        "cursor": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "V",
+    "G",
+    "g",
+    "<C-x>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "a 00\nb 00\nc 00",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

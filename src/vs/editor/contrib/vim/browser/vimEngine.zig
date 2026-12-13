@@ -2,8 +2,9 @@
 //
 // Deliberate Zig addition, not a VS Code upstream port. The engine receives the
 // built-in extension interfaces and owns Vim's command state only: pending
-// count/operator, registers, search pattern and mode. Cursor/selection, undo
-// and column state stay in the editor (`ITextEditor`).
+// count/operator, registers, search pattern and mode. Neovim keeps inclusive
+// Visual endpoints (VIsual and w_cursor). Project them to the editor’s
+// directed half-open ranges, including one range per row of a block.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -43,8 +44,15 @@ pub const Mode = enum {
 const Operator = enum { none, delete, change, yank, indent, outdent };
 
 const Find = struct { char: u21, forward: bool, till: bool };
-const LastVisual = struct { range: Range, linewise: bool };
-const BlockSelection = struct { anchor: Position, cursor: Position };
+const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
+
+pub const VisualSelection = struct {
+    mode: Mode,
+    anchor: Position,
+    cursor: Position,
+    desired_column: ?usize = null,
+    to_eol: bool = false,
+};
 const RecordedKey = struct { key: ui.Key, mods: ui.Modifiers };
 const LineUndo = struct { line: usize, text: []u8 };
 /// Vim's defaults used by the reference recordings: 'shiftwidth' and
@@ -52,6 +60,8 @@ const LineUndo = struct { line: usize, text: []u8 };
 /// leading whitespace with tabs, as Vim does with noexpandtab.
 const VIM_SHIFT_WIDTH: usize = 8;
 const VIM_TAB_STOP: usize = 8;
+// Neovim normal.c bounds both typed counts and operator products.
+const VIM_MAX_COUNT: usize = 999_999_999;
 const IndentInfo = struct { width: usize, prefix_len: usize };
 /// One character replaced in Replace mode, with the text it replaced. `text`
 /// is empty when the typed character was appended at the end of the line.
@@ -119,7 +129,7 @@ pub const VimEngine = struct {
     count: usize = 0,
     count_active: bool = false,
     operator: Operator = .none,
-    operator_count: usize = 1,
+    operator_count: ?usize = null,
     /// Register selected with `"x`, consumed by the next register command.
     pending_register: ?u8 = null,
     /// `"` was typed and the next key names the register.
@@ -152,7 +162,8 @@ pub const VimEngine = struct {
     /// Count typed before `/` or `?` (`3/foo`), applied when the search is
     /// committed.
     search_count: usize = 1,
-    last_visual: ?LastVisual = null,
+    last_visual: ?VisualSelection = null,
+    shift_width: usize = VIM_SHIFT_WIDTH,
     last_insert_position: ?Position = null,
     line_undo: ?LineUndo = null,
     /// Replace-mode characters that can be restored by <BS>, newest last.
@@ -164,7 +175,7 @@ pub const VimEngine = struct {
     /// case as one `:normal!` batch, which stops at the first failed command;
     /// replay uses this to reproduce that batch.
     motion_failed: bool = false,
-    visual_block: ?BlockSelection = null,
+    visual: ?VisualSelection = null,
     block_insert: bool = false,
     marks: [26]?Position = std.mem.zeroes([26]?Position),
     pending_mark_set: bool = false,
@@ -416,7 +427,7 @@ pub const VimEngine = struct {
         if (self.did_change and self.mode == .normal and self.operator == .none and
             self.pending_find == null and self.pending_replace == false and
             self.pending_register == null and !self.pending_g and !self.pending_z and
-            !self.pending_window and self.visual_block == null and !self.count_active and
+            !self.pending_window and self.visual == null and !self.count_active and
             !self.pending_macro_record and !self.pending_macro_play)
         {
             self.clearRecorded(&self.last_change);
@@ -429,7 +440,7 @@ pub const VimEngine = struct {
         if (self.mode == .normal and !self.did_change and self.operator == .none and
             self.pending_find == null and self.pending_replace == false and
             self.pending_register == null and !self.pending_g and !self.pending_z and
-            !self.pending_window and self.visual_block == null and !self.count_active and
+            !self.pending_window and self.visual == null and !self.count_active and
             !self.pending_macro_record and !self.pending_macro_play)
         {
             self.clearRecorded(&self.pending_keys);
@@ -451,7 +462,15 @@ pub const VimEngine = struct {
     }
 
     fn handleNormal(self: *VimEngine, event: *const KeyInputEvent) !bool {
-        if (self.mode == .visual_block) return self.handleVisualBlockKey(event);
+        if (self.visual != null) {
+            switch (event.key) {
+                .up => return self.handleChar('k'),
+                .down => return self.handleChar('j'),
+                .left => return self.handleChar('h'),
+                .right => return self.handleChar('l'),
+                else => {},
+            }
+        }
         switch (event.key) {
             .text => |text| {
                 // The terminal decoder emits printable runs as `.text` (not
@@ -478,11 +497,7 @@ pub const VimEngine = struct {
             },
             .escape => {
                 self.resetPending();
-                if (self.mode == .visual or self.mode == .visual_line) {
-                    try self.rememberVisual();
-                    const position = self.editor.cursorPosition();
-                    try self.editor.setSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, position.lineNumber, position.column)});
-                }
+                if (self.visual != null) try self.leaveVisual();
                 self.mode = .normal;
                 return true;
             },
@@ -500,20 +515,20 @@ pub const VimEngine = struct {
             },
             .delete => return self.deleteChars(1, false),
             .left => {
-                try self.moveLeft(self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveLeft(self.takeCount(), self.visual != null);
                 return true;
             },
             .right => {
-                try self.moveRight(self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveRight(self.takeCount(), self.visual != null);
                 return true;
             },
             .up => {
-                try self.moveLogicalLine(false, self.mode == .visual or self.mode == .visual_line, self.takeCount());
+                try self.moveLogicalLine(false, self.visual != null, self.takeCount());
                 if (self.mode == .normal) try self.clampNormal();
                 return true;
             },
             .down => {
-                try self.moveLogicalLine(true, self.mode == .visual or self.mode == .visual_line, self.takeCount());
+                try self.moveLogicalLine(true, self.visual != null, self.takeCount());
                 if (self.mode == .normal) try self.clampNormal();
                 return true;
             },
@@ -542,62 +557,10 @@ pub const VimEngine = struct {
     }
 
     fn handleChar(self: *VimEngine, char: u21) !bool {
-        if (self.mode == .visual or self.mode == .visual_line) {
-            if (self.pending_visual_text_object) |around| {
-                self.pending_visual_text_object = null;
-                if (try self.textObjectRange(around, char)) |range| {
-                    const start = range.startPosition();
-                    const end = range.endPosition();
-                    try self.editor.setSelections(&[_]Selection{Selection.init(start.lineNumber, start.column, end.lineNumber, end.column)});
-                }
-                return true;
-            }
-            switch (char) {
-                'd' => return self.applyVisualOperator(.delete),
-                'c' => return self.applyVisualOperator(.change),
-                'y' => return self.applyVisualOperator(.yank),
-                '>' => return self.applyVisualOperator(.indent),
-                '<' => return self.applyVisualOperator(.outdent),
-                '~' => return self.toggleVisualCase(),
-                'i' => {
-                    self.pending_visual_text_object = false;
-                    return true;
-                },
-                'a' => {
-                    self.pending_visual_text_object = true;
-                    return true;
-                },
-                'o' => {
-                    const selection = self.editor.getSelection();
-                    const anchor = selection.getSelectionStart();
-                    const position = selection.getPosition();
-                    try self.editor.setSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, anchor.lineNumber, anchor.column)});
-                    return true;
-                },
-                '%' => {
-                    if (try self.matchBracketTarget()) |target| try self.extendSelection(target);
-                    return true;
-                },
-                '0' => {
-                    try self.extendSelection(Position.init(self.editor.cursorPosition().lineNumber, 1));
-                    return true;
-                },
-                '^' => {
-                    try self.extendSelection(self.firstNonBlank(self.editor.cursorPosition().lineNumber));
-                    return true;
-                },
-                '$' => {
-                    try self.extendSelection(self.lineEndPosition(self.editor.cursorPosition().lineNumber, true));
-                    return true;
-                },
-                'G' => {
-                    const line = if (self.count_active) self.takeCount() else self.editor.model.getLineCount();
-                    const target = if (self.mode == .visual_line) Position.init(line, 1) else Position.init(line, self.lineMaxColumn(line));
-                    try self.extendSelection(target);
-                    return true;
-                },
-                else => {},
-            }
+        if (self.pending_visual_text_object) |around| {
+            self.pending_visual_text_object = null;
+            try self.selectVisualObject(around, char, self.takeCount());
+            return true;
         }
         if (self.pending_macro_record) {
             self.pending_macro_record = false;
@@ -628,25 +591,19 @@ pub const VimEngine = struct {
         if (self.pending_find) |find| {
             self.pending_find = null;
             self.last_find = .{ .char = char, .forward = find.forward, .till = find.till };
-            const motion_count = self.takeCount();
             if (self.operator != .none) {
                 const operator = self.operator;
-                const count = self.operator_count * motion_count;
-                self.operator = .none;
-                self.operator_count = 1;
-                self.mode = .normal;
+                const count = self.takeOperatorCount();
                 const found = try self.findCharPosition(char, find.forward, find.till, count) orelse return true;
                 const cursor = self.editor.cursorPosition();
                 const range = if (find.forward)
                     Range.fromPositions(cursor, try self.afterPosition(found))
-                else if (find.till)
-                    Range.fromPositions(try self.afterPosition(found), try self.afterPosition(cursor))
                 else
-                    Range.fromPositions(found, try self.afterPosition(cursor));
+                    Range.fromPositions(found, cursor);
                 try self.applyOperator(operator, range, false);
                 return true;
             }
-            try self.findChar(char, find.forward, find.till, motion_count);
+            try self.findChar(char, find.forward, find.till, self.takeCount());
             return true;
         }
         if (self.pending_text_object) |around| {
@@ -655,15 +612,22 @@ pub const VimEngine = struct {
             return true;
         }
         if (self.pending_g) {
+            if (self.operator != .none) {
+                if (char == 'g') return self.handleOperatorKey(char);
+                self.resetPending();
+                return true;
+            }
             self.pending_g = false;
             if (char == 'g') {
                 self.recordJump();
                 const line = self.takeCount();
-                if (self.mode == .visual or self.mode == .visual_line) {
-                    try self.extendSelection(Position.init(line, 1));
+                if (self.visual != null) {
+                    try self.visualLine(line);
                 } else {
-                    try self.gotoLine(line);
+                    try self.gotoAbsoluteLine(line);
                 }
+            } else if (char == 'n' or char == 'N') {
+                try self.selectSearchMatch(char == 'n', self.takeCount());
             } else if (char == 'f') {
                 self.recordJump();
                 try self.gotoFileUnderCursor();
@@ -682,12 +646,10 @@ pub const VimEngine = struct {
                 try self.reselectVisual();
             } else if (char == 'i') {
                 try self.gotoLastInsert();
-            } else if (char == 'j') {
-                try self.editor.moveWrappedLine(true, self.mode == .visual or self.mode == .visual_line, self.takeCount());
-                if (self.mode == .normal) try self.clampNormal();
-            } else if (char == 'k') {
-                try self.editor.moveWrappedLine(false, self.mode == .visual or self.mode == .visual_line, self.takeCount());
-                if (self.mode == .normal) try self.clampNormal();
+            } else if (char == 'j' or char == 'k') {
+                if (self.visual) |v| try self.editor.setCursor(v.cursor);
+                try self.editor.moveWrappedLine(char == 'j', false, self.takeCount());
+                if (self.visual != null) try self.extendSelection(self.editor.cursorPosition()) else try self.clampNormal();
             } else if (char == '_') {
                 const line = self.editor.cursorPosition().lineNumber;
                 try self.editor.setCursor(self.lastNonBlank(line));
@@ -727,37 +689,86 @@ pub const VimEngine = struct {
             try self.editor.setCursor(if (exact) mark else self.firstNonBlank(mark.lineNumber));
             return true;
         }
-        if (self.operator != .none) {
-            return self.handleOperatorKey(char);
-        }
-
-        if (char >= '1' and char <= '9') {
-            self.count = self.count * 10 + (char - '0');
+        // Counts can precede both the operator and the motion (2d3d).
+        if (char >= '0' and char <= '9' and (char != '0' or self.count_active)) {
+            self.count = @min(VIM_MAX_COUNT, self.count *| 10 +| (char - '0'));
             self.count_active = true;
             return true;
         }
-        if (char == '0' and self.count_active) {
-            self.count = self.count * 10;
+        if (self.operator != .none) return self.handleOperatorKey(char);
+        if (self.visual) |v| {
+            switch (char) {
+                'd', 'x', 'c', 'y', '>', '<' => {
+                    const op: Operator = switch (char) {
+                        'd', 'x' => .delete,
+                        'c' => .change,
+                        'y' => .yank,
+                        '>' => .indent,
+                        else => .outdent,
+                    };
+                    if (v.mode == .visual_block and op != .indent and op != .outdent) return self.applyBlockOperator(op);
+                    return self.applyVisualOperator(op);
+                },
+                'I', 'A' => if (v.mode == .visual_block) return self.startBlockInsert(char == 'A') else return false,
+                '~' => return self.toggleVisualCase(),
+                'i', 'a' => self.pending_visual_text_object = char == 'a',
+                'o', 'O' => {
+                    if (char == 'O' and v.mode == .visual_block) {
+                        const a = try self.visibleColumn(v.anchor);
+                        const b = try self.visibleColumn(v.cursor);
+                        self.visual.?.anchor = try self.positionAtVisibleColumn(v.anchor.lineNumber, b);
+                        self.visual.?.cursor = try self.positionAtVisibleColumn(v.cursor.lineNumber, a);
+                    } else std.mem.swap(Position, &self.visual.?.anchor, &self.visual.?.cursor);
+                    self.visual.?.desired_column = null;
+                    try self.projectVisual();
+                },
+                '0' => try self.extendSelection(Position.init(v.cursor.lineNumber, 1)),
+                '^' => {
+                    const line = v.cursor.lineNumber;
+                    const col = try self.editor.model.getLineFirstNonWhitespaceColumn(line);
+                    try self.extendSelection(if (col == 0) self.lineEndPosition(line, true) else Position.init(line, col));
+                },
+                '$' => {
+                    self.visual.?.cursor = self.lineEndPosition(v.cursor.lineNumber, v.mode == .visual_line);
+                    self.visual.?.to_eol = true;
+                    try self.projectVisual();
+                },
+                'G' => try self.visualLine(if (self.count_active) self.takeCount() else self.editor.model.getLineCount()),
+                '%' => if (self.count_active) {
+                    const percent = self.takeCount();
+                    if (percent <= 100) try self.visualLine((self.editor.model.getLineCount() * percent + 99) / 100);
+                } else if (try self.matchBracketTarget()) |target| {
+                    try self.extendSelection(target);
+                },
+                else => return self.handleMotionOrCommand(char),
+            }
             return true;
         }
+        return self.handleMotionOrCommand(char);
+    }
 
+    fn handleMotionOrCommand(self: *VimEngine, char: u21) !bool {
         switch (char) {
             '0' => try self.editor.setCursor(Position.init(self.editor.cursorPosition().lineNumber, 1)),
-            '^' => try self.editor.setCursor(self.firstNonBlank(self.editor.cursorPosition().lineNumber)),
+            '^' => {
+                const line = self.editor.cursorPosition().lineNumber;
+                const column = try self.editor.model.getLineFirstNonWhitespaceColumn(line);
+                try self.editor.setCursor(if (column == 0) self.lineEndPosition(line, true) else Position.init(line, column));
+            },
             '$' => try self.editor.setCursor(self.lineEndPosition(self.editor.cursorPosition().lineNumber, true)),
-            'h' => try self.moveLeftOnLine(self.takeCount(), self.mode == .visual or self.mode == .visual_line),
-            'l' => try self.moveRightOnLine(self.takeCount(), self.mode == .visual or self.mode == .visual_line),
+            'h' => try self.moveLeftOnLine(self.takeCount(), self.visual != null),
+            'l' => try self.moveRightOnLine(self.takeCount(), self.visual != null),
             'j' => {
-                try self.moveLogicalLine(true, self.mode == .visual or self.mode == .visual_line, self.takeCount());
+                try self.moveLogicalLine(true, self.visual != null, self.takeCount());
                 if (self.mode == .normal) try self.clampNormal();
             },
             'k' => {
-                try self.moveLogicalLine(false, self.mode == .visual or self.mode == .visual_line, self.takeCount());
+                try self.moveLogicalLine(false, self.visual != null, self.takeCount());
                 if (self.mode == .normal) try self.clampNormal();
             },
-            'w', 'W' => try self.moveWord(char, self.takeCount(), self.mode == .visual or self.mode == .visual_line),
-            'b', 'B' => try self.moveWordBack(char, self.takeCount(), self.mode == .visual or self.mode == .visual_line),
-            'e', 'E' => try self.moveWordEnd(char, self.takeCount(), self.mode == .visual or self.mode == .visual_line),
+            'w', 'W' => try self.moveWord(char, self.takeCount(), self.visual != null),
+            'b', 'B' => try self.moveWordBack(char, self.takeCount(), self.visual != null),
+            'e', 'E' => try self.moveWordEnd(char, self.takeCount(), self.visual != null),
             'f' => self.pending_find = .{ .char = 0, .forward = true, .till = false },
             'F' => self.pending_find = .{ .char = 0, .forward = false, .till = false },
             't' => self.pending_find = .{ .char = 0, .forward = true, .till = true },
@@ -773,7 +784,7 @@ pub const VimEngine = struct {
             'G' => {
                 self.recordJump();
                 const line = if (self.count_active) self.takeCount() else self.editor.model.getLineCount();
-                try self.gotoLine(line);
+                try self.gotoAbsoluteLine(line);
             },
             '%' => {
                 self.recordJump();
@@ -781,11 +792,11 @@ pub const VimEngine = struct {
             },
             '{' => {
                 self.recordJump();
-                try self.moveParagraph(false, self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveParagraph(false, self.takeCount(), self.visual != null);
             },
             '}' => {
                 self.recordJump();
-                try self.moveParagraph(true, self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveParagraph(true, self.takeCount(), self.visual != null);
             },
             '+' => try self.gotoLine(@min(self.editor.cursorPosition().lineNumber + self.takeCount(), self.editor.model.getLineCount())),
             '-' => try self.gotoLine(self.editor.cursorPosition().lineNumber -| self.takeCount()),
@@ -795,11 +806,11 @@ pub const VimEngine = struct {
             '`' => self.pending_mark_jump_exact = true,
             '(' => {
                 self.recordJump();
-                try self.moveSentence(false, self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveSentence(false, self.takeCount(), self.visual != null);
             },
             ')' => {
                 self.recordJump();
-                try self.moveSentence(true, self.takeCount(), self.mode == .visual or self.mode == .visual_line);
+                try self.moveSentence(true, self.takeCount(), self.visual != null);
             },
             'H' => {
                 self.recordJump();
@@ -821,11 +832,11 @@ pub const VimEngine = struct {
                 self.recordJump();
                 try self.searchWord(false);
             },
-            'd' => try self.startOperator(.delete),
-            'c' => try self.startOperator(.change),
-            'y' => try self.startOperator(.yank),
-            '>' => try self.startOperator(.indent),
-            '<' => try self.startOperator(.outdent),
+            'd' => self.startOperator(.delete),
+            'c' => self.startOperator(.change),
+            'y' => self.startOperator(.yank),
+            '>' => self.startOperator(.indent),
+            '<' => self.startOperator(.outdent),
             'U' => try self.undoLine(),
             'x' => _ = try self.deleteChars(self.takeCount(), false),
             'X' => _ = try self.deleteChars(self.takeCount(), true),
@@ -858,8 +869,8 @@ pub const VimEngine = struct {
             'r' => self.pending_replace = true,
             '~' => try self.toggleCase(self.takeCount()),
             'J' => try self.joinLines(self.takeCount(), " "),
-            'v' => try self.startVisual(false),
-            'V' => try self.startVisual(true),
+            'v' => try self.startVisual(.visual),
+            'V' => try self.startVisual(.visual_line),
             'R' => try self.startReplaceMode(),
             'q' => {
                 if (self.macro_register != null) {
@@ -890,6 +901,12 @@ pub const VimEngine = struct {
     }
 
     fn handleCtrl(self: *VimEngine, char: u21) !bool {
+        if (self.visual != null and (char == 'a' or char == 'x')) {
+            const progressive = self.pending_g;
+            self.pending_g = false;
+            try self.shiftVisualNumbers(char == 'x', progressive, self.takeCount());
+            return true;
+        }
         switch (char) {
             'r' => {
                 const version = self.editor.model.getVersionId();
@@ -921,34 +938,26 @@ pub const VimEngine = struct {
                     _ = try history.goForward();
                 } else return false;
             },
-            'v' => try self.startVisualBlock(),
-            'a' => try self.shiftNumber(1, self.takeCount()),
-            'x' => try self.shiftNumber(-1, self.takeCount()),
+            'v' => try self.startVisual(.visual_block),
+            'a' => try self.shiftNumber(false, self.takeCount()),
+            'x' => try self.shiftNumber(true, self.takeCount()),
             else => return false,
         }
         return true;
     }
 
-    fn startOperator(self: *VimEngine, operator: Operator) !void {
-        if (self.operator == operator and !self.count_active) {
-            // `dd`/`cc`/`yy`: apply immediately as a linewise operator.
-            const count = self.operator_count;
-            const line = self.editor.cursorPosition().lineNumber;
-            self.operator = .none;
-            self.operator_count = 1;
-            switch (operator) {
-                .delete => try self.deleteLines(line, count),
-                .change => try self.changeLines(line, count),
-                .yank => try self.yankLines(line, count),
-                .indent => try self.indentLines(line, count, true),
-                .outdent => try self.indentLines(line, count, false),
-                .none => {},
-            }
-            return;
-        }
+    fn startOperator(self: *VimEngine, operator: Operator) void {
         self.operator = operator;
-        self.operator_count = self.takeCount();
+        self.operator_count = if (self.count_active) self.takeCount() else null;
         self.mode = .operator_pending;
+    }
+
+    fn takeOperatorCount(self: *VimEngine) usize {
+        const count = (self.operator_count orelse 1) *| self.takeCount();
+        self.operator = .none;
+        self.operator_count = null;
+        self.mode = .normal;
+        return @min(count, VIM_MAX_COUNT);
     }
 
     fn handleOperatorKey(self: *VimEngine, char: u21) !bool {
@@ -964,21 +973,38 @@ pub const VimEngine = struct {
             self.pending_text_object = char == 'a';
             return true;
         }
-        const motion_count = self.takeCount();
-        const count = self.operator_count * motion_count;
+        if (char == 'g' and !self.pending_g) {
+            self.pending_g = true;
+            return true;
+        }
+        self.pending_g = false;
+        const counted = self.count_active or self.operator_count != null;
         const operator = self.operator;
-        self.operator = .none;
-        self.operator_count = 1;
-        self.mode = .normal;
-        if (char == 'd' or char == 'c' or char == 'y' or char == '>' or char == '<') {
-            const line = self.editor.cursorPosition().lineNumber;
+        const count = self.takeOperatorCount();
+
+        // Neovim nv_up/down and nv_goto use inclusive, linewise motions.
+        const line = self.editor.cursorPosition().lineNumber;
+        const last = self.editor.model.getLineCount();
+        const target_line = switch (char) {
+            'j' => @min(line +| count, last),
+            'k' => @max(line -| count, 1),
+            'G', 'g' => if (counted) @min(count, last) else if (char == 'G') last else 1,
+            'd', 'c', 'y', '>', '<' => @min(line +| (count - 1), last),
+            else => null,
+        };
+        if (target_line) |target| {
+            if ((char == 'j' or char == 'k') and target == line) {
+                self.motion_failed = true;
+                return true;
+            }
+            const first = @min(line, target);
+            const lines = @max(line, target) - first + 1;
             switch (operator) {
-                .delete => try self.deleteLines(line, count),
-                .change => try self.changeLines(line, count),
-                .yank => try self.yankLines(line, count),
-                .indent => try self.indentLines(line, count, true),
-                .outdent => try self.indentLines(line, count, false),
-                .none => {},
+                .delete => try self.deleteLines(first, lines),
+                .change => try self.changeLines(first, lines),
+                .yank => try self.yankLines(first, lines),
+                .indent, .outdent => try self.indentLines(first, lines, operator == .indent),
+                .none => unreachable,
             }
             return true;
         }
@@ -1041,14 +1067,6 @@ pub const VimEngine = struct {
                 if (position.equals(cursor)) return null;
                 return Range.fromPositions(cursor, position);
             },
-            'j', 'k' => {
-                if (char == 'j') {
-                    const target = @min(cursor.lineNumber + count, self.editor.model.getLineCount());
-                    return @as(?Range, try self.linewiseRange(cursor.lineNumber, target - cursor.lineNumber + 1));
-                }
-                const target = cursor.lineNumber -| count;
-                return @as(?Range, try self.linewiseRange(target, cursor.lineNumber - target + 1));
-            },
             'w', 'W' => {
                 var position = try self.wordPosition(cursor, count, char == 'W', .start);
                 // Vim's exclusive-motion rule: when the word motion ends in
@@ -1087,16 +1105,6 @@ pub const VimEngine = struct {
             '0' => return Range.fromPositions(Position.init(cursor.lineNumber, 1), cursor),
             '^' => return Range.fromPositions(self.firstNonBlank(cursor.lineNumber), cursor),
             '$' => return Range.fromPositions(cursor, Position.init(cursor.lineNumber, self.lineMaxColumn(cursor.lineNumber))),
-            'f', 'F', 't', 'T' => {
-                const found = try self.findCharPosition(char, char == 'f' or char == 't', char == 't' or char == 'T', count) orelse return null;
-                if (char == 'f' or char == 't') return Range.fromPositions(cursor, try self.afterPosition(found));
-                if (char == 'F') return Range.fromPositions(found, try self.afterPosition(cursor));
-                return Range.fromPositions(try self.afterPosition(found), try self.afterPosition(cursor));
-            },
-            'G' => {
-                const line = self.editor.model.getLineCount();
-                return @as(?Range, try self.linewiseRange(cursor.lineNumber, line - cursor.lineNumber + 1));
-            },
             else => return null,
         }
     }
@@ -1129,13 +1137,13 @@ pub const VimEngine = struct {
     }
 
     fn indentLines(self: *VimEngine, line: usize, count: usize, indent: bool) !void {
-        const range = try self.linewiseRange(line, count);
+        const range = self.linewiseRange(line, count);
         try self.applyOperator(if (indent) .indent else .outdent, range, true);
     }
 
     fn matchBracketTarget(self: *VimEngine) !?Position {
         const model = self.editor.model;
-        const cursor = self.editor.cursorPosition();
+        const cursor = self.motionCursor();
         if (model.bracketPairs().matchBracket(cursor, null)) |pair| {
             return oppositeBracketPosition(pair, cursor);
         }
@@ -1160,7 +1168,7 @@ pub const VimEngine = struct {
         const model = self.editor.model;
         var value = try model.getValue(.LF, false);
         defer value.deinit();
-        var offset = model.getOffsetAt(self.editor.cursorPosition());
+        var offset = model.getOffsetAt(self.motionCursor());
         var remaining = @max(count, 1);
         while (remaining > 0) : (remaining -= 1) {
             if (forward) {
@@ -1183,6 +1191,7 @@ pub const VimEngine = struct {
             } else {
                 const original = offset;
                 var index = offset;
+                offset = 0;
                 while (index > 0) {
                     index -= 1;
                     const byte = value.items[index];
@@ -1202,35 +1211,72 @@ pub const VimEngine = struct {
     fn moveSentence(self: *VimEngine, forward: bool, count: usize, select: bool) !void {
         const target = try self.sentenceTarget(forward, count);
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
-        try self.clampNormal();
+        if (!select) try self.clampNormal();
     }
 
-    fn shiftNumber(self: *VimEngine, delta: i64, count: usize) !void {
-        const cursor = self.editor.cursorPosition();
-        var line = try self.editor.model.getLineContent(cursor.lineNumber);
-        defer line.deinit();
-        var start = cursor.column - 1;
-        if (start >= line.items.len or !std.ascii.isDigit(line.items[start])) {
-            while (start < line.items.len and !std.ascii.isDigit(line.items[start])) start += 1;
+    // Neovim op_addsub changes the first number inside each selected
+    // line. With a g prefix only successful replacements advance the step.
+    fn shiftVisualNumbers(self: *VimEngine, decrement: bool, progressive: bool, count: usize) !void {
+        const selections = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(selections);
+        var edits: std.ArrayList(modal_host.ITextEdit) = .empty;
+        defer {
+            for (edits.items) |edit| self.allocator.free(edit.text);
+            edits.deinit(self.allocator);
         }
-        if (start >= line.items.len) return;
-        var end = start;
-        while (end < line.items.len and std.ascii.isDigit(line.items[end])) end += 1;
-        const number = std.fmt.parseInt(i64, line.items[start..end], 10) catch return;
-        const next = number + delta * @as(i64, @intCast(@max(count, 1)));
-        var buffer: [32]u8 = undefined;
-        const replacement = std.fmt.bufPrint(&buffer, "{d}", .{next}) catch return;
+        var step: u64 = count;
+        for (selections) |selection| {
+            var row = selection.startLineNumber;
+            while (row <= selection.endLineNumber) : (row += 1) {
+                const line = try self.editor.model.getLineContent(row);
+                defer line.deinit();
+                const start = if (row == selection.startLineNumber) selection.startColumn - 1 else 0;
+                const end = if (row == selection.endLineNumber) selection.endColumn - 1 else line.items.len;
+                const slice = line.items[start..end];
+                const number = VimNumber.find(slice, 0) orelse continue;
+                try edits.ensureUnusedCapacity(self.allocator, 1);
+                edits.appendAssumeCapacity(.{
+                    .range = Range.init(row, start + number.start + 1, row, start + number.end + 1),
+                    .text = try number.shift(self.allocator, slice, decrement, step),
+                });
+                if (progressive) step +%= count;
+            }
+        }
+        try self.applyVisualEdits(edits.items, selections[0].getStartPosition());
+    }
+
+    fn applyVisualEdits(self: *VimEngine, edits: []const modal_host.ITextEdit, first: Position) !void {
+        self.finishVisual();
+        if (edits.len == 0) return self.editor.setCursor(first);
+        try self.rememberLine(first.lineNumber);
+        self.did_change = true;
+        self.editor.beginUndoGroup();
+        defer self.editor.endUndoGroup();
+        try self.editor.applyEdits(edits, &.{first});
+    }
+
+    // Neovim ops.c do_addsub with the default nrformats=bin,hex.
+    fn shiftNumber(self: *VimEngine, decrement: bool, count: usize) !void {
+        const cursor = self.editor.cursorPosition();
+        const line = try self.editor.model.getLineContent(cursor.lineNumber);
+        defer line.deinit();
+        const number = VimNumber.find(line.items, cursor.column - 1) orelse {
+            self.motion_failed = true;
+            return;
+        };
+        const replacement = try number.shift(self.allocator, line.items, decrement, count);
+        defer self.allocator.free(replacement);
         try self.rememberLine(cursor.lineNumber);
         self.did_change = true;
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
-        const range = Range.init(cursor.lineNumber, start + 1, cursor.lineNumber, end + 1);
-        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = replacement }}, &[_]Position{Position.init(cursor.lineNumber, start + replacement.len)});
+        const range = Range.init(cursor.lineNumber, number.start + 1, cursor.lineNumber, number.end + 1);
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = replacement }}, &[_]Position{Position.init(cursor.lineNumber, number.start + replacement.len)});
     }
 
     fn paragraphTarget(self: *VimEngine, forward: bool, count: usize) !usize {
         const line_count = self.editor.model.getLineCount();
-        var line = self.editor.cursorPosition().lineNumber;
+        var line = self.motionCursor().lineNumber;
         var remaining = @max(count, 1);
         while (remaining > 0) : (remaining -= 1) {
             if (forward) {
@@ -1306,7 +1352,7 @@ pub const VimEngine = struct {
         if (operator == .indent or operator == .outdent) {
             const start_line = range.startLineNumber;
             var end_line = range.endLineNumber;
-            if (end_line > start_line and range.endColumn == 1) end_line -= 1;
+            if (!linewise and end_line > start_line and range.endColumn == 1) end_line -= 1;
             try self.rememberLine(start_line);
             self.did_change = true;
             self.editor.beginUndoGroup();
@@ -1319,13 +1365,21 @@ pub const VimEngine = struct {
             try self.editor.setCursor(Position.init(start_line, 1));
             return;
         }
+        const register = self.selectedRegister();
+        const text = try self.rangeText(range);
+        defer self.allocator.free(text);
+        // A linewise register always ends in a line break, including when
+        // the last selected line is the final line of the model.
+        if (linewise) {
+            const lines = try std.mem.concat(self.allocator, u8, &.{ text, "\n" });
+            defer self.allocator.free(lines);
+            try self.writeRegister(register, lines, true);
+        } else {
+            try self.writeRegister(register, text, false);
+        }
         if (operator == .yank) {
-            const register = self.selectedRegister();
-            const text = try self.rangeText(range);
-            defer self.allocator.free(text);
-            try self.writeRegister(register, text, linewise);
             if (register != '_') self.editor.flashRanges(&.{range});
-            try self.editor.setCursor(range.startPosition());
+            if (!linewise) try self.editor.setCursor(range.startPosition());
             return;
         }
         try self.rememberLine(range.startLineNumber);
@@ -1333,11 +1387,19 @@ pub const VimEngine = struct {
         self.editor.beginUndoGroup();
         var keep_group = false;
         defer if (!keep_group) self.editor.endUndoGroup();
-        const text = try self.rangeText(range);
-        defer self.allocator.free(text);
-        try self.writeRegister(self.selectedRegister(), text, linewise);
-        try self.editor.setCursor(range.startPosition());
-        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
+        // Only deletion consumes a separator. At EOF that separator
+        // precedes the block and must stay out of the register.
+        var edit = range;
+        if (linewise and operator == .delete) {
+            if (range.endLineNumber < self.editor.model.getLineCount()) {
+                edit = Range.init(range.startLineNumber, 1, range.endLineNumber + 1, 1);
+            } else if (range.startLineNumber > 1) {
+                const previous = range.startLineNumber - 1;
+                edit = Range.init(previous, self.lineMaxColumn(previous), range.endLineNumber, range.endColumn);
+            }
+        }
+        try self.editor.setCursor(edit.startPosition());
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = edit, .text = "" }}, &[_]Position{edit.startPosition()});
         if (operator == .change) {
             keep_group = true;
             try self.enterInsert(true);
@@ -1352,7 +1414,7 @@ pub const VimEngine = struct {
         // Vim leaves truly empty lines unchanged.
         if (content.items.len == 0) return;
         const info = indentInfo(content.items);
-        const target = if (indent) info.width + VIM_SHIFT_WIDTH else info.width -| VIM_SHIFT_WIDTH;
+        const target = if (indent) info.width + self.shift_width else info.width -| self.shift_width;
         var prefix: std.ArrayList(u8) = .empty;
         defer prefix.deinit(self.allocator);
         try prefix.appendNTimes(self.allocator, '\t', target / VIM_TAB_STOP);
@@ -1372,13 +1434,7 @@ pub const VimEngine = struct {
     }
 
     fn changeLines(self: *VimEngine, line: usize, count: usize) !void {
-        const range = if (count <= 1)
-            // `cc` clears the line content but keeps the line break.
-            Range.init(line, 1, line, self.lineMaxColumn(line))
-        else
-            try self.linewiseRange(line, count);
-        self.editor.beginUndoGroup();
-        try self.applyChangeRange(range);
+        try self.applyOperator(.change, self.linewiseRange(line, count), true);
     }
 
     fn changeToLineEnd(self: *VimEngine) !void {
@@ -1421,7 +1477,7 @@ pub const VimEngine = struct {
 
     fn deleteLines(self: *VimEngine, line: usize, count: usize) !void {
         const cursor = self.editor.cursorPosition();
-        const range = try self.linewiseRange(line, count);
+        const range = self.linewiseRange(line, count);
         try self.applyOperator(.delete, range, true);
         // Vim keeps the cursor line and column on the line that takes the
         // deleted block's place; past EOF that is the new last line.
@@ -1432,26 +1488,18 @@ pub const VimEngine = struct {
     }
 
     fn yankLines(self: *VimEngine, line: usize, count: usize) !void {
-        const range = try self.linewiseRange(line, count);
+        const range = self.linewiseRange(line, count);
         try self.applyOperator(.yank, range, true);
+        // Normal-mode yanks keep the desired column on the first yanked line.
+        try self.gotoAbsoluteLine(range.startLineNumber);
     }
 
-    fn linewiseRange(self: *VimEngine, line: usize, count: usize) !Range {
+    /// Contents of the selected lines, excluding the final separator.
+    fn linewiseRange(self: *VimEngine, line: usize, count: usize) Range {
         const line_count = self.editor.model.getLineCount();
         const start = @min(@max(line, 1), line_count);
-        const boundary = start + @max(count, 1);
-        if (boundary <= line_count) {
-            // Boundary is the start of the first line after the range, so the
-            // newline of the last selected line is included.
-            return Range.init(start, 1, boundary, 1);
-        }
-        const end_column = self.editor.model.getLineMaxColumn(line_count);
-        if (start > 1) {
-            // Deleting the last line also removes the preceding line break.
-            const previous_end = self.editor.model.getLineMaxColumn(start - 1);
-            return Range.init(start - 1, previous_end, line_count, end_column);
-        }
-        return Range.init(start, 1, line_count, end_column);
+        const end = @min(start +| (count -| 1), line_count);
+        return Range.init(start, 1, end, self.lineMaxColumn(end));
     }
 
     fn enterAppend(self: *VimEngine) !void {
@@ -1700,7 +1748,8 @@ pub const VimEngine = struct {
         switch (event.key) {
             .escape => {
                 try self.cancelSearchPreview();
-                self.mode = .normal;
+                self.mode = if (self.visual) |v| v.mode else .normal;
+                if (self.visual != null) try self.projectVisual();
                 self.search_buffer.clearRetainingCapacity();
                 // Vim restores the previous pattern's hlsearch, not the
                 // abandoned preview.
@@ -1721,6 +1770,10 @@ pub const VimEngine = struct {
                 const count = self.search_count;
                 self.search_count = 1;
                 self.last_search_match = null;
+                if (self.visual) |v| {
+                    self.mode = v.mode;
+                    try self.projectVisual();
+                }
                 try self.searchAgain(count, forward);
             },
             .backspace => {
@@ -1744,7 +1797,7 @@ pub const VimEngine = struct {
     }
 
     fn beginSearch(self: *VimEngine, forward: bool) void {
-        self.search_origin = self.editor.cursorPosition();
+        self.search_origin = self.motionCursor();
         self.search_count = self.takeCount();
         self.search_buffer.clearRetainingCapacity();
         self.search_forward = forward;
@@ -1776,37 +1829,18 @@ pub const VimEngine = struct {
             return;
         }
 
-        const model = self.editor.model;
         const forward = self.mode == .search_forward;
         const pattern = self.search_buffer.items;
-        const match_case = !self.ignore_case;
-        const from = if (forward) try self.afterPosition(origin) else try self.leftPosition(origin, 1);
-
-        var match = if (forward)
-            try model.findNextMatch(pattern, from, self.search_is_regex, match_case, null, false)
-        else
-            try model.findPreviousMatch(pattern, from, self.search_is_regex, match_case, null, false);
-        if (match == null) {
-            const wrap_position = if (forward)
-                Position.init(1, 1)
-            else
-                Position.init(model.getLineCount(), model.getLineMaxColumn(model.getLineCount()));
-            match = if (forward)
-                try model.findNextMatch(pattern, wrap_position, self.search_is_regex, match_case, null, false)
-            else
-                try model.findPreviousMatch(pattern, wrap_position, self.search_is_regex, match_case, null, false);
-        }
-
-        const found = match orelse {
+        const found = try self.searchFrom(pattern, origin, forward) orelse {
             try self.restoreSearchOrigin();
             self.editor.setSearchHighlights(&.{}, null);
             return;
         };
 
-        try self.editor.setCursor(found.range.startPosition());
+        try self.editor.setCursor(found.startPosition());
         try self.editor.clampNormal();
-        self.editor.revealRange(found.range);
-        try self.refreshSearchHighlights(pattern, self.search_is_regex, found.range);
+        self.editor.revealRange(found);
+        try self.refreshSearchHighlights(pattern, self.search_is_regex, found);
     }
 
     /// Repaints the highlights for the committed pattern and current match.
@@ -1902,70 +1936,92 @@ pub const VimEngine = struct {
         }
     }
 
-    fn searchAgain(self: *VimEngine, count: usize, forward: bool) !void {
-        if (self.last_search.items.len == 0) return;
+    // TextModel.findPreviousMatch truncates the current line at the cursor.
+    // Vim compares match *starts*, so a match spanning that point counts too.
+    fn matchAt(self: *VimEngine, pattern: []const u8, cursor: Position) !?Range {
         const model = self.editor.model;
-        const cursor = self.editor.cursorPosition();
-        var from = if (forward) try self.afterPosition(cursor) else try self.leftPosition(cursor, 1);
-        if (self.last_search_match) |last| {
-            if (last.containsPosition(&cursor)) {
-                from = if (forward) blk: {
-                    const end = Position.init(last.endLineNumber, last.endColumn + 1);
-                    if (end.column > model.getLineMaxColumn(end.lineNumber)) {
-                        if (end.lineNumber < model.getLineCount()) {
-                            break :blk Position.init(end.lineNumber + 1, 1);
-                        }
-                        break :blk end;
-                    }
-                    break :blk end;
-                } else try self.leftPosition(Position.init(last.startLineNumber, last.startColumn), 1);
+        var scope = [_]Range{Range.init(cursor.lineNumber, 1, cursor.lineNumber, self.lineMaxColumn(cursor.lineNumber))};
+        var matches = try model.findMatches(pattern, &scope, self.search_is_regex, !self.ignore_case, null, false, std.math.maxInt(usize));
+        defer matches.deinit(model.getAllocator());
+        for (matches.items) |match| {
+            if (cursor.isBefore(match.range.startPosition())) break;
+            if (cursor.isBefore(match.range.endPosition())) return match.range;
+        }
+        return null;
+    }
+
+    fn searchFrom(self: *VimEngine, pattern: []const u8, cursor: Position, forward: bool) !?Range {
+        if (!forward) {
+            if (try self.matchAt(pattern, cursor)) |r| {
+                if (r.startPosition().isBefore(cursor)) return r;
             }
         }
-        var found: ?Range = null;
-        var remaining = @max(count, 1);
+        const model = self.editor.model;
+        const match = if (forward)
+            try model.findNextMatch(pattern, try self.afterPosition(cursor), self.search_is_regex, !self.ignore_case, null, false)
+        else
+            try model.findPreviousMatch(pattern, cursor, self.search_is_regex, !self.ignore_case, null, false);
+        return if (match) |m| m.range else null;
+    }
+
+    fn searchTarget(self: *VimEngine, forward: bool, count: usize, include_current: bool) !?Range {
+        const pattern = self.last_search.items;
+        if (pattern.len == 0) return null;
+        const cursor = self.motionCursor();
+        var found = if (include_current) try self.matchAt(pattern, cursor) else null;
+        var remaining = count;
+        if (found != null) {
+            remaining -= 1;
+        } else if (self.last_search_match) |last| {
+            if (last.containsPosition(&cursor) and cursor.isBefore(last.endPosition())) found = last;
+        }
         while (remaining > 0) : (remaining -= 1) {
-            var match = if (forward)
-                try model.findNextMatch(self.last_search.items, from, self.search_is_regex, !self.ignore_case, null, false)
+            // Start n after the entire previous match, including when the
+            // suffix of a regex match would itself match the pattern.
+            const from = if (found) |r|
+                if (forward and !r.isEmpty()) try self.leftPosition(r.endPosition(), 1) else r.startPosition()
             else
-                try model.findPreviousMatch(self.last_search.items, from, self.search_is_regex, !self.ignore_case, null, false);
-            if (match == null) {
-                const wrap_position = if (forward)
-                    Position.init(1, 1)
-                else
-                    Position.init(model.getLineCount(), model.getLineMaxColumn(model.getLineCount()));
-                match = if (forward)
-                    try model.findNextMatch(self.last_search.items, wrap_position, self.search_is_regex, !self.ignore_case, null, false)
-                else
-                    try model.findPreviousMatch(self.last_search.items, wrap_position, self.search_is_regex, !self.ignore_case, null, false);
-            }
-            const found_match = match orelse return;
-            found = found_match.range;
-            // Advance past the match for the next count iteration.
-            if (forward) {
-                from = Position.init(found_match.range.endLineNumber, found_match.range.endColumn + 1);
-                if (from.column > model.getLineMaxColumn(from.lineNumber)) {
-                    if (from.lineNumber < model.getLineCount()) {
-                        from = Position.init(from.lineNumber + 1, 1);
-                    } else {
-                        from = Position.init(from.lineNumber, model.getLineMaxColumn(from.lineNumber));
-                    }
-                }
-            } else {
-                from = Position.init(found_match.range.startLineNumber, found_match.range.startColumn);
-                if (from.column > 1) {
-                    from.column -= 1;
-                } else if (from.lineNumber > 1) {
-                    from = Position.init(from.lineNumber - 1, model.getLineMaxColumn(from.lineNumber - 1));
-                }
-            }
+                cursor;
+            found = try self.searchFrom(pattern, from, forward) orelse return null;
         }
-        const range = found orelse return;
+        return found;
+    }
+
+    // Neovim current_search: gn/gN select a match containing the cursor,
+    // then extend from the original anchor on consecutive commands.
+    fn selectSearchMatch(self: *VimEngine, forward: bool, count: usize) !void {
+        const range = try self.searchTarget(forward, count, self.visual == null) orelse return;
+        const first = range.startPosition();
+        const last = if (range.isEmpty()) first else try self.leftPosition(range.endPosition(), 1);
+        const anchor = if (self.visual) |v| v.anchor else if (forward) first else last;
+        self.mode = .visual;
+        self.visual = .{ .mode = .visual, .anchor = anchor, .cursor = if (forward) last else first };
+        self.last_search_match = range;
+        try self.projectVisual();
+        try self.refreshSearchHighlights(self.last_search.items, self.search_is_regex, range);
+    }
+
+    fn searchAgain(self: *VimEngine, count: usize, forward: bool) !void {
+        const range = try self.searchTarget(forward, count, false) orelse return;
         self.last_search_match = range;
         self.hlsearch_disabled = false;
-        try self.editor.setCursor(range.startPosition());
-        try self.clampNormal();
+        if (self.visual != null) {
+            try self.extendSelection(range.startPosition());
+        } else {
+            try self.editor.setCursor(range.startPosition());
+            try self.clampNormal();
+        }
         self.editor.revealRange(range);
         try self.refreshSearchHighlights(self.last_search.items, self.search_is_regex, range);
+    }
+
+    // Neovim's default nostartofline keeps the desired column on G/gg.
+    fn gotoAbsoluteLine(self: *VimEngine, line: usize) !void {
+        const current = self.editor.cursorPosition().lineNumber;
+        const target = @min(line, self.editor.model.getLineCount());
+        if (current == target) return;
+        try self.moveLogicalLine(target > current, false, @max(current, target) - @min(current, target));
+        try self.clampNormal();
     }
 
     fn gotoLine(self: *VimEngine, line: usize) !void {
@@ -2009,9 +2065,11 @@ pub const VimEngine = struct {
         const new_top = if (down) @min(top + delta, max_top) else top -| delta;
         // Moving the cursor through the editor reveals it and can move the
         // viewport, so set the command's viewport after the motion.
-        try self.editor.moveWrappedLine(down, false, delta);
+        if (self.visual != null) {
+            try self.moveLogicalLine(down, true, delta);
+        } else try self.editor.moveWrappedLine(down, false, delta);
         _ = self.editor.setTopViewLine(new_top);
-        self.editor.ensureCursorVisible();
+        if (self.visual == null) self.editor.ensureCursorVisible();
     }
 
     fn scrollPage(self: *VimEngine, down: bool) !void {
@@ -2020,9 +2078,11 @@ pub const VimEngine = struct {
         const top = self.editor.topViewLine();
         const max_top = @max(1, self.editor.viewLineCount() -| self.editor.textHeight() + 1);
         const new_top = if (down) @min(top + delta, max_top) else top -| delta;
-        try self.editor.moveWrappedLine(down, false, delta);
+        if (self.visual != null) {
+            try self.moveLogicalLine(down, true, delta);
+        } else try self.editor.moveWrappedLine(down, false, delta);
         _ = self.editor.setTopViewLine(new_top);
-        self.editor.ensureCursorVisible();
+        if (self.visual == null) self.editor.ensureCursorVisible();
     }
 
     fn handleWindowCommand(self: *VimEngine, char: u21) !bool {
@@ -2041,23 +2101,83 @@ pub const VimEngine = struct {
         return true;
     }
 
-    fn rememberVisual(self: *VimEngine) !void {
-        const selection = self.editor.getSelection();
-        self.last_visual = .{
-            .range = Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn),
-            .linewise = self.mode == .visual_line,
-        };
+    pub fn visualSelection(self: *const VimEngine) ?VisualSelection {
+        return self.visual;
+    }
+
+    fn motionCursor(self: *VimEngine) Position {
+        return if (self.visual) |v| v.cursor else self.editor.cursorPosition();
+    }
+
+    fn startVisual(self: *VimEngine, mode: Mode) !void {
+        if (self.mode == mode) return self.leaveVisual();
+        const cursor = self.motionCursor();
+        if (self.visual) |*v| {
+            v.mode = mode;
+        } else {
+            self.visual = .{ .mode = mode, .anchor = cursor, .cursor = cursor };
+        }
+        self.mode = mode;
+        try self.projectVisual();
+    }
+
+    fn finishVisual(self: *VimEngine) void {
+        self.last_visual = self.visual;
+        self.visual = null;
+        self.mode = .normal;
+    }
+
+    fn leaveVisual(self: *VimEngine) !void {
+        const cursor = self.visual.?.cursor;
+        self.finishVisual();
+        try self.editor.setCursor(cursor);
+        try self.clampNormal();
     }
 
     fn reselectVisual(self: *VimEngine) !void {
-        const visual = self.last_visual orelse return;
-        self.mode = if (visual.linewise) .visual_line else .visual;
-        try self.editor.setSelections(&[_]Selection{Selection.init(
-            visual.range.startLineNumber,
-            visual.range.startColumn,
-            visual.range.endLineNumber,
-            visual.range.endColumn,
-        )});
+        var saved = self.last_visual orelse return;
+        if (self.visual) |current| self.last_visual = current;
+        saved.anchor = self.editor.model.validatePosition(saved.anchor);
+        saved.cursor = self.editor.model.validatePosition(saved.cursor);
+        self.visual = saved;
+        self.mode = saved.mode;
+        try self.projectVisual();
+    }
+
+    fn projectVisual(self: *VimEngine) !void {
+        const v = self.visual.?;
+        if (v.mode == .visual_block) return self.applyBlockSelections();
+        const reverse = v.cursor.isBefore(v.anchor);
+        var first = if (reverse) v.cursor else v.anchor;
+        var last = if (reverse) v.anchor else v.cursor;
+        if (v.mode == .visual_line) {
+            first.column = 1;
+            last.column = self.lineMaxColumn(last.lineNumber);
+        }
+        last = try self.afterPosition(last);
+        if (reverse) std.mem.swap(Position, &first, &last);
+        try self.editor.setSelections(&.{Selection.init(first.lineNumber, first.column, last.lineNumber, last.column)});
+    }
+
+    fn visibleColumn(self: *VimEngine, pos: Position) !usize {
+        const line = try self.editor.model.getLineContent(pos.lineNumber);
+        defer line.deinit();
+        return CursorColumns.visibleColumnFromColumn(line.items, pos.column, VIM_TAB_STOP);
+    }
+
+    fn positionAtVisibleColumn(self: *VimEngine, row: usize, wanted: usize) !Position {
+        const line = try self.editor.model.getLineContent(row);
+        defer line.deinit();
+        return Position.init(row, CursorColumns.columnFromVisibleColumn(line.items, wanted, VIM_TAB_STOP));
+    }
+
+    fn visualLine(self: *VimEngine, target: usize) !void {
+        const v = &self.visual.?;
+        const row = @min(target, self.editor.model.getLineCount());
+        const wanted = v.desired_column orelse try self.visibleColumn(v.cursor);
+        v.desired_column = wanted;
+        v.cursor = if (v.to_eol) self.lineEndPosition(row, v.mode == .visual_line) else try self.positionAtVisibleColumn(row, wanted);
+        try self.projectVisual();
     }
 
     fn gotoLastInsert(self: *VimEngine) !void {
@@ -2066,146 +2186,81 @@ pub const VimEngine = struct {
         try self.enterInsert(false);
     }
 
+    fn visualOperatorRange(self: *VimEngine) Range {
+        const v = self.visual.?;
+        if (v.mode == .visual_line or v.mode == .visual_block) {
+            // A selection ending at column one alone cannot tell whether
+            // the empty final line was included. Use both inclusive rows.
+            const first = @min(v.anchor.lineNumber, v.cursor.lineNumber);
+            const last = @max(v.anchor.lineNumber, v.cursor.lineNumber);
+            return self.linewiseRange(first, last - first + 1);
+        }
+        const s = self.editor.getSelection();
+        return Range.fromPositions(s.getStartPosition(), s.getEndPosition());
+    }
+
     fn applyVisualOperator(self: *VimEngine, operator: Operator) !bool {
-        const selection = self.editor.getSelection();
-        const linewise = self.mode == .visual_line;
-        var end_line = selection.endLineNumber;
-        if (linewise and end_line > selection.startLineNumber and selection.endColumn == 1) end_line -= 1;
-        const range = if (linewise)
-            try self.linewiseRange(selection.startLineNumber, end_line - selection.startLineNumber + 1)
-        else
-            Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
-        self.last_visual = .{ .range = range, .linewise = linewise };
-        self.mode = .normal;
+        const linewise = self.mode != .visual;
+        const range = self.visualOperatorRange();
+        self.finishVisual();
+        if (linewise and operator == .delete) {
+            try self.deleteLines(range.startLineNumber, range.endLineNumber - range.startLineNumber + 1);
+            return true;
+        }
         try self.applyOperator(operator, range, linewise);
+        if (linewise and operator == .yank) try self.editor.setCursor(range.startPosition());
         return true;
     }
 
-    fn startVisualBlock(self: *VimEngine) !void {
-        const cursor = self.editor.cursorPosition();
-        self.visual_block = .{ .anchor = cursor, .cursor = cursor };
-        self.mode = .visual_block;
-        try self.applyBlockSelections();
+    const BlockBounds = struct {
+        start_line: usize,
+        end_line: usize,
+        left: usize,
+        right: usize,
+        reverse: bool,
+        fn range(bounds: BlockBounds, engine: *VimEngine, row: usize) !Range {
+            const line = try engine.editor.model.getLineContent(row);
+            defer line.deinit();
+            const first = CursorColumns.columnFromVisibleColumn(line.items, bounds.left, VIM_TAB_STOP);
+            const end = if (bounds.right == std.math.maxInt(usize)) line.items.len + 1 else CursorColumns.columnFromVisibleColumn(line.items, bounds.right, VIM_TAB_STOP);
+            return Range.init(row, first, row, end);
+        }
+    };
+
+    fn blockBounds(self: *VimEngine) !BlockBounds {
+        const v = self.visual.?;
+        const a = try self.visibleColumn(v.anchor);
+        const b = try self.visibleColumn(v.cursor);
+        const far = if (a > b) v.anchor else v.cursor;
+        return .{
+            .start_line = @min(v.anchor.lineNumber, v.cursor.lineNumber),
+            .end_line = @max(v.anchor.lineNumber, v.cursor.lineNumber),
+            .left = @min(a, b),
+            .right = if (v.to_eol) std.math.maxInt(usize) else @max(@max(a, b) + 1, try self.visibleColumn(try self.rightPositionOnLine(far, 1))),
+            .reverse = b < a,
+        };
     }
 
     fn applyBlockSelections(self: *VimEngine) !void {
-        const block = self.visual_block orelse return;
-        const start_line = @min(block.anchor.lineNumber, block.cursor.lineNumber);
-        const end_line = @max(block.anchor.lineNumber, block.cursor.lineNumber);
-        const start_col = @min(block.anchor.column, block.cursor.column);
-        const end_col = @max(block.anchor.column, block.cursor.column) + 1;
-        const selections = try self.allocator.alloc(Selection, end_line - start_line + 1);
+        const bounds = try self.blockBounds();
+        const selections = try self.allocator.alloc(Selection, bounds.end_line - bounds.start_line + 1);
         defer self.allocator.free(selections);
-        var line = start_line;
-        while (line <= end_line) : (line += 1) {
-            const max_column = self.lineMaxColumn(line);
-            const from = @min(start_col, max_column);
-            const to = @min(end_col, max_column);
-            selections[line - start_line] = Selection.init(line, from, line, @max(from, to));
+        for (selections, bounds.start_line..) |*selection, row| {
+            const range = try bounds.range(self, row);
+            selection.* = if (bounds.reverse) Selection.init(row, range.endColumn, row, range.startColumn) else Selection.init(row, range.startColumn, row, range.endColumn);
         }
         try self.editor.setSelections(selections);
     }
 
-    fn handleVisualBlockKey(self: *VimEngine, event: *const KeyInputEvent) !bool {
-        const block = &(self.visual_block orelse return false);
-        switch (event.key) {
-            .escape => {
-                self.mode = .normal;
-                const position = block.cursor;
-                self.visual_block = null;
-                try self.editor.setSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, position.lineNumber, position.column)});
-                return true;
-            },
-            .left => {
-                block.cursor = try self.leftPositionOnLine(block.cursor, 1);
-                try self.applyBlockSelections();
-                return true;
-            },
-            .right => {
-                block.cursor = try self.rightPositionOnLine(block.cursor, 1);
-                try self.applyBlockSelections();
-                return true;
-            },
-            .up => {
-                try self.editor.setCursor(block.cursor);
-                try self.moveLogicalLine(false, false, 1);
-                block.cursor = self.editor.cursorPosition();
-                try self.applyBlockSelections();
-                return true;
-            },
-            .down => {
-                try self.editor.setCursor(block.cursor);
-                try self.moveLogicalLine(true, false, 1);
-                block.cursor = self.editor.cursorPosition();
-                try self.applyBlockSelections();
-                return true;
-            },
-            .char => |char| {
-                if (event.mods.ctrl or event.mods.alt) return false;
-                switch (char) {
-                    'h' => block.cursor = try self.leftPositionOnLine(block.cursor, 1),
-                    'l' => block.cursor = try self.rightPositionOnLine(block.cursor, 1),
-                    '0' => block.cursor = Position.init(block.cursor.lineNumber, 1),
-                    '$' => block.cursor = self.lineEndPosition(block.cursor.lineNumber, true),
-                    'j' => {
-                        try self.editor.setCursor(block.cursor);
-                        try self.moveLogicalLine(true, false, 1);
-                        block.cursor = self.editor.cursorPosition();
-                    },
-                    'k' => {
-                        try self.editor.setCursor(block.cursor);
-                        try self.moveLogicalLine(false, false, 1);
-                        block.cursor = self.editor.cursorPosition();
-                    },
-                    'o' => {
-                        const anchor = block.anchor;
-                        block.anchor = block.cursor;
-                        block.cursor = anchor;
-                        try self.applyBlockSelections();
-                        return true;
-                    },
-                    'd' => return self.applyBlockOperator(.delete),
-                    'y' => return self.applyBlockOperator(.yank),
-                    'c' => return self.applyBlockOperator(.change),
-                    'I' => return self.startBlockInsert(false),
-                    'A' => return self.startBlockInsert(true),
-                    else => return false,
-                }
-                try self.applyBlockSelections();
-                return true;
-            },
-            .text => |text| {
-                var view = std.unicode.Utf8View.init(text) catch return false;
-                var iterator = view.iterator();
-                var consumed = false;
-                while (iterator.nextCodepoint()) |codepoint| {
-                    var key_event = KeyInputEvent{ .key = .{ .char = codepoint } };
-                    consumed = (try self.handleVisualBlockKey(&key_event)) or consumed;
-                }
-                return consumed;
-            },
-            else => return false,
-        }
-    }
-
-    fn blockBounds(self: *VimEngine) struct { start_line: usize, end_line: usize, start_col: usize, end_col: usize } {
-        const block = self.visual_block.?;
-        return .{
-            .start_line = @min(block.anchor.lineNumber, block.cursor.lineNumber),
-            .end_line = @max(block.anchor.lineNumber, block.cursor.lineNumber),
-            .start_col = @min(block.anchor.column, block.cursor.column),
-            .end_col = @max(block.anchor.column, block.cursor.column) + 1,
-        };
-    }
-
     fn startBlockInsert(self: *VimEngine, append: bool) !bool {
-        const bounds = self.blockBounds();
+        const bounds = try self.blockBounds();
+        self.last_visual = self.visual;
         const selections = try self.allocator.alloc(Selection, bounds.end_line - bounds.start_line + 1);
         defer self.allocator.free(selections);
         var line = bounds.start_line;
         while (line <= bounds.end_line) : (line += 1) {
-            const max_column = self.lineMaxColumn(line);
-            const column = if (append) @min(bounds.end_col, max_column) else @min(bounds.start_col, max_column);
+            const range = try bounds.range(self, line);
+            const column = if (append) range.endColumn else range.startColumn;
             selections[line - bounds.start_line] = Selection.init(line, column, line, column);
         }
         try self.rememberLine(bounds.start_line);
@@ -2215,14 +2270,15 @@ pub const VimEngine = struct {
         self.block_insert = true;
         self.last_insert_position = Position.init(bounds.start_line, selections[0].positionColumn);
         self.mode = .insert;
-        self.visual_block = null;
+        self.visual = null;
         self.resetPending();
         return true;
     }
 
     fn applyBlockOperator(self: *VimEngine, operator: Operator) !bool {
-        const bounds = self.blockBounds();
-        const start = Position.init(bounds.start_line, bounds.start_col);
+        const bounds = try self.blockBounds();
+        self.last_visual = self.visual;
+        const start = (try bounds.range(self, bounds.start_line)).startPosition();
         if (operator == .yank) {
             var ranges: std.ArrayList(Range) = .empty;
             defer ranges.deinit(self.allocator);
@@ -2232,8 +2288,7 @@ pub const VimEngine = struct {
             defer register_text.deinit(self.allocator);
             var line = bounds.start_line;
             while (line <= bounds.end_line) : (line += 1) {
-                const max_column = self.lineMaxColumn(line);
-                const range = Range.init(line, @min(bounds.start_col, max_column), line, @min(bounds.end_col, max_column));
+                const range = try bounds.range(self, line);
                 const text = try self.rangeText(range);
                 defer self.allocator.free(text);
                 if (can_flash) ranges.appendAssumeCapacity(range);
@@ -2244,7 +2299,7 @@ pub const VimEngine = struct {
             try self.writeRegister(register, register_text.items, false);
             if (register != '_') self.editor.flashRanges(ranges.items);
             self.mode = .normal;
-            self.visual_block = null;
+            self.visual = null;
             try self.editor.setCursor(start);
             return true;
         }
@@ -2253,9 +2308,8 @@ pub const VimEngine = struct {
         defer edits.deinit();
         var line = bounds.start_line;
         while (line <= bounds.end_line) : (line += 1) {
-            const max_column = self.lineMaxColumn(line);
             try edits.append(.{
-                .range = Range.init(line, @min(bounds.start_col, max_column), line, @min(bounds.end_col, max_column)),
+                .range = try bounds.range(self, line),
                 .text = "",
             });
         }
@@ -2267,7 +2321,7 @@ pub const VimEngine = struct {
         try self.editor.setCursor(start);
         try self.editor.applyEdits(edits.items, &[_]Position{start});
         self.mode = .normal;
-        self.visual_block = null;
+        self.visual = null;
         if (operator == .change) {
             keep_group = true;
             try self.enterInsert(true);
@@ -2275,25 +2329,82 @@ pub const VimEngine = struct {
         return true;
     }
 
-    fn startVisual(self: *VimEngine, linewise: bool) !void {
-        const cursor = self.editor.cursorPosition();
-        if (linewise) {
-            const line = cursor.lineNumber;
-            const end_line = @min(line + 1, self.editor.model.getLineCount());
-            try self.editor.setSelections(&[_]Selection{Selection.init(line, 1, end_line, 1)});
-            self.mode = .visual_line;
-        } else {
-            try self.editor.setSelections(&[_]Selection{Selection.init(cursor.lineNumber, cursor.column, cursor.lineNumber, cursor.column)});
-            self.mode = .visual;
+    fn selectVisualObject(self: *VimEngine, around: bool, char: u21, count: usize) !void {
+        const v = &self.visual.?;
+        if (char == 'p') return self.selectParagraph(around, count);
+        const extending = !v.anchor.equals(v.cursor);
+        const reverse = v.cursor.isBefore(v.anchor);
+        if (char == 's') {
+            const target = try self.sentenceTarget(!reverse, count);
+            try self.extendSelection(if (reverse) target else try self.leftPosition(target, 1));
+            return;
         }
+        const word = char == 'w' or char == 'W';
+        if (word) {
+            var remaining = count;
+            if (!extending) {
+                const range = try self.wordObject(around, char == 'W');
+                if (range.isEmpty()) return;
+                v.anchor = range.startPosition();
+                v.cursor = try self.leftPosition(range.endPosition(), 1);
+                remaining -= 1;
+            }
+            while (remaining > 0) : (remaining -= 1) {
+                const before = v.cursor;
+                const range = try self.wordObject(around, char == 'W');
+                if (reverse) {
+                    if (v.cursor.equals(range.startPosition())) v.cursor = try self.leftPosition(v.cursor, 1);
+                    v.cursor = (try self.wordObject(around, char == 'W')).startPosition();
+                } else {
+                    if ((try self.afterPosition(v.cursor)).equals(range.endPosition())) v.cursor = try self.afterPosition(v.cursor);
+                    const next = try self.wordObject(around, char == 'W');
+                    if (next.isEmpty()) break;
+                    v.cursor = try self.leftPosition(next.endPosition(), 1);
+                }
+                if (v.cursor.equals(before)) break;
+            }
+            return self.extendSelection(v.cursor);
+        }
+        const range = try self.textObjectRange(around, char) orelse return;
+        if (range.isEmpty()) return;
+        v.anchor = range.startPosition();
+        v.cursor = try self.leftPosition(range.endPosition(), 1);
+        v.desired_column = null;
+        v.to_eol = false;
+        self.mode = .visual;
+        v.mode = self.mode;
+        try self.projectVisual();
+    }
+
+    // current_par treats a run of blank lines as an inner paragraph.
+    // Around includes adjacent blank lines, preferring the following run.
+    fn selectParagraph(self: *VimEngine, around: bool, count: usize) !void {
+        const v = &self.visual.?;
+        const last = self.editor.model.getLineCount();
+        var first = v.cursor.lineNumber;
+        const blank = try self.isBlankLine(first);
+        while (first > 1 and try self.isBlankLine(first - 1) == blank) first -= 1;
+        var end = first;
+        while (end < last and try self.isBlankLine(end + 1) == blank) end += 1;
+        var runs = if (around) count * 2 - 1 else count - 1;
+        while (runs > 0 and end < last) : (runs -= 1) {
+            end += 1;
+            const next_blank = try self.isBlankLine(end);
+            while (end < last and try self.isBlankLine(end + 1) == next_blank) end += 1;
+        }
+        if (around and !blank and !try self.isBlankLine(end)) {
+            while (first > 1 and try self.isBlankLine(first - 1)) first -= 1;
+        }
+        if (v.anchor.lineNumber != first) v.anchor = Position.init(first, 1);
+        v.mode = .visual_line;
+        self.mode = .visual_line;
+        try self.extendSelection(Position.init(end, 1));
     }
 
     fn applyTextObject(self: *VimEngine, around: bool, char: u21) !void {
-        const range = try self.textObjectRange(around, char) orelse return;
         const operator = self.operator;
-        self.operator = .none;
-        self.operator_count = 1;
-        self.mode = .normal;
+        _ = self.takeOperatorCount();
+        const range = try self.textObjectRange(around, char) orelse return;
         try self.applyOperator(operator, range, false);
     }
 
@@ -2311,47 +2422,50 @@ pub const VimEngine = struct {
     }
 
     fn bracketObject(self: *VimEngine, around: bool, open_text: []const u8, close_text: []const u8) !?Range {
-        const cursor = self.editor.cursorPosition();
-        const pair = try bracket_text_objects.ofType(self.editor.model, cursor, open_text, close_text) orelse return null;
+        const cursor = self.motionCursor();
+        var pair = try bracket_text_objects.ofType(self.editor.model, cursor, open_text, close_text) orelse return null;
+        if (self.visual) |v| {
+            const current = Range.fromPositions(v.anchor, v.cursor);
+            while (true) {
+                const range = if (around) pair.around() else pair.inside();
+                if (range.startPosition().isBefore(current.startPosition()) or (try self.afterPosition(current.endPosition())).isBefore(range.endPosition())) break;
+                const open = pair.open.startPosition();
+                const outside = try self.leftPosition(open, 1);
+                if (open.equals(outside)) break;
+                const outer = try bracket_text_objects.ofType(self.editor.model, outside, open_text, close_text) orelse break;
+                if (!outer.open.startPosition().isBefore(open)) break;
+                pair = outer;
+            }
+        }
         return if (around) pair.around() else pair.inside();
     }
 
     fn quoteObject(self: *VimEngine, around: bool, quote: u8) !?Range {
-        const cursor = self.editor.cursorPosition();
+        const cursor = self.motionCursor();
         var line = try self.editor.model.getLineContent(cursor.lineNumber);
         defer line.deinit();
         if (line.items.len == 0) return null;
         const position = @min(cursor.column - 1, line.items.len -| 1);
-        var open_index: ?usize = null;
-        var close_index: ?usize = null;
-
-        if (line.items[position] == quote) {
-            open_index = position;
-        } else {
-            var index = position;
-            while (index > 0) {
-                index -= 1;
-                if (line.items[index] == quote and !isEscaped(line.items, index)) {
-                    open_index = index;
-                    break;
+        var opening: ?usize = null;
+        for (line.items, 0..) |ch, index| {
+            if (ch != quote or isEscaped(line.items, index)) continue;
+            const open = opening orelse {
+                opening = index;
+                continue;
+            };
+            opening = null;
+            if (index < position) continue;
+            var start = if (around) open else open + 1;
+            var end = if (around) index + 1 else index;
+            if (around) {
+                while (end < line.items.len and std.ascii.isWhitespace(line.items[end])) end += 1;
+                if (end == index + 1) {
+                    while (start > 0 and std.ascii.isWhitespace(line.items[start - 1])) start -= 1;
                 }
             }
+            return Range.init(cursor.lineNumber, start + 1, cursor.lineNumber, end + 1);
         }
-        const start = open_index orelse return null;
-        var index = start + 1;
-        while (index < line.items.len) : (index += 1) {
-            if (line.items[index] == quote and !isEscaped(line.items, index)) {
-                close_index = index;
-                break;
-            }
-        }
-        const end = close_index orelse return null;
-        const start_offset = if (around) start else start + 1;
-        const end_offset = if (around) end + 1 else end;
-        return Range.fromPositions(
-            Position.init(cursor.lineNumber, start_offset + 1),
-            Position.init(cursor.lineNumber, end_offset + 1),
-        );
+        return null;
     }
 
     fn isEscaped(line: []const u8, index: usize) bool {
@@ -2362,19 +2476,25 @@ pub const VimEngine = struct {
     }
 
     fn wordObject(self: *VimEngine, around: bool, big: bool) !Range {
-        var value = try self.editor.model.getValue(.LF, false);
-        defer value.deinit();
-        var offset = self.editor.model.getOffsetAt(self.editor.cursorPosition());
-        if (offset >= value.items.len) offset = value.items.len -| 1;
+        const cursor = self.motionCursor();
+        const line = try self.editor.model.getLineContent(cursor.lineNumber);
+        defer line.deinit();
+        if (cursor.column > line.items.len) return Range.fromPositions(cursor, try self.afterPosition(cursor));
         const word: *const fn (u8) u8 = if (big) wordClassBig else wordClass;
-        var start = offset;
-        while (start > 0 and word(value.items[start - 1]) == word(value.items[offset])) start -= 1;
-        var end = offset;
-        while (end < value.items.len and word(value.items[end]) == word(value.items[offset])) end += 1;
-        if (around) {
-            while (end < value.items.len and word(value.items[end]) == 0) end += 1;
+        const cls = word(line.items[cursor.column - 1]);
+        var start = cursor.column - 1;
+        var end = start + 1;
+        while (start > 0 and word(line.items[start - 1]) == cls) start -= 1;
+        while (end < line.items.len and word(line.items[end]) == cls) end += 1;
+        if (around and end < line.items.len) {
+            const next = word(line.items[end]);
+            if (cls == 0 or next == 0) {
+                while (end < line.items.len and word(line.items[end]) == next) end += 1;
+            }
+        } else if (around and cls != 0) {
+            while (start > 0 and word(line.items[start - 1]) == 0) start -= 1;
         }
-        return Range.fromPositions(self.editor.model.getPositionAt(start), self.editor.model.getPositionAt(end));
+        return Range.init(cursor.lineNumber, start + 1, cursor.lineNumber, end + 1);
     }
 
     fn put(self: *VimEngine, before: bool, count: usize) !void {
@@ -2390,8 +2510,13 @@ pub const VimEngine = struct {
         const cursor = self.editor.cursorPosition();
         try self.rememberLine(cursor.lineNumber);
         if (register.linewise) {
-            const line = if (before) cursor.lineNumber else @min(cursor.lineNumber + 1, self.editor.model.getLineCount() + 1);
-            const position = Position.init(line, 1);
+            const line = if (before) cursor.lineNumber else cursor.lineNumber + 1;
+            const position = if (line > self.editor.model.getLineCount()) blk: {
+                // At EOF the new separator belongs before the pasted block.
+                const eol_len: usize = if (std.mem.endsWith(u8, text.items, "\r\n")) 2 else 1;
+                std.mem.rotate(u8, text.items, text.items.len - eol_len);
+                break :blk self.lineEndPosition(cursor.lineNumber, false);
+            } else Position.init(line, 1);
             try self.editor.setCursor(position);
             self.editor.beginUndoGroup();
             defer self.editor.endUndoGroup();
@@ -2453,28 +2578,24 @@ pub const VimEngine = struct {
     }
 
     fn toggleVisualCase(self: *VimEngine) !bool {
-        const selection = self.editor.getSelection();
-        const linewise = self.mode == .visual_line;
-        var end_line = selection.endLineNumber;
-        if (linewise and end_line > selection.startLineNumber and selection.endColumn == 1) end_line -= 1;
-        const range = if (linewise)
-            try self.linewiseRange(selection.startLineNumber, end_line - selection.startLineNumber + 1)
-        else
-            Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
-        self.last_visual = .{ .range = range, .linewise = linewise };
-        self.mode = .normal;
-        self.did_change = true;
-        try self.rememberLine(range.startLineNumber);
-        const text = try self.rangeText(range);
-        defer self.allocator.free(text);
-        toggleAsciiCase(text);
-        self.editor.beginUndoGroup();
-        defer self.editor.endUndoGroup();
-        try self.editor.applyEdits(
-            &[_]modal_host.ITextEdit{.{ .range = range, .text = text }},
-            &[_]Position{range.startPosition()},
-        );
-        try self.editor.setCursor(range.startPosition());
+        // Use the projected ranges so a block only changes selected columns.
+        const selections = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(selections);
+        const first = selections[0].getStartPosition();
+        var edits: std.ArrayList(modal_host.ITextEdit) = .empty;
+        defer {
+            for (edits.items) |edit| self.allocator.free(edit.text);
+            edits.deinit(self.allocator);
+        }
+        try edits.ensureTotalCapacity(self.allocator, selections.len);
+        for (selections) |selection| {
+            const range = Range.fromPositions(selection.getStartPosition(), selection.getEndPosition());
+            if (range.isEmpty()) continue;
+            const text = try self.rangeText(range);
+            toggleAsciiCase(text);
+            edits.appendAssumeCapacity(.{ .range = range, .text = text });
+        }
+        try self.applyVisualEdits(edits.items, first);
         return true;
     }
 
@@ -2499,40 +2620,33 @@ pub const VimEngine = struct {
     }
 
     fn findCharPosition(self: *VimEngine, char: u21, forward: bool, till: bool, count: usize) !?Position {
-        const cursor = self.editor.cursorPosition();
+        const cursor = self.motionCursor();
         var line = try self.editor.model.getLineContent(cursor.lineNumber);
         defer line.deinit();
-        const needle: u8 = if (char <= 0xff) @intCast(char) else return null;
-        var found: ?usize = null;
-        var remaining = count;
-        var index: usize = if (forward) cursor.column else cursor.column -| 2;
-        while (remaining > 0) : (remaining -= 1) {
+        // Search strictly beyond the current character. An exclusive
+        // backward bound also handles the first column and empty lines.
+        var bytes: [4]u8 = undefined;
+        const len = std.unicode.utf8Encode(char, &bytes) catch return null;
+        const needle = bytes[0..len];
+        var index = @min(cursor.column - 1, line.items.len);
+        for (0..count) |_| {
             if (forward) {
-                while (index < line.items.len) : (index += 1) {
-                    if (line.items[index] == needle) break;
-                }
                 if (index >= line.items.len) return null;
-                found = index;
-                index += 1;
+                index = std.mem.findPos(u8, line.items, index + 1, needle) orelse return null;
             } else {
-                while (true) {
-                    if (line.items[index] == needle) break;
-                    if (index == 0) return null;
-                    index -= 1;
-                }
-                found = index;
-                if (index == 0) break;
-                index -= 1;
+                index = std.mem.findLast(u8, line.items[0..index], needle) orelse return null;
             }
         }
-        var column = (found orelse return null) + 1;
-        if (till) column = if (forward) column - 1 else column + 1;
+        const column = if (!till) index + 1 else if (forward)
+            try self.prevColumn(cursor.lineNumber, index + 1)
+        else
+            index + len + 1;
         return Position.init(cursor.lineNumber, column);
     }
 
     fn findChar(self: *VimEngine, char: u21, forward: bool, till: bool, count: usize) !void {
         if (try self.findCharPosition(char, forward, till, count)) |position| {
-            if (self.mode == .visual or self.mode == .visual_line) {
+            if (self.visual != null) {
                 try self.extendSelection(position);
             } else {
                 try self.editor.setCursor(position);
@@ -2626,15 +2740,21 @@ pub const VimEngine = struct {
     }
 
     fn moveLeftOnLine(self: *VimEngine, count: usize, select: bool) !void {
-        const cursor = self.editor.cursorPosition();
+        const cursor = self.motionCursor();
         const target = try self.leftPositionOnLine(cursor, count);
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
     }
 
     fn moveRightOnLine(self: *VimEngine, count: usize, select: bool) !void {
-        const cursor = self.editor.cursorPosition();
+        const cursor = self.motionCursor();
         const target = try self.rightPositionOnLine(cursor, count);
-        if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
+        if (select) return self.extendSelection(target);
+        const last = self.lineEndPosition(cursor.lineNumber, true);
+        if (cursor.column >= last.column) {
+            self.motion_failed = true;
+            return;
+        }
+        try self.editor.setCursor(if (target.column > last.column) last else target);
     }
 
     fn leftPositionOnLine(self: *VimEngine, position: Position, count: usize) !Position {
@@ -2659,23 +2779,25 @@ pub const VimEngine = struct {
     }
 
     fn extendSelection(self: *VimEngine, target: Position) !void {
-        const anchor = self.editor.getSelection().getSelectionStart();
-        const end = if (self.mode == .visual) try self.afterPosition(target) else target;
-        try self.editor.setSelections(&[_]Selection{Selection.init(anchor.lineNumber, anchor.column, end.lineNumber, end.column)});
+        const v = &self.visual.?;
+        v.cursor = target;
+        v.desired_column = null;
+        v.to_eol = false;
+        try self.projectVisual();
     }
 
     fn moveWord(self: *VimEngine, char: u21, count: usize, select: bool) !void {
-        const target = try self.wordPosition(self.editor.cursorPosition(), count, char == 'W', .start);
+        const target = try self.wordPosition(self.motionCursor(), count, char == 'W', .start);
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
     }
 
     fn moveWordBack(self: *VimEngine, char: u21, count: usize, select: bool) !void {
-        const target = try self.wordPosition(self.editor.cursorPosition(), count, char == 'B', .back);
+        const target = try self.wordPosition(self.motionCursor(), count, char == 'B', .back);
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
     }
 
     fn moveWordEnd(self: *VimEngine, char: u21, count: usize, select: bool) !void {
-        const target = try self.wordPosition(self.editor.cursorPosition(), count, char == 'E', .end);
+        const target = try self.wordPosition(self.motionCursor(), count, char == 'E', .end);
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
     }
 
@@ -2802,8 +2924,16 @@ pub const VimEngine = struct {
     /// on the first line and pulling the caret to the line end after `j` on
     /// the last one.
     fn moveLogicalLine(self: *VimEngine, down: bool, select: bool, count: usize) !void {
-        const line_number = self.editor.cursorPosition().lineNumber;
+        const line_number = self.motionCursor().lineNumber;
         const line_count = self.editor.model.getLineCount();
+        if (select) {
+            const row = if (down) @min(line_number +| count, line_count) else @max(1, line_number -| count);
+            if (row == line_number) {
+                self.motion_failed = true;
+                return;
+            }
+            return self.visualLine(row);
+        }
         if (down) {
             if (line_number >= line_count) {
                 self.motion_failed = true;
@@ -2833,14 +2963,17 @@ pub const VimEngine = struct {
             self.search_count = 1;
             self.search_buffer.clearRetainingCapacity();
         }
-        if (self.mode == .visual or self.mode == .visual_line or self.mode == .visual_block) self.mode = .normal;
+        if (self.visual != null) {
+            self.mode = .normal;
+            self.visual = null;
+        }
     }
 
     fn resetPending(self: *VimEngine) void {
         self.count = 0;
         self.count_active = false;
         self.operator = .none;
-        self.operator_count = 1;
+        self.operator_count = null;
         self.pending_register = null;
         self.pending_register_name = false;
         self.pending_text_object = null;
@@ -2859,6 +2992,107 @@ pub const VimEngine = struct {
         self.count = 0;
         self.count_active = false;
         return count;
+    }
+};
+
+/// Byte bounds of a Normal-mode Ctrl-A/Ctrl-X target. The sign belongs
+/// to decimal numbers only. A base prefix belongs to the replacement.
+const VimNumber = struct {
+    start: usize,
+    digits: usize,
+    end: usize,
+    base: u8,
+
+    fn find(line: []const u8, cursor: usize) ?VimNumber {
+        if (cursor >= line.len) return null;
+        // Check for a prefix to the left before scanning for a decimal
+        // digit. The cursor can be on the prefix or a hexadecimal letter.
+        var start = cursor;
+        while (start > 0 and std.ascii.isHex(line[start])) start -= 1;
+        if (start > 0 and line[start - 1] == '0' and std.ascii.toLower(line[start]) == 'x' and
+            start + 1 < line.len and std.ascii.isHex(line[start + 1]))
+        {
+            start -= 1;
+        } else {
+            start = cursor;
+            while (start > 0 and std.ascii.isDigit(line[start])) start -= 1;
+            if (start > 0 and line[start - 1] == '0' and std.ascii.toLower(line[start]) == 'b' and
+                start + 1 < line.len and isBinary(line[start + 1]))
+            {
+                start -= 1;
+            } else {
+                start = cursor;
+                while (start < line.len and !std.ascii.isDigit(line[start])) start += 1;
+                if (start == line.len) return null;
+                while (start > 0 and std.ascii.isDigit(line[start - 1])) start -= 1;
+            }
+        }
+        var base: u8 = 10;
+        if (line[start] == '0' and start + 2 < line.len) {
+            const prefix = std.ascii.toLower(line[start + 1]);
+            if (prefix == 'x' and std.ascii.isHex(line[start + 2])) base = 16;
+            if (prefix == 'b' and isBinary(line[start + 2])) base = 2;
+        }
+        const digits = if (base == 10) start else start + 2;
+        if (base == 10 and start > 0 and line[start - 1] == '-') start -= 1;
+        var end = digits;
+        while (end < line.len) : (end += 1) {
+            const valid = switch (base) {
+                2 => isBinary(line[end]),
+                16 => std.ascii.isHex(line[end]),
+                else => std.ascii.isDigit(line[end]),
+            };
+            if (!valid) break;
+        }
+        return .{ .start = start, .digits = digits, .end = end, .base = base };
+    }
+
+    fn isBinary(byte: u8) bool {
+        return byte == '0' or byte == '1';
+    }
+
+    fn shift(self: VimNumber, allocator: Allocator, line: []const u8, decrement: bool, count: u64) ![]u8 {
+        const digits = line[self.digits..self.end];
+        var negative = line[self.start] == '-';
+        // Neovim clamps oversized input before doing any arithmetic.
+        // Valid operands wrap at 64 bits, with a sign flip for decimal.
+        const parsed = std.fmt.parseInt(u64, digits, self.base);
+        const value: u64 = if (parsed) |old| blk: {
+            const subtract = decrement != negative;
+            const next = if (subtract) old -% count else old +% count;
+            if (self.base == 10 and (if (subtract) next > old else next < old)) {
+                negative = !negative;
+                break :blk if (subtract) 0 -% next else ~next;
+            }
+            break :blk next;
+        } else |err| switch (err) {
+            error.Overflow => std.math.maxInt(u64),
+            else => return err,
+        };
+        if (value == 0) negative = false;
+
+        // The last alphabetic character, including the x in 0x, decides
+        // whether hexadecimal digits are printed in upper or lower case.
+        const prefix = if (self.base != 10) line[self.start..self.digits] else if (negative) "-" else "";
+        var uppercase = false;
+        if (self.base == 16) {
+            for (line[self.start..self.end]) |ch| {
+                if (std.ascii.isAlphabetic(ch)) uppercase = std.ascii.isUpper(ch);
+            }
+        }
+        var buf: [64]u8 = undefined;
+        const formatted = switch (self.base) {
+            2 => try std.fmt.bufPrint(&buf, "{b}", .{value}),
+            10 => try std.fmt.bufPrint(&buf, "{d}", .{value}),
+            16 => if (uppercase) try std.fmt.bufPrint(&buf, "{X}", .{value}) else try std.fmt.bufPrint(&buf, "{x}", .{value}),
+            else => unreachable,
+        };
+        const width = if (self.base != 10 or digits[0] == '0') @max(digits.len, formatted.len) else formatted.len;
+        const result = try allocator.alloc(u8, prefix.len + width);
+        @memcpy(result[0..prefix.len], prefix);
+        @memset(result[prefix.len..][0 .. width - formatted.len], '0');
+        @memcpy(result[result.len - formatted.len ..], formatted);
+        return result;
     }
 };
 

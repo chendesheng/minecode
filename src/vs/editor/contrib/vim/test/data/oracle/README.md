@@ -15,16 +15,55 @@ Record or refresh:
 
 ```sh
 scripts/oracle/setup.sh
-scripts/oracle/record_nvim.py --all
-scripts/oracle/record_nvim.py --check --all
+scripts/oracle/.venv/bin/python scripts/oracle/record_nvim.py --nvim /path/to/nvim --all
+scripts/oracle/.venv/bin/python scripts/oracle/record_nvim.py --nvim /path/to/nvim --check --all
 ```
 
-The main corpus covers ASCII documents, a single seeded cursor, and final
-`normal`/`insert`/`replace` modes. Each cassette records `height` (the visible
-text rows; the recorder sizes the Neovim window to it) and the viewport
-`scroll.top_line`/`scroll.left`. The replay asserts text, mode, cursor and
-scroll. Visual selections are not a recorded final mode; register contents are
-checked through their resulting text rather than as raw register state.
+The editor corpus covers UTF-8 documents and a single seeded cursor.
+Replay asserts text, mode, cursor and viewport scroll. Paste results
+exercise the contents of registers.
+
+## Visual checkpoints
+
+Final modes `visual`, `visual_line` and `visual_block` record Neovim's
+inclusive `visual_anchor` and `cursor` as one-based row and UTF-8 byte
+column pairs. The `selections` array holds directed, half-open editor
+ranges. A backward selection has its anchor at the exclusive end.
+Line selections cover complete lines. Block rows run from top to bottom,
+with the horizontal direction preserved and short rows clipped at EOL.
+An empty interior block row has a zero-width range even when Zed omits
+the marker. The two inclusive endpoints identify the active corner.
+
+Set `wrap` to true to size the screen for wrapped motions. `shiftwidth`
+overrides the default indentation step of eight. The default input batch
+stops at a failed motion and shares an undo group with the seed. Set
+`typed` to true for typed-key behavior, such as cancelling a search with
+`<Esc>`. A mapped Escape accepts the search in Neovim.
+
+## Scenarios from Zed
+
+`zed_<group>_<line>.json` identifies a `Get` in
+[Zed's Vim recordings](https://github.com/zed-industries/zed/tree/07bdb60c87f89c437caf2064da241397e8ed1c3a/crates/vim/test_data).
+For example, `zed_delete_gg_005.json` corresponds to line 5 of
+`test_delete_gg.json`. Each case starts from the preceding `Put`, converts
+the `ˇ` marker to a one-based row and UTF-8 byte column, and replays all
+`Key` events up to that checkpoint. Map shifted letters to uppercase and
+control keys to tokens such as `<C-x>`. Zed uses `•` for a trailing space.
+Clamp a seed at a nonempty line's newline to the last character as Neovim
+does when entering Normal mode.
+
+The initial 397 scenarios cover Normal-mode checkpoints in 48 files,
+including numeric edits, find and till, line motions, deletes and yanks.
+Record each prefix independently with the pinned Neovim and compare its
+text and cursor with Zed's checkpoint. The recorder supplies the viewport.
+The Visual set covers all 160 Visual checkpoints from 33 files in the linked
+revision. Two pairs repeat a key prefix with the same seed in separate
+checkpoints. Their filenames preserve the mapping to each source line.
+Viewport sizes are chosen for the replay harness. These editor cases
+exercise selection state, including wrapped motions, without testing Zed's
+window layout or the fold UI.
+
+## Workbench cases
 
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,

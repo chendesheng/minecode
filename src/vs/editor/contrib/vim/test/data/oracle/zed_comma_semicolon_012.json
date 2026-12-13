@@ -1,0 +1,50 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_comma_semicolon_012",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "one two three four",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "f",
+    "o",
+    ",",
+    "2",
+    ";",
+    "F",
+    "e"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "one two three four",
+          "cursor": [
+            1,
+            13
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -1,0 +1,61 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_delete_004",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The quick brown",
+        "cursor": [
+          1,
+          11
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "w"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The quick brown",
+          "cursor": [
+            1,
+            16
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            11
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                11
+              ],
+              "head": [
+                1,
+                16
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

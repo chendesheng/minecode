@@ -1,0 +1,74 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_block_search_007",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "one two\nthree four\nfive six\n",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-v>",
+    "j",
+    "/",
+    "f",
+    "<CR>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "one two\nthree four\nfive six\n",
+          "cursor": [
+            2,
+            7
+          ],
+          "mode": "visual_block",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            1
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                8
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                1
+              ],
+              "head": [
+                2,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

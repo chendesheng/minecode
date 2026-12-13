@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_find_multibyte_007",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "<label for=\"guests\">Po\u010det host\u016f</label>",
+        "cursor": [
+          1,
+          21
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "c",
+    "t",
+    "<",
+    "o",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "<label for=\"guests\">o</label>",
+          "cursor": [
+            1,
+            21
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -1,0 +1,61 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_object_expands_004",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "{\n    {\n    }\n}\n{\n}\n",
+        "cursor": [
+          3,
+          4
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "l"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "{\n    {\n    }\n}\n{\n}\n",
+          "cursor": [
+            3,
+            5
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            3,
+            4
+          ],
+          "selections": [
+            {
+              "anchor": [
+                3,
+                4
+              ],
+              "head": [
+                3,
+                6
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -390,6 +390,22 @@ where to start, and the editor model handles wraparound. The direction of
 `/` or `?` applies only to that prompt. Each `n` or `N` step replaces the
 primary selection in Normal mode or adds a new primary in Select mode.
 
+The native Vim engine combines operator and motion counts and distinguishes
+an omitted count (`dG`) from an explicit line number (`d1G`). Linewise
+operations share a range ending at the last selected line's content.
+The register includes a final newline. Deletion consumes the following
+separator when available and the preceding separator at EOF. This keeps
+the register contents consistent when the file lacks a trailing newline.
+Normal-mode numeric edits follow Neovim's default `nrformats=bin,hex`.
+
+Neovim's Visual anchor and active cursor are inclusive. The Vim engine
+keeps these endpoints across motions, searches and `gv`, then projects
+them into directed, half-open `Selection` values. Character selections
+include the active character. Line selections include the final separator
+when present. Blocks use visible columns, translated to UTF-8 byte columns
+and clipped separately on each row. The Vim cassette harness compares
+both logical endpoints and the ranges stored by the editor.
+
 Helix and Vim key sequences are tested primarily through reference cassettes.
 Native Helix tests cover editor integration such as bare cursor positions,
 fresh undo history, clipboard state, wrapped lines, comment tokens and

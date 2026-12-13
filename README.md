@@ -57,6 +57,10 @@ you can stage or unstage that file from its header. Each file keeps its
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. Close the editor or press `Alt+Q` to quit.
 
+In [Vim mode](docs/vim.md), use `v`, `V` or `Ctrl-V` to select characters,
+lines or a rectangle. Use `gv` to restore the previous selection and `gn`
+or `gN` to select a search match.
+
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
 

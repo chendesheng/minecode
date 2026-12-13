@@ -52,6 +52,8 @@ pub const BufferState = struct {
     /// record only their text.
     cursor: ?Cursor = null,
     mode: ?[]const u8 = null,
+    /// Vim's inclusive Visual origin, independent of the editor's ranges.
+    visual_anchor: ?Cursor = null,
     selection_count: ?usize = null,
     /// All selection/cursor positions, when the reference recorder emits them.
     cursors: ?[]Cursor = null,
@@ -91,6 +93,9 @@ pub const Case = struct {
     reference_version: []const u8,
     case: []const u8,
     width: usize = 60,
+    wrap: bool = false,
+    typed: bool = false,
+    shiftwidth: ?usize = null,
     /// Visible text rows. The reference recorder maps this to its inner area.
     height: usize = 12,
     seed: Seed,

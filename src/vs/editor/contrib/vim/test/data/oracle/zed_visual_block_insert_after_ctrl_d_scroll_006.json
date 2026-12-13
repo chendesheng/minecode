@@ -1,0 +1,101 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_block_insert_after_ctrl_d_scroll_006",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-v>",
+    "<C-d>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n",
+          "cursor": [
+            5,
+            1
+          ],
+          "mode": "visual_block",
+          "scroll": {
+            "top_line": 4,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            1
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                2
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                1
+              ],
+              "head": [
+                2,
+                2
+              ]
+            },
+            {
+              "anchor": [
+                3,
+                1
+              ],
+              "head": [
+                3,
+                2
+              ]
+            },
+            {
+              "anchor": [
+                4,
+                1
+              ],
+              "head": [
+                4,
+                2
+              ]
+            },
+            {
+              "anchor": [
+                5,
+                1
+              ],
+              "head": [
+                5,
+                2
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 8,
+  "kind": "editor"
+}

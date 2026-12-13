@@ -66,9 +66,14 @@ fn runCase(case: oracle.Case) !void {
     const seed = case.seed.buffers[case.seed.active];
     const harness = try Harness.initWithSize(std.testing.allocator, "", case.width, case.height);
     defer harness.deinit();
+    if (case.shiftwidth) |width| harness.engine.shift_width = width;
+    if (case.wrap) harness.editor.setWordWrapOptions(.word_wrap_column, @intCast(case.width), .None, false);
 
-    harness.editor.beginUndoGroup();
+    if (!case.typed) harness.editor.beginUndoGroup();
     try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), seed.text);
+    // The editor reveals the end of a replacement. Neovim seeds a fresh
+    // buffer at the top of the window before positioning the cursor.
+    _ = harness.editor.setTopViewLine(1);
     try harness.editor.setCursorPosition(Position.init(seed.cursor[0], seed.cursor[1]));
 
     for (case.keys) |token| {
@@ -80,7 +85,7 @@ fn runCase(case: oracle.Case) !void {
             printContext(case, "key handling failed");
             return err;
         };
-        if (harness.engine.motion_failed) break;
+        if (harness.engine.motion_failed and !case.typed) break;
     }
 
     const snapshot = case.states[case.states.len - 1];
@@ -100,7 +105,8 @@ fn runCase(case: oracle.Case) !void {
 
     const actual_text = try harness.value();
     defer std.testing.allocator.free(actual_text);
-    const actual_cursor = harness.cursor();
+    const visual = harness.engine.visualSelection();
+    const actual_cursor = if (visual) |v| v.cursor else harness.cursor();
     const actual_mode = harness.mode();
     const actual_scroll = harness.scroll();
     const expected_scroll = state.scroll orelse {
@@ -108,7 +114,11 @@ fn runCase(case: oracle.Case) !void {
         return error.MissingScroll;
     };
 
-    if (!std.mem.eql(u8, actual_text, state.text) or
+    const selection_ok = switch (expected_mode) {
+        .visual, .visual_line, .visual_block => try checkVisual(harness, state),
+        else => state.visual_anchor == null and state.selections == null,
+    };
+    if (!selection_ok or !std.mem.eql(u8, actual_text, state.text) or
         actual_cursor.lineNumber != expected_cursor[0] or
         actual_cursor.column != expected_cursor[1] or
         actual_mode != expected_mode or
@@ -147,10 +157,36 @@ fn runCase(case: oracle.Case) !void {
     }
 }
 
+fn checkVisual(harness: *Harness, state: oracle.BufferState) !bool {
+    const anchor = state.visual_anchor orelse return error.MissingVisualAnchor;
+    const ranges = state.selections orelse return error.MissingVisualSelections;
+    const visual = harness.engine.visualSelection() orelse return false;
+    const actual = try harness.editor.getSelections();
+    defer harness.allocator.free(actual);
+    if (anchor[0] != visual.anchor.lineNumber or anchor[1] != visual.anchor.column or ranges.len != actual.len) {
+        std.debug.print("Visual anchor {d}:{d} vs {d}:{d}, ranges {d} vs {d}\n", .{ anchor[0], anchor[1], visual.anchor.lineNumber, visual.anchor.column, ranges.len, actual.len });
+        return false;
+    }
+    for (ranges, actual, 0..) |expected, selection, index| {
+        const a = selection.getSelectionStart();
+        const h = selection.getPosition();
+        if (expected.anchor[0] != a.lineNumber or expected.anchor[1] != a.column or
+            expected.head[0] != h.lineNumber or expected.head[1] != h.column)
+        {
+            std.debug.print("Visual range {d} expected {d}:{d} -> {d}:{d}, actual {d}:{d} -> {d}:{d}\n", .{ index, expected.anchor[0], expected.anchor[1], expected.head[0], expected.head[1], a.lineNumber, a.column, h.lineNumber, h.column });
+            return false;
+        }
+    }
+    return true;
+}
+
 fn vimMode(name: []const u8) !Mode {
     if (std.mem.eql(u8, name, "normal")) return .normal;
     if (std.mem.eql(u8, name, "insert")) return .insert;
     if (std.mem.eql(u8, name, "replace")) return .replace;
+    if (std.mem.eql(u8, name, "visual")) return .visual;
+    if (std.mem.eql(u8, name, "visual_line")) return .visual_line;
+    if (std.mem.eql(u8, name, "visual_block")) return .visual_block;
     return error.UnsupportedCassetteMode;
 }
 

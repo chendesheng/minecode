@@ -1,0 +1,73 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_visual_block_end_of_document_wrapped_eof_015",
+  "width": 12,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "12345678901234\n12345678901234",
+        "cursor": [
+          2,
+          13
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-v>",
+    "g",
+    "g"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "12345678901234\n12345678901234",
+          "cursor": [
+            1,
+            13
+          ],
+          "mode": "visual_block",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            2,
+            13
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                13
+              ],
+              "head": [
+                1,
+                14
+              ]
+            },
+            {
+              "anchor": [
+                2,
+                13
+              ],
+              "head": [
+                2,
+                14
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor",
+  "wrap": true
+}

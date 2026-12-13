@@ -1,0 +1,63 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "zed_v2ap_006",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "The\nquick\n\nbrown\nfox",
+        "cursor": [
+          2,
+          5
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "2",
+    "a",
+    "p"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "The\nquick\n\nbrown\nfox",
+          "cursor": [
+            5,
+            1
+          ],
+          "mode": "visual_line",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            1,
+            1
+          ],
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                5,
+                4
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

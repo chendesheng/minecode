@@ -123,7 +123,8 @@ test "Vim: dw and dd edit through the command engine" {
     try h.expectValue("");
 
     try h.sendChar('p');
-    try h.expectValue("hello world");
+    // Neovim keeps the empty line left by deleting the whole buffer.
+    try h.expectValue("\nhello world");
 }
 
 test "Vim: visual mode and text objects" {

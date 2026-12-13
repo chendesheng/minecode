@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "edge_visual_block_toggle",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abcDEF\nxyzMNO",
+        "cursor": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "<C-v>",
+    "l",
+    "j",
+    "~"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "aBCDEF\nxYZMNO",
+          "cursor": [
+            1,
+            2
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

@@ -56,7 +56,7 @@ NAMED = {
 }
 
 
-def nvim_key_sequence(tokens: list[str]) -> str:
+def nvim_key_sequence(nvim, tokens: list[str]) -> str:
     """Translate cassette key tokens into the literal bytes feedkeys executes.
 
     `feedkeys()` with the `x` flag is synchronous, unlike `nvim_input()`, whose
@@ -84,6 +84,8 @@ def nvim_key_sequence(tokens: list[str]) -> str:
             parts.append(" ")
         elif inner == "lt":
             parts.append("<")
+        elif inner in ("Up", "Down", "Left", "Right"):
+            parts.append(nvim.api.replace_termcodes(token, True, False, True))
         elif len(inner) == 3 and inner[0] == "C" and inner[1] == "-":
             parts.append(chr(ord(inner[2].lower()) & 0x1F))
         elif len(inner) == 3 and inner[0] == "A" and inner[1] == "-":
@@ -96,23 +98,68 @@ def nvim_key_sequence(tokens: list[str]) -> str:
     return "".join(parts)
 
 
+VISUAL_MODES = {"v": "visual", "V": "visual_line", "\x16": "visual_block"}
+
+
+def visual_selections(nvim, lines, mode, anchor, cursor):
+    """Project Neovim's inclusive endpoints onto directed, half-open ranges."""
+    def after(row, col):
+        data = lines[row - 1].encode()
+        if col > len(data):
+            return [row + 1, 1] if row < len(lines) else [row, len(data) + 1]
+        while col < len(data) and data[col] & 0xc0 == 0x80:
+            col += 1
+        return [row, col + 1]
+
+    def directed(start, end, reverse):
+        return dict(anchor=end, head=start) if reverse else dict(anchor=start, head=end)
+
+    first, last = sorted((anchor, cursor))
+    if mode == "v":
+        return [directed(first, after(*last), cursor < anchor)]
+    if mode == "V":
+        end = after(last[0], len(lines[last[0] - 1].encode()) + 1)
+        return [directed([first[0], 1], end, cursor < anchor)]
+
+    # A block spans display cells. Translate each row independently, clipping
+    # to its byte length. After $ Neovim extends each row to its own end.
+    a = nvim.funcs.virtcol("v", 1)
+    b = nvim.funcs.virtcol(".", 1)
+    left, right = min(a[0], b[0]), max(a[1], b[1])
+    to_eol = nvim.funcs.getcurpos()[4] == 0x7fffffff
+    ranges = []
+    for row in range(first[0], last[0] + 1):
+        eol = len(lines[row - 1].encode()) + 1
+        width = nvim.funcs.virtcol([row, "$"]) - 1
+        start = eol if left > width else nvim.funcs.virtcol2col(0, row, left)
+        end = eol if to_eol or right >= width else after(row, nvim.funcs.virtcol2col(0, row, right))[1]
+        ranges.append(directed([row, start], [row, end], b[0] < a[0]))
+    return ranges
+
+
 def record_state(nvim) -> dict:
     mode = nvim.eval("mode()")
-    if mode not in ("n", "i", "R"):
-        raise RuntimeError(f"unsupported final mode {mode!r}; v1 records n/i/R only")
+    modes = {"n": "normal", "i": "insert", "R": "replace", **VISUAL_MODES}
+    if mode not in modes:
+        raise RuntimeError(f"unsupported final mode {mode!r}")
     lines = nvim.current.buffer[:]
     text = "\n".join(lines)
     _, line, column, _ = nvim.eval("getcurpos()")[:4]
     view = nvim.funcs.winsaveview()
-    return {
+    state = {
         "text": text,
         "cursor": [int(line), int(column)],
-        "mode": {"n": "normal", "i": "insert", "R": "replace"}[mode],
+        "mode": modes[mode],
         "scroll": {
             "top_line": int(view["topline"]),
             "left": int(view["leftcol"]),
         },
     }
+    if mode in VISUAL_MODES:
+        anchor = nvim.funcs.getpos("v")[1:3]
+        state["visual_anchor"] = anchor
+        state["selections"] = visual_selections(nvim, lines, mode, anchor, state["cursor"])
+    return state
 
 
 def active_seed_buffer(case: dict) -> dict:
@@ -128,6 +175,9 @@ def seed(nvim, case: dict) -> dict:
     buffer_seed = active_seed_buffer(case)
     text = buffer_seed["text"]
     cursor = buffer_seed["cursor"]
+    # A preceding workbench case can leave a split that consumes columns.
+    if len(nvim.current.tabpage.windows) > 1:
+        nvim.command("only!")
     nvim.command("enew!")
     nvim.current.buffer[:] = text.split("\n")
     # Match the replay editor's viewport: `height` is the number of text rows
@@ -135,6 +185,10 @@ def seed(nvim, case: dict) -> dict:
     # text column count. The replay editor reserves one row for its own status
     # line and adds it to the cassette height.
     window = nvim.current.window
+    # A single window fills the screen, so set 'columns' for wrapped motions.
+    if case.get("wrap"):
+        nvim.options["columns"] = int(case["width"])
+        nvim.options["lines"] = int(case["height"]) + 2
     window.height = int(case.get("height", 12))
     window.width = int(case.get("width", 60))
     nvim.funcs.cursor(cursor[0], cursor[1])
@@ -154,17 +208,28 @@ def seed(nvim, case: dict) -> dict:
 
 
 def record_case(nvim, case: dict) -> dict:
+    columns = nvim.options["columns"]
+    rows = nvim.options["lines"]
     seed(nvim, case)
     if nvim.eval("mode()") != "n":
         raise SystemExit(f"{case['case']}: seed did not leave Neovim in normal mode")
-    keys = nvim_key_sequence(case["keys"])
-    nvim.funcs.feedkeys(keys, "x")
+    keys = nvim_key_sequence(nvim, case["keys"])
+    nvim.current.buffer.options["shiftwidth"] = case.get("shiftwidth", 8)
+    # Mapped input groups undo and stops on a failed motion. Typed input is
+    # needed for Esc to cancel a command-line search instead of accepting it.
+    nvim.funcs.feedkeys(keys, "xt" if case.get("typed") else "x")
     # Scroll state is only updated by the redraw loop; force it so the cassette
     # records the viewport a UI would show.
     nvim.command("redraw")
+    state = record_state(nvim)
+    if "visual_anchor" in state:
+        nvim.funcs.feedkeys("\x1b", "x")
+    if case.get("wrap"):
+        nvim.options["columns"] = columns
+        nvim.options["lines"] = rows
     return {
         "active": 0,
-        "buffers": [record_state(nvim)],
+        "buffers": [state],
     }
 
 
@@ -192,7 +257,7 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
         nvim.command("buffer " + str(paths[active]))
         nvim.current.window.height = height
         nvim.current.window.width = width
-        keys = nvim_key_sequence(case["keys"])
+        keys = nvim_key_sequence(nvim, case["keys"])
         nvim.funcs.feedkeys(keys, "x")
         nvim.command("redraw")
 

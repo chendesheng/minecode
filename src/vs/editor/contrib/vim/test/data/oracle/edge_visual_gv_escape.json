@@ -1,0 +1,65 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "edge_visual_gv_escape",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\ndef",
+        "cursor": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "j",
+    "o",
+    "<Esc>",
+    "g",
+    "v"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "abc\ndef",
+          "cursor": [
+            1,
+            2
+          ],
+          "mode": "visual",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "visual_anchor": [
+            2,
+            2
+          ],
+          "selections": [
+            {
+              "anchor": [
+                2,
+                3
+              ],
+              "head": [
+                1,
+                2
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}

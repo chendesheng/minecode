@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "case": "edge_visual_paragraph_yank",
+  "width": 60,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "a\n\nb\nc\n\nd",
+        "cursor": [
+          4,
+          1
+        ]
+      }
+    ]
+  },
+  "keys": [
+    "v",
+    "a",
+    "p",
+    "y",
+    "p"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "a\n\nb\nb\nc\n\nc\n\nd",
+          "cursor": [
+            4,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "height": 12,
+  "kind": "editor"
+}
