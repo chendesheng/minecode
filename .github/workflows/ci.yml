@@ -172,7 +172,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force (Join-Path $native 'bin') | Out-Null
           Copy-Item zig-out\bin\minecode.exe (Join-Path $native 'bin') -Force
-          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir $native --native-only --test 'scm*' --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+          # Concurrent cold starts of the native package can stall all three
+          # ConPTY sessions before the first frame on Windows runners.
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-workers=1 -- --package-dir $native --native-only --test 'scm*' --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($suite in @('offline', 'pinned')) {
             $package = (Join-Path $env:RUNNER_TEMP "minecode-$suite").Replace('\', '/')
