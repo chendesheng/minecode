@@ -21,7 +21,6 @@ const document = @import("../../markdown/browser/markdownPreviewDocument.zig");
 const mermaid_renderer = @import("../../markdown/browser/mermaidRenderer.zig");
 const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
-const grapheme = @import("../../../../base/common/graphemeBreak.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 
@@ -490,7 +489,6 @@ pub const ExtensionEditor = struct {
     }
 
     fn refreshContent(self: *ExtensionEditor) !void {
-        self.clearContent();
         const source = switch (self.active_tab) {
             .readme => try self.allocator.dupe(u8, self.readme),
             .changelog => try self.allocator.dupe(u8, self.changelog orelse "No changelog available."),
@@ -499,7 +497,10 @@ pub const ExtensionEditor = struct {
             .extensionPack => try self.dependencyContent("extensionPack"),
         };
         defer self.allocator.free(source);
-        self.content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
+        var content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
+        if (self.content) |*old| content.restoreDisclosures(old);
+        self.clearContent();
+        self.content = content;
         try self.syncImages();
         if (self.width > 0) self.layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, self.buildOptions());
         self.clampScroll();
@@ -509,6 +510,7 @@ pub const ExtensionEditor = struct {
         for (self.tabs[0..self.tab_count]) |candidate| {
             if (candidate != tab) continue;
             if (self.active_tab == tab) return;
+            self.clearContent();
             self.active_tab = tab;
             if (tab != .features and self.focus_area == .feature_list) self.focus_area = .body;
             self.scroll = 0;
@@ -756,7 +758,7 @@ pub const ExtensionEditor = struct {
         return if (y == 3 or y == 5) .pointer else .default;
     }
 
-    fn selectionDocument(self: *ExtensionEditor) ?*const document.Document {
+    fn selectionDocument(self: *ExtensionEditor) ?*document.Document {
         return switch (self.selection_area) {
             .body => if (self.layout) |*layout| layout else null,
             .additional => if (self.additional_layout) |*layout| layout else null,
@@ -791,6 +793,17 @@ pub const ExtensionEditor = struct {
                     },
                     .click => {
                         if (event.y < 7) return true;
+                        const viewport = self.selectionViewport();
+                        const additional = self.selection_area == .additional;
+                        const source = if (additional) &self.additional_content else &self.content;
+                        if (event.detail <= 1 and !event.mods.shift and event.x >= viewport.left and source.* != null) {
+                            const options = if (additional) document.BuildOptions{ .indent_prefixes = true } else self.buildOptions();
+                            if (try layout.toggleDisclosure(&source.*.?, options, viewport.first_row + event.y - viewport.top, event.x - viewport.left)) {
+                                self.selection.clear();
+                                self.clampScroll();
+                                return true;
+                            }
+                        }
                         break :kind .down;
                     },
                 }
@@ -1081,123 +1094,44 @@ const TextStyle = struct {
     underline: bool = false,
 };
 
-/// Renders the visible window of a markdown layout into the DOM body. This is
-/// the DOM counterpart of the previous cell painter: one absolutely positioned
-/// span per markdown span, a repeated `─` span for a rule row, and the same
-/// one-cell indentation, clipping and ellipsis behavior.
 fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
     const palette: *const theme.ThemeColors = @ptrCast(@alignCast(context));
     return palette.colorOptional(id);
 }
 
-fn markdownRowWidth(row: document.Row) usize {
-    var cells: usize = 0;
-    for (row.spans) |span| cells += markdown.textWidth(span.text);
-    return cells;
-}
-
+/// Mount visible Markdown blocks using the same UI table geometry, inline
+/// formatting and selection columns as the file preview.
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
     return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, &.{}, .{ .r = 38, .g = 79, .b = 120 });
 }
 
 fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
+    std.debug.assert(parent.document == doc);
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
-    var lists: markdown.ListDom = .{};
+    var renderer: markdown.Dom = .{};
     for (layout.rows[start..end], 0..) |row, index| {
-        const row_parent = try lists.parentFor(parent, row.list_item);
-        const row_start: usize = 1 + row.indent;
-        var col: usize = row_start;
-        if (row.text_align != .left) {
-            const row_width = markdownRowWidth(row);
-            const available = (width -| 1) -| row.indent;
-            col += switch (row.text_align) {
-                .center => (available -| row_width) / 2,
-                .right => available -| row_width,
-                else => 0,
-            };
-        }
-        var logical_col: usize = row_start;
-        if (row.rule) {
-            if (col >= width -| 1) continue;
-            const count = (width -| 1) - col;
-            const glyph = "─";
-            const rule = try doc.allocator.alloc(u8, count * glyph.len);
-            defer doc.allocator.free(rule);
-            var offset: usize = 0;
-            while (offset < count) : (offset += 1) @memcpy(rule[offset * glyph.len ..][0..glyph.len], glyph[0..]);
-            _ = try appendTextRun(doc, row_parent, left + col, top + index, count, .{ .text = rule }, TextStyle{ .color = dim });
-            continue;
-        }
-        const content_x = row_start;
-        for (row.spans) |span| {
-            if (col >= width) break;
-            var style = TextStyle{ .color = foreground, .user_select = .text };
-            if (span.style.color) |color| style.color = color;
-            if (span.style.background) |color| style.background = color else if (row.background) |color| style.background = color;
-            if (span.style.bold orelse false) style.bold = true;
-            if (span.style.italic orelse false) style.italic = true;
-            if (span.style.underline orelse false) style.underline = true;
-            const clipped = try ellipsizeText(doc.allocator, span.text, width - col);
-            defer clipped.deinit(doc.allocator);
-            if (clipped.used == 0) continue;
-            const node = try appendTextRun(doc, row_parent, left + col, top + index, clipped.used, .{ .text = clipped.text, .checkbox = span.checkbox }, style);
-            try selection.paintProjectedRow(node, start + index, logical_col - content_x, clipped.used, selection_color, row.copy_info);
-            col += clipped.used;
-            logical_col += clipped.used;
-        }
+        const row_start = 1 + row.indent;
+        if (row_start >= width) continue;
+        const available = width -| row_start -| 1;
+        const mounted = try renderer.mount(parent, row, row.spans, .{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(left + row_start) },
+            .top = .{ .cells = @floatFromInt(top + index) },
+            .width = .{ .cells = @floatFromInt(available) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .text_align = row.text_align,
+            .color = foreground,
+            .background = row.background,
+            .user_select = .text,
+        }, dim);
+        if (!row.rule) try selection.paintProjectedRow(mounted.outer, start + index, 0, available, selection_color, row.copy_info);
+        try mounted.append();
     }
-}
-
-const EllipsizedText = struct {
-    owned: bool = false,
-
-    text: []const u8,
-    used: usize,
-
-    fn deinit(self: EllipsizedText, allocator: std.mem.Allocator) void {
-        if (self.owned) allocator.free(self.text);
-    }
-};
-
-/// Truncates `value` to `max_width` cells, replacing the last visible cell
-/// with `…` exactly like `ui.text.drawEllipsis`. Grapheme clusters stay whole;
-/// a wide cluster replaced by the ellipsis leaves its trailing cell blank,
-/// matching the cell renderer.
-fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usize) !EllipsizedText {
-    if (value.len == 0 or max_width == 0) return .{ .text = "", .used = 0 };
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(allocator);
-    var iterator = grapheme.GraphemeIterator.init(value);
-    var column: usize = 0;
-    var last_start: usize = 0;
-    var truncated = false;
-    while (!iterator.eol()) {
-        const length = iterator.nextGraphemeLength();
-        if (length == 0) break;
-        const cluster = value[iterator.offset - length .. iterator.offset];
-        const control = cluster.len == 1 and (cluster[0] < 0x20 or cluster[0] == 0x7f);
-        const cluster_width: usize = if (control) 1 else ui.text.width(cluster);
-        if (cluster_width == 0) {
-            if (column > 0) try out.appendSlice(allocator, cluster);
-            continue;
-        }
-        if (column + cluster_width > max_width) {
-            truncated = true;
-            break;
-        }
-        last_start = out.items.len;
-        if (control) try out.append(allocator, ' ') else try out.appendSlice(allocator, cluster);
-        column += cluster_width;
-    }
-    if (!truncated) {
-        if (std.mem.eql(u8, out.items, value)) return .{ .text = value, .used = column };
-        return .{ .owned = true, .text = try out.toOwnedSlice(allocator), .used = column };
-    }
-    out.shrinkRetainingCapacity(last_start);
-    try out.appendSlice(allocator, "…");
-    return .{ .owned = true, .text = try out.toOwnedSlice(allocator), .used = last_start + 1 };
 }
 
 /// One header line: a fixed-width clipping block with the full text; the

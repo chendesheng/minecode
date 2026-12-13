@@ -200,16 +200,11 @@ pub const SuggestWidget = struct {
             return;
         };
         defer parsed.deinit();
-        var lists: markdown.ListDom = .{};
+        var renderer: markdown.Dom = .{};
         for (parsed.lines[0..@min(parsed.lines.len, max_rows)]) |line| {
-            const row = try doc.createElement(.div);
-            try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
-            for (line.spans) |span| {
-                _ = try row.appendChild(try span.createNode(doc));
-            }
-            try ui.text_selection.markRow(row);
-            const row_parent = try lists.parentFor(panel, line.list_item);
-            _ = try row_parent.appendChild(row);
+            const mounted = try renderer.mount(panel, line, line.spans, .{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden }, markdown.rule_color);
+            try mounted.append();
+            if (!line.rule) try mounted.markSelectable(line.spans, .{});
         }
     }
 

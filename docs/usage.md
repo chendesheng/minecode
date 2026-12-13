@@ -1059,6 +1059,10 @@ the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
 
+Markdown tables in previews and extension READMEs resize with the pane.
+Column alignment applies to the header and body. In narrow panes, cells wrap
+at word boundaries. Hover popups cap the width of each column at 24 cells.
+
 Markdown lists keep wrapped lines aligned under the item text. Numbered lists
 start at the first marker's number. In embedded HTML, `<ol>` accepts `start`
 and `reversed`, and `<li value="…">` sets the number for that item and the
@@ -1074,8 +1078,12 @@ two columns and one row. Specifying just one dimension preserves the image's
 aspect ratio. Images without dimensions use their natural size, limited by
 the available width. A terminal without kitty graphics shows the alt text.
 
-Click a link in a Markdown preview to follow it. A heading link scrolls the
-preview, a link to another Markdown file opens its preview, and a web link
+In a Markdown preview or extension README, click the triangle or the summary
+of a `<details>` section to open or close it. A section with `<details open>`
+starts expanded. You can drag across the summary to select its text.
+
+Click a link in a Markdown preview to follow it. Heading and footnote links
+scroll to their targets. A link to another Markdown file opens its preview. A web link
 opens in your browser. To open linked Markdown files as source, set
 `"markdown.preview.openMarkdownLinks": "inEditor"`.
 

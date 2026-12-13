@@ -2671,7 +2671,12 @@ disposing a view body.
   before deriving its boxes, so a flex label's text run and inline spans form
   one inline formatting context; previously the block layout treated each text
   child as its own line, which hid the author line and skipped the marker.
-- Markdown tables remain a cell-grid layout. The parse-time (hover) layout
+- The Markdown renderer builds `table`, `thead`, `tbody`, `tr`, `th` and `td`
+  elements following the structure of marked's `Renderer.table`. The table
+  formatting context in `ui/src/layout/table.zig` measures a temporary DOM.
+  It returns cell fragments for scrolling, link hits and plain-text selection.
+  Only visible rows are mounted in the pane. They retain the measured widths
+  even if the widest cell or the entire header is offscreen. Hover layout
   keeps the 24-cell column cap and 96-cell total cap because the hover does not
   know its width; the participant clips a table still wider than the box. The
   preview re-lays every parsed table at its content width: each column starts
@@ -2860,7 +2865,9 @@ duplicate it.
   (commit `85bcc67`, MIT), a CommonMark + GFM parser that produces mdast. The
   terminal renderer in
   `src/vs/editor/common/markdown/markdownTerminalRenderer.zig` maps that
-  tree to styles and cells: paragraphs, headings, nested/ordered/task lists,
+  tree to a shared `markdown.Dom` builder used in the preview, extension
+  editor, hover, completion details and editor messages. It mounts paragraphs,
+  headings, nested/ordered/task lists,
   block quotes, fenced and indented code, thematic breaks, GFM tables,
   emphasis, strikethrough, inline code, links/autolinks and images. Fenced
   code blocks are tokenized with the same TextMate grammars as the editor; the
@@ -2884,12 +2891,19 @@ duplicate it.
   tabs expand to four spaces. MDX, math and frontmatter are disabled; command
   URI activation requires the upstream trusted Markdown contract and is not
   enabled here.
+- The UI inline formatting context wraps prose, mixed images and text,
+  and code. Keycap padding participates in line layout as inline edges.
+  A wrapped quotation generates one opening and one closing quote across
+  the visible fragments. Blockquotes, thematic breaks and heading separators
+  use UI-generated strokes. Footnote references use superscript links to the
+  definition's block anchor. The terminal uses the normal text baseline.
 - The Markdown renderer preserves the list and item hierarchy of marked's
   `Renderer.list` and `Renderer.listitem`. Each projected line keeps a
   reference to its item, so visible rows can reconstruct their `ul`, `ol`
   and `li` ancestors even when scrolling into the middle of a list. These
-  nodes use `display: contents` because the virtual document already includes
-  the UI list marker and indentation in its wrap, selection and link columns.
+  nodes use `display: contents`. The first visible marker row uses
+  `display: list-item` with the original ordinal and gutter. The virtual
+  document reserves those columns for wrapping, selection and link hits.
   The HTML parser scopes implied `li` end tags to the nearest list.
 - Markdown task markers and HTML checkbox inputs carry their checked state
   through wrapping and mount as disabled `input type="checkbox"` elements.
@@ -2899,7 +2913,7 @@ duplicate it.
 - Raw HTML is rendered from the sanitized tag set instead of dropped. The
   renderer parses each `.html` fragment with the terminal `html.zig` parser and
   maps VS Code's `basicMarkupHtmlTags` list (plus checkbox `input`s) onto its
-  line/span projection. Inline tags map to text attributes: `b`/`strong` bold,
+  DOM projection. Inline elements retain their text attributes: `b`/`strong` bold,
   `i`/`em`/`cite`/`dfn`/`var` italic, `code`/`samp`/`tt` the inline-code color,
   `kbd` the `keybindingLabel` background/foreground with one cell of padding,
   `mark` the browser yellow, `del`/`s`/`strike` strikethrough, `ins`/`u`
@@ -2908,7 +2922,7 @@ duplicate it.
   and `ruby` its base text. Block tags reuse the
   existing layout primitives: `p`/`div`/semantic containers as paragraphs,
   `h1`–`h6` headings with the `id` anchor, `hr`, `blockquote`, `pre`,
-  `ul`/`ol`/`li`, `dl`/`dt`/`dd`, `details`/`summary` (always expanded), and
+  `ul`/`ol`/`li`, `dl`/`dt`/`dd`, `details`/`summary`, and
   `table` with `thead`/leading-`th` header detection and cell alignment. Unknown
   tags keep their children; `script`, `style`, `template`, `noscript`, `iframe`,
   `object`, `embed`, `svg` and `math` are dropped with their content.
@@ -2942,6 +2956,13 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   marks the cursor's block, and `markdown.preview.breaks` renders source soft
   breaks as rows. Timers use the same 300 ms refresh debounce, 50 ms throttles,
   and 50/200 ms scroll-suppression windows as `preview.ts`/`scroll-sync.ts`.
+- Disclosures start in the state given by the HTML `open` attribute. A click on
+  the first summary toggles the section. Links and selection drags keep their
+  own actions. The preview follows `preview-src/index.ts` and `scroll-sync.ts`
+  by retaining open state across refreshes and omitting hidden children from
+  source synchronization. The terminal matches summaries in document order by
+  label and respects changes to the authored `open` attribute. It rebuilds
+  visible rows, link hits, image placements and the source map on a toggle.
 - Read-only text selection is owned by the UI library. The virtualized preview
   supplies its document-row source and viewport to `ui.text_selection.Projection`. Mouse drag
   selects rendered text, not Markdown markup; Ctrl+C writes the selected

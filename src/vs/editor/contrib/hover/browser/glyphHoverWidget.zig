@@ -248,6 +248,11 @@ pub const GlyphHoverWidget = struct {
         return .{ .left = self.left, .top = self.top };
     }
 
+    fn disclosureChanged(context: *anyopaque) void {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
+        self.invalidate();
+    }
+
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
         const widget = try base_hover.HoverWidget.build(doc, &self.scroll_view, .{
@@ -266,7 +271,7 @@ pub const GlyphHoverWidget = struct {
         self.root = root;
         root.asElement().focusable = true;
         try root.addEventListener(.{ .context = self, .wheel = onWheel });
-        _ = try markdown_rows.buildMarkdownContents(self.contents, doc, widget.contentsDomNode, self.content_width, 0);
+        _ = try markdown_rows.buildMarkdownContentsWithLinks(self.contents, doc, widget.contentsDomNode, self.content_width, 0, null, .{ .context = self, .changed = disclosureChanged });
         return root;
     }
 

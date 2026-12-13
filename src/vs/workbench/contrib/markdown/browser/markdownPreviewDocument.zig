@@ -22,6 +22,10 @@ const BlockKind = markdown.BlockKind;
 const SourceLineMap = @import("./sourceLineMap.zig").SourceLineMap;
 
 pub const Row = struct {
+    table_row: ?ui.dom.TableRow = null,
+    alignments: []const markdown.Align = &.{},
+    tag: ui.dom.Tag = .div,
+    details: ?*markdown.Details = null,
     spans: []const Span = &.{},
     continuation: []const Span = &.{},
     indent: usize = 0,
@@ -147,6 +151,20 @@ pub const Document = struct {
         return null;
     }
 
+    /// Reproject after a completed summary click. Rebuild before releasing
+    /// the old layout so allocation failure leaves a consistent document.
+    pub fn toggleDisclosure(self: *Document, content: *const markdown.Content, options: BuildOptions, row: usize, column: usize) !bool {
+        if (row >= self.rows.len or self.rows[row].tag != .summary or
+            column >= self.width or self.linkAt(row, column) != null) return false;
+        const details = self.rows[row].details orelse return false;
+        details.open = !details.open;
+        errdefer details.open = !details.open;
+        const next = try build(self.arena.child_allocator, content, self.width, options);
+        self.deinit();
+        self.* = next;
+        return true;
+    }
+
     pub fn linkAt(self: *const Document, row: usize, column: usize) ?[]const u8 {
         for (self.images) |image| {
             if (row >= image.row and row < image.row + image.rows and column >= image.col and column < image.col + image.cols)
@@ -180,15 +198,18 @@ pub fn build(
     var line_index: usize = 0;
     var table_index: usize = 0;
     while (line_index < content.lines.len) {
+        if (!content.lines[line_index].visible()) {
+            line_index += 1;
+            continue;
+        }
         while (table_index < content.tables.len and content.tables[table_index].start_line < line_index) : (table_index += 1) {}
         if (table_index < content.tables.len and content.tables[table_index].start_line == line_index) {
             // Re-lay the table at the preview width: the parsed rows know
             // their min-content and max-content widths, so a table narrower
             // than the preview can fill it and a wider one wraps its cells.
             const table = content.tables[table_index];
-            const widths = try markdown.resolveTableWidths(allocator, table, layout_width);
             var table_lines: std.ArrayList(Line) = .empty;
-            try markdown.appendTableLines(allocator, &table_lines, table, widths);
+            try markdown.appendTableLines(allocator, parent, &table_lines, table, layout_width);
             for (table_lines.items) |table_line| {
                 try appendLineRows(allocator, &rows, &links, &images, table_line, layout_width, options);
             }
@@ -282,6 +303,9 @@ fn appendLineRows(
             .rule = true,
             .block = line.block,
             .list_item = line.list_item,
+            .tag = line.tag,
+            .alignments = line.alignments,
+            .details = line.details,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -295,8 +319,12 @@ fn appendLineRows(
             .continuation = line.continuation,
             .indent = inset,
             .no_wrap = true,
+            .table_row = line.table_row,
             .block = line.block,
             .list_item = line.list_item,
+            .tag = line.tag,
+            .alignments = line.alignments,
+            .details = line.details,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -319,6 +347,9 @@ fn appendLineRows(
             .indent = inset,
             .block = line.block,
             .list_item = line.list_item,
+            .tag = line.tag,
+            .alignments = line.alignments,
+            .details = line.details,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -353,8 +384,7 @@ fn appendInlineRows(
     inset: usize,
     options: BuildOptions,
 ) !void {
-    const prefix = line.spans[0..line.continuation.len];
-    const spans = line.spans[prefix.len..];
+    const spans = line.spans[line.continuation.len..];
     const indent = continuationWidth(line);
     const available = @max(1, width -| indent);
     const Unit = ui.LayoutUnit;
@@ -372,10 +402,7 @@ fn appendInlineRows(
                 continue;
             }
         }
-        leaf.* = .{ .text = .{
-            .data = span.text,
-            .text_style = if (span.is_code) .{ .white_space = .pre_wrap, .overflow_wrap = .break_word } else prose,
-        } };
+        leaf.* = span.inlineLeaf(prose);
     }
     const wrapped = try ui.text_layout.layoutRun(.{
         .allocator = allocator,
@@ -393,7 +420,7 @@ fn appendInlineRows(
     for (wrapped.lines, 0..) |box, index| {
         const baseline = start + box.y.snap() + box.text_top.snap();
         var projected: std.ArrayList(Span) = .empty;
-        try projected.appendSlice(allocator, if (index == 0) prefix else line.continuation);
+        if (index == 0) try line.appendPrefix(allocator, &projected) else try projected.appendSlice(allocator, line.continuation);
         // Text and image placeholders share one cell coordinate system for
         // painting, selection, hit testing and scroll synchronization.
         var col = indent;
@@ -405,7 +432,10 @@ fn appendInlineRows(
             switch (segment.kind) {
                 .text => {
                     if (segment.text.len != 0) {
-                        try projected.append(allocator, .{ .text = segment.text, .style = span.style, .link = span.link, .is_code = span.is_code, .checkbox = span.checkbox });
+                        var part = span;
+                        part.text = segment.text;
+                        part.image = null;
+                        try projected.append(allocator, part);
                         if (span.link) |href| {
                             if (href.len != 0) try links.append(.{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
                         }
@@ -424,7 +454,7 @@ fn appendInlineRows(
                     });
                     try appendGap(allocator, &projected, cells);
                 },
-                .edge => unreachable, // The projection supplies only text and replaced elements.
+                .edge => try projected.append(allocator, span),
             }
             col = x + cells;
         }
@@ -434,6 +464,9 @@ fn appendInlineRows(
                 .spans = if (is_baseline) projected.items else &.{},
                 .block = line.block,
                 .list_item = line.list_item,
+                .tag = line.tag,
+                .alignments = line.alignments,
+                .details = line.details,
                 .indent = inset,
                 .background = line.background,
                 .copy_info = .{
@@ -897,4 +930,146 @@ test "markdownPreviewDocument: a viewport starting on a continuation keeps the c
     try testing.expectEqual(visible, nested.parent.?.parent.?);
     const last = try lists.parentFor(root, document.rows[4].list_item);
     try testing.expectEqual(last, visible.nextSibling().?);
+}
+
+// Check blank cells too. CellGrid.rowText omits unpainted padding.
+fn expectProjectedCells(window: *ui.Window, text: []const u8) !void {
+    const grid = window.grid();
+    var offset: usize = 0;
+    for (0..grid.cols) |column| {
+        const actual = grid.cluster[grid.index(column, 0)];
+        const expected = if (offset == text.len) ' ' else blk: {
+            const decoded = ui.dom.decodeAt(text, offset);
+            offset += decoded.len;
+            break :blk decoded.cp;
+        };
+        try std.testing.expectEqual(@as(u32, expected), if (actual == 0) @as(u32, ' ') else actual);
+    }
+    try std.testing.expectEqual(text.len, offset);
+}
+
+test "previewDocument: keycap edges and footnote links align with visible text" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\Press <kbd>Ctrl</kbd> [go](#usage) here[^a]
+        \\
+        \\[^a]: Note
+    , .{});
+    defer content.deinit();
+    var document = try build(t.allocator, &content, 40, .{});
+    defer document.deinit();
+    const text = try document.rowText(t.allocator, 0);
+    defer t.allocator.free(text);
+    try t.expectEqualStrings("Press  Ctrl  go here[a]", text);
+    try t.expectEqualStrings("#usage", document.linkAt(0, 13).?);
+    try t.expectEqualStrings("#fn-a", document.linkAt(0, 21).?);
+    try t.expect(document.anchorElement("#fn-a") != null);
+    var window = try ui.Window.init(t.allocator, .{ .cols = 40, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var renderer: markdown.Dom = .{};
+    for (document.rows) |row| {
+        const mounted = try renderer.mount(root, row, row.spans, .{ .white_space = .pre, .height = .{ .cells = 1 } }, markdown.rule_color);
+        try mounted.append();
+    }
+    try window.paintFrame();
+    try expectProjectedCells(&window, text);
+}
+
+test "previewDocument: mounting a visible table row keeps list and cell ancestors" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\- List
+        \\
+        \\  | Tool | Score |
+        \\  | --- | ---: |
+        \\  | [alpha](#alpha) | 31 |
+    , .{});
+    defer content.deinit();
+    var document = try build(t.allocator, &content, 26, .{});
+    defer document.deinit();
+    try t.expectEqual(1, document.links.len);
+    const link = document.links[0];
+    const row = document.rows[link.row];
+    try t.expect(row.table_row != null and row.list_item != null);
+    var window = try ui.Window.init(t.allocator, .{ .cols = 26, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var renderer: markdown.Dom = .{};
+    const mounted = try renderer.mount(root, row, row.spans, .{ .white_space = .pre }, markdown.rule_color);
+    try mounted.append();
+    try window.paintFrame();
+    try t.expect(root.firstChild().?.isTag(.ul));
+    try t.expect(mounted.body.isTag(.tr));
+    const anchor = mounted.body.firstChild().?.firstChild().?;
+    try t.expect(anchor.isTag(.a));
+    try t.expectEqual(link.start, anchor.boundingRect().x.snap());
+    const projected = try document.rowText(t.allocator, link.row);
+    defer t.allocator.free(projected);
+    try expectProjectedCells(&window, projected);
+}
+
+test "markdownPreviewDocument: nested disclosures remember their state and summary links take precedence" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\<details open><summary><a href="https://example.org">Outer</a></summary><details><summary>Inner</summary><p>Contents</p></details></details>
+    , .{});
+    defer content.deinit();
+    var doc = try build(t.allocator, &content, 40, .{});
+    defer doc.deinit();
+    try t.expect(doc.linkAt(0, 2) != null);
+    try t.expect(!try doc.toggleDisclosure(&content, .{}, 0, 2));
+    const inner = doc.rowCount() - 1;
+    try t.expect(try doc.toggleDisclosure(&content, .{}, inner, 0));
+    const expanded_rows = doc.rowCount();
+    try t.expect(expanded_rows > inner + 1);
+    try t.expect(try doc.toggleDisclosure(&content, .{}, 0, 0));
+    try t.expectEqual(1, doc.rowCount());
+    try t.expect(try doc.toggleDisclosure(&content, .{}, 0, 0));
+    try t.expectEqual(expanded_rows, doc.rowCount());
+    const body = try doc.rowText(t.allocator, expanded_rows - 1);
+    defer t.allocator.free(body);
+    try t.expectEqualStrings("Contents", body);
+}
+
+test "markdownPreviewDocument: a wrapped summary has one marker and both rows toggle it" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\<details><summary>Show notes</summary><p>Body</p></details>
+    , .{});
+    defer content.deinit();
+    var doc = try build(t.allocator, &content, 8, .{});
+    defer doc.deinit();
+    try t.expectEqual(2, doc.rowCount());
+    var window = try ui.Window.init(t.allocator, .{ .cols = 8, .rows = 3 });
+    defer window.deinit();
+    const root = try window.document().createElement(.div);
+    window.document().setRoot(root);
+    var renderer: markdown.Dom = .{};
+    for (doc.rows) |row| {
+        const mounted = try renderer.mount(root, row, row.spans, .{ .height = .{ .cells = 1 }, .white_space = .pre }, markdown.rule_color);
+        try mounted.append();
+    }
+    try window.paintFrame();
+    for ([_][]const u8{ "▸ Show", "  notes" }, 0..) |expected, i| {
+        // rowText omits unpainted cells. Check the marker gutter and
+        // continuation indent at their actual columns in the grid.
+        const grid = window.grid();
+        var chars = (try std.unicode.Utf8View.init(expected)).iterator();
+        for (0..grid.cols) |x| {
+            const cell = grid.cluster[grid.index(x, i)];
+            try t.expectEqual(@as(u32, chars.nextCodepoint() orelse ' '), if (cell == 0) @as(u32, ' ') else cell);
+        }
+        const projected = try doc.rowText(t.allocator, i);
+        defer t.allocator.free(projected);
+        try t.expectEqualStrings(expected, projected);
+    }
+    try t.expect(try doc.toggleDisclosure(&content, .{}, 1, 3));
+    try t.expect(doc.rowCount() > 2);
+    try t.expect(try doc.toggleDisclosure(&content, .{}, 0, 0));
+    try t.expectEqual(2, doc.rowCount());
 }

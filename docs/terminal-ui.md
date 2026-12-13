@@ -1199,12 +1199,33 @@ sixel or iTerm2 path: unsupported terminals keep the caller's text fallback
 (Markdown alt text or an image-pane message). Input decoding swallows
 `ESC _ G ... ST` replies while keeping a bare `ESC _` (Alt+Shift+-) as a key.
 
-The Markdown preview and extension editor project the visible window of
-the document into rows. For lines containing loaded images they pass text
-and measured atomic leaves to `ui.text_layout.layoutRun` without building
-offscreen DOM nodes. Each segment identifies its original leaf, preserving
+The Markdown preview and extension editor project the visible window into
+semantic DOM elements. They pass text, inline padding edges and measured
+image leaves to `ui.text_layout.layoutRun` for line breaking. Each segment identifies its original leaf, preserving
 link targets and styles through wrapping. The line box aligns the text and
 images on one baseline and supplies the block height for scroll sync.
+
+Tables use one UI formatting context for ordinary DOM tables and virtual
+rows. Following WebKit's `AutoTableLayout` and `RenderTable`, the solver
+measures cells across sections, assigns column widths and then lays out each
+row to the height of its tallest cell. Terminals use a one-cell inset,
+shared box-drawing strokes and top-aligned cells. The strokes are generated
+paint fragments, so DOM text excludes the grid. Spanning cells and fixed
+table layout are outside this subset. A virtual pane measures a temporary
+table, releases it and retains the cell fragments and column widths. Its
+visible `tr` elements can begin in the middle of a wrapped body row.
+
+Quote bars, horizontal rules, quotation marks, list markers and disclosure
+triangles also come from UI layout. The library toggles a native `details`
+element from its first `summary`. It dispatches `toggle` synchronously after
+the default action. Closed bodies are excluded from layout and selection.
+A virtual summary can span multiple rows under one `display: contents`
+element. Only its first row owns the marker. Markdown previews and extension
+READMEs rebuild the visible row map on a click, preserving nested states.
+The selection layer uses logical row text for generated columns
+and native text nodes for ordinary inline runs. When selectable cells share
+a row, the nearest horizontal box resolves drag positions. Each cell owns
+its inset so a backward drag can begin just beyond the last character.
 
 `ui.image.SizeHints` resolves HTML pixel widths and heights against the
 decoded aspect ratio and the available columns before rounding to cells.
@@ -1401,8 +1422,8 @@ Public surface for the POC:
   and shrink-wraps for an inline-level box. Text and non-atomic inline elements
   store per-line fragments for paint and hit testing. Flex containers cover
   row/column direction, wrap, grow/shrink/basis, justify/align, gap, order and
-  auto margins; text wraps at each item's resolved content width. No grid,
-  table layout or margin collapsing in the POC.
+  auto margins. Text wraps at each item's resolved content width. Grid
+  layout and margin collapsing are omitted.
 - Rendering: `Window.render` = layout -> paint into the next grid -> diff against
   the previous grid -> ANSI to the writer. Tests read `Window.grid()` instead of
   parsing ANSI.
@@ -1823,7 +1844,8 @@ Library constraints:
   `background-color`, links, images and `align`; block containers, headings,
   quotes, preformatted text, lists and tables map onto the same line/span
   projection as Markdown. Hover keeps `domSanitize`'s span-only style rule;
-  there is no inline padding/border box, CSS engine or `<style>` application.
+  the UI supports inline padding and borders but has no CSS parser or
+  `<style>` application.
   Content hover displays only the label for file and HTTP(S) links, with
   pointer/keyboard activation through the opener; unsupported destinations are
   plain labels, never activated. Hover images show their alt text, tables
@@ -2959,8 +2981,7 @@ listed in [DOM view bodies](#83-dom-view-bodies).
 ## 12. Deferred / explicit limitations
 
 - No CSS parser/selectors/`!important`/custom properties/units, HTML or
-  `innerHTML`; no grid or table layout, transitions, opacity compositing,
-  borders/radii. Declaration cascade, class records and the document stylesheet
+  `innerHTML`. Grid layout, transitions and opacity compositing are absent. Declaration cascade, class records and the document stylesheet
   are implemented; see `docs/css.md`.
 - No RTL/bidi visual reordering, grapheme segmentation, combining-mark cell
   composition, ligatures, or terminal width negotiation (mode 2027) in the POC.
@@ -3021,10 +3042,9 @@ listed in [DOM view bodies](#83-dom-view-bodies).
   fragmentation. Emergency breaks from `overflow-wrap: break-word/anywhere`
   are considered only when no ordinary line break fits; `word-break: break-all`
   can break within words even when ordinary breaks fit. It has no bidi reordering, grapheme-cluster segmentation for DOM text, CSS
-  `line-height`/`text-indent`/`vertical-align`, `<br>` elements, or font-aware
-  shaping; forced breaks come from newlines under preserving white-space
-  modes.
-- No grid formatting contexts, table boxes or incremental box reuse yet; the
+  `line-height`/`text-indent`/`vertical-align` or font-aware shaping.
+  Forced breaks come from `br` elements and preserved newlines.
+- No grid formatting contexts or incremental box reuse yet. The
   box tree is rebuilt from the DOM when mutations invalidate it, then solved whole.
 - No JS interop, WebIDL, shadow DOM, custom elements, HTML parsing, or the full
   DOM API; only the node/tree/attribute subset above.

@@ -559,7 +559,7 @@ pub const MarkdownPreview = struct {
             self.setScroll(target, .preview);
             return null;
         }
-        const document = &(self.document orelse return null);
+        const document = if (self.document) |*doc| doc else return null;
         const row = self.scroll + event.y;
         // A selecting drag is not a click: it must not open a link or switch
         // to the source editor on release.
@@ -568,6 +568,23 @@ pub const MarkdownPreview = struct {
             // Multi-click selection wins over link navigation, as before;
             // only a plain click follows a link.
             if (event.detail <= 1) {
+                if (event.button == .left and event.x > 0 and !event.mods.shift and
+                    (event.kind == .click or self.selection.selection.dragging))
+                {
+                    if (self.content) |*content| {
+                        const changed = document.toggleDisclosure(content, self.buildOptions(), row, event.x - 1) catch |err| {
+                            self.last_error = err;
+                            return null;
+                        };
+                        if (changed) {
+                            self.selection.clear();
+                            self.clampScroll();
+                            self.updateActiveBlock();
+                            self.dirty = true;
+                            return null;
+                        }
+                    }
+                }
                 if (link) |href| {
                     self.selection.clear();
                     self.dirty = true;
@@ -617,6 +634,7 @@ pub const MarkdownPreview = struct {
         });
         errdefer content.deinit();
 
+        if (self.content) |*old| content.restoreDisclosures(old);
         var document = try self.buildDocument(&content);
         errdefer document.deinit();
 
@@ -741,10 +759,14 @@ pub const MarkdownPreview = struct {
 
     fn buildDocument(self: *MarkdownPreview, content: *const markdown.Content) !preview_doc.Document {
         try self.syncImages(content);
-        return preview_doc.build(self.allocator, content, self.content_width, .{
+        return preview_doc.build(self.allocator, content, self.content_width, self.buildOptions());
+    }
+
+    fn buildOptions(self: *const MarkdownPreview) preview_doc.BuildOptions {
+        return .{
             .images = self.image_specs.items,
             .cell = if (self.runtime) |runtime| runtime.cellSize() else ui.image.fallback_cell_size,
-        });
+        };
     }
 
     /// Queries the preview's image store for the images the row projection can
@@ -841,67 +863,38 @@ pub const MarkdownPreview = struct {
         _ = try holder.appendChild(root);
 
         const end = @min(document.rows.len, self.scroll + self.height);
-        var lists: markdown.ListDom = .{};
+        var renderer: markdown.Dom = .{};
         var row_index = self.scroll;
         while (row_index < end) : (row_index += 1) {
             const row = document.rows[row_index];
             const top = row_index - self.scroll;
             const is_code = row.block.kind == .code_block;
-            const row_node = try doc.createElement(.div);
-            try row_node.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = @floatFromInt(top) },
-                .width = .{ .cells = @floatFromInt(self.width) },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .overflow = .hidden,
-                .background = row.background orelse (if (is_code) code_background else null),
-                .color = preview_foreground,
-            });
-            const row_parent = try lists.parentFor(root, row.list_item);
-            _ = try row_parent.appendChild(row_node);
-
-            if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
-                const marker = try doc.createElement(.div);
-                try marker.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = 0 },
-                    .width = .{ .cells = 1 },
-                    .height = .{ .cells = 1 },
-                    .background = active_line_background,
-                });
-                _ = try row_node.appendChild(marker);
-            }
-
-            const line_node = try doc.createElement(.div);
-            try line_node.setStyle(.{
+            const mounted = try renderer.mount(root, row, row.spans, .{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
-                .top = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(top) },
                 .width = .{ .cells = @floatFromInt(self.content_width) },
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
                 .text_align = row.text_align,
-            });
-            _ = try row_node.appendChild(line_node);
-            if (!row.rule) try self.selection.paintProjectedRow(line_node, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
-
-            if (row.rule) {
-                try appendSpans(doc, line_node, row.spans);
-                const width = self.content_width -| row.indent;
-                if (width > 0) {
-                    const dashes = try repeat(self.allocator, "─", width);
-                    defer self.allocator.free(dashes);
-                    const text = try doc.createText(dashes);
-                    try text.setStyle(.{ .color = divider_color });
-                    _ = try line_node.appendChild(text);
-                }
-            } else {
-                try appendSpans(doc, line_node, row.spans);
+                .background = row.background orelse (if (is_code) code_background else null),
+                .color = preview_foreground,
+            }, divider_color);
+            if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
+                const marker = try doc.createElement(.div);
+                try marker.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(top) },
+                    .width = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                    .background = active_line_background,
+                });
+                _ = try root.appendChild(marker);
             }
+            if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
+            try mounted.append();
         }
 
         try self.appendImageNodes(doc, root);
@@ -1036,31 +1029,6 @@ pub const MarkdownPreview = struct {
 
 const ScrollSource = enum { editor, preview };
 
-fn appendSpans(doc: *ui.Document, parent: *ui.Node, spans: []const markdown.Span) !void {
-    for (spans) |span| {
-        if (span.text.len == 0) continue;
-        if (span.link != null) {
-            // A link is an inline element with the pointer cursor; the text
-            // run keeps its span paint style unchanged.
-            const link = try doc.createElement(.span);
-            try link.setStyle(.{ .display = .inline_, .pointer = .pointer });
-            _ = try link.appendChild(try span.createNode(doc));
-            _ = try parent.appendChild(link);
-            continue;
-        }
-        _ = try parent.appendChild(try span.createNode(doc));
-    }
-}
-
-fn repeat(allocator: Allocator, text: []const u8, count: usize) ![]u8 {
-    const result = try allocator.alloc(u8, text.len * count);
-    var index: usize = 0;
-    while (index < count) : (index += 1) {
-        @memcpy(result[index * text.len ..][0..text.len], text);
-    }
-    return result;
-}
-
 test "markdownPreview: opening Markdown first highlights fences when the grammar arrives" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -1083,7 +1051,10 @@ test "markdownPreview: opening Markdown first highlights fences when the grammar
     defer preview.deinit();
     try preview.open(null);
     try std.testing.expect(text_mate.hasPendingLoads());
-    try std.testing.expectEqual(@as(usize, 1), preview.content.?.lines[0].spans.len);
+    const plain = preview.content.?.lines[0].spans;
+    try std.testing.expectEqual(2, plain.len);
+    try std.testing.expect(plain[0].role == .indent);
+    try std.testing.expectEqualStrings("const save = try doc.createElement(.div);", plain[1].text);
 
     const deadline = time_compat.milliTimestamp(io) + 5000;
     while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < deadline) {
@@ -1239,10 +1210,14 @@ test "markdownPreview: task inputs survive wrapping and inline images" {
 
     var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
     defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var renderer: markdown.Dom = .{};
     for ([_]usize{ 0, 2 }) |index| {
-        const row = try doc.createElement(.div);
-        try appendSpans(&doc, row, layout.rows[index].spans);
-        const checkbox = row.firstChild().?;
+        const row = layout.rows[index];
+        const mounted = try renderer.mount(root, row, row.spans, .{}, .{ .r = 90, .g = 90, .b = 90 });
+        try mounted.append();
+        const checkbox = mounted.body.firstChild().?;
         try std.testing.expect(checkbox.isCheckbox() and checkbox.isDisabled());
         try std.testing.expectEqual(index == 0, checkbox.isChecked());
     }
@@ -1383,6 +1358,62 @@ pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: 
         self.view.detach();
     }
     self.layoutCells(self.last_width, self.last_height);
+}
+
+test "markdownPreview: summary clicks reflow Markdown and dragging selects without toggling" {
+    const t = std.testing;
+    const editor = try Editor.createFromText(t.allocator, t.io,
+        \\<details>
+        \\<summary>More</summary>
+        \\
+        \\[Inside](https://example.org)
+        \\
+        \\</details>
+        \\
+        \\After
+    , "/tmp/docs/disclosure.md", 40, 10);
+    defer {
+        editor.deinit();
+        t.allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(t.allocator, editor, null);
+    defer preview.deinit();
+    try preview.resize(40, 10);
+    try preview.open(null);
+    const closed_rows = preview.document.?.rowCount();
+    const closed = try preview.document.?.rowText(t.allocator, 0);
+    defer t.allocator.free(closed);
+    try t.expectEqualStrings("▸ More", closed);
+    try t.expectEqual(0, preview.document.?.links.len);
+
+    var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 0 };
+    _ = preview.handleMouse(&event);
+    event.kind = .up;
+    _ = preview.handleMouse(&event);
+    try t.expect(preview.document.?.rowCount() > closed_rows);
+    try t.expectEqual(1, preview.document.?.links.len);
+    try preview.resize(32, 10);
+    try preview.updatePreview(true);
+    const opened = try preview.document.?.rowText(t.allocator, 0);
+    defer t.allocator.free(opened);
+    try t.expectEqualStrings("▾ More", opened);
+    event.x = 3;
+    event.kind = .down;
+    _ = preview.handleMouse(&event);
+    event.kind = .move;
+    event.x = 6;
+    _ = preview.handleMouse(&event);
+    event.kind = .up;
+    _ = preview.handleMouse(&event);
+    try t.expect(preview.selection.selection.nonempty());
+    try t.expectEqual(1, preview.document.?.links.len);
+    event.kind = .down;
+    _ = preview.handleMouse(&event);
+    event.kind = .up;
+    _ = preview.handleMouse(&event);
+    try t.expectEqual(closed_rows, preview.document.?.rowCount());
+    try t.expectEqual(0, preview.document.?.links.len);
+    try t.expect(!preview.selection.selection.nonempty());
 }
 
 test "markdownPreview: double and triple click select word and paragraph units" {

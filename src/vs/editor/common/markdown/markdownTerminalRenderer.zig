@@ -6,7 +6,7 @@
 //! renderers, converts the result to HTML, sanitizes it and inserts it into the
 //! DOM. The terminal has no HTML or CSS engine, so this file parses with the
 //! pinned third-party `markdown-zig` CommonMark + GFM library (`mdast`) and
-//! renders the same structure to styled cells. The observable structure of
+//! projects the parsed blocks into the terminal DOM. The observable structure of
 //! hover markdown is kept: paragraphs, headings, nested and task lists, block
 //! quotes, fenced and indented code blocks, tables, thematic breaks, emphasis,
 //! strikethrough, inline code and links. Fenced code blocks are tokenized with
@@ -26,18 +26,21 @@
 //!  * list and item nodes group projected rows with display: contents.
 //!    The UI list counters and markers are included in row text so that
 //!    offscreen wrapping, copy and hit testing use the same columns;
-//!  * tables render as box-drawing grids; a cell wraps within its column at
+//!  * UI table boxes lay out the columns and paint the grid. Cells wrap at
 //!    browser break opportunities, and a word that cannot fit ends in the
 //!    shared text-overflow marker. The hover caps columns because it does not
 //!    know its width; the preview re-lays every table at the pane width from
 //!    the columns' min-content/max-content widths;
 //!  * raw HTML is parsed by the sibling `html.zig` and mapped onto the same
-//!    line/span projection: inline tags become text attributes, block tags
+//!    DOM projection. Inline tags retain their text styles, block tags
 //!    reuse the block primitives (headings, quotes, lists, preformatted text,
 //!    tables), `<kbd>` uses the keybinding-label colors, and the hover keeps
 //!    `domSanitize`'s span-only `style` rule. Unknown tags keep their children;
 //!    `script`/`style`/`template` content is dropped. There is no CSS engine,
-//!    inline padding/border box or `<style>` application;
+//!    selector matching or `<style>` application. The UI measures keycap
+//!    padding and generates quotes at the ends of split inline boxes.
+//!    Virtual disclosures retain their parsed body. Closed ancestors remove
+//!    rows from layout, selection, link hits and source synchronization;
 //!  * a soft line break is preserved instead of being joined into the
 //!    paragraph, because hover contents in the TUI are already line-oriented;
 //!  * a tab is expanded to four spaces so cell width and painted width agree;
@@ -69,7 +72,7 @@ const slugify = @import("slugify.zig");
 
 const Node = markdown.Node;
 const NodeData = markdown.NodeData;
-const Align = markdown.node.Align;
+pub const Align = markdown.node.Align;
 
 const tab_width: usize = 4;
 const text_color = ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -80,7 +83,7 @@ const test_code_background = ui.Color{ .r = 30, .g = 30, .b = 30 };
 const code_block_color = ui.Color{ .r = 212, .g = 212, .b = 212 };
 const link_color = ui.Color{ .r = 55, .g = 148, .b = 255 };
 const heading_color = ui.Color{ .r = 235, .g = 235, .b = 235 };
-const rule_color = ui.Color{ .r = 90, .g = 90, .b = 90 };
+pub const rule_color = ui.Color{ .r = 90, .g = 90, .b = 90 };
 
 /// Nesting guards. `markdown-zig` already bounds block nesting at 512; the
 /// renderer caps its own recursion so a hostile document cannot exhaust the
@@ -88,15 +91,7 @@ const rule_color = ui.Color{ .r = 90, .g = 90, .b = 90 };
 const max_block_depth: usize = 64;
 const max_inline_depth: usize = 64;
 
-/// The hover lays tables out without knowing its width. Columns are capped so
-/// a single long cell cannot make the natural width unbounded; the participant
-/// clips a table that is still wider than the hover box. The preview knows its
-/// content width: `resolveTableWidths` starts from every column's max-content,
-/// shrinks toward min-content when the table is too wide, and spreads the
-/// surplus so the table fills the pane. A cell wraps within its column with the
-/// UAX #14 break opportunities a browser table cell uses, and only a word with
-/// no break opportunity overflows, where it ends in the same `…` marker the
-/// shared text overflow uses.
+/// Natural size limits for a hover. A document instead fits its pane.
 const max_table_column_width: usize = 24;
 const max_table_width: usize = 96;
 
@@ -135,12 +130,25 @@ const HtmlBlockFrame = struct {
     style: HtmlBlockStyle,
 };
 
+/// Edges belong to a single inline box, even when its contents have
+/// several text styles or the box is split over multiple visible rows.
+const InlineContainer = struct {
+    parent: ?*const InlineContainer,
+    tag: ui.dom.Tag,
+    background: ?ui.Color,
+};
+
 pub const Span = struct {
+    container: ?*const InlineContainer = null,
     text: []const u8,
     style: ui.Style = .{},
     /// Fenced/indented code. Wrapping keeps leading spaces for code spans even
     /// when the theme leaves their background transparent.
     is_code: bool = false,
+    /// Index in the measured table row. Only cell contents have a column.
+    column: ?usize = null,
+    tag: ?ui.dom.Tag = null,
+    role: enum { text, marker, indent, quote, padding_start, padding_end, opening_quote, closing_quote, disclosure, break_ } = .text,
     /// Destination metadata for document and interactive hover links.
     link: ?[]const u8 = null,
     /// Present on document-mode image spans. The preview document layout
@@ -149,12 +157,38 @@ pub const Span = struct {
     /// Only parsed task markers and HTML checkbox inputs carry this state.
     checkbox: ?bool = null,
 
+    pub fn inlineLeaf(self: Span, prose: ui.TextStyle) ui.text_layout.Leaf {
+        return switch (self.role) {
+            .padding_start, .padding_end => .{ .edge = .{
+                .padding = ui.LayoutUnit.fromUsize(self.text.len),
+                .side = if (self.role == .padding_start) .start else .end,
+            } },
+            else => .{ .text = .{
+                .data = self.text,
+                .text_style = if (self.is_code) .{ .white_space = .pre_wrap, .overflow_wrap = .break_word } else prose,
+            } },
+        };
+    }
+
     fn checkboxInput(checked: bool, style: ui.Style) Span {
         const glyphs = ui.dom.CheckboxGlyphs{};
         return .{ .text = if (checked) glyphs.checked else glyphs.unchecked, .style = style, .checkbox = checked };
     }
 
     pub fn createNode(self: Span, doc: *ui.Document) !*ui.Node {
+        const node = try self.createContent(doc);
+        if (self.link) |href| {
+            const anchor = try doc.createElement(.a);
+            try anchor.setAttribute("href", href);
+            try anchor.setStyle(.{ .pointer = .pointer });
+            _ = try anchor.appendChild(node);
+            return anchor;
+        }
+        return node;
+    }
+
+    pub fn createContent(self: Span, doc: *ui.Document) !*ui.Node {
+        if (self.role == .break_) return doc.createElement(.br);
         if (self.checkbox) |checked| {
             const input = try doc.createElement(.input);
             try input.setAttribute("type", "checkbox");
@@ -165,7 +199,13 @@ pub const Span = struct {
         }
         const text = try doc.createText(self.text);
         try text.setStyle(self.style);
-        return text;
+        var node = text;
+        if (self.tag) |tag| {
+            const inline_node = try doc.createElement(tag);
+            _ = try inline_node.appendChild(node);
+            node = inline_node;
+        }
+        return node;
     }
 };
 
@@ -274,16 +314,262 @@ pub const ListDom = struct {
     }
 };
 
+/// One DOM builder for all Markdown views. The visible slice may start in
+/// the middle of a table, list or disclosure. Group wrappers have no box;
+/// the visible row and its cells are laid out and painted by the UI.
+pub const Dom = struct {
+    lists: ListDom = .{},
+    group: ?*ui.Node = null,
+    table: ?*ui.Node = null,
+    section: ?*ui.Node = null,
+    details: ?*Details = null,
+    disclosure: ?*ui.Node = null,
+    summary: ?*ui.Node = null,
+    anchor_block: ?u32 = null,
+    on_toggle: ?Toggle = null,
+
+    pub const Toggle = struct {
+        context: *anyopaque,
+        changed: *const fn (*anyopaque) void,
+    };
+
+    const ToggleListener = struct {
+        state: *Details,
+        host: Toggle,
+
+        fn handle(context: ?*anyopaque, event: *ui.UiEvent) void {
+            const listener: *ToggleListener = @ptrCast(@alignCast(context orelse return));
+            listener.state.open = event.target.?.getAttribute("open") != null;
+            listener.host.changed(listener.host.context);
+        }
+    };
+
+    fn wrapper(parent: *ui.Node, tag: ui.dom.Tag) !*ui.Node {
+        const node = try parent.document.createElement(tag);
+        try node.setStyle(.{ .display = .contents });
+        return parent.appendChild(node);
+    }
+
+    fn parentFor(self: *Dom, root: *ui.Node, row: anytype) !*ui.Node {
+        var parent = try self.lists.parentFor(root, row.list_item);
+        if (row.details) |details| {
+            if (self.details != details or self.disclosure.?.parent != parent) {
+                self.disclosure = try wrapper(parent, .details);
+                if (details.open) try self.disclosure.?.setAttribute("open", "");
+                if (self.on_toggle) |host| {
+                    const listener = try root.document.arena.allocator().create(ToggleListener);
+                    listener.* = .{ .state = details, .host = host };
+                    try self.disclosure.?.addEventListener(.{ .context = listener, .toggle = ToggleListener.handle });
+                }
+                self.details = details;
+                self.summary = null;
+            }
+            parent = self.disclosure.?;
+            if (row.tag == .summary) {
+                // One semantic summary may occupy several independently
+                // positioned rows, even when the first row is offscreen.
+                if (self.summary == null) self.summary = try wrapper(parent, .summary);
+                parent = self.summary.?;
+            }
+        } else self.details = null;
+        if (row.tag == .dt or row.tag == .dd) {
+            if (self.group == null or self.group.?.parent != parent) self.group = try wrapper(parent, .dl);
+            parent = self.group.?;
+        } else self.group = null;
+        if (row.table_row) |fragment| {
+            if (self.table == null or self.table.?.parent != parent or fragment.kind == .top) {
+                self.table = try wrapper(parent, .table);
+                self.section = null;
+            }
+            parent = self.table.?;
+            if (fragment.kind == .header or fragment.kind == .body) {
+                const tag: ui.dom.Tag = if (fragment.kind == .header) .thead else .tbody;
+                if (self.section == null or !self.section.?.isTag(tag)) self.section = try wrapper(parent, tag);
+                parent = self.section.?;
+            }
+        } else self.table = null;
+        return parent;
+    }
+
+    pub fn mount(self: *Dom, root: *ui.Node, row: anytype, spans: []const Span, geometry: ui.Style, divider: ui.Color) !Mounted {
+        const doc = root.document;
+        const parent = try self.parentFor(root, row);
+        var prefix_len: usize = 0;
+        var inset: usize = 0;
+        var quotes: usize = 0;
+        var summary_marker = false;
+        var marker: ?ui.list.Ordinal = null;
+        for (spans) |span| {
+            switch (span.role) {
+                .marker => if (row.list_item) |item| {
+                    marker = .{ .number = item.ordinal, .depth = item.list.depth, .gutter = textWidth(span.text) };
+                },
+                .quote => quotes += std.mem.count(u8, span.text, ui.dom.quote_prefix),
+                .indent => inset += textWidth(span.text),
+                .disclosure => summary_marker = true,
+                else => break,
+            }
+            prefix_len += 1;
+        }
+        const decorated = quotes > 0 or inset > 0 or marker != null;
+        const tag: ui.dom.Tag = if (row.rule) .hr else if (row.tag == .summary) .div else row.tag;
+        const outer = try doc.createElement(if (decorated) .div else tag);
+        var outer_style = geometry;
+        outer_style.border_color = divider;
+        if (tag == .hr) outer_style.user_select = .none;
+        try outer.setStyle(outer_style);
+        _ = try parent.appendChild(outer);
+        var body = outer;
+        if (decorated) {
+            if (inset != 0 and tag != .dd) {
+                body = try body.appendChild(try doc.createElement(.div));
+                try body.setStyle(.{ .padding = .{ .left = @floatFromInt(inset) }, .height = .{ .cells = 1 } });
+            }
+            if (marker) |ordinal| {
+                body = try body.appendChild(try doc.createElement(.div));
+                try body.setStyle(.{ .display = .list_item, .height = .{ .cells = 1 } });
+                try body.setListOrdinal(ordinal);
+            }
+            for (0..quotes) |_| {
+                body = try body.appendChild(try doc.createElement(.blockquote));
+                try body.setStyle(.{ .border_color = divider, .height = .{ .cells = 1 } });
+            }
+            body = try body.appendChild(try doc.createElement(tag));
+            try body.setStyle(.{ .height = .{ .cells = 1 }, .border_color = divider, .white_space = .pre });
+        }
+        if (!row.rule and self.anchor_block != row.block.id) {
+            if (row.block.anchor) |anchor| {
+                try body.setAttribute("id", anchor);
+                self.anchor_block = row.block.id;
+            }
+        }
+        // Absolute virtual rows route input through their logical document.
+        // Normal-flow consumers use the UI's native summary default action.
+        if (row.tag == .summary) {
+            if (geometry.position == .absolute and self.on_toggle == null) parent.asElement().focusable = false;
+            if (summary_marker) try body.setSummaryMarker();
+        }
+        if (tag == .pre) {
+            try body.setStyleField(.white_space, .pre);
+            body = try body.appendChild(try doc.createElement(.code));
+        }
+        if (row.table_row) |fragment| {
+            try body.setTableRow(fragment);
+            if (fragment.kind == .header or fragment.kind == .body) {
+                for (0..fragment.widths.len) |column| {
+                    const cell = try doc.createElement(if (fragment.kind == .header) .th else .td);
+                    const alignment = if (column < row.alignments.len) row.alignments[column] else .none;
+                    try cell.setStyle(.{ .white_space = .pre, .overflow = .hidden, .text_align = switch (alignment) {
+                        .right => .right,
+                        .center => .center,
+                        else => .left,
+                    } });
+                    _ = try body.appendChild(cell);
+                }
+            }
+        }
+        return .{ .outer = outer, .body = body, .spans = if (row.rule) &.{} else spans[prefix_len..] };
+    }
+};
+
+pub const Mounted = struct {
+    outer: *ui.Node,
+    body: *ui.Node,
+    spans: []const Span,
+
+    pub fn parentFor(self: Mounted, span: Span) ?*ui.Node {
+        if (self.body.isTag(.tr)) {
+            const index = span.column orelse return null;
+            var cell = self.body.firstChild();
+            for (0..index) |_| cell = (cell orelse return null).nextSibling();
+            return cell;
+        }
+        return self.body;
+    }
+
+    pub fn markSelectable(self: Mounted, spans: []const Span, info: ui.text_selection.RowInfo) !void {
+        try self.outer.setSelectableTextRow(info);
+        if (!self.body.isTag(.tr)) {
+            for (spans) |span| {
+                if (span.role != .text and span.role != .break_) break;
+            } else return;
+        }
+        const allocator = self.outer.document.allocator;
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(allocator);
+        for (spans) |span| try text.appendSlice(allocator, if (span.checkbox != null) " " else span.text);
+        try self.outer.setProjectedText(text.items);
+    }
+
+    /// Share one q or kbd across adjacent runs. A wrap can start in
+    /// the middle of a box, so reconstruct its ancestors without re-emitting
+    /// their leading edge.
+    pub const Inlines = struct {
+        container: ?*const InlineContainer = null,
+        node: ?*ui.Node = null,
+
+        fn enter(self: *Inlines, parent: *ui.Node, container: ?*const InlineContainer, first: bool) error{ OutOfMemory, Cycle, WrongDocument }!*ui.Node {
+            const target = container orelse {
+                self.* = .{};
+                return parent;
+            };
+            if (self.container == target) return self.node.?;
+            const host = try self.enter(parent, target.parent, false);
+            const node = try host.appendChild(try host.document.createElement(target.tag));
+            self.* = .{ .container = target, .node = node };
+            if (target.tag == .q) {
+                try node.setQuoteEdges(.{ .start = first, .end = false });
+            } else {
+                try node.setStyle(.{ .background = target.background, .padding = .{ .left = if (first) ui.dom.keycap_padding.len else 0 } });
+            }
+            return node;
+        }
+
+        pub fn destination(self: *Inlines, mounted: Mounted, span: Span) !?*ui.Node {
+            const parent = mounted.parentFor(span) orelse return null;
+            const first = span.role == .opening_quote or span.role == .padding_start;
+            const node = try self.enter(parent, span.container, first);
+            if (first) return null;
+            if (span.role == .closing_quote or span.role == .padding_end) {
+                const container = span.container orelse return null;
+                if (container.tag == .q) {
+                    try node.setQuoteEdges(.{ .start = node.quoteEdges().start });
+                } else {
+                    var padding = node.style().padding.?;
+                    padding.right = ui.dom.keycap_padding.len;
+                    try node.setStyleField(.padding, padding);
+                }
+                self.container = container.parent;
+                self.node = node.parent;
+                return null;
+            }
+            return node;
+        }
+    };
+
+    pub fn append(self: Mounted) !void {
+        var inlines: Inlines = .{};
+        for (self.spans) |span| {
+            const parent = try inlines.destination(self, span) orelse continue;
+            _ = try parent.appendChild(try span.createNode(parent.document));
+        }
+    }
+};
+
 pub const Line = struct {
+    table_row: ?ui.dom.TableRow = null,
+    alignments: []const Align = &.{},
+    tag: ui.dom.Tag = .div,
+    details: ?*Details = null,
     spans: []Span = &.{},
     list_item: ?*const ListItem = null,
     /// Prefix spans repeated on wrapped continuation rows (block-quote bars,
     /// list indentation). Empty for unindented prose.
     continuation: []Span = &.{},
     /// Cells kept for the continuation of a wrapped line. For a rule line this
-    /// is the width of `spans`; the widget draws the rule after the prefix.
+    /// is the width of the prefix before the horizontal rule.
     indent: usize = 0,
-    /// A horizontal rule; the widget draws it to the available width.
+    /// A horizontal rule occupies one row in the scroll map.
     rule: bool = false,
     /// A table row line: already wrapped by the table renderer, so the widget
     /// keeps it on one physical row instead of wrapping it again.
@@ -297,6 +583,23 @@ pub const Line = struct {
     /// Row background from a raw HTML block container (document mode only;
     /// the hover sanitizer drops style attributes outside `<span>`).
     background: ?ui.Color = null,
+
+    /// A click can change the disclosure marker without reparsing the text.
+    pub fn appendPrefix(self: Line, allocator: Allocator, row: *std.ArrayList(Span)) !void {
+        for (self.spans[0..@min(self.continuation.len, self.spans.len)]) |item| {
+            var span = item;
+            if (span.role == .disclosure) span.text = ui.dom.disclosure(self.details.?.open);
+            try row.append(allocator, span);
+        }
+    }
+
+    pub fn visible(self: Line) bool {
+        var ancestor = if (self.tag == .summary and self.details != null) self.details.?.parent else self.details;
+        while (ancestor) |details| : (ancestor = details.parent) {
+            if (!details.open) return false;
+        }
+        return true;
+    }
 
     pub fn width(self: Line) usize {
         var cells: usize = 0;
@@ -317,9 +620,29 @@ pub const Content = struct {
         self.arena.deinit();
     }
 
+    /// Like the preview's DOM reconciliation, retain toggled state across
+    /// rendering updates while respecting a changed source open attribute.
+    pub fn restoreDisclosures(self: *Content, previous: *const Content) void {
+        var start: usize = 0;
+        for (self.lines) |line| {
+            if (line.tag != .summary) continue;
+            const next = line.details orelse continue;
+            for (previous.lines[start..], start..) |prior, i| {
+                if (prior.tag != .summary) continue;
+                const old = prior.details orelse continue;
+                if (!std.mem.eql(u8, old.label, next.label)) continue;
+                if (old.initially_open == next.initially_open) next.open = old.open;
+                start = i + 1;
+                break;
+            }
+        }
+    }
+
     pub fn maxLineWidth(self: *const Content) usize {
         var width: usize = 0;
-        for (self.lines) |line| width = @max(width, line.width());
+        for (self.lines) |line| {
+            if (line.visible()) width = @max(width, line.width());
+        }
         return width;
     }
 };
@@ -330,7 +653,9 @@ const Definition = struct {
 };
 
 const ParseState = struct {
+    scratch_allocator: Allocator,
     next_block_id: u32 = 1,
+    active_details: ?*Details = null,
     slugs: slugify.SlugBuilder,
     fence_languages: std.StringHashMapUnmanaged(void) = .empty,
     tables: std.ArrayList(Table) = .empty,
@@ -371,7 +696,20 @@ pub const MermaidRenderer = struct {
     lookup: *const fn (*anyopaque, []const u8) ?Rendered,
 };
 
+/// State shared by all projected lines of one HTML disclosure. The content
+/// arena outlives its viewport and any width-dependent row projections.
+pub const Details = struct {
+    parent: ?*Details,
+    open: bool,
+    initially_open: bool,
+    label: []const u8 = "",
+};
+
 const Context = struct {
+    tag: ?ui.dom.Tag = null,
+    details: ?*Details = null,
+    open_elements: []const *html.Element = &.{},
+    prefix_kind: enum { quote, description, footnote } = .quote,
     io: std.Io,
     list_item: ?*const ListItem = null,
     request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
@@ -478,7 +816,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     var definitions = std.StringHashMap(Definition).init(allocator);
     try collectDefinitions(&definitions, root);
 
-    var state = ParseState{ .slugs = slugify.SlugBuilder.init(allocator) };
+    var state = ParseState{ .scratch_allocator = parent, .slugs = slugify.SlugBuilder.init(allocator) };
     var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, &definitions, root, .{
         .request_tokenizer = options.request_tokenizer,
@@ -507,6 +845,13 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     for (tables) |*table| {
         table.start_line = findTableStart(owned_lines, table) orelse 0;
         table.line_count = tableLineCount(owned_lines, table.start_line, table);
+        if (options.mode == .document and table.line_count > 0) {
+            // Enclosing lists apply their markers after rendering their children.
+            // Keep that context when a later resize remeasures just the table.
+            const first = owned_lines[table.start_line];
+            table.prototype = first;
+            table.prototype.spans = first.spans[0..first.continuation.len];
+        }
     }
     return .{
         .arena = arena,
@@ -578,7 +923,7 @@ fn collectDefinitions(definitions: *std.StringHashMap(Definition), node: *const 
 }
 
 fn nextBlock(ctx: Context, node: *const Node, kind: BlockKind, depth: usize) BlockInfo {
-    if (ctx.mode != .document) return .{};
+    if (ctx.mode != .document) return .{ .kind = kind };
     const state = ctx.state orelse return .{};
     const id = state.next_block_id;
     state.next_block_id += 1;
@@ -642,7 +987,11 @@ fn makeLine(
     var all: std.ArrayList(Span) = .empty;
     var continuation: std.ArrayList(Span) = .empty;
     if (ctx.prefix.len > 0) {
-        const prefix = Span{ .text = ctx.prefix, .style = ctx.prefix_style };
+        const prefix = Span{ .text = ctx.prefix, .style = ctx.prefix_style, .tag = if (ctx.prefix_kind == .footnote) .sup else null, .role = switch (ctx.prefix_kind) {
+            .quote => .quote,
+            .description => .indent,
+            .footnote => .text,
+        } };
         try all.append(allocator, prefix);
         try continuation.append(allocator, prefix);
     }
@@ -650,6 +999,19 @@ fn makeLine(
     return .{
         .spans = try all.toOwnedSlice(allocator),
         .list_item = ctx.list_item,
+        .tag = if (rule) .hr else ctx.tag orelse switch (ctx.block.kind) {
+            .heading1 => .h1,
+            .heading2 => .h2,
+            .heading3 => .h3,
+            .heading4 => .h4,
+            .heading5 => .h5,
+            .heading6 => .h6,
+            .paragraph => .p,
+            .code_block => .pre,
+            .table_row => .tr,
+            else => .div,
+        },
+        .details = ctx.details,
         .continuation = try continuation.toOwnedSlice(allocator),
         .indent = textWidth(ctx.prefix) + extra_indent,
         .rule = rule,
@@ -697,7 +1059,10 @@ fn renderBlocks(
         // Raw HTML containers opened by an earlier sibling (`<div>`, ...) keep
         // styling the Markdown blocks that follow until their closing tag.
         var child_ctx = ctx;
-        if (ctx.state) |state| child_ctx.html_block = state.effectiveHtmlBlock(ctx.html_block);
+        if (ctx.state) |state| {
+            child_ctx.html_block = state.effectiveHtmlBlock(ctx.html_block);
+            child_ctx.details = state.active_details orelse ctx.details;
+        }
         var block_lines: std.ArrayList(Line) = .empty;
         try renderBlock(allocator, &block_lines, definitions, node, child_ctx, depth);
         if (block_lines.items.len == 0) continue;
@@ -872,9 +1237,10 @@ fn appendPlainCodeLine(
     ctx: Context,
     expanded: []const u8,
 ) !void {
-    const text = try std.mem.concat(allocator, u8, &.{ "  ", expanded });
-    const spans = try allocator.alloc(Span, 1);
-    spans[0] = .{ .text = text, .style = codeBlockStyle(ctx), .is_code = true };
+    const spans = try allocator.dupe(Span, &.{
+        .{ .text = "  ", .role = .indent, .style = codeBlockStyle(ctx), .is_code = true },
+        .{ .text = expanded, .style = codeBlockStyle(ctx), .is_code = true },
+    });
     try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
 }
 
@@ -906,7 +1272,7 @@ fn appendHighlightedCodeLine(
     tokens: []const TokenPacked,
 ) !void {
     var spans: std.ArrayList(Span) = .empty;
-    try spans.append(allocator, .{ .text = "  ", .style = codeBlockStyle(ctx), .is_code = true });
+    try spans.append(allocator, .{ .text = "  ", .role = .indent, .style = codeBlockStyle(ctx), .is_code = true });
 
     var start: usize = 0;
     for (tokens) |token| {
@@ -1034,7 +1400,7 @@ fn renderQuote(
     ctx: Context,
     depth: usize,
 ) RenderError!void {
-    const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "│ " });
+    const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, ui.dom.quote_prefix });
     const child_ctx = ctx.withPrefix(prefix, .{ .dim = true, .color = rule_color });
     var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, definitions, node, child_ctx, true, depth + 1);
@@ -1090,7 +1456,7 @@ fn renderList(
         var item_lines: std.ArrayList(Line) = .empty;
         try renderBlocks(allocator, &item_lines, definitions, item, item_ctx, list.spread, depth + 1);
         for (item_lines.items) |*line| {
-            if (line.block.id == 0) line.block = item_block;
+            if (line.block.kind == .none) line.block = item_block;
         }
 
         const first_is_list = item.first_child != null and item.first_child.?.data == .list;
@@ -1117,7 +1483,7 @@ fn appendListItem(
     else blk: {
         const label = try ui.list.marker(allocator, item.ordinal, item.list.depth);
         const aligned = try ui.list.alignMarker(allocator, label, textWidth(label), item.list.gutter);
-        break :blk &.{.{ .text = aligned, .style = style }};
+        break :blk &.{.{ .text = aligned, .style = style, .role = .marker }};
     };
     const width = spansWidth(marker);
     // When the first child is a nested list the outer marker needs its own row.
@@ -1129,7 +1495,7 @@ fn appendListItem(
     const padding: []const Span = if (checked != null)
         &.{ gap, gap }
     else
-        &.{.{ .text = try spaces(allocator, width) }};
+        &.{.{ .text = try spaces(allocator, width), .role = .indent }};
     for (lines, 0..) |*line, index| {
         const prefix = if (index == 0 and !first_is_list) marker else padding;
         line.spans = try std.mem.concat(allocator, Span, &.{ prefix, line.spans });
@@ -1148,9 +1514,11 @@ fn renderFootnoteDefinition(
     depth: usize,
 ) RenderError!void {
     const definition = node.data.footnote_definition;
-    const prefix = try std.fmt.allocPrint(allocator, "{s}[^{s}]: ", .{ ctx.prefix, definition.label });
-    const child_ctx = ctx.withPrefix(prefix, .{ .dim = true, .color = text_color });
-    const block = nextBlock(ctx, node, .footnote, depth);
+    const prefix = try std.fmt.allocPrint(allocator, "{s}[{s}] ", .{ ctx.prefix, definition.label });
+    var child_ctx = ctx.withPrefix(prefix, .{ .dim = true, .color = text_color });
+    child_ctx.prefix_kind = .footnote;
+    var block = nextBlock(ctx, node, .footnote, depth);
+    block.anchor = try std.fmt.allocPrint(allocator, "fn-{s}", .{definition.identifier});
     var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, definitions, node, child_ctx, false, depth + 1);
     if (lines.items.len == 0) {
@@ -1159,6 +1527,7 @@ fn renderFootnoteDefinition(
         for (lines.items) |*line| {
             if (line.block.id == 0) line.block = block;
         }
+        lines.items[0].block.anchor = block.anchor;
         try out.appendSlice(allocator, lines.items);
     }
 }
@@ -1166,22 +1535,18 @@ fn renderFootnoteDefinition(
 /// One parsed table: the logical rows with their inline spans, the block
 /// metadata of every row, and the source prefix. The parse-time layout in
 /// `Content.lines` uses the hover width policy; the preview re-runs
-/// `resolveTableWidths` with its content width and rebuilds the lines.
+/// UI layout with its content width and rebuilds the lines.
 pub const Table = struct {
     alignments: []const Align,
     /// `rows[row][column]` holds the cell's inline spans.
     rows: []const []const []const Span,
     row_blocks: []const BlockInfo,
     table_block: BlockInfo,
-    header_block: BlockInfo,
+    prototype: Line,
     /// Leading rows painted with the header style and separated from the body.
     /// Markdown tables always have exactly one; raw HTML tables derive the
     /// count from `<thead>` and leading `<th>` rows.
     header_rows: usize = 1,
-    prefix: []const u8 = "",
-    prefix_style: ui.Style = .{},
-    /// Row background inherited from a raw HTML block container.
-    background: ?ui.Color = null,
     /// Range in `Content.lines` occupied by the parse-time layout.
     start_line: usize = 0,
     line_count: usize = 0,
@@ -1235,428 +1600,102 @@ fn renderTable(
     }
     const table = Table{
         .header_rows = 1,
-        .background = ctx.html_block.background,
+        .prototype = try makeLine(allocator, ctx.withBlock(table_block), &.{}, 0, false, true),
         .alignments = alignments,
         .rows = try rows.toOwnedSlice(),
         .row_blocks = row_blocks,
         .table_block = table_block,
-        .header_block = header_block,
-        .prefix = ctx.prefix,
-        .prefix_style = ctx.prefix_style,
     };
 
     // Parse-time layout keeps the hover policy: the hover does not know its
     // width, so columns are capped and a still-wider table is clipped by the
     // participant. The preview rebuilds these lines at its content width.
-    const widths = try resolveTableWidths(allocator, table, 0);
-    try appendTableLines(allocator, out, table, widths);
+    try appendTableLines(allocator, if (ctx.state) |state| state.scratch_allocator else allocator, out, table, 0);
     if (ctx.state) |state| try state.tables.append(allocator, table);
 }
 
-/// Renders a table's border, header and body lines. Shared by the parse-time
-/// layout and the preview's width-aware rebuild.
-pub fn appendTableLines(
-    allocator: Allocator,
-    out: *std.ArrayList(Line),
-    table: Table,
-    widths: []const usize,
-) RenderError!void {
-    var base = Context{
-        .io = undefined,
-        .prefix = table.prefix,
-        .prefix_style = table.prefix_style,
-        .html_block = .{ .background = table.background },
+/// A measured DOM table is shared by the virtual row, hit-test and copy
+/// projections. The terminal viewport mounts just the visible fragments.
+/// The parser owns the content and metadata, the UI owns all grid geometry.
+pub fn appendTableLines(allocator: Allocator, scratch_allocator: Allocator, out: *std.ArrayList(Line), table: Table, width: usize) RenderError!void {
+    measureTable(allocator, scratch_allocator, out, table, width) catch |err| switch (err) {
+        // All nodes below are freshly created by one temporary document.
+        error.WrongDocument, error.Cycle => unreachable,
+        else => |e| return e,
     };
-    const table_ctx = base.withBlock(table.table_block);
-    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
-    const header_rows = @min(table.header_rows, table.rows.len);
-    var row_index: usize = 0;
-    while (row_index < header_rows) : (row_index += 1) {
-        const block = if (row_index == 0)
-            table.header_block
-        else if (row_index < table.row_blocks.len)
-            table.row_blocks[row_index]
-        else
-            table.table_block;
-        try appendPhysicalTableRow(allocator, out, base.withBlock(block), table.rows[row_index], widths, table.alignments, true);
-    }
-    if (header_rows > 0 and header_rows < table.rows.len) {
-        try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
-    }
-    while (row_index < table.rows.len) : (row_index += 1) {
-        const block = if (row_index < table.row_blocks.len) table.row_blocks[row_index] else table.table_block;
-        try appendPhysicalTableRow(allocator, out, base.withBlock(block), table.rows[row_index], widths, table.alignments, false);
-    }
-    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
 }
 
-/// Column widths for the available line width. A zero width selects the
-/// hover policy (24-cell columns, 96-cell table cap) because the hover does
-/// not know the participant's width. Otherwise each column starts at its
-/// max-content width; a table wider than the target shrinks its widest
-/// columns toward their min-content width, and a narrower table spreads the
-/// surplus proportionally over the max-content widths so it fills the line.
-pub fn resolveTableWidths(allocator: Allocator, table: Table, available_width: usize) RenderError![]usize {
-    // Raw HTML tables may have ragged rows (`<td>` counts differ); the column
-    // set is the widest row, not the header row.
-    var column_count: usize = 0;
-    for (table.rows) |row| column_count = @max(column_count, row.len);
-    if (column_count == 0) return allocator.alloc(usize, 0);
-
-    var max_widths = try allocator.alloc(usize, column_count);
-    var min_widths = try allocator.alloc(usize, column_count);
-    @memset(max_widths, 1);
-    @memset(min_widths, 1);
-    for (table.rows) |row| {
-        for (0..column_count) |column| {
-            const spans: []const Span = if (column < row.len) row[column] else &.{};
-            max_widths[column] = @max(max_widths[column], spansWidth(spans));
-            min_widths[column] = @max(min_widths[column], try minContentWidth(allocator, spans));
-        }
-    }
-    for (min_widths, 0..) |*minimum, column| minimum.* = @min(@max(minimum.*, 1), max_widths[column]);
-
-    const widths = try allocator.alloc(usize, column_count);
-    if (available_width == 0) {
-        for (widths, 0..) |*width, column| width.* = @min(max_widths[column], max_table_column_width);
-        shrinkTable(widths);
-        return widths;
-    }
-
-    const overhead = 3 * column_count + 1;
-    const target_total = available_width -| textWidth(table.prefix);
-    const target_content = target_total -| overhead;
-    if (target_content == 0) {
-        @memcpy(widths, min_widths);
-        return widths;
-    }
-
-    @memcpy(widths, max_widths);
-    var total: usize = 0;
-    for (widths) |width| total += width;
-
-    if (total > target_content) {
-        // Shrink the widest column first, but never below its min-content.
-        var excess = total - target_content;
-        while (excess > 0) {
-            var pick: ?usize = null;
-            var widest: usize = 0;
-            for (widths, 0..) |width, column| {
-                if (width > min_widths[column] and width > widest) {
-                    widest = width;
-                    pick = column;
-                }
-            }
-            const column = pick orelse break;
-            widths[column] -= 1;
-            excess -= 1;
-        }
-        return widths;
-    }
-
-    const extra = target_content - total;
-    if (extra == 0) return widths;
-    var sum_max: usize = 0;
-    for (max_widths) |width| sum_max += width;
-    if (sum_max == 0) sum_max = 1;
-
-    // Integer proportional shares; one more cell to the columns with the
-    // largest fractional remainder so the table fills the target exactly.
-    var assigned: usize = 0;
-    for (widths, 0..) |*width, column| {
-        const share = extra * max_widths[column] / sum_max;
-        width.* += share;
-        assigned += share;
-    }
-    var remaining = extra - assigned;
-    var awarded = try allocator.alloc(bool, column_count);
-    @memset(awarded, false);
-    while (remaining > 0) {
-        var pick: ?usize = null;
-        var best_remainder: usize = 0;
-        var best_max: usize = 0;
-        for (0..column_count) |column| {
-            if (awarded[column]) continue;
-            const remainder = (extra * max_widths[column]) % sum_max;
-            if (pick == null or remainder > best_remainder or
-                (remainder == best_remainder and max_widths[column] > best_max))
-            {
-                pick = column;
-                best_remainder = remainder;
-                best_max = max_widths[column];
+fn measureTable(allocator: Allocator, scratch_allocator: Allocator, out: *std.ArrayList(Line), table: Table, width: usize) !void {
+    var scratch = std.heap.ArenaAllocator.init(scratch_allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var doc = try ui.Document.init(a, .{
+        .cols = if (width == 0) max_table_width else @max(1, width -| table.prototype.indent),
+        .rows = 1,
+    });
+    defer doc.deinit();
+    const root = try doc.createElement(.table);
+    doc.setRoot(root);
+    if (width != 0) try root.setStyle(.{ .width = .{ .percent = 100 } });
+    var sources: std.AutoHashMapUnmanaged(*ui.Node, *const Span) = .empty;
+    var group: ?*ui.Node = null;
+    for (table.rows, 0..) |cells, i| {
+        const header = i < table.header_rows;
+        if (i == 0 or i == table.header_rows) group = try root.appendChild(try doc.createElement(if (header) .thead else .tbody));
+        const row = try group.?.appendChild(try doc.createElement(.tr));
+        for (cells, 0..) |spans, col| {
+            const cell = try row.appendChild(try doc.createElement(if (header) .th else .td));
+            const alignment = if (col < table.alignments.len) table.alignments[col] else .none;
+            try cell.setStyle(.{
+                .text_align = switch (alignment) {
+                    .right => .right,
+                    .center => .center,
+                    else => .left,
+                },
+                .overflow = .hidden,
+                .text_overflow = .ellipsis,
+                .max_width = if (width == 0) .{ .cells = max_table_column_width } else null,
+            });
+            for (spans) |*span| {
+                const text = try cell.appendChild(try doc.createTextBorrowed(span.text));
+                try sources.put(a, text, span);
             }
         }
-        const column = pick orelse break;
-        widths[column] += 1;
-        awarded[column] = true;
-        remaining -= 1;
     }
-    return widths;
-}
-
-/// Widest unbreakable segment of a cell: the UAX #14 breaks that apply inside
-/// it. Spaces hang, so a segment's trailing spaces are not part of its width.
-fn minContentWidth(allocator: Allocator, spans: []const Span) RenderError!usize {
-    var joined: std.ArrayList(u8) = .empty;
-    defer joined.deinit(allocator);
-    for (spans) |span| try joined.appendSlice(allocator, span.text);
-    if (joined.items.len == 0) return 1;
-
-    const tables = ui.linebreak.LineBreakTables.value();
-    var breaks: std.ArrayList(ui.linebreak.Break) = .empty;
-    defer breaks.deinit(allocator);
-    try ui.linebreak.collect(allocator, &tables, joined.items, &breaks);
-
-    var widest: usize = 1;
-    var start: usize = 0;
-    for (breaks.items) |item| {
-        if (item.position <= start) continue;
-        widest = @max(widest, textWidth(trimTrailingSpaces(joined.items[start..item.position])));
-        start = item.position;
-    }
-    if (start < joined.items.len) {
-        widest = @max(widest, textWidth(trimTrailingSpaces(joined.items[start..])));
-    }
-    return widest;
-}
-
-/// A browser table cell wraps at its column width; a word that cannot fit
-/// still overflows and is clipped by `rowSpans` with the shared marker. Emit
-/// one physical row per wrapped line, top-aligned, every line keeping the
-/// logical row's block metadata.
-fn appendPhysicalTableRow(
-    allocator: Allocator,
-    out: *std.ArrayList(Line),
-    ctx: Context,
-    row: []const []const Span,
-    widths: []const usize,
-    alignments: []const Align,
-    header: bool,
-) !void {
-    var wrapped = try allocator.alloc([]const []const Span, widths.len);
-    var max_lines: usize = 1;
-    for (widths, 0..) |width, column| {
-        const spans: []const Span = if (column < row.len) row[column] else &.{};
-        wrapped[column] = try wrapCell(allocator, spans, width);
-        max_lines = @max(max_lines, wrapped[column].len);
-    }
-    const line_cells = try allocator.alloc([]const Span, widths.len);
-    for (0..max_lines) |line_index| {
-        for (wrapped, 0..) |cell_lines, column| {
-            line_cells[column] = if (line_index < cell_lines.len) cell_lines[line_index] else &.{};
+    var tree = try ui.layout.layoutDocument(&doc);
+    defer tree.deinit();
+    const projection = try ui.table.project(a, &tree, root);
+    if (projection.len == 0) return;
+    const widths = try allocator.dupe(usize, projection[0].fragment.widths);
+    for (projection, 0..) |line, i| {
+        const block = if (line.row) |index| table.row_blocks[index] else table.table_block;
+        var spans: std.ArrayList(Span) = .empty;
+        try spans.appendSlice(allocator, if (i == 0) table.prototype.spans else table.prototype.continuation);
+        for (line.parts.items) |part| {
+            const original = if (part.source) |source| sources.get(source) else null;
+            const text = try allocator.dupe(u8, part.text);
+            var span = if (original) |source| source.* else Span{ .text = text, .style = .{
+                .color = if (part.kind == .rule) rule_color else text_color,
+            } };
+            span.text = text;
+            span.column = part.column;
+            if (line.fragment.kind == .header and part.column != null) span.style.bold = true;
+            try spans.append(allocator, span);
         }
-        try out.append(allocator, try makeLine(allocator, ctx, try rowSpans(allocator, line_cells, widths, alignments, header), 0, false, true));
+        var result = table.prototype;
+        result.block = block;
+        result.spans = spans.items;
+        result.alignments = table.alignments;
+        result.tag = .tr;
+        result.table_row = .{ .widths = widths, .kind = line.fragment.kind };
+        try out.append(allocator, result);
     }
-}
-
-/// Wraps a table cell at the column width using the UAX #14 break
-/// opportunities, like a browser table cell: words stay whole, a hyphenated
-/// word may break after the hyphen, and a word with no opportunity overflows
-/// its line so `rowSpans` clips it with the shared marker. Trailing spaces hang
-/// and are not painted.
-fn wrapCell(allocator: Allocator, spans: []const Span, width: usize) ![]const []const Span {
-    var joined: std.ArrayList(u8) = .empty;
-    defer joined.deinit(allocator);
-    for (spans) |span| try joined.appendSlice(allocator, span.text);
-    if (joined.items.len == 0 or width == 0) return try oneEmptyCellRow(allocator);
-
-    const tables = ui.linebreak.LineBreakTables.value();
-    var breaks: std.ArrayList(ui.linebreak.Break) = .empty;
-    defer breaks.deinit(allocator);
-    try ui.linebreak.collect(allocator, &tables, joined.items, &breaks);
-
-    const Range = struct { start: usize, end: usize };
-    var ranges: std.ArrayList(Range) = .empty;
-
-    var start: usize = 0;
-    var break_index: usize = 0;
-    while (start < joined.items.len) {
-        var chosen: ?usize = null;
-        var overflow: ?usize = null;
-        var index = break_index;
-        while (index < breaks.items.len) : (index += 1) {
-            const position = breaks.items[index].position;
-            if (position <= start) continue;
-            const trimmed = trimTrailingSpaces(joined.items[start..position]);
-            if (trimmed.len == 0) {
-                chosen = position;
-                continue;
-            }
-            if (textWidth(trimmed) <= width) {
-                chosen = position;
-            } else {
-                overflow = position;
-                break;
-            }
-        }
-        const end = chosen orelse overflow orelse joined.items.len;
-        if (end <= start) break;
-        const visible = trimTrailingSpaces(joined.items[start..end]);
-        if (visible.len > 0) try ranges.append(allocator, .{ .start = start, .end = end });
-        start = end;
-        while (break_index < breaks.items.len and breaks.items[break_index].position <= start) : (break_index += 1) {}
-    }
-    if (ranges.items.len == 0) return try oneEmptyCellRow(allocator);
-
-    const rows = try allocator.alloc([]const Span, ranges.items.len);
-    for (ranges.items, 0..) |range, row_index| {
-        rows[row_index] = try sliceCellSpans(allocator, spans, range.start, range.end);
-    }
-    return rows;
-}
-
-fn oneEmptyCellRow(allocator: Allocator) ![]const []const Span {
-    const rows = try allocator.alloc([]const Span, 1);
-    rows[0] = &.{};
-    return rows;
-}
-
-fn sliceCellSpans(allocator: Allocator, spans: []const Span, line_start: usize, line_end: usize) ![]const Span {
-    var out: std.ArrayList(Span) = .empty;
-    var offset: usize = 0;
-    for (spans) |span| {
-        const span_start = offset;
-        const span_end = span_start + span.text.len;
-        offset = span_end;
-        if (span_end <= line_start or span_start >= line_end) continue;
-        const local_start = if (line_start > span_start) line_start - span_start else 0;
-        const local_end = if (line_end < span_end) line_end - span_start else span.text.len;
-        const text = span.text[local_start..local_end];
-        const value = if (span_end >= line_end) trimTrailingSpaces(text) else text;
-        if (value.len == 0) continue;
-        try out.append(allocator, .{ .text = value, .style = span.style, .link = span.link, .checkbox = span.checkbox });
-    }
-    return try out.toOwnedSlice(allocator);
-}
-
-fn trimTrailingSpaces(text: []const u8) []const u8 {
-    var end = text.len;
-    while (end > 0 and (text[end - 1] == ' ' or text[end - 1] == '\t')) end -= 1;
-    return text[0..end];
 }
 
 fn spansWidth(spans: []const Span) usize {
     var width: usize = 0;
     for (spans) |span| width += textWidth(span.text);
     return width;
-}
-
-fn tableWidth(widths: []const usize) usize {
-    var total: usize = 1; // left border
-    for (widths) |width| total += width + 2; // one space on each side
-    total += widths.len - 1; // column separators
-    total += 1; // right border
-    return total;
-}
-
-fn shrinkTable(widths: []usize) void {
-    while (tableWidth(widths) > max_table_width) {
-        var widest: ?usize = null;
-        var widest_width: usize = 1;
-        for (widths, 0..) |width, index| {
-            if (width > widest_width) {
-                widest_width = width;
-                widest = index;
-            }
-        }
-        const index = widest orelse break;
-        widths[index] -= 1;
-    }
-}
-
-fn borderSpans(
-    allocator: Allocator,
-    left: []const u8,
-    middle: []const u8,
-    right: []const u8,
-    widths: []const usize,
-) ![]Span {
-    var text: std.ArrayList(u8) = .empty;
-    try text.appendSlice(allocator, left);
-    for (widths, 0..) |width, index| {
-        var count: usize = 0;
-        while (count < width + 2) : (count += 1) try text.appendSlice(allocator, "─");
-        if (index + 1 < widths.len) try text.appendSlice(allocator, middle);
-    }
-    try text.appendSlice(allocator, right);
-
-    const spans = try allocator.alloc(Span, 1);
-    spans[0] = .{ .text = try text.toOwnedSlice(allocator), .style = .{ .color = rule_color } };
-    return spans;
-}
-
-fn rowSpans(
-    allocator: Allocator,
-    cells: []const []const Span,
-    widths: []const usize,
-    alignments: []const Align,
-    header: bool,
-) ![]Span {
-    const border_style = ui.Style{ .color = rule_color };
-    var spans: std.ArrayList(Span) = .empty;
-    try spans.append(allocator, .{ .text = "│", .style = border_style });
-
-    for (widths, 0..) |width, column| {
-        const cell_spans: []const Span = if (column < cells.len) cells[column] else &.{};
-        // Like the shared text ellipsis: an overlong cell drops its last
-        // content cell for the marker, and the marker takes the cell's paint
-        // (header bold, no dim or link), not the truncated span's.
-        const truncated = spansWidth(cell_spans) > width;
-        const content_width = if (truncated) width -| 1 else width;
-        const clipped = try truncateSpans(allocator, cell_spans, content_width);
-        const clipped_width = spansWidth(clipped) + @intFromBool(truncated);
-        const padding = width -| clipped_width;
-        const alignment: Align = if (column < alignments.len) alignments[column] else .none;
-        const left_padding = switch (alignment) {
-            .right => padding,
-            .center => padding / 2,
-            else => 0,
-        };
-        const right_padding = padding - left_padding;
-
-        try spans.append(allocator, .{ .text = " ", .style = border_style });
-        if (left_padding > 0) {
-            try spans.append(allocator, .{ .text = try spaces(allocator, left_padding), .style = .{ .color = text_color } });
-        }
-        for (clipped) |span| {
-            var style = span.style;
-            if (header) style.bold = true;
-            try spans.append(allocator, .{ .text = span.text, .style = style, .link = span.link, .checkbox = span.checkbox });
-        }
-        if (truncated) {
-            try spans.append(allocator, .{
-                .text = "…",
-                .style = .{ .color = text_color, .bold = if (header) true else null },
-            });
-        }
-        if (right_padding > 0) {
-            try spans.append(allocator, .{ .text = try spaces(allocator, right_padding), .style = .{ .color = text_color } });
-        }
-        try spans.append(allocator, .{ .text = " ", .style = border_style });
-        try spans.append(allocator, .{ .text = "│", .style = border_style });
-    }
-
-    return try spans.toOwnedSlice(allocator);
-}
-
-/// Fits cell spans into `limit` cells without splitting a wide grapheme. The
-/// caller appends the ellipsis marker in the reserved cell.
-fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Span {
-    var result: std.ArrayList(Span) = .empty;
-    var used: usize = 0;
-    for (spans) |span| {
-        if (used >= limit) break;
-        const remaining = limit - used;
-        const take = splitAtWidth(span.text, remaining);
-        if (take == 0) break;
-        if (take < span.text.len) {
-            try result.append(allocator, .{ .text = span.text[0..take], .style = span.style, .link = span.link, .checkbox = span.checkbox });
-            break;
-        }
-        try result.append(allocator, span);
-        used += textWidth(span.text);
-    }
-    return try result.toOwnedSlice(allocator);
 }
 
 const HtmlInlineFrame = struct {
@@ -1669,6 +1708,7 @@ const HtmlInlineFrame = struct {
     /// reconstruct the label for the non-hover URL suffix.
     span_start: usize = 0,
     /// `<kbd>` adds one cell of padding on each side.
+    container: ?*const InlineContainer = null,
     pads: bool = false,
     /// `<q>` renders typographic quotes as separate inline nodes.
     quote: bool = false,
@@ -1684,6 +1724,7 @@ const InlineBuilder = struct {
     ctx: Context,
     out: *std.ArrayList(Line),
     replace_newline: bool = false,
+    tag: ?ui.dom.Tag = null,
     link: ?[]const u8 = null,
     spans: std.ArrayList(Span),
     /// Raw HTML tags are usually separate Markdown nodes (`<b>` then the
@@ -1691,9 +1732,8 @@ const InlineBuilder = struct {
     /// builder and survive across the siblings of one paragraph, heading or
     /// table cell.
     html_frames: std.ArrayList(HtmlInlineFrame) = .empty,
-    /// The previous appended HTML content ended in a space: swallow the next
-    /// leading space so whitespace collapsing and `<kbd>` padding never
-    /// produce double cells.
+    container: ?*const InlineContainer = null,
+    /// Collapse adjacent HTML whitespace across text nodes.
     suppress_space: bool = false,
 
     fn init(allocator: Allocator, ctx: Context, out: *std.ArrayList(Line)) InlineBuilder {
@@ -1731,6 +1771,8 @@ const InlineBuilder = struct {
         if (expanded.len == 0) return;
         try self.spans.append(self.allocator, .{
             .text = expanded,
+            .tag = self.tag orelse self.htmlTag(),
+            .container = self.container,
             .style = style.merge(self.htmlStyle()),
             .link = self.link,
         });
@@ -1749,6 +1791,27 @@ const InlineBuilder = struct {
             if (frame.pre) return true;
         }
         return false;
+    }
+
+    fn htmlTag(self: *const InlineBuilder) ?ui.dom.Tag {
+        var index = self.html_frames.items.len;
+        while (index > 0) {
+            index -= 1;
+            switch (self.html_frames.items[index].tag) {
+                .b, .strong => return .strong,
+                .em, .i, .cite, .dfn, .@"var" => return .em,
+                .ins, .u => return .u,
+                .del, .strike, .s => return .del,
+                .code, .tt, .samp => return .code,
+                .sup => return .sup,
+                .sub => return .sub,
+                .span => return .span,
+                .mark => return .mark,
+                .small => return .small,
+                else => {},
+            }
+        }
+        return null;
     }
 
     fn htmlStyle(self: *const InlineBuilder) ui.Style {
@@ -1799,27 +1862,16 @@ const InlineBuilder = struct {
         if (out.items[out.items.len - 1] == ' ') self.suppress_space = true;
     }
 
-    /// One cell of padding for `<kbd>`; collapses against adjacent HTML
-    /// whitespace and never starts a line with a lone cell.
-    fn appendPaddingSpace(self: *InlineBuilder, style: ui.Style) !void {
+    fn inlineEdge(self: *InlineBuilder, frame: HtmlInlineFrame, start: bool) !void {
         if (self.hiddenDepth() > 0) return;
-        if (self.spans.items.len == 0) return;
-        if (self.lastCharIsSpace()) {
-            self.suppress_space = true;
-            return;
-        }
         try self.spans.append(self.allocator, .{
-            .text = " ",
-            .style = style.merge(self.htmlStyle()),
+            .text = if (frame.quote) (if (start) ui.dom.open_quote else ui.dom.close_quote) else ui.dom.keycap_padding,
+            .role = if (frame.quote) (if (start) .opening_quote else .closing_quote) else if (start) .padding_start else .padding_end,
+            .style = frame.style,
+            .container = frame.container,
             .link = self.link,
         });
-        self.suppress_space = true;
-    }
-
-    fn lastCharIsSpace(self: *const InlineBuilder) bool {
-        if (self.spans.items.len == 0) return false;
-        const text = self.spans.items[self.spans.items.len - 1].text;
-        return text.len > 0 and text[text.len - 1] == ' ';
+        self.suppress_space = false;
     }
 
     fn pushHtmlFrame(self: *InlineBuilder, frame: HtmlInlineFrame) !void {
@@ -1830,9 +1882,14 @@ const InlineBuilder = struct {
             entry.link = target;
             self.link = target;
         }
-        if (entry.quote) try self.appendText("\u{201c}", entry.style);
+        if (entry.quote or entry.pads) {
+            const container = try self.allocator.create(InlineContainer);
+            container.* = .{ .tag = if (entry.quote) .q else .kbd, .parent = self.container, .background = entry.style.background };
+            self.container = container;
+            entry.container = container;
+            try self.inlineEdge(entry, true);
+        }
         try self.html_frames.append(self.allocator, entry);
-        if (entry.pads) try self.appendPaddingSpace(entry.style);
     }
 
     fn popHtmlName(self: *InlineBuilder, name: []const u8) !void {
@@ -1854,8 +1911,10 @@ const InlineBuilder = struct {
     }
 
     fn closeHtmlFrame(self: *InlineBuilder, frame: HtmlInlineFrame, emit_padding: bool) !void {
-        if (frame.quote) try self.appendText("\u{201d}", frame.style);
-        if (emit_padding and frame.pads) try self.appendPaddingSpace(frame.style);
+        if (frame.container) |container| {
+            if (frame.quote or emit_padding) try self.inlineEdge(frame, false);
+            self.container = container.parent;
+        }
         if (frame.link) |target| {
             self.link = frame.previous_link;
             try self.appendLinkSuffix(frame.span_start, target);
@@ -1908,6 +1967,7 @@ const InlineBuilder = struct {
             try self.spans.append(self.allocator, .{ .text = " ", .style = .{ .color = text_color } });
             return;
         }
+        try self.spans.append(self.allocator, .{ .text = "", .role = .break_ });
         try self.flush();
     }
 
@@ -2224,13 +2284,11 @@ fn renderHtmlInlineElement(
         return;
     }
     if (element.tag == .q) {
-        if (element.children.items.len == 0) {
-            try builder.pushHtmlFrame(.{ .tag = .q, .name = element.name, .quote = true });
-            return;
+        try builder.pushHtmlFrame(.{ .tag = .q, .name = element.name, .quote = true });
+        if (element.children.items.len != 0) {
+            try renderHtmlInlineChildren(allocator, builder, element, style, depth + 1);
+            try builder.popHtmlName(element.name);
         }
-        try builder.appendText("\u{201c}", style);
-        try renderHtmlInlineChildren(allocator, builder, element, style, depth + 1);
-        try builder.appendText("\u{201d}", style);
         return;
     }
 
@@ -2243,7 +2301,7 @@ fn renderHtmlInlineElement(
     };
     if (element.tag == .a) frame.link = element.attribute("href");
 
-    const styled = frame.style.color != null or frame.style.background != null or
+    const styled = element.tag == .sup or element.tag == .sub or element.tag == .span or frame.style.color != null or frame.style.background != null or
         frame.style.bold != null or frame.style.italic != null or
         frame.style.underline != null or frame.style.strikethrough != null or
         frame.style.dim != null or frame.style.reverse != null or frame.pads or frame.pre or frame.link != null;
@@ -2292,7 +2350,7 @@ fn htmlBlockInfo(
     anchor: ?[]const u8,
     depth: usize,
 ) BlockInfo {
-    if (ctx.mode != .document) return .{};
+    if (ctx.mode != .document) return .{ .kind = kind };
     const state = ctx.state orelse return .{};
     const id = state.next_block_id;
     state.next_block_id += 1;
@@ -2407,9 +2465,20 @@ fn renderHtmlBlock(
     if (depth > max_block_depth) return;
     const fragment = try html.parse(allocator, raw);
     var block_ctx = ctx;
+    block_ctx.open_elements = fragment.open;
+    // CommonMark splits HTML blocks on blank lines. Markdown paragraphs,
+    // tables and lists between the tags still belong to their disclosure.
+    if (ctx.state) |state| {
+        for (fragment.stray_end) |name| {
+            if (std.mem.eql(u8, name, "details")) {
+                if (state.active_details) |details| state.active_details = details.parent;
+                block_ctx.details = state.active_details;
+            }
+            closeHtmlBlockFrame(state, name);
+        }
+    }
     if (ctx.mode == .document) {
         if (ctx.state) |state| {
-            for (fragment.stray_end) |name| closeHtmlBlockFrame(state, name);
             for (fragment.open) |element| {
                 if (isDroppedHtmlTag(element.tag)) continue;
                 const style = htmlContainerStyle(ctx, element);
@@ -2581,7 +2650,7 @@ fn renderHtmlQuote(
     depth: usize,
 ) RenderError!void {
     const block = htmlBlockInfo(ctx, node, raw, element, .block_quote, null, depth);
-    const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "│ " });
+    const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, ui.dom.quote_prefix });
     const quote_ctx = ctx
         .withPrefix(prefix, .{ .dim = true, .color = rule_color })
         .withBlock(block)
@@ -2710,6 +2779,7 @@ fn renderHtmlDefinitionList(
                 const block = htmlBlockInfo(ctx, node, raw, item, .paragraph, null, depth);
                 var lines: std.ArrayList(Line) = .empty;
                 var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
+                builder.ctx.tag = .dt;
                 try renderHtmlInlineChildren(allocator, &builder, item, .{ .bold = true, .color = text_color }, depth + 1);
                 if (builder.spans.items.len > 0) try builder.flush();
                 if (emitted > 0 and lines.items.len > 0) {
@@ -2721,7 +2791,9 @@ fn renderHtmlDefinitionList(
             .dd => {
                 const block = htmlBlockInfo(ctx, node, raw, item, .paragraph, null, depth);
                 const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "  " });
-                const dd_ctx = ctx.withPrefix(prefix, .{}).withBlock(block);
+                var dd_ctx = ctx.withPrefix(prefix, .{}).withBlock(block);
+                dd_ctx.tag = .dd;
+                dd_ctx.prefix_kind = .description;
                 var lines: std.ArrayList(Line) = .empty;
                 try renderHtmlNodes(allocator, &lines, item.children.items, dd_ctx, node, raw, depth + 1);
                 try out.appendSlice(allocator, lines.items);
@@ -2749,9 +2821,26 @@ fn renderHtmlSummary(
     const block = htmlBlockInfo(ctx, node, raw, element, .paragraph, null, depth);
     var lines: std.ArrayList(Line) = .empty;
     var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
-    if (marker) try builder.appendText("▾ ", .{ .bold = true, .color = text_color });
-    try renderHtmlInlineChildren(allocator, &builder, element, .{ .bold = true, .color = text_color }, depth + 1);
+    builder.ctx.tag = if (marker) .summary else .p;
+    const style = ui.Style{ .bold = true, .color = text_color };
+    if (marker) try builder.spans.append(allocator, .{ .text = ui.dom.disclosure(ctx.details.?.open), .role = .disclosure, .style = style });
+    if (element.tag == .details) {
+        try builder.appendText("Details", style);
+    } else try renderHtmlInlineChildren(allocator, &builder, element, style, depth + 1);
+    if (marker) {
+        var label: std.ArrayList(u8) = .empty;
+        for (builder.spans.items) |span| if (span.role != .disclosure) {
+            try label.appendSlice(allocator, span.text);
+        };
+        ctx.details.?.label = label.items;
+    }
     if (builder.spans.items.len > 0) try builder.flush();
+    if (marker and lines.items.len != 0) {
+        const first = &lines.items[0];
+        const gutter = [_]Span{.{ .text = "  ", .role = .indent }};
+        first.continuation = try std.mem.concat(allocator, Span, &.{ first.continuation, &gutter });
+        first.indent += textWidth(gutter[0].text);
+    }
     try out.appendSlice(allocator, lines.items);
 }
 
@@ -2765,23 +2854,33 @@ fn renderHtmlDetails(
     depth: usize,
 ) RenderError!void {
     var emitted: usize = 0;
+    const details = try allocator.create(Details);
+    const open = element.hasAttribute("open");
+    details.* = .{ .parent = ctx.details, .open = open, .initially_open = open };
+    var inner_ctx = ctx;
+    inner_ctx.details = details;
+    if (ctx.state) |state| {
+        for (ctx.open_elements) |pending| {
+            if (pending == element) state.active_details = details;
+        }
+    }
     var body: std.ArrayList(html.Node) = .empty;
+    var summary: ?*const html.Element = null;
     for (element.children.items) |child| switch (child) {
         .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) try body.append(allocator, child),
         .element => |inner| {
-            if (inner.tag == .summary) {
-                var lines: std.ArrayList(Line) = .empty;
-                try renderHtmlSummary(allocator, &lines, inner, ctx, node, raw, depth + 1, true);
-                try appendHtmlBlockLines(allocator, out, lines.items, ctx, &emitted);
-            } else {
-                try body.append(allocator, child);
-            }
+            if (inner.tag == .summary and summary == null) {
+                summary = inner;
+            } else try body.append(allocator, child);
         },
     };
+    var lines: std.ArrayList(Line) = .empty;
+    try renderHtmlSummary(allocator, &lines, summary orelse element, inner_ctx, node, raw, depth + 1, true);
+    try appendHtmlBlockLines(allocator, out, lines.items, ctx, &emitted);
     if (body.items.len == 0) return;
     var body_lines: std.ArrayList(Line) = .empty;
-    try renderHtmlNodes(allocator, &body_lines, body.items, ctx, node, raw, depth + 1);
-    try appendHtmlBlockLines(allocator, out, body_lines.items, ctx, &emitted);
+    try renderHtmlNodes(allocator, &body_lines, body.items, inner_ctx, node, raw, depth + 1);
+    try appendHtmlBlockLines(allocator, out, body_lines.items, inner_ctx, &emitted);
 }
 
 const HtmlTableBuilder = struct {
@@ -2884,6 +2983,7 @@ fn renderHtmlTable(
         var caption_style = ctx.html_block;
         caption_style.text_align = .center;
         var builder = InlineBuilder.init(allocator, ctx.withBlock(block).withHtmlBlock(caption_style), &lines);
+        builder.ctx.tag = .caption;
         try renderHtmlInlineChildren(allocator, &builder, cap, .{ .dim = true, .color = text_color }, depth + 1);
         if (builder.spans.items.len > 0) try builder.flush();
         try out.appendSlice(allocator, lines.items);
@@ -2912,23 +3012,15 @@ fn renderHtmlTable(
     if (table_builder.rows.items.len == 0) return;
 
     const table_block = htmlBlockInfo(ctx, node, raw, element, .table, null, depth);
-    const header_block = if (table_builder.header_rows > 0 and table_builder.row_blocks.items.len > 0)
-        table_builder.row_blocks.items[0]
-    else
-        table_block;
     const table = Table{
         .header_rows = table_builder.header_rows,
-        .background = ctx.html_block.background,
+        .prototype = try makeLine(allocator, ctx.withBlock(table_block), &.{}, 0, false, true),
         .alignments = try table_builder.alignments.toOwnedSlice(),
         .rows = try table_builder.rows.toOwnedSlice(),
         .row_blocks = try table_builder.row_blocks.toOwnedSlice(),
         .table_block = table_block,
-        .header_block = header_block,
-        .prefix = ctx.prefix,
-        .prefix_style = ctx.prefix_style,
     };
-    const widths = try resolveTableWidths(allocator, table, 0);
-    try appendTableLines(allocator, out, table, widths);
+    try appendTableLines(allocator, if (ctx.state) |state| state.scratch_allocator else allocator, out, table, 0);
     if (ctx.state) |state| try state.tables.append(allocator, table);
 }
 
@@ -2956,6 +3048,16 @@ fn renderInline(
     depth: usize,
 ) RenderError!void {
     if (depth > max_inline_depth) return;
+    const old_tag = builder.tag;
+    defer builder.tag = old_tag;
+    builder.tag = switch (node.data) {
+        .emphasis => .em,
+        .strong => .strong,
+        .delete => .del,
+        .inline_code => .code,
+        .footnote_reference => .sup,
+        else => old_tag,
+    };
     switch (node.data) {
         .text => |text| try builder.appendText(text, style),
         .emphasis => {
@@ -3022,8 +3124,11 @@ fn renderInline(
         },
         .break_ => try builder.hardBreak(),
         .footnote_reference => |reference| {
-            const text = try std.fmt.allocPrint(allocator, "[^{s}]", .{reference.label});
-            try builder.appendText(text, .{ .dim = true, .color = text_color });
+            const text = try std.fmt.allocPrint(allocator, "[{s}]", .{reference.label});
+            const previous = builder.link;
+            defer builder.link = previous;
+            builder.link = try std.fmt.allocPrint(allocator, "#fn-{s}", .{reference.identifier});
+            try builder.appendText(text, .{ .underline = true, .color = link_color });
         },
         .inline_math => |math| {
             const text = if (builder.ctx.math) |renderer| renderer.lookup(renderer.context, math) orelse math else math;
@@ -3098,12 +3203,6 @@ pub fn splitAtWidth(text: []const u8, width: usize) usize {
     return iterator.offset;
 }
 
-const Token = struct {
-    span: Span,
-    width: usize,
-    is_space: bool,
-};
-
 pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const Span {
     return wrapLineWithJoins(allocator, line, width, null);
 }
@@ -3111,122 +3210,42 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
 /// Exposes the discarded soft-wrap separators to native text selection
 /// without changing the renderer's row geometry.
 pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: ?*std.ArrayList(ui.text_selection.Join)) ![]const []const Span {
+    const spans = line.spans[@min(line.continuation.len, line.spans.len)..];
+    const leaves = try allocator.alloc(ui.text_layout.Leaf, spans.len);
+    const prose = ui.TextStyle{ .overflow_wrap = .break_word };
+    for (leaves, spans) |*leaf, span| leaf.* = span.inlineLeaf(prose);
+    const wrapped = try ui.text_layout.layoutRun(.{
+        .allocator = allocator,
+        .tables = &ui.linebreak.LineBreakTables.value(),
+        .text_style = prose,
+        .text_align = .left,
+        .max_width = ui.LayoutUnit.fromUsize(@max(1, width -| line.indent)),
+        .tab_size = tab_width,
+        .origin_x = .zero,
+        .origin_y = .zero,
+    }, leaves);
+    const rows = try allocator.alloc([]const Span, @max(1, wrapped.lines.len));
     var join: ui.text_selection.Join = .newline;
-    // Keep generated list prefixes out of whitespace collapsing and word
-    // wrapping, just as the inline image path does for its outside marker.
-    const prefix_count = if (line.list_item != null) line.continuation.len else 0;
-    const limit = @max(if (prefix_count > 0) width -| line.indent else width, 1);
-    const continuation_limit = if (prefix_count > 0) limit else @max(width -| line.indent, 1);
-    var rows = std.array_list.Managed([]const Span).init(allocator);
-    var row: std.ArrayList(Span) = .empty;
-    try row.appendSlice(allocator, line.spans[0..prefix_count]);
-    var row_width: usize = 0;
-
-    var tokens = std.array_list.Managed(Token).init(allocator);
-    for (line.spans[prefix_count..]) |span| try tokenize(&tokens, span);
-    if (tokens.items.len == 0) {
-        try rows.append(try row.toOwnedSlice(allocator));
+    for (rows, 0..) |*result, index| {
+        var row: std.ArrayList(Span) = .empty;
         if (joins) |list| try list.append(allocator, join);
-        return try rows.toOwnedSlice();
-    }
-
-    var index: usize = 0;
-    while (index < tokens.items.len) : (index += 1) {
-        const token = tokens.items[index];
-        const active_limit = if (rows.items.len == 0) limit else continuation_limit;
-
-        if (token.is_space) {
-            if (row_width == 0) {
-                // Keep indentation at the start of a row (code blocks rely on
-                // it), but do not start a wrapped prose row with a space.
-                if (token.span.is_code) {
-                    try row.append(allocator, token.span);
-                    row_width += token.width;
-                } else if (rows.items.len > 0) {
-                    join = .space;
-                }
-                continue;
+        if (index == 0) try line.appendPrefix(allocator, &row);
+        if (index < wrapped.lines.len) {
+            const visual = wrapped.lines[index];
+            for (visual.segments) |fragment| {
+                if (fragment.kind == .text and fragment.text.len == 0) continue;
+                var span = spans[fragment.leaf_index];
+                if (fragment.kind == .text) span.text = fragment.text;
+                span.image = null;
+                try row.append(allocator, span);
             }
-            const next_width = if (index + 1 < tokens.items.len) tokens.items[index + 1].width else 0;
-            if (row_width + token.width + next_width > active_limit) {
-                try rows.append(try row.toOwnedSlice(allocator));
-                if (joins) |list| try list.append(allocator, join);
-                join = .space;
-                row = .empty;
-                row_width = 0;
-                continue;
-            }
-            try row.append(allocator, token.span);
-            row_width += token.width;
-            continue;
+            join = if (visual.trailing_space) .space else .contiguous;
         }
-
-        if (token.width <= active_limit -| row_width) {
-            try row.append(allocator, token.span);
-            row_width += token.width;
-            continue;
-        }
-
-        if (row_width > 0) {
-            try rows.append(try row.toOwnedSlice(allocator));
-            if (joins) |list| try list.append(allocator, join);
-            join = .contiguous;
-            row = .empty;
-            row_width = 0;
-        }
-
-        // A single word wider than a row is split at cell boundaries; the
-        // style is preserved for every piece.
-        const split_limit = if (rows.items.len == 0) limit else continuation_limit;
-        var remaining = token.span.text;
-        while (remaining.len > 0) {
-            const split = splitAtWidth(remaining, split_limit);
-            if (split == 0) break;
-            var part = token.span;
-            part.text = remaining[0..split];
-            try row.append(allocator, part);
-            remaining = remaining[split..];
-            try rows.append(try row.toOwnedSlice(allocator));
-            if (joins) |list| try list.append(allocator, join);
-            join = .contiguous;
-            row = .empty;
-            row_width = 0;
-        }
+        if (index + 1 == rows.len and spans.len > 0 and spans[spans.len - 1].role == .break_)
+            try row.append(allocator, spans[spans.len - 1]);
+        result.* = row.items;
     }
-
-    if (row.items.len > 0) {
-        try rows.append(try row.toOwnedSlice(allocator));
-        if (joins) |list| try list.append(allocator, join);
-    }
-    if (rows.items.len == 0) {
-        try rows.append(&.{});
-        if (joins) |list| try list.append(allocator, join);
-    }
-    return try rows.toOwnedSlice();
-}
-
-fn tokenize(tokens: *std.array_list.Managed(Token), span: Span) !void {
-    var index: usize = 0;
-    const text = span.text;
-    while (index < text.len) {
-        const space = text[index] == ' ' or text[index] == '\t';
-        const start = index;
-        while (index < text.len and ((text[index] == ' ' or text[index] == '\t') == space)) {
-            const decoded = ui.dom.decodeAt(text, index);
-            if (decoded.len == 0) break;
-            index += decoded.len;
-        }
-        var part = span;
-        part.text = text[start..index];
-        // Displayable images use the preview's atomic layout. This path
-        // wraps only their fallback text.
-        part.image = null;
-        try tokens.append(.{
-            .span = part,
-            .width = textWidth(part.text),
-            .is_space = space,
-        });
-    }
+    return rows;
 }
 
 fn findLine(content: *const Content, needle: []const u8) ?Line {
@@ -3641,7 +3660,7 @@ test "markdown: block HTML alignment and background" {
 
     var table_content = try parseDocument(testing.allocator, std.testing.io, "<div style=\"background-color:#112233\"><table><tr><td>cell</td></tr></table></div>", .{});
     defer table_content.deinit();
-    try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, table_content.tables[0].background.?);
+    try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, table_content.tables[0].prototype.background.?);
     try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, findLine(&table_content, "cell").?.background.?);
 }
 
@@ -3680,12 +3699,16 @@ test "markdown: unknown tags keep their children" {
     try testing.expect(findLine(&content, "kept") != null);
 }
 
-test "markdown: details expands its content" {
+test "markdown: details retains its body while collapsed" {
     const testing = std.testing;
     var content = try parse(testing.allocator, std.testing.io, "<details><summary>More</summary><p>hidden text</p></details>");
     defer content.deinit();
-    try testing.expect(findLine(&content, "More") != null);
-    try testing.expect(findLine(&content, "hidden text") != null);
+    const summary = findLine(&content, "More").?;
+    const body = findLine(&content, "hidden text").?;
+    try testing.expect(summary.visible());
+    try testing.expect(!body.visible());
+    summary.details.?.open = true;
+    try testing.expect(body.visible());
 }
 
 test "markdown: html checkbox list item" {
@@ -3714,7 +3737,7 @@ test "markdown: only HTML checkbox inputs become disabled controls" {
     for (content.lines) |line| {
         for (line.spans) |span| {
             const node = try span.createNode(&doc);
-            if (!node.isElement()) continue;
+            if (!node.isTag(.input)) continue;
             try testing.expect(node.isCheckbox() and !node.isChecked() and node.isDisabled());
             inputs += 1;
         }

@@ -64,10 +64,11 @@ or `gN` to select a search match.
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
 
-Markdown previews and extension READMEs show nested lists, aligned numbers
-and read-only task checkboxes. Terminals with kitty graphics support show
-images inline with text and links, with HTML dimensions rounded to terminal
-cells. Other terminals show the alt text.
+Markdown previews and extension READMEs show nested lists, aligned numbers,
+read-only task checkboxes and tables that wrap to fit the pane. Click a
+disclosure triangle or its summary to open or close a section. Terminals
+with kitty graphics support show images inline with text and links, with
+HTML dimensions rounded to terminal cells. Other terminals show the alt text.
 
 ## Architecture
 
