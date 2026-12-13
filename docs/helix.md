@@ -421,7 +421,8 @@ effect on editor state (unchanged). The command each key dispatches is asserted
 by the engine tests, not by the cassette. The pinned `record-cassettes` check
 verifies the recorded states.
 
-Workbench cases cover vertical splits and buffer switching
+Workbench cases cover opening and splitting lines in named JSON, JSONC and
+TypeScript files, vertical splits and buffer switching
 (`C-w v`, `g n`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Helix
 extension active. Besides text/cursor, they assert split orientation, spatial

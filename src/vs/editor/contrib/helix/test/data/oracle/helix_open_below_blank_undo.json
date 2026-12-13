@@ -1,0 +1,57 @@
+{
+  "case": "helix_open_below_blank_undo",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    "j",
+    "o",
+    "0",
+    "<Esc>",
+    "u"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "modal.jsonc",
+        "text": "{}\n\n[]"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            1
+          ],
+          "name": "modal.jsonc",
+          "text": "{}\n\n[]"
+        }
+      ],
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "modal.jsonc"
+            ]
+          }
+        ],
+        "split": "none"
+      }
+    }
+  ],
+  "width": 80
+}

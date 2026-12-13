@@ -1,0 +1,58 @@
+{
+  "case": "helix_open_below_blank_run",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    "j",
+    "j",
+    "j",
+    "o",
+    "1",
+    "<Esc>"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "modal.ts",
+        "text": "const x = \"猫\";\n\n\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            4,
+            2
+          ],
+          "name": "modal.ts",
+          "text": "const x = \"猫\";\n\n\n1\n"
+        }
+      ],
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "modal.ts"
+            ]
+          }
+        ],
+        "split": "none"
+      }
+    }
+  ],
+  "width": 80
+}

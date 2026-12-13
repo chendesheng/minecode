@@ -13,9 +13,10 @@ zig build test-oracle-helix
 The main corpus covers ASCII and UTF-8 documents, one or more seeded cursors, and final
 `normal`, `select` or `insert` mode. Cases store their seed and recorded states as
 `buffers` arrays; a single-document case has one buffer. Workbench cases use
-`kind: "workbench"` and record several buffers plus the view layout. Each cassette has a `height` (visible text rows,
-default 12) and records the viewport as `scroll.top_line`/`scroll.left`. The
-replay asserts text, mode, selection count, every raw anchor/head selection,
+`kind: "workbench"` and record one or more named buffers plus the view layout.
+Editor cases have a `height` (visible text rows, default 12) and record the
+viewport as `scroll.top_line`/`scroll.left`. Their replay asserts text,
+mode, selection count, every raw anchor/head selection,
 the cursor set and the scroll position. Cases cover text objects (brackets,
 quotes, word/paragraph), surround add/delete/replace, multiple cursors,
 scrolling (`Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `z` view commands) and the
@@ -73,13 +74,21 @@ column. It was captured locally from the installed pinned Helix 25.07.1
 binary (`a05c151b`) by observing the unchanged block cursor after `k`. The
 pinned `record-cassettes` check verified its recorded state.
 
-Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
-files, replay through the terminal workbench, and assert the active document,
-every buffer's text, and the `layout` record: split orientation, spatial
-group order, per-group tab order and active tab. They use the same buffer-array
-schema as the editor cases and run as part of the full `zig build test` suite
-plus the focused `zig build test-window-cassettes` lane. They are recorded by
-the same Helix recorder.
+Cases with `kind: "workbench"` seed named files and replay through the
+terminal workbench. They check the active document and cursor, each buffer's
+text including CRLF line endings, and the `layout` record with split
+orientation, spatial group order, per-group tab order and active tab.
+They use the same buffer-array schema and Helix recorder as the editor cases.
+Run them with `zig build test` or `zig build test-window-cassettes`.
+
+The `helix_open_*`, `helix_reopen_*` and `helix_enter_*` workbench cases
+use JSON, JSONC and TypeScript files to exercise language indentation.
+They cover empty files, blank and whitespace-only lines, UTF-8, CRLF,
+missing final newlines, repeated edits and undo. In
+`helix_open_below_empty_last_line`, `jj` reaches the empty final line and
+`o` places the insertion cursor at line 3, column 1. The saved text and
+cursor positions were captured locally with Helix 25.07.1
+(`a05c151b`) and await verification by the pinned GitHub Actions recorder.
 
 ## Scenarios adapted from Vim
 

@@ -1,4 +1,5 @@
-// Replays Helix split/buffer cassettes through the real terminal workbench.
+// Replays named Helix buffers through the terminal workbench. Helix records
+// document text verbatim, including CRLF line endings.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -12,7 +13,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
     return struct {
         const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
 
-        test "Helix window cassettes: splits and buffer switches" {
+        test "Helix window cassettes: editing, splits and buffer switches" {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
             for (cassettes.files) |file| {
@@ -83,7 +84,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             const active_tab = workbench.activeTab() orelse return error.NoActiveTab;
             const active_name = active_tab.input.getName();
-            var actual_text = try active_tab.editor.model.getValue(.LF, false);
+            var actual_text = try active_tab.editor.model.getValue(null, false);
             defer actual_text.deinit();
             const cursor = active_tab.editor.modelCursorPosition();
             if (!std.mem.eql(u8, active_name, expected_name) or
@@ -122,7 +123,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 for (workbench.part.group_views.items) |pane| {
                     for (pane.tabs.items) |tab| {
                         if (!std.mem.eql(u8, tab.input.getName(), name)) continue;
-                        var text = try tab.editor.model.getValue(.LF, false);
+                        var text = try tab.editor.model.getValue(null, false);
                         defer text.deinit();
                         if (!std.mem.eql(u8, text.items, buffer.text)) return error.CassetteMismatch;
                         found = true;

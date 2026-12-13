@@ -1,0 +1,55 @@
+{
+  "case": "helix_enter_start_last_line",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    "j",
+    "i",
+    "<CR>"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "modal.json",
+        "text": "[1]\n[]"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            3,
+            1
+          ],
+          "name": "modal.json",
+          "text": "[1]\n\n[]"
+        }
+      ],
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "modal.json"
+            ]
+          }
+        ],
+        "split": "none"
+      }
+    }
+  ],
+  "width": 80
+}
