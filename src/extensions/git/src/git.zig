@@ -1685,11 +1685,15 @@ pub const Git = struct {
         return .{ .term = term, .stdout = stdout, .stderr = stderr };
     }
 
-    pub const RemoteAction = enum { fetch, pull, push, publish };
+    pub const RemoteAction = enum { fetch, fetch_default, fetch_prune, pull, pull_rebase, push, push_follow_tags, publish };
 
     pub fn runRemoteAction(self: *Git, root: []const u8, action: RemoteAction, remote: ?[]const u8) !void {
         const args: []const []const u8 = switch (action) {
             .fetch => &.{ self.exe, "fetch", "--all" },
+            .fetch_default => if (remote) |name| &.{ self.exe, "fetch", "--", name } else &.{ self.exe, "fetch" },
+            .fetch_prune => &.{ self.exe, "fetch", "--prune" },
+            .pull_rebase => return self.pull(root, .{ .rebase = true }),
+            .push_follow_tags => return self.push(root, .{ .follow_tags = true }),
             .pull => &.{ self.exe, "pull" },
             .push => &.{ self.exe, "push" },
             .publish => &.{ self.exe, "push", "--set-upstream", "--", remote orelse return error.NoRemote, "HEAD" },

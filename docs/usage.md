@@ -365,6 +365,10 @@ configured `git.path`. You can build it without Node.js with
 For untracked files, `git.untrackedChanges` accepts `mixed`, `separate` and
 `hidden`. Use the Git commands in the Command Palette to create or check
 out branches, stash changes, and apply or pop the latest stash.
+**Git: Commit All** includes working changes even if some files are
+already staged. The palette also offers staged, amended, signed-off and
+empty commits. **Git: Fetch** lets you select a remote if several exist.
+You can also fetch with pruning, pull with rebase or push with follow tags.
 With staged changes, leave the message blank and choose **Commit** to edit
 `COMMIT_EDITMSG`. Save and close the editor to finish. Closing an empty
 message aborts the commit. Set `git.useEditorAsCommitInput` to false to

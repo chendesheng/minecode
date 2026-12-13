@@ -1,0 +1,81 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+click .sidepanel.scm.changes, on-row="note.txt", text="+"
+expect screen(.sidepanel.scm.staged) "note.txt"
+file extra.txt "Untracked\n"
+expect screen(.sidepanel.scm.changes) "extra.txt"
+click .sidepanel.scm.input, text="Message"
+type "Staged"
+type Ctrl+P ">Git: Commit Staged (Signed Off)"
+click .picker, text="Git: Commit Staged (Signed Off)"
+expect-all
+    expect screen(.sidepanel.scm.graph) "Staged"
+    expect screen(.sidepanel.scm.changes) "extra.txt"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+end
+
+# Commit All includes a new working change even with a nonempty index.
+click .sidepanel.scm.changes, on-row="extra.txt", text="+"
+expect screen(.sidepanel.scm.staged) "extra.txt"
+file third.txt "ThirdFile\n"
+expect screen(.sidepanel.scm.changes) "third.txt"
+click .sidepanel.scm.input, text="Message"
+type "Both"
+type Ctrl+P ">Git: Commit All" Enter
+expect-all
+    expect screen(.sidepanel.scm.graph) "Both"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+    expect-not screen(.sidepanel.scm.changes) "third.txt"
+end
+click .sidepanel.scm.input, text="Message"
+type "Amended"
+type Ctrl+P ">Git: Commit (Amend)"
+click .picker, text="Git: Commit (Amend)"
+expect-all
+    expect screen(.sidepanel.scm.graph) "Amended"
+    expect screen(.sidepanel.scm.graph) "Staged"
+    expect-not screen(.sidepanel.scm.graph) "Both"
+    expect-not screen() "pull failed"
+end
+click .sidepanel.scm.input, text="Message"
+type "Empty"
+type Ctrl+P ">Git: Commit Empty" Enter
+expect-all
+    expect screen() "Are you sure you want to create an empty"
+    expect screen() "commit?"
+    expect screen() "Yes, Don't Show Again"
+end
+type Escape
+expect-all
+    expect screen(.sidepanel.scm.input) "Empty"
+    expect-not screen(.sidepanel.scm.graph) "Empty"
+end
+type Ctrl+P ">Git: Commit Empty" Enter
+expect-all
+    expect screen() "Are you sure you want to create an empty"
+    expect screen() "commit?"
+    expect screen() "Yes, Don't Show Again"
+end
+type Enter
+expect-all
+    expect screen(.sidepanel.scm.graph) "Empty"
+    expect screen(.sidepanel.scm.graph) "Amended"
+    expect-not screen(.sidepanel.scm.input) "Empty"
+end

@@ -680,6 +680,11 @@ workbench keeps SCM views available to other providers. `MainThreadSCM`
 continues to register independent providers from third-party extensions.
 The Git repository clears its input after a successful commit, so a
 failed hook or canceled confirmation leaves the message available.
+The staged, all, amend, sign-off and empty commit actions use the same
+commit flow. An amend ends after the commit. Only the explicit push and
+sync actions queue transfers after committing. Fetch offers the upstream
+remote first when several are configured. Pruning, rebase and follow-tag
+commands use the repository operation queue.
 
 Optional JavaScript dependents load small API adapters. The Git adapter
 gets repository snapshots and events from `MainThreadGitExtensionService`.

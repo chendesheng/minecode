@@ -307,6 +307,7 @@ pub const CommandContribution = struct {
     dialogs: *const dialogs.IDialogService,
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
+    picking_fetch: bool = false,
     host: struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
@@ -704,21 +705,30 @@ pub const CommandContribution = struct {
     /// `smartCommit`). Dialogs continue asynchronously; the commit itself runs
     /// from the prompt result.
     pub fn commitMessage(self: *CommandContribution, message: []const u8, action: CommitAction) !void {
+        try self.commitWithInput(message, .{ .action = action });
+    }
+
+    fn commitWithInput(self: *CommandContribution, message: []const u8, initial: Commands.CommitRequest) !void {
         const repository = self.model.repository orelse return error.NoRepository;
         const state = repository.repository.stateRef();
         const total = state.index_changes.len + state.working_tree_changes.len + state.untracked_changes.len;
         const no_staged = state.index_changes.len == 0;
-        var request = Commands.CommitRequest{
-            .action = action,
-            .sign_commit = if (self.configBool("git.enableCommitSigning", false)) true else null,
-            .sign_off = self.configBool("git.alwaysSignOff", false),
-        };
+        var request = initial;
+        const action = request.action;
+        if (self.configBool("git.enableCommitSigning", false)) request.sign_commit = true;
+        if (self.configBool("git.alwaysSignOff", false)) request.sign_off = true;
+        if (request.empty) {
+            if (self.configBool("git.confirmEmptyCommits", true)) {
+                self.promptEmptyCommit(repository, message, request);
+            } else self.commitNow(repository, message, request);
+            return;
+        }
         const smart_enabled = self.configBool("git.enableSmartCommit", false);
         if (action != .amend and total == 0) {
             self.promptEmptyCommit(repository, message, request);
             return;
         }
-        if (no_staged and total > 0 and !smart_enabled and action != .amend) {
+        if (no_staged and total > 0 and !smart_enabled and !request.all and action != .amend) {
             if (!self.configBool("git.suggestSmartCommit", true)) return;
             self.promptSmartCommit(repository, message, request);
             return;
@@ -746,7 +756,7 @@ pub const CommandContribution = struct {
             return;
         }
         const no_staged = state.index_changes.len == 0;
-        if (no_staged and total > 0 and !request.all) {
+        if (no_staged and total > 0 and !request.all and action != .amend and !request.empty) {
             self.status("No staged changes to commit", .{});
             return;
         }
@@ -754,7 +764,7 @@ pub const CommandContribution = struct {
         defer files.deinit(self.allocator);
         var seen = std.StringHashMap(void).init(self.allocator);
         defer seen.deinit();
-        if (request.all and no_staged) {
+        if (request.all) {
             var tracked_only = false;
             if (self.configuration.getValue("git.smartCommitChanges")) |value| {
                 switch (value.*) {
@@ -768,13 +778,13 @@ pub const CommandContribution = struct {
                 seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
                 files.append(self.allocator, change.path) catch return self.reportStatusHandlerFailure("Commit failed");
             }
-            if (!tracked_only) for (state.untracked_changes) |change| {
+            if (!tracked_only and repository.untrackedMode() == .mixed) for (state.untracked_changes) |change| {
                 if (std.mem.eql(u8, change.path, "")) continue;
                 if (seen.contains(change.path)) continue;
                 seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
                 files.append(self.allocator, change.path) catch return self.reportStatusHandlerFailure("Commit failed");
             };
-            if (files.items.len == 0) {
+            if (files.items.len == 0 and no_staged and action != .amend) {
                 self.status("No tracked changes to commit", .{});
                 return;
             }
@@ -832,7 +842,7 @@ pub const CommandContribution = struct {
             defer if (!handed_off) self.destroy();
             if (result) |_| {
                 self.contribution.host.did_run_operation(self.contribution.host.context);
-                if (self.action == .commit) {
+                if (self.action == .commit or self.action == .amend) {
                     self.contribution.status("Committed", .{});
                     return;
                 }
@@ -901,7 +911,11 @@ pub const CommandContribution = struct {
             const contribution = self.contribution;
             switch (self.kind) {
                 .empty => {
-                    if (choice != 0) return;
+                    if (choice == 1 and self.request.empty) {
+                        contribution.configuration.updateValue("git.confirmEmptyCommits", .{ .bool = false }, .USER) catch |err| {
+                            contribution.status("Could not update git.confirmEmptyCommits: {s}", .{@errorName(err)});
+                        };
+                    } else if (choice != 0) return;
                     var next = self.request;
                     next.empty = true;
                     const repository = contribution.model.repositoryForRoot(self.root) orelse return;
@@ -960,9 +974,9 @@ pub const CommandContribution = struct {
             return;
         };
         _ = self.dialogs.prompt(.{
-            .message = "There are no changes to commit.",
-            .buttons = &.{"Create Empty Commit"},
-            .severity = .Info,
+            .message = if (request.empty) "Are you sure you want to create an empty commit?" else "There are no changes to commit.",
+            .buttons = if (request.empty) &.{ "Yes", "Yes, Don't Show Again" } else &.{"Create Empty Commit"},
+            .severity = if (request.empty) .Warning else .Info,
         }, .{ .context = state, .complete = CommitPrompt.complete, .dispose = CommitPrompt.dispose }) catch |err| {
             CommitPrompt.dispose(state);
             self.status("Commit failed: {s}", .{@errorName(err)});
@@ -1971,15 +1985,15 @@ pub const CommandContribution = struct {
 
     fn startRemote(self: *CommandContribution, root: []const u8, action: git_mod.Git.RemoteAction, remote: ?[]const u8) void {
         const failure: []const u8 = switch (action) {
-            .fetch => "Fetch failed",
-            .pull => "Pull failed",
-            .push => "Push failed",
+            .fetch, .fetch_default, .fetch_prune => "Fetch failed",
+            .pull, .pull_rebase => "Pull failed",
+            .push, .push_follow_tags => "Push failed",
             .publish => "Publish failed",
         };
         const operation: operation_mod.Operation = switch (action) {
-            .fetch => operation_mod.fetch,
-            .pull => operation_mod.pull,
-            .push => operation_mod.push,
+            .fetch, .fetch_default, .fetch_prune => operation_mod.fetch,
+            .pull, .pull_rebase => operation_mod.pull,
+            .push, .push_follow_tags => operation_mod.push,
             .publish => operation_mod.publish,
         };
         const handler = self.statusHandler(root, failure, null) orelse {
@@ -1991,24 +2005,39 @@ pub const CommandContribution = struct {
 
     pub fn runRemoteCommand(self: *CommandContribution, comptime action: git_mod.Git.RemoteAction) void {
         self.runRemoteAction(action, null) catch |err| switch (action) {
-            .fetch => self.status("Fetch failed: {s}", .{@errorName(err)}),
-            .pull => self.status("Pull failed: {s}", .{@errorName(err)}),
-            .push => self.status("Push failed: {s}", .{@errorName(err)}),
+            .fetch, .fetch_default, .fetch_prune => self.status("Fetch failed: {s}", .{@errorName(err)}),
+            .pull, .pull_rebase => self.status("Pull failed: {s}", .{@errorName(err)}),
+            .push, .push_follow_tags => self.status("Push failed: {s}", .{@errorName(err)}),
             .publish => self.status("Publish failed: {s}", .{@errorName(err)}),
         };
     }
 
     pub fn publish(self: *CommandContribution) !void {
+        try self.pickRemote(false);
+    }
+
+    fn pickRemote(self: *CommandContribution, fetch: bool) !void {
         const provider = self.model.repository orelse return;
         if (self.quick_input.isVisible()) self.quick_input.hide();
         _ = self.publish_arena.reset(.retain_capacity);
         const arena = self.publish_arena.allocator();
         const remotes = provider.repository.stateRef().remotes;
         var items: std.ArrayList(QuickPickItem) = .empty;
+        self.picking_fetch = fetch;
+        const head = provider.repository.stateRef().head;
+        const upstream = if (head) |current| current.upstream else null;
         for (remotes) |remote| {
-            if (remote.is_read_only) continue;
+            if (!fetch and remote.is_read_only) continue;
             const name = try arena.dupe(u8, remote.name);
-            try items.append(arena, .{ .item = .{ .id = name, .label = name } });
+            const item = QuickPickItem{ .item = .{ .id = name, .label = name } };
+            if (fetch and upstream != null and std.mem.eql(u8, upstream.?.remote, name))
+                try items.insert(arena, 0, item)
+            else
+                try items.append(arena, item);
+        }
+        if (fetch) {
+            try items.append(arena, .{ .separator = .{} });
+            try items.append(arena, .{ .item = .{ .id = "", .label = "Fetch From All Remotes" } });
         }
         if (items.items.len == 0) {
             self.status("No remote to publish to", .{});
@@ -2017,7 +2046,7 @@ pub const CommandContribution = struct {
         self.publish_root = try arena.dupe(u8, provider.root);
         errdefer self.publish_root = null;
         try self.quick_input.showPick(items.items, .{
-            .placeholder = "Select a Remote to Publish the Branch",
+            .placeholder = if (fetch) "Select a remote to fetch" else "Select a Remote to Publish the Branch",
             .cleanup = cleanupPublish,
             .cleanup_context = self,
         }, onPublishPick, self);
@@ -2034,7 +2063,9 @@ pub const CommandContribution = struct {
         const root = self.publish_root orelse return;
         if (!std.mem.eql(u8, root, repository.root)) return;
         const item = picker.selectedItem() orelse picker.activeItem() orelse return;
-        self.startRemote(repository.root, .publish, item.id);
+        if (self.picking_fetch) {
+            if (item.id.len == 0) self.startRemote(repository.root, .fetch, null) else self.startRemote(repository.root, .fetch_default, item.id);
+        } else self.startRemote(repository.root, .publish, item.id);
     }
 
     fn refresh(self: *CommandContribution) !void {
@@ -2045,7 +2076,29 @@ pub const CommandContribution = struct {
         self.host.commit_input(self.host.context);
     }
 
+    fn commitVariant(self: *CommandContribution, comptime request: Commands.CommitRequest) !void {
+        const provider = self.model.repository orelse return;
+        const input = provider.input orelse return;
+        try self.commitWithInput(std.mem.trim(u8, input.value(), " \t\r\n"), request);
+    }
+
+    fn gitAction(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) platform_actions.Action2 {
+        var action = self.actionDescriptor(id, title, run, args);
+        action.command.category = "Git";
+        return action;
+    }
+
     fn remoteCommand(self: *CommandContribution, comptime action: git_mod.Git.RemoteAction) !void {
+        const provider = self.model.repository orelse return;
+        const count = provider.repository.stateRef().remotes.len;
+        switch (action) {
+            .fetch, .fetch_default, .fetch_prune => {
+                if (count == 0) return self.status("This repository has no remotes configured to fetch from.", .{});
+                if (action == .fetch_default and count > 1) return self.pickRemote(true);
+            },
+            .pull, .pull_rebase => if (count == 0) return self.status("Your repository has no remotes configured to pull from.", .{}),
+            else => {},
+        }
         self.runRemoteCommand(action);
     }
 
@@ -2073,9 +2126,7 @@ pub const CommandContribution = struct {
     }
 
     fn visibleActionDescriptor(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype) platform_actions.Action2 {
-        var action = self.actionDescriptor(id, title, run, .{});
-        action.command.category = "Git";
-        return action;
+        return self.gitAction(id, title, run, .{});
     }
 
     fn checkoutAction(self: *CommandContribution) !void {
@@ -2231,7 +2282,7 @@ pub const CommandContribution = struct {
         }
     }
 
-    pub fn refreshActions(self: *CommandContribution) [5]platform_actions.Action2 {
+    pub fn refreshActions(self: *CommandContribution) [14]platform_actions.Action2 {
         var initialize = self.visibleActionDescriptor("git.init", "Initialize Repository", initRepository);
         initialize.command.precondition = &can_init;
         return .{
@@ -2240,16 +2291,31 @@ pub const CommandContribution = struct {
             self.visibleActionDescriptor("git.unstageAll", "Unstage All Changes", unstageAll),
             self.actionDescriptor("git.refresh", "Refresh", refresh, .{}),
             self.actionDescriptor("git.commit", "Commit", commit, .{}),
+            self.gitAction("git.commitAmend", "Commit (Amend)", commitVariant, .{Commands.CommitRequest{ .action = .amend }}),
+            self.gitAction("git.commitSigned", "Commit (Signed Off)", commitVariant, .{Commands.CommitRequest{ .sign_off = true }}),
+            self.gitAction("git.commitStaged", "Commit Staged", commitVariant, .{Commands.CommitRequest{}}),
+            self.gitAction("git.commitStagedSigned", "Commit Staged (Signed Off)", commitVariant, .{Commands.CommitRequest{ .sign_off = true }}),
+            self.gitAction("git.commitStagedAmend", "Commit Staged (Amend)", commitVariant, .{Commands.CommitRequest{ .action = .amend }}),
+            self.gitAction("git.commitAll", "Commit All", commitVariant, .{Commands.CommitRequest{ .all = true }}),
+            self.gitAction("git.commitAllSigned", "Commit All (Signed Off)", commitVariant, .{Commands.CommitRequest{ .all = true, .sign_off = true }}),
+            self.gitAction("git.commitAllAmend", "Commit All (Amend)", commitVariant, .{Commands.CommitRequest{ .all = true, .action = .amend }}),
+            self.gitAction("git.commitEmpty", "Commit Empty", commitVariant, .{Commands.CommitRequest{ .empty = true }}),
         };
     }
 
-    pub fn remoteActions(self: *CommandContribution) [5]platform_actions.Action2 {
+    pub fn remoteActions(self: *CommandContribution) [11]platform_actions.Action2 {
         return .{
             self.actionDescriptor("git.fetchAll", "Fetch From All Remotes", remoteCommand, .{git_mod.Git.RemoteAction.fetch}),
             self.actionDescriptor("git.pullRef", "Pull", remoteCommand, .{git_mod.Git.RemoteAction.pull}),
             self.actionDescriptor("git.pushRef", "Push", remoteCommand, .{git_mod.Git.RemoteAction.push}),
             self.actionDescriptor("git.publish", "Publish Branch", publish, .{}),
             self.visibleActionDescriptor("git.sync", "Sync", syncAction),
+            self.gitAction("git.fetch", "Fetch", remoteCommand, .{git_mod.Git.RemoteAction.fetch_default}),
+            self.gitAction("git.fetchPrune", "Fetch (Prune)", remoteCommand, .{git_mod.Git.RemoteAction.fetch_prune}),
+            self.gitAction("git.pull", "Pull", remoteCommand, .{git_mod.Git.RemoteAction.pull}),
+            self.gitAction("git.pullRebase", "Pull (Rebase)", remoteCommand, .{git_mod.Git.RemoteAction.pull_rebase}),
+            self.gitAction("git.push", "Push", remoteCommand, .{git_mod.Git.RemoteAction.push}),
+            self.gitAction("git.pushWithTags", "Push (Follow Tags)", remoteCommand, .{git_mod.Git.RemoteAction.push_follow_tags}),
         };
     }
 

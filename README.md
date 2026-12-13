@@ -49,7 +49,9 @@ waits for the requested files to close and reports discarded edits to the caller
 
 Git Source Control runs in Zig with the system Git executable. Open a
 folder and use **Show Source Control** to review diffs, stage changes,
-commit and browse history. These workflows run without Node.js.
+commit and browse history. Commit messages can also open in an editor.
+Git username and password prompts use Quick Input. These workflows run
+without Node.js.
 
 Try `git -c core.pager='minecode --pager' diff` to review text changes in
 Minecode's diff editor. Use `git -c core.pager='minecode --pager' show <commit>`

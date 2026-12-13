@@ -1,0 +1,56 @@
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name "E2E Fixture"
+    git config user.email e2e@example.invalid
+    git config commit.gpgsign false
+    git config pull.rebase false
+    git init -q --bare .git/e2e-origin.git
+    git -C .git/e2e-origin.git symbolic-ref HEAD refs/heads/main
+    git remote add origin .git/e2e-origin.git
+    printf 'one\n' > tracked.txt
+    git add tracked.txt
+    git commit -q -m initial
+    git push -q -u origin main
+SETUP
+sh <<PEER
+    set -e
+    git clone -q .git/e2e-origin.git .git/peer
+    git remote add other .git/e2e-origin.git
+    printf 'PeerText\n' > .git/peer/tracked.txt
+    git -C .git/peer -c user.name=Peer -c user.email=peer@example.invalid -c commit.gpgsign=false commit -qam Incoming
+    git -C .git/peer push -q origin main
+PEER
+launch tracked.txt --cols 164 --rows 48
+expect screen(.editor) "one"
+type Ctrl+P ">Show Source Control" Enter
+expect screen(.sidepanel.scm.graph) "initial"
+type Ctrl+P ">Git: Fetch" Enter
+expect-all
+    expect screen() "Select a remote to fetch"
+    expect screen() "Fetch From All Remotes"
+    expect screen() "origin"
+    expect screen() "other"
+end
+type Escape
+expect-not screen(.status) "1↓"
+type Ctrl+P ">Git: Fetch" Enter
+expect screen() "Select a remote to fetch"
+type Enter
+expect screen(.status) "1↓"
+expect screen(.editor) "one"
+type Ctrl+P ">Git: Pull (Rebase)" Enter
+expect-all
+    expect screen(.editor) "PeerText"
+    expect screen(.sidepanel.scm.graph) "Incoming"
+    expect-not screen(.status) "1↓"
+end
+sh <<LOCAL
+    set -e
+    git commit --allow-empty -qm LocalTip
+LOCAL
+expect screen(.status) "1↑"
+type Ctrl+P ">Git: Push (Follow Tags)" Enter
+expect-not screen(.status) "1↑"
+expect-not screen(.status) "Push failed"
