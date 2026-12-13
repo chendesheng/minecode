@@ -383,6 +383,31 @@ pub fn forEach(
             }
         }
         advance(&state, item, decoded.cp, zwj);
+        // Fast-forward through contiguous ASCII AL letters whose successor is
+        // printable ASCII (so no CM/ZWJ can attach): (AL, AL) never breaks and
+        // `advance` reaches a fixed point after the first letter.
+        if (item == AL and !zwj and !has_peek and at < text.len) {
+            const run_start = at;
+            while (at < text.len) {
+                const next_b = text[at];
+                if (next_b >= 0x80 or tables.latin1[next_b] != AL) break;
+                if (at + 1 < text.len and (text[at + 1] < 0x20 or text[at + 1] >= 0x7f)) break;
+                at += 1;
+            }
+            if (at > run_start) {
+                const count = at - run_start;
+                state.base = AL;
+                state.base_before = AL;
+                state.before = AL;
+                state.before_code = if (count == 1) state.prev_code else text[at - 2];
+                state.prev = AL;
+                state.prev_code = text[at - 1];
+                state.prev_zwj = false;
+                state.regional = 0;
+                state.numeric = false;
+                state.numeric_close = false;
+            }
+        }
     }
     visit(context, text.len, isHardBreak(state.prev & CLASS));
 }

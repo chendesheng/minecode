@@ -148,7 +148,7 @@ pub fn lineEllipses(
                 var clusters = terminal_width.iterator(segment.text);
                 defer clusters.deinit();
                 var fitted: Unit = Unit.zero;
-                while (try clusters.next()) |cluster| {
+                while (clusters.next()) |cluster| {
                     const columns = Unit.fromUsize(if (doc.measure_width == dom.defaultMeasureWidth)
                         @as(usize, cluster.columns)
                     else
@@ -212,6 +212,12 @@ const Processed = struct {
     items: []Item,
     prefix: []style.LayoutUnit,
     keeps_end_spaces: bool,
+    has_newline: bool,
+    has_non_text_items: bool,
+    has_edge_items: bool,
+    all_suppress_wrap: bool,
+    any_suppresses_wrap: bool,
+    any_break_anywhere: bool,
 
     fn measure(self: *const Processed, start: usize, end: usize) Unit {
         std.debug.assert(start <= end and end <= self.text.len);
@@ -238,9 +244,6 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
             }
         }
     }
-    // A suppressed-wrap run with no hard newline is exactly one line: it can
-    // skip the break list, the width prefix and the fitting search.
-    const single_line = !textLeavesContainNewline(leaves) and runSuppressesWrap(options, leaves);
 
     var processed = try processWhitespace(options, leaves);
     // Every segment borrows `processed.text`; `text`/`widths` are views of the
@@ -248,20 +251,27 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
     // lists that are rebuilt per run are freed here.
     defer allocator.free(processed.items);
 
-    if (single_line) return buildSingleLine(options, &processed, leaves);
+    // A suppressed-wrap run with no hard newline, or any run with no hard
+    // breaks whose measured width already fits on one line, skips the width
+    // prefix, UAX #14 break list and fitting search.
+    if ((!processed.has_newline and processed.all_suppress_wrap) or
+        fitsSingleLine(options, &processed, leaves))
+    {
+        return buildSingleLine(options, &processed, leaves);
+    }
 
-    processed.prefix = try buildPrefix(allocator, processed.text.len, processed.widths, processed.items);
+    processed.prefix = try buildPrefix(allocator, processed.text.len, processed.widths, processed.items, processed.has_non_text_items);
     defer allocator.free(processed.prefix);
 
     var breaks: std.ArrayList(linebreak.Break) = .empty;
     defer breaks.deinit(allocator);
     var emergency_breaks: std.ArrayList(usize) = .empty;
     defer emergency_breaks.deinit(allocator);
-    try findBreaks(options, &processed, leaves, &breaks, &emergency_breaks);
+    const has_required_break = try findBreaks(options, &processed, leaves, &breaks, &emergency_breaks);
 
     var lines: std.ArrayList(Line) = .empty;
     defer lines.deinit(allocator);
-    const result = try buildLines(options, &processed, breaks.items, emergency_breaks.items, leaves, &lines);
+    const result = try buildLines(options, &processed, breaks.items, emergency_breaks.items, leaves, has_required_break, &lines);
     return .{
         .lines = try lines.toOwnedSlice(allocator),
         .max_line_width = result.max_line_width,
@@ -325,16 +335,52 @@ fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped 
     };
 }
 
-fn textLeavesContainNewline(leaves: []const Leaf) bool {
-    for (leaves) |leaf| {
-        switch (leaf) {
-            .text => |text_leaf| {
-                if (std.mem.indexOfScalar(u8, text_leaf.data, '\n') != null) return true;
-            },
-            else => {},
-        }
+fn hasUax14HardBreak(text: []const u8) bool {
+    var i: usize = 0;
+    while (i < text.len) : (i += 1) {
+        const b = text[i];
+        if (b == '\n' or b == '\r' or b == 0x0b or b == 0x0c) return true;
+        if (b == 0xc2 and i + 1 < text.len and text[i + 1] == 0x85) return true; // NEL
+        if (b == 0xe2 and i + 2 < text.len and text[i + 1] == 0x80 and
+            (text[i + 2] == 0xa8 or text[i + 2] == 0xa9)) return true; // LS / PS
     }
     return false;
+}
+
+fn fitsSingleLine(options: Options, processed: *const Processed, leaves: []const Leaf) bool {
+    if (processed.has_newline) return false;
+    const text_len = processed.text.len;
+    if (text_len == 0) return true;
+    const hang = hangingSpaces(processed, leaves, 0, text_len, 0);
+    const limit = text_len - hang;
+    const max_raw = options.max_width.raw;
+    var total_raw: i32 = 0;
+    if (!processed.has_non_text_items) {
+        for (processed.widths[0..limit]) |w| {
+            total_raw += @as(i32, w) * Unit.one.raw;
+            if (total_raw > max_raw) return false;
+        }
+    } else {
+        for (processed.items) |item| {
+            if (item.start >= limit) break;
+            const end = @min(item.end, limit);
+            if (item.start >= end) continue;
+            switch (item.kind) {
+                .text => {
+                    for (processed.widths[item.start..end]) |w| {
+                        total_raw += @as(i32, w) * Unit.one.raw;
+                        if (total_raw > max_raw) return false;
+                    }
+                },
+                .atomic, .edge => {
+                    total_raw += item.width.raw;
+                    if (total_raw > max_raw) return false;
+                },
+                .newline => {},
+            }
+        }
+    }
+    return !hasUax14HardBreak(processed.text);
 }
 
 fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
@@ -352,21 +398,39 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
     try processing.widths.ensureTotalCapacity(allocator, capacity);
     try processing.items.ensureTotalCapacityPrecise(allocator, leaves.len);
 
+    var keeps_end_spaces = false;
+    var has_newline = false;
+    var has_non_text_items = false;
+    var has_edge_items = false;
+    var all_suppress_wrap = options.text_style.suppressesWrap();
+    var any_suppresses_wrap = false;
+    var any_break_anywhere = false;
+
     for (leaves, 0..) |leaf, leaf_index| {
         switch (leaf) {
             .text => |text_leaf| {
+                const ts = text_leaf.text_style;
+                if (ts.white_space == .pre or ts.white_space == .break_spaces) keeps_end_spaces = true;
+                if (ts.suppressesWrap()) {
+                    any_suppresses_wrap = true;
+                } else {
+                    all_suppress_wrap = false;
+                }
+                if (!any_break_anywhere and leafAllowsBreakAnywhere(ts, options.max_width)) {
+                    any_break_anywhere = true;
+                }
                 const start = processing.text.items.len;
                 // Boundary whitespace collapses only where this leaf's
                 // white-space collapses at all (css-text-3 §4.1.1). The drop
                 // is applied after rendering, once the leaf's first rendered
                 // byte is known.
-                const drop_leading_space = !text_leaf.text_style.preservesSpaces() and
+                const drop_leading_space = !ts.preservesSpaces() and
                     start > 0 and processing.text.items[start - 1] == ' ';
                 try renderLeaf(
                     allocator,
                     options.measureWidth(),
                     text_leaf.data,
-                    text_leaf.text_style,
+                    ts,
                     options.tab_size,
                     &processing,
                 );
@@ -378,18 +442,25 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
                     removeByte(&processing.text, start);
                     removeByte(&processing.widths, start);
                 }
-                try processing.items.append(allocator, .{
+                const end = processing.text.items.len;
+                if (!has_newline and (ts.preservesSpaces() or ts.white_space == .pre_line)) {
+                    if (std.mem.indexOfScalar(u8, processing.text.items[start..end], '\n') != null) {
+                        has_newline = true;
+                    }
+                }
+                processing.items.appendAssumeCapacity(.{
                     .kind = .text,
                     .leaf_index = leaf_index,
                     .start = start,
-                    .end = processing.text.items.len,
+                    .end = end,
                 });
             },
             .atomic => |atomic| {
+                has_non_text_items = true;
                 const start = processing.text.items.len;
                 try processing.text.appendSlice(allocator, "\u{fffc}");
                 try processing.widths.appendNTimes(allocator, 0, 3);
-                try processing.items.append(allocator, .{
+                processing.items.appendAssumeCapacity(.{
                     .kind = .atomic,
                     .leaf_index = leaf_index,
                     .start = start,
@@ -399,10 +470,12 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
                 processing.column = processing.column.add(atomic.width);
             },
             .edge => |edge| {
+                has_non_text_items = true;
+                has_edge_items = true;
                 const start = processing.text.items.len;
                 try processing.text.appendSlice(allocator, "\u{fffc}");
                 try processing.widths.appendNTimes(allocator, 0, 3);
-                try processing.items.append(allocator, .{
+                processing.items.appendAssumeCapacity(.{
                     .kind = .edge,
                     .leaf_index = leaf_index,
                     .start = start,
@@ -419,7 +492,6 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
     var text = processing.text.items;
     var widths = processing.widths.items;
     const items = try processing.items.toOwnedSlice(allocator);
-    const keeps_end_spaces = hasPreservedEndSpaces(leaves);
 
     const trimmed = trimRunEdges(leaves, text, widths, items);
     text = trimmed.text;
@@ -432,6 +504,12 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
         .items = items,
         .prefix = &.{},
         .keeps_end_spaces = keeps_end_spaces,
+        .has_newline = has_newline,
+        .has_non_text_items = has_non_text_items,
+        .has_edge_items = has_edge_items,
+        .all_suppress_wrap = all_suppress_wrap,
+        .any_suppresses_wrap = any_suppresses_wrap,
+        .any_break_anywhere = any_break_anywhere,
     };
 }
 
@@ -491,7 +569,7 @@ fn renderLeafUnicode(
             }
             continue;
         }
-        const cluster = (try iterator.next()) orelse break;
+        const cluster = iterator.next() orelse break;
         const bytes = cluster.bytes;
         if (bytes.len == 1 and bytes[0] < 0x80) {
             const byte = bytes[0];
@@ -751,32 +829,14 @@ fn appendCodepoint(
     try processing.widths.appendNTimes(allocator, 0, length - 1);
 }
 
-fn hasPreservedEndSpaces(leaves: []const Leaf) bool {
-    for (leaves) |leaf| {
-        switch (leaf) {
-            .text => |text_leaf| {
-                if (text_leaf.text_style.white_space == .pre or
-                    text_leaf.text_style.white_space == .break_spaces)
-                {
-                    return true;
-                }
-            },
-            else => {},
-        }
-    }
-    return false;
-}
-
-/// Trims the spaces a run opens and closes on at a line edge (css-text-3
-/// §4.1.1), without touching spaces owned by a preserving leaf. `text` and
-/// `widths` are trimmed together so the captured widths stay parallel; the
-/// rewritten item offsets stay in the trimmed coordinate space.
 fn trimRunEdges(leaves: []const Leaf, text: []u8, widths: []u8, items: []Item) struct {
     text: []u8,
     widths: []u8,
 } {
     std.debug.assert(text.len == widths.len);
-    if (text.len == 0) return .{ .text = text, .widths = widths };
+    if (text.len == 0 or (text[0] != ' ' and text[text.len - 1] != ' ')) {
+        return .{ .text = text, .widths = widths };
+    }
     var guard_start: usize = text.len;
     var guard_end: usize = 0;
     for (items) |item| {
@@ -822,10 +882,19 @@ fn buildPrefix(
     text_len: usize,
     widths: []const u8,
     items: []const Item,
+    has_non_text_items: bool,
 ) Error![]style.LayoutUnit {
     std.debug.assert(widths.len == text_len);
     const prefix = try allocator.alloc(style.LayoutUnit, text_len + 1);
     prefix[0] = style.LayoutUnit.zero;
+    if (!has_non_text_items) {
+        var acc: i32 = 0;
+        for (widths, 0..) |width, index| {
+            acc += @as(i32, width) * Unit.one.raw;
+            prefix[index + 1] = .{ .raw = acc };
+        }
+        return prefix;
+    }
     var item_index: usize = 0;
     for (widths, 0..) |width, index| {
         const step = if (takeItemWidth(items, &item_index, index)) |item_width|
@@ -855,18 +924,26 @@ fn findBreaks(
     leaves: []const Leaf,
     breaks: *std.ArrayList(linebreak.Break),
     emergency_breaks: *std.ArrayList(usize),
-) Error!void {
+) Error!bool {
     const allocator = options.allocator;
 
-    if (runSuppressesWrap(options, leaves)) {
+    if (processed.all_suppress_wrap) {
         // Preserving leaves are the only ones that leave '\n' in the run;
         // `layoutRun` sends the newline-free runs through the fast path.
-        try appendForcedNewlines(allocator, breaks, processed.text);
+        var has_required = false;
+        if (processed.has_newline) {
+            try appendForcedNewlines(allocator, breaks, processed.text);
+            has_required = breaks.items.len > 0;
+        }
         if (breaks.items.len == 0 or breaks.items[breaks.items.len - 1].position != processed.text.len) {
             try breaks.append(allocator, .{ .position = processed.text.len, .required = false });
         }
-        return;
+        return has_required;
     }
+
+    // Reserve approximate word-break capacity once to avoid repeated arena
+    // growth copies while UAX #14 collects break opportunities.
+    try breaks.ensureTotalCapacity(allocator, @max(@as(usize, 8), processed.text.len / 6));
 
     // `stripEdges` borrows the run when there are no inline edges, so the
     // common paragraph has no text or map copy before UAX #14.
@@ -880,41 +957,45 @@ fn findBreaks(
         }
         needs_sort = true;
     }
-    const before_newlines = breaks.items.len;
-    try appendForcedNewlines(allocator, breaks, processed.text);
-    if (breaks.items.len != before_newlines) needs_sort = true;
+    if (processed.has_newline) {
+        const before_newlines = breaks.items.len;
+        try appendForcedNewlines(allocator, breaks, processed.text);
+        if (breaks.items.len != before_newlines) needs_sort = true;
+    }
 
     // CSS Text §5.4: overflow-wrap adds emergency break opportunities,
     // used only when no ordinary opportunity fits. word-break: break-all
     // instead adds ordinary opportunities. Keep the two lists separate so
     // an intact word moves to the next line rather than splitting to fill
     // the remaining space.
-    const before_anywhere = breaks.items.len;
-    for (processed.items) |item| {
-        if (item.kind != .text) continue;
-        const leaf = switch (leaves[item.leaf_index]) {
-            .text => |text_leaf| text_leaf,
-            else => continue,
-        };
-        if (!leafAllowsBreakAnywhere(leaf.text_style, options.max_width)) continue;
-        var at = item.start;
-        while (at < item.end) {
-            const decoded = dom.decodeAt(processed.text, at);
-            if (decoded.len == 0) break;
-            at += decoded.len;
-            if (at >= processed.text.len) continue;
-            if (leaf.text_style.word_break == .break_all) {
-                if (at < item.end) try breaks.append(allocator, .{ .position = at, .required = false });
-            } else {
-                try emergency_breaks.append(allocator, at);
+    if (processed.any_break_anywhere) {
+        const before_anywhere = breaks.items.len;
+        for (processed.items) |item| {
+            if (item.kind != .text) continue;
+            const leaf = switch (leaves[item.leaf_index]) {
+                .text => |text_leaf| text_leaf,
+                else => continue,
+            };
+            if (!leafAllowsBreakAnywhere(leaf.text_style, options.max_width)) continue;
+            var at = item.start;
+            while (at < item.end) {
+                const decoded = dom.decodeAt(processed.text, at);
+                if (decoded.len == 0) break;
+                at += decoded.len;
+                if (at >= processed.text.len) continue;
+                if (leaf.text_style.word_break == .break_all) {
+                    if (at < item.end) try breaks.append(allocator, .{ .position = at, .required = false });
+                } else {
+                    try emergency_breaks.append(allocator, at);
+                }
             }
         }
+        if (breaks.items.len != before_anywhere) needs_sort = true;
     }
-    if (breaks.items.len != before_anywhere) needs_sort = true;
 
     // `white-space: nowrap` applies to the text it styles, not the whole line;
     // when no leaf suppresses wrapping the filter cannot drop anything.
-    if (anyLeafSuppressesWrap(leaves)) {
+    if (processed.any_suppresses_wrap) {
         var write: usize = 0;
         for (breaks.items) |item| {
             if (!item.required and breakInsideNoWrap(processed.items, leaves, item.position)) continue;
@@ -934,6 +1015,14 @@ fn findBreaks(
         sortBreaks(breaks.items);
         dedupeBreaksInPlace(breaks);
     }
+    var has_required = false;
+    for (breaks.items) |item| {
+        if (item.required) {
+            has_required = true;
+            break;
+        }
+    }
+    return has_required;
 }
 
 fn appendForcedNewlines(
@@ -964,7 +1053,7 @@ const Stripped = struct {
 };
 
 fn stripEdges(allocator: std.mem.Allocator, processed: *const Processed) Error!Stripped {
-    if (!hasEdgeItem(processed.items)) {
+    if (!processed.has_edge_items) {
         return .{ .text = processed.text, .map = null, .borrowed = true };
     }
     var text: std.ArrayList(u8) = .empty;
@@ -995,38 +1084,6 @@ fn stripEdges(allocator: std.mem.Allocator, processed: *const Processed) Error!S
         .map = try map.toOwnedSlice(allocator),
         .borrowed = false,
     };
-}
-
-fn hasEdgeItem(items: []const Item) bool {
-    for (items) |item| {
-        if (item.kind == .edge) return true;
-    }
-    return false;
-}
-
-fn runSuppressesWrap(options: Options, leaves: []const Leaf) bool {
-    if (!options.text_style.suppressesWrap()) return false;
-    for (leaves) |leaf| {
-        switch (leaf) {
-            .text => |text_leaf| {
-                if (!text_leaf.text_style.suppressesWrap()) return false;
-            },
-            else => {},
-        }
-    }
-    return true;
-}
-
-fn anyLeafSuppressesWrap(leaves: []const Leaf) bool {
-    for (leaves) |leaf| {
-        switch (leaf) {
-            .text => |text_leaf| {
-                if (text_leaf.text_style.suppressesWrap()) return true;
-            },
-            else => {},
-        }
-    }
-    return false;
 }
 
 fn breakInsideNoWrap(items: []const Item, leaves: []const Leaf, position: usize) bool {
@@ -1078,6 +1135,7 @@ fn buildLines(
     breaks: []const linebreak.Break,
     emergency_breaks: []const usize,
     leaves: []const Leaf,
+    has_required_break: bool,
     lines: *std.ArrayList(Line),
 ) Error!RunMetrics {
     const allocator = options.allocator;
@@ -1092,34 +1150,56 @@ fn buildLines(
     // item runs for every line (or every fitting search step).
     var item_cursor: usize = 0;
 
-    const next_required = try allocator.alloc(usize, breaks.len + 1);
-    defer allocator.free(next_required);
-    next_required[breaks.len] = breaks.len;
-    var index = breaks.len;
-    while (index > 0) {
-        index -= 1;
-        next_required[index] = if (breaks[index].required) index else next_required[index + 1];
+    var next_required_buf: ?[]usize = null;
+    if (has_required_break) {
+        const buf = try allocator.alloc(usize, breaks.len + 1);
+        buf[breaks.len] = breaks.len;
+        var index = breaks.len;
+        while (index > 0) {
+            index -= 1;
+            buf[index] = if (breaks[index].required) index else buf[index + 1];
+        }
+        next_required_buf = buf;
     }
+    defer if (next_required_buf) |buf| allocator.free(buf);
 
     while (line_start < processed.text.len) {
         var best_break = line_start;
         while (cursor < breaks.len and breaks[cursor].position <= line_start) cursor += 1;
 
+        // Galloping search from `cursor` to bracket the last fitting break
+        // near the start of the line before binary-searching the small range.
         var low = cursor;
         var high = breaks.len;
-        while (low < high) {
-            const mid = (low + high) >> 1;
-            const end = breaks[mid].position;
-            const hang = hangingSpaces(processed, leaves, line_start, end, item_cursor);
-            if (processed.measure(line_start, end - hang).raw <= options.max_width.raw) {
-                low = mid + 1;
-            } else {
-                high = mid;
+        if (low < high) {
+            var step: usize = 8;
+            while (true) {
+                const probe = @min(low + step, high - 1);
+                const end = breaks[probe].position;
+                const hang = hangingSpaces(processed, leaves, line_start, end, item_cursor);
+                if (processed.measure(line_start, end - hang).raw <= options.max_width.raw) {
+                    low = probe + 1;
+                    if (low >= high) break;
+                    step <<= 1;
+                } else {
+                    high = probe;
+                    break;
+                }
+            }
+            while (low < high) {
+                const mid = (low + high) >> 1;
+                const end = breaks[mid].position;
+                const hang = hangingSpaces(processed, leaves, line_start, end, item_cursor);
+                if (processed.measure(line_start, end - hang).raw <= options.max_width.raw) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
             }
         }
         const last_fitting: ?usize = if (low > cursor) low - 1 else null;
 
-        const required = next_required[cursor];
+        const required = if (next_required_buf) |buf| buf[cursor] else breaks.len;
         const chosen = if (last_fitting) |fitting|
             if (required <= fitting) required else fitting
         else
@@ -1485,56 +1565,76 @@ pub fn maxContentWidth(
     tab_size: usize,
 ) Unit {
     const preserving = text_style.preservesSpaces();
+    const default_width = doc.measure_width == dom.defaultMeasureWidth;
     var width: Unit = Unit.zero;
     var widest: Unit = Unit.zero;
     var column: Unit = Unit.zero;
     var collapsed = false;
     var offset: usize = 0;
     while (offset < data.len) {
+        const b0 = data[offset];
+        if (b0 < 0x80) {
+            if (default_width and b0 >= 0x21 and b0 < 0x7f) {
+                const run_start = offset;
+                offset += 1;
+                while (offset < data.len and data[offset] >= 0x21 and data[offset] < 0x7f) : (offset += 1) {}
+                const run_w = Unit.fromUsize(offset - run_start);
+                width = width.add(run_w);
+                column = column.add(run_w);
+                collapsed = false;
+                continue;
+            }
+            offset += 1;
+            if (b0 == '\n') {
+                if (preserving or text_style.white_space == .pre_line) {
+                    widest = widest.max(width);
+                    width = Unit.zero;
+                    column = Unit.zero;
+                    collapsed = true;
+                } else if (!collapsed) {
+                    width = width.add(Unit.one);
+                    column = column.add(Unit.one);
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (b0 == '\t') {
+                if (preserving) {
+                    const col: usize = @intCast(@max(0, column.floor()));
+                    const next = dom.nextTabStop(col, tab_size);
+                    const cells = @max(1, next - col);
+                    width = width.add(Unit.fromUsize(cells));
+                    column = column.add(Unit.fromUsize(cells));
+                    collapsed = false;
+                } else if (!collapsed) {
+                    width = width.add(Unit.one);
+                    column = column.add(Unit.one);
+                }
+                collapsed = true;
+                continue;
+            }
+            if (b0 == ' ' or b0 == '\r' or b0 == 0x0c) {
+                if (preserving) {
+                    width = width.add(Unit.one);
+                    column = column.add(Unit.one);
+                    collapsed = false;
+                } else if (!collapsed) {
+                    width = width.add(Unit.one);
+                    column = column.add(Unit.one);
+                }
+                collapsed = true;
+                continue;
+            }
+            const cells = if (b0 < 0x20 or b0 == 0x7f) 0 else doc.measure_width(b0);
+            width = width.add(Unit.fromUsize(cells));
+            column = column.add(Unit.fromUsize(cells));
+            collapsed = false;
+            continue;
+        }
         const decoded = dom.decodeAt(data, offset);
         if (decoded.len == 0) break;
         offset += decoded.len;
-        const cp = decoded.cp;
-        if (cp == '\n') {
-            if (preserving or text_style.white_space == .pre_line) {
-                widest = widest.max(width);
-                width = Unit.zero;
-                column = Unit.zero;
-                collapsed = true;
-            } else if (!collapsed) {
-                width = width.add(Unit.one);
-                column = column.add(Unit.one);
-                collapsed = true;
-            }
-            continue;
-        }
-        if (cp == '\t') {
-            if (preserving) {
-                const next = dom.nextTabStop(@intCast(@max(0, column.floor())), tab_size);
-                const cells = @max(1, next - @as(usize, @intCast(@max(0, column.floor()))));
-                width = width.add(Unit.fromUsize(cells));
-                column = column.add(Unit.fromUsize(cells));
-                collapsed = false;
-            } else if (!collapsed) {
-                width = width.add(Unit.one);
-                column = column.add(Unit.one);
-            }
-            collapsed = true;
-            continue;
-        }
-        if (cp == ' ' or cp == '\r' or cp == 0x0c) {
-            if (preserving) {
-                width = width.add(Unit.one);
-                column = column.add(Unit.one);
-                collapsed = false;
-            } else if (!collapsed) {
-                width = width.add(Unit.one);
-                column = column.add(Unit.one);
-            }
-            collapsed = true;
-            continue;
-        }
-        const cells = if (cp < 0x20 or cp == 0x7f) 0 else doc.measure_width(cp);
+        const cells = doc.measure_width(decoded.cp);
         width = width.add(Unit.fromUsize(cells));
         column = column.add(Unit.fromUsize(cells));
         collapsed = false;

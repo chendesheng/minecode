@@ -331,7 +331,7 @@ tip at depth 1; that tip is not checked out.
 git clone <repo-url>
 cd minecode
 # Run in a new or existing checkout (normal development):
-git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
+git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
 ```
 
 Initialize `vscode-textmate/` only for upstream comparisons. The Zig port,
@@ -1000,7 +1000,7 @@ then fetches the manifest, README and changelog without installing the package.
 Manifest feature renderers are registered by their upstream
 contribution owners and are shared with feature-filter search. List rows and the
 detail header measure and clip text through `ui.text`, which uses the pinned
-`libwcwidth` terminal-cell policy (fullwidth and emoji clusters occupy two
+`wcwidth` terminal-cell policy (fullwidth and emoji clusters occupy two
 cells), so long CJK names and descriptions truncate inside the row. The icon
 and pre-release bookmark occupy separate terminal cells, as illustrated in
 [terminal UI](terminal-ui.md#extensions-views-and-editor); browser icon assets

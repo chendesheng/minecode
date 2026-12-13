@@ -14,10 +14,6 @@
 	path = helix
 	url = https://github.com/helix-editor/helix
 	shallow = true
-[submodule "ui/third_party/libwcwidth"]
-	path = ui/third_party/libwcwidth
-	url = https://github.com/jquast/wcwidth.git
-	shallow = true
 [submodule "ui/third_party/ImageMagick"]
 	path = ui/third_party/ImageMagick
 	url = https://github.com/ImageMagick/ImageMagick.git

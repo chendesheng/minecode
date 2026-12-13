@@ -277,7 +277,7 @@ fn collectParts(a: Allocator, tree: *const box.BoxTree, current: *const Box, lin
                 defer it.deinit();
                 width = 0;
                 var bytes: usize = 0;
-                while (try it.next()) |cluster| {
+                while (it.next()) |cluster| {
                     if (width + cluster.columns > available) break;
                     width += cluster.columns;
                     bytes += cluster.bytes.len;

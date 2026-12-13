@@ -25,7 +25,7 @@ class InstallerTests(unittest.TestCase):
         for directory in (self.repo, self.home, self.bin):
             directory.mkdir()
         for directory in ("src", "vscode/src/vs",
-                          "third_party/oniguruma/src", "ui/third_party/libwcwidth"):
+                          "third_party/oniguruma/src"):
             (self.repo / directory).mkdir(parents=True)
         for file in ("build.zig", "src/main.zig"):
             (self.repo / file).touch()

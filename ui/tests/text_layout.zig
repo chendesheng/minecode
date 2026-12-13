@@ -907,3 +907,106 @@ test "text_layout: mixed ASCII and Unicode preserve whitespace collapsing" {
     try std.testing.expectEqualStrings("ab e\u{0301} 中 cd", wrapped.lines[0].segments[0].text);
     try std.testing.expectEqual(@as(f64, 10), wrapped.lines[0].width.toFloat());
 }
+
+test "text_layout: normal single-line fitting runs preserve alignment, edges, atomics and break-spaces" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    // Leading/trailing collapsible spaces + right align on a single fitting line
+    const centered = try testWrap(arena.allocator(), &doc, &tables, "  hello 中  ", .{}, 20, .right);
+    try std.testing.expectEqual(@as(usize, 1), centered.lines.len);
+    try std.testing.expect(!centered.wrapped);
+    try std.testing.expectEqualStrings("hello 中", centered.lines[0].segments[0].text);
+    try std.testing.expectEqual(@as(f64, 8), centered.lines[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 12), centered.lines[0].segments[0].x.toFloat());
+
+    // Multi-span with padding edges and an atomic item fitting on one line
+    const leaves = [_]Leaf{
+        .{ .edge = .{ .padding = Unit.one, .side = .start } },
+        .{ .text = .{ .data = "hi ", .text_style = .{} } },
+        .{ .atomic = .{ .width = Unit.fromUsize(3), .height = Unit.fromUsize(2), .baseline = Unit.fromUsize(2) } },
+        .{ .text = .{ .data = " ok", .text_style = .{} } },
+        .{ .edge = .{ .padding = Unit.one, .side = .end } },
+    };
+    const multi = try layoutRun(.{
+        .allocator = arena.allocator(),
+        .doc = &doc,
+        .tables = &tables,
+        .text_style = .{},
+        .text_align = .center,
+        .max_width = Unit.fromUsize(20),
+        .tab_size = 4,
+        .origin_x = Unit.zero,
+        .origin_y = Unit.zero,
+    }, &leaves);
+    try std.testing.expectEqual(@as(usize, 1), multi.lines.len);
+    try std.testing.expect(!multi.wrapped);
+    try std.testing.expectEqual(@as(f64, 11), multi.lines[0].width.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), multi.height.toFloat());
+    try std.testing.expectEqual(@as(f64, 4.5), multi.lines[0].segments[0].x.toFloat());
+
+    // break-spaces keeps trailing spaces in measured width instead of trimming them
+    const bs = try testWrap(arena.allocator(), &doc, &tables, "ab   ", .{ .white_space = .break_spaces }, 10, .left);
+    try std.testing.expectEqual(@as(usize, 1), bs.lines.len);
+    try std.testing.expect(!bs.wrapped);
+    try std.testing.expectEqual(@as(f64, 5), bs.lines[0].width.toFloat());
+    try std.testing.expectEqualStrings("ab   ", bs.lines[0].segments[0].text);
+}
+
+test "text_layout: pre-line and pre-wrap mixed required newlines, soft wraps and emergency breaks" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const sample = "one two three\nfour\nsuperlongword five six seven eight nine";
+    const wrapped = try testWrap(
+        arena.allocator(),
+        &doc,
+        &tables,
+        sample,
+        .{ .white_space = .pre_line, .overflow_wrap = .break_word },
+        10,
+        .left,
+    );
+    try std.testing.expect(wrapped.wrapped);
+    try std.testing.expectEqual(@as(usize, 7), wrapped.lines.len);
+    try std.testing.expectEqualStrings("one two", wrapped.lines[0].segments[0].text);
+    try std.testing.expectEqualStrings("three", wrapped.lines[1].segments[0].text);
+    try std.testing.expectEqualStrings("four", wrapped.lines[2].segments[0].text);
+    try std.testing.expectEqualStrings("superlongw", wrapped.lines[3].segments[0].text);
+    try std.testing.expectEqualStrings("ord five", wrapped.lines[4].segments[0].text);
+    try std.testing.expectEqualStrings("six seven", wrapped.lines[5].segments[0].text);
+    try std.testing.expectEqualStrings("eight nine", wrapped.lines[6].segments[0].text);
+}
+
+test "text_layout: maxContentWidth ASCII fast path matches custom measure and whitespace rules" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 4, .tab_size = 4 });
+    defer doc.deinit();
+
+    // Default measure: printable ASCII, collapsing spaces, tabs, newlines
+    try std.testing.expectEqual(@as(f64, 11), ui.text_layout.maxContentWidth(&doc, "hello world", .{}, 4).toFloat());
+    try std.testing.expectEqual(@as(f64, 11), ui.text_layout.maxContentWidth(&doc, "hello   \t  world", .{}, 4).toFloat());
+    try std.testing.expectEqual(@as(f64, 5), ui.text_layout.maxContentWidth(&doc, "ab\ncdefg\nhi", .{ .white_space = .pre }, 4).toFloat());
+    try std.testing.expectEqual(@as(f64, 8), ui.text_layout.maxContentWidth(&doc, "a\tbcde", .{ .white_space = .pre }, 4).toFloat());
+    try std.testing.expectEqual(@as(f64, 6), ui.text_layout.maxContentWidth(&doc, "a中b文", .{}, 4).toFloat());
+
+    // Custom measure_width must not be bypassed by the default ASCII fast path
+    const doubleWidth = struct {
+        fn measure(_: u21) u2 {
+            return 2;
+        }
+    }.measure;
+    var custom_doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 4, .measure_width = doubleWidth });
+    defer custom_doc.deinit();
+    try std.testing.expectEqual(@as(f64, 10), ui.text_layout.maxContentWidth(&custom_doc, "abcde", .{}, 4).toFloat());
+}

@@ -129,7 +129,11 @@ pub const BoxBits = packed struct(u32) {
     has_line_ellipses: bool = false,
     has_list_marker: bool = false,
     has_overflow_bounds: bool = false,
-    _pad: u5 = 0,
+    /// True when at least one strict descendant in this box's subtree is
+    /// out-of-flow (`position: absolute` or `.fixed`). Lets `layoutOutOfFlow`
+    /// skip static subtrees in O(1).
+    has_out_of_flow_descendant: bool = false,
+    _pad: u4 = 0,
 };
 
 /// Common 56-byte header embedded as `base` in `ElementLayoutBox` and `TextLayoutBox`.
@@ -1019,12 +1023,16 @@ pub const BoxTree = struct {
         }
         if (node.kind() == .element) {
             const elem_box = box.asElement();
+            box.bits.has_out_of_flow_descendant = false;
             const default_inherited = style_mod.ComputedStyle{};
             const inherited = if (box.parent) |parent| parent.styleConst() else &default_inherited;
             const computed = elementStyle(inherited, node, node.asElement());
             if (elem_box.style.display == .list_item or computed.display == .list_item) self.markFullRebuild();
             if (computed.pointer != box.pointer()) resolvePointers(box, computed.pointer);
             elem_box.style = computed;
+            if (computed.position == .absolute or computed.position == .fixed) {
+                markOutOfFlowUp(box.parent);
+            }
             box.setPointer(computed.pointer);
             try self.setImageFor(box, elementImage(node, node.asElement()));
             if (self.cell_borders) {
@@ -1060,6 +1068,9 @@ pub const BoxTree = struct {
                 // The cached intrinsic size runs through the changed style and
                 // this subtree's inherited text properties.
                 elem_box.style = effective;
+                if (effective.position == .absolute or effective.position == .fixed) {
+                    markOutOfFlowUp(box.parent);
+                }
                 if (self.cell_borders) {
                     self.setCellBorderFor(box, style_mod.borderWidthsPtr(&computed)) catch {};
                 }
@@ -1608,6 +1619,14 @@ fn resolvePointers(box: *LayoutBox, inherited: style_mod.Pointer) void {
     while (child) |c| : (child = c.next) resolvePointers(c, p);
 }
 
+fn markOutOfFlowUp(start: ?*LayoutBox) void {
+    var cur = start;
+    while (cur) |b| : (cur = b.parent) {
+        if (b.bits.has_out_of_flow_descendant) break;
+        b.bits.has_out_of_flow_descendant = true;
+    }
+}
+
 fn createElementBox(
     tree: *BoxTree,
     parent: *LayoutBox,
@@ -1630,6 +1649,9 @@ fn createElementBox(
         .style = computed.*,
     };
     const box = &elem_box.base;
+    if (computed.position == .absolute or computed.position == .fixed) {
+        markOutOfFlowUp(parent);
+    }
     if (!std.meta.eql(paint_delta, style_mod.PaintStyle{})) {
         try tree.setPaintDeltaFor(box, paint_delta);
     }
@@ -1981,6 +2003,17 @@ fn flushRun(
         .style = style,
     };
     const box = &elem_box.base;
+    var has_oof = false;
+    var check = run.first;
+    while (check) |c| : (check = c.next) {
+        if (!c.isText()) {
+            const p = c.styleConst().position;
+            if (p == .absolute or p == .fixed or c.bits.has_out_of_flow_descendant) {
+                has_oof = true;
+                break;
+            }
+        }
+    }
     if (flex) {
         // A flex item is a block container. Its bare text run is one inline
         // formatting context, so wrap the run in an anonymous inline box the
@@ -1996,6 +2029,7 @@ fn flushRun(
                 .bits = .{
                     .kind = .anonymous_inline,
                     .pointer = parent.pointer(),
+                    .has_out_of_flow_descendant = has_oof,
                 },
             },
             .style = inline_style,
@@ -2003,8 +2037,16 @@ fn flushRun(
         const inline_box = &inline_elem.base;
         run.takeInto(inline_box);
         box.appendChild(inline_box);
+        if (has_oof) {
+            box.bits.has_out_of_flow_descendant = true;
+            markOutOfFlowUp(parent);
+        }
     } else {
         run.takeInto(box);
+        if (has_oof) {
+            box.bits.has_out_of_flow_descendant = true;
+            markOutOfFlowUp(parent);
+        }
     }
     parent.appendChild(box);
 }

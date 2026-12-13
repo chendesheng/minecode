@@ -170,7 +170,7 @@ pub fn boundary(text: []const u8, column: usize) !usize {
     var it = width.iterator(text);
     defer it.deinit();
     var col: usize = 0;
-    while (try it.next()) |cluster| {
+    while (it.next()) |cluster| {
         if (col + cluster.columns > column) break;
         col += cluster.columns;
     }
@@ -183,7 +183,7 @@ pub fn slice(text: []const u8, range: Range) ![]const u8 {
     var col: usize = 0;
     var start: usize = 0;
     var end: usize = 0;
-    while (try it.next()) |cluster| {
+    while (it.next()) |cluster| {
         const next = col + cluster.columns;
         if (next <= range.start) start += cluster.bytes.len;
         if (col < range.end) end += cluster.bytes.len;
@@ -253,7 +253,7 @@ fn collectClusters(allocator: std.mem.Allocator, text: []const u8) ![]ClusterInf
     var it = width.iterator(text);
     defer it.deinit();
     var byte: usize = 0;
-    while (try it.next()) |cluster| {
+    while (it.next()) |cluster| {
         const cp = firstCodepoint(cluster.bytes);
         try list.append(allocator, .{
             .start = byte,
@@ -279,7 +279,7 @@ fn byteAtColumn(text: []const u8, column: usize) !usize {
     defer it.deinit();
     var byte: usize = 0;
     var col: usize = 0;
-    while (try it.next()) |cluster| {
+    while (it.next()) |cluster| {
         if (col + cluster.columns > column) return byte;
         col += cluster.columns;
         byte += cluster.bytes.len;
@@ -293,7 +293,7 @@ fn columnAtByte(text: []const u8, byte: usize) !usize {
     defer it.deinit();
     var col: usize = 0;
     var at: usize = 0;
-    while (try it.next()) |cluster| {
+    while (it.next()) |cluster| {
         if (at >= byte) break;
         col += cluster.columns;
         at += cluster.bytes.len;

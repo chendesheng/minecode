@@ -1,6 +1,6 @@
 //! Terminal text measurement and single-line cell drawing.
 //!
-//! Widths come from the vendored libwcwidth implementation of the `wcwidth`
+//! Widths come from `text_width.zig`'s pure-Zig implementation of the `wcwidth`
 //! reference policy: East Asian Wide and Fullwidth scalars occupy two columns,
 //! East Asian ambiguous scalars stay narrow, combining and format scalars add
 //! no column, and printable scalars occupy one. Measurement is grapheme-cluster
@@ -69,7 +69,7 @@ pub fn drawEllipsis(
     var column: usize = 0;
     var last_start: usize = 0;
     var last_width: usize = 1;
-    while (iterator.next() catch return .{ .used = column, .truncated = true }) |cluster| {
+    while (iterator.next()) |cluster| {
         if (cluster.bytes.len == 1 and (cluster.bytes[0] < 0x20 or cluster.bytes[0] == 0x7f)) {
             // Controls are not glyphs; the cell primitive paints a space for
             // them, as the ASCII path does.

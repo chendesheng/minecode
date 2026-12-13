@@ -884,7 +884,7 @@ pub const Document = struct {
     pub fn measureText(self: *const Document, text: []const u8) usize {
         var width: usize = 0;
         if (self.measure_width == defaultMeasureWidth) {
-            // libwcwidth parses tab stops and folds combining marks, flags and
+            // `text_width` parses tab stops and folds combining marks, flags and
             // emoji ZWJ sequences into one grapheme cluster.
             return text_width.textWithTabSize(text, self.tab_size);
         }
@@ -2739,7 +2739,7 @@ fn isAncestorOf(ancestor: *Node, node: *Node) bool {
 
 /// Terminal display width of one codepoint in isolation.
 ///
-/// This is libwcwidth's `wcwidth` policy: East Asian Wide/Fullwidth scalars are
+/// This follows the reference `wcwidth` policy: East Asian Wide/Fullwidth scalars are
 /// two cells, ambiguous scalars are narrow, combining and format scalars are
 /// zero, and everything printable is one. Text is measured through
 /// `ui.text.width`, which also folds combining marks and multi-codepoint emoji

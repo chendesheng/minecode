@@ -723,8 +723,8 @@ fn keepBackground(grid: *const CellGrid, col: usize, row: usize, paint: PaintSty
 }
 
 /// Cluster-aware counterpart of the loop in `drawText` for the default terminal
-/// measure. The ASCII fast path above remains allocation-free; runs containing
-/// non-ASCII text use libwcwidth's grapheme iterator so wide CJK glyphs and
+/// measure. Both the ASCII fast path and the streaming UAX #29 grapheme
+/// iterator in `text_width` are allocation-free, so wide CJK glyphs and
 /// multi-scalar emoji occupy the cells the terminal draws.
 fn drawTextUnicode(
     doc: *const dom.Document,
@@ -759,7 +759,7 @@ fn drawTextUnicode(
             column = run_end;
             continue;
         }
-        const cluster = (iterator.next() catch return) orelse break;
+        const cluster = iterator.next() orelse break;
         const bytes = cluster.bytes;
         if (bytes.len == 1 and bytes[0] == '\t') {
             const tab_size: i64 = @intCast(@max(doc.tab_size, 1));

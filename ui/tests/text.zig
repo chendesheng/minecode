@@ -157,3 +157,105 @@ test "text: control bytes take one cell instead of composing" {
     try testing.expectEqual(@as(u32, '文'), grid.cluster[3]);
     try testing.expectEqual(@as(u32, 0), grid.cluster[4]);
 }
+
+test "text: grapheme iterator handles controls, combining, ZWJ, flags, Hangul, Indic, VS15/16 and invalid UTF-8" {
+    const ExpectCluster = struct { bytes: []const u8, cols: u2 };
+    const Case = struct { input: []const u8, expected: []const ExpectCluster };
+    const cases = [_]Case{
+        // ASCII + CR/LF vs standalone CR + controls
+        .{
+            .input = "a\r\nb\rc\x00\x7f",
+            .expected = &.{
+                .{ .bytes = "a", .cols = 1 },
+                .{ .bytes = "\r\n", .cols = 0 },
+                .{ .bytes = "b", .cols = 1 },
+                .{ .bytes = "\r", .cols = 0 },
+                .{ .bytes = "c", .cols = 1 },
+                .{ .bytes = "\x00", .cols = 0 },
+                .{ .bytes = "\x7f", .cols = 0 },
+            },
+        },
+        // Multi-combining marks + CJK + soft hyphen
+        .{
+            .input = "a\u{0301}\u{0308}中\u{00ad}文",
+            .expected = &.{
+                .{ .bytes = "a\u{0301}\u{0308}", .cols = 1 },
+                .{ .bytes = "中", .cols = 2 },
+                .{ .bytes = "\u{00ad}", .cols = 1 },
+                .{ .bytes = "文", .cols = 2 },
+            },
+        },
+        // VS16 widens ❤ to 2, VS15 narrows ⌚ to 1, Fitzpatrick keeps 2, ZWJ family stays 2
+        .{
+            .input = "\u{2764}\u{fe0f}\u{231a}\u{fe0e}\u{1f468}\u{1f3fb}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            .expected = &.{
+                .{ .bytes = "\u{2764}\u{fe0f}", .cols = 2 },
+                .{ .bytes = "\u{231a}\u{fe0e}", .cols = 1 },
+                .{ .bytes = "\u{1f468}\u{1f3fb}", .cols = 2 },
+                .{ .bytes = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", .cols = 2 },
+            },
+        },
+        // Regional indicator flag pairs + trailing odd RI
+        .{
+            .input = "🇺🇸🇯🇵🇺",
+            .expected = &.{
+                .{ .bytes = "🇺🇸", .cols = 2 },
+                .{ .bytes = "🇯🇵", .cols = 2 },
+                .{ .bytes = "🇺", .cols = 2 },
+            },
+        },
+        // Hangul Jamo L+V+T and LV+T
+        .{
+            .input = "\u{1100}\u{1161}\u{11a8}\u{ac00}\u{11a8}",
+            .expected = &.{
+                .{ .bytes = "\u{1100}\u{1161}\u{11a8}", .cols = 2 },
+                .{ .bytes = "\u{ac00}\u{11a8}", .cols = 2 },
+            },
+        },
+        // Indic GB9c conjunct (Devanagari क + Virama + ष) and Prepend (U+0600 + a)
+        .{
+            .input = "\u{0915}\u{094d}\u{0937}\u{0600}a",
+            .expected = &.{
+                .{ .bytes = "\u{0915}\u{094d}\u{0937}", .cols = 2 },
+                .{ .bytes = "\u{0600}a", .cols = 2 },
+            },
+        },
+        // Invalid UTF-8 bytes do not hang or crash
+        .{
+            .input = "x\xff\x80y",
+            .expected = &.{
+                .{ .bytes = "x", .cols = 1 },
+                .{ .bytes = "\xff", .cols = 1 },
+                .{ .bytes = "\x80", .cols = 1 },
+                .{ .bytes = "y", .cols = 1 },
+            },
+        },
+    };
+
+    for (cases) |tc| {
+        var it = ui.text_width.iterator(tc.input);
+        defer it.deinit();
+        for (tc.expected) |exp| {
+            const got = it.next() orelse return error.TestUnexpectedResult;
+            try testing.expectEqualStrings(exp.bytes, got.bytes);
+            try testing.expectEqual(exp.cols, got.columns);
+        }
+        try testing.expectEqual(@as(?ui.text_width.Cluster, null), it.next());
+    }
+}
+
+test "text: textWithTabSize handles tabs, controls and ANSI escapes" {
+    try testing.expectEqual(@as(usize, 4), ui.text_width.textWithTabSize("\t", 4));
+    try testing.expectEqual(@as(usize, 8), ui.text_width.textWithTabSize("\t", 8));
+    try testing.expectEqual(@as(usize, 5), ui.text_width.textWithTabSize("ab\tc", 4));
+    try testing.expectEqual(@as(usize, 3), ui.text_width.textWithTabSize("abc\x08d", 8));
+    try testing.expectEqual(@as(usize, 6), ui.text_width.textWithTabSize("abcdef\rxy", 8));
+    try testing.expectEqual(@as(usize, 4), ui.text_width.textWithTabSize("中\n文", 8));
+    try testing.expectEqual(@as(usize, 3), ui.text_width.textWithTabSize("\x1b[31mred\x1b[0m", 8));
+    try testing.expectEqual(@as(usize, 4), ui.text_width.textWithTabSize("\x1b[1;32m中文\x1b[0m", 8));
+    try testing.expectEqual(@as(usize, 3), ui.text_width.textWithTabSize("\x1b]0;title\x07abc", 8));
+    try testing.expectEqual(@as(usize, 4), ui.text_width.textWithTabSize("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\", 8));
+    try testing.expectEqual(@as(usize, 7), ui.text_width.textWithTabSize("ab\x1b[3Ccd", 8));
+    try testing.expectEqual(@as(usize, 4), ui.text_width.textWithTabSize("abcd\x1b[2De", 8));
+    try testing.expectEqual(@as(usize, 6), ui.text_width.textWithTabSize("abcdef\x1b[2Gx", 8));
+}

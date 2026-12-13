@@ -53,9 +53,6 @@ pub fn build(b: *std.Build) void {
         magickwand.addStubBinding(b, target, optimize);
     ui.addImport("magickwand", magickwand_binding);
     if (magickwand_enabled) @import("native/lunasvg.zig").link(b, ui, target, optimize);
-    const libwcwidth = wcwidthLibrary(b, target, optimize);
-    const libwcwidth_c = wcwidthModule(b, target, optimize, libwcwidth);
-    ui.addImport("libwcwidth", libwcwidth_c);
     applyCodegen(ui, strip, fast_dev);
 
     const test_module = b.addModule("ui_tests", .{
@@ -246,78 +243,4 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&gallery_exe.step);
 }
 
-/// The pinned `jquast/wcwidth` submodule; `libwcwidth/` inside it is the C
-/// library. Initialize with
-/// `git submodule update --init --depth 1 ui/third_party/libwcwidth`.
-const libwcwidth_root = "third_party/libwcwidth/libwcwidth";
 
-/// libwcwidth C11 sources.
-const libwcwidth_sources = [_][]const u8{
-    "src/align.c",
-    "src/bisearch.c",
-    "src/clip.c",
-    "src/escape.c",
-    "src/grapheme.c",
-    "src/linebreak.c",
-    "src/sgr.c",
-    "src/terminal_override.c",
-    "src/text_sizing.c",
-    "src/textwrap.c",
-    "src/utf8.c",
-    "src/wcstwidth.c",
-    "src/wcswidth.c",
-    "src/wcwidth.c",
-    "src/wcwidth_assert.c",
-    "src/width.c",
-    "src/tables/bitset_tables.c",
-    "src/tables/table_ambiguous.c",
-    "src/tables/table_gcb_class.c",
-    "src/tables/table_grapheme.c",
-    "src/tables/table_linebreak.c",
-    "src/tables/table_mc.c",
-    "src/tables/table_term_programs.c",
-    "src/tables/table_terminal_overrides.c",
-    "src/tables/table_vs15.c",
-    "src/tables/table_vs16.c",
-    "src/tables/table_wide.c",
-    "src/tables/table_zero.c",
-};
-
-fn wcwidthLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Step.Compile {
-    const library = b.addLibrary(.{
-        .name = "wcwidth",
-        .linkage = .static,
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    library.root_module.addCSourceFiles(.{
-        .root = b.path(libwcwidth_root),
-        .files = &libwcwidth_sources,
-        .flags = &.{"-std=c11"},
-    });
-    library.root_module.addIncludePath(b.path(libwcwidth_root ++ "/include"));
-    return library;
-}
-
-/// Translates the public libwcwidth headers into a Zig module. Zig 0.17
-/// removed `@cImport`, so headers are translated by the build system.
-fn wcwidthModule(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.Optimize,
-    library: *std.Build.Step.Compile,
-) *std.Build.Module {
-    const translate = b.addTranslateC(.{
-        .root_source_file = b.path("src/text_width.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    translate.addIncludePath(b.path(libwcwidth_root ++ "/include"));
-    const module = translate.createModule();
-    module.addIncludePath(b.path(libwcwidth_root ++ "/include"));
-    module.linkLibrary(library);
-    return module;
-}

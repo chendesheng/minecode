@@ -1,7 +1,6 @@
 //! Standalone cooperative fiber runtime and cross-worker messaging
 //! primitives, isolated from the terminal UI, DOM, layout, and native image
-//! decoder dependencies so `test-worker-io` builds without ImageMagick or
-//! libwcwidth.
+//! decoder dependencies so `test-worker-io` builds without ImageMagick.
 
 /// Thread-affine cooperative fiber executor for event loops and worker threads.
 pub const WorkerIo = @import("worker_io.zig").WorkerIo;

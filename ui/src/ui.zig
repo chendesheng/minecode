@@ -41,6 +41,7 @@ pub const list_view_dom = @import("widgets/list_view_dom.zig");
 pub const style = @import("style/style.zig");
 const window = @import("window.zig");
 pub const text = @import("render/text.zig");
+pub const text_width = @import("text_width.zig");
 pub const SelectionFlash = @import("dom/selection_flash.zig").SelectionFlash;
 pub const text_selection = @import("dom/selection.zig");
 pub const text_layout = @import("layout/text_layout.zig");

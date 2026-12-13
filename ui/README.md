@@ -10,7 +10,7 @@ The image path builds LunaSVG, ImageMagick 7 and pinned JPEG/PNG/TIFF/zlib
 sources from git submodules. Initialize them before building:
 
 ```sh
-git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
+git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
 ```
 
 Versions, generated configuration headers and the cross-target checks are
@@ -714,9 +714,8 @@ supported. `zig build example-wrap` compares clipping and ellipsis.
 
 ### Display width and grapheme clusters
 
-Terminal cells are measured by the C11 `libwcwidth` library from the pinned
-`ui/third_party/libwcwidth` submodule (MIT, initialize with
-`git submodule update --init --depth 1 ui/third_party/libwcwidth`). The policy
+Terminal cells are measured by the pure-Zig `text_width` module (Unicode 18.0.0
+2-level paged tables and zero-allocation streaming UAX #29 segmentation). The policy
 is the reference `wcwidth` one:
 East Asian Wide and Fullwidth scalars take two cells, East Asian ambiguous
 scalars stay narrow, combining and format scalars take none, and printable
@@ -738,7 +737,7 @@ combining marks, flags and emoji.
 Icon artwork is the one exception, and it is a separate measurement. Nerd
 Fonts and Codicons map icons to private-use scalars (U+E000-F8FF and the plane
 15/16 private-use areas), and the patched fonts paint the glyph at its em
-size, two cells, while libwcwidth reports one ambiguous cell. `ui.text.iconWidth`
+size, two cells, while the reference `wcwidth` policy reports one ambiguous cell. `ui.text.iconWidth`
 returns that wider cell budget; `ui.text.width` and layout keep the font's
 one-cell advance so text does not shift.
 

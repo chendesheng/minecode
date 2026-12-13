@@ -76,3 +76,75 @@ test "linebreak: Unicode conformance subset" {
     }
     try std.testing.expect(passed > 2500);
 }
+
+test "linebreak: ASCII letter-run boundaries with combining marks, ZWJ, punctuation and CJK" {
+    const allocator = std.testing.allocator;
+    var tables = try LineBreakTables.init(allocator);
+    defer tables.deinit();
+
+    const Case = struct {
+        text: []const u8,
+        expected: []const Break,
+    };
+    const cases = [_]Case{
+        .{
+            .text = "combining e\u{0301}. next",
+            .expected = &.{
+                .{ .position = 10, .required = false },
+                .{ .position = 15, .required = false },
+                .{ .position = 19, .required = false },
+            },
+        },
+        .{
+            .text = "hello\u{200d}world next",
+            .expected = &.{
+                .{ .position = 14, .required = false },
+                .{ .position = 18, .required = false },
+            },
+        },
+        .{
+            .text = "(foo) bar-baz 123.45",
+            .expected = &.{
+                .{ .position = 6, .required = false },
+                .{ .position = 10, .required = false },
+                .{ .position = 14, .required = false },
+                .{ .position = 20, .required = false },
+            },
+        },
+        .{
+            .text = "alpha\r\nbeta中文gamma",
+            .expected = &.{
+                .{ .position = 7, .required = true },
+                .{ .position = 11, .required = false },
+                .{ .position = 14, .required = false },
+                .{ .position = 17, .required = false },
+                .{ .position = 22, .required = false },
+            },
+        },
+        .{
+            // U+25CC (DOTTED CIRCLE) followed by ASCII word and Indic virama
+            .text = "\u{25cc}abc\u{094d}def",
+            .expected = &.{
+                .{ .position = 12, .required = false },
+            },
+        },
+        .{
+            .text = "trailing",
+            .expected = &.{
+                .{ .position = 8, .required = false },
+            },
+        },
+    };
+
+    var out: std.ArrayList(Break) = .empty;
+    defer out.deinit(allocator);
+    for (cases) |tc| {
+        out.clearRetainingCapacity();
+        try collect(allocator, &tables, tc.text, &out);
+        try std.testing.expectEqual(tc.expected.len, out.items.len);
+        for (tc.expected, out.items) |want, got| {
+            try std.testing.expectEqual(want.position, got.position);
+            try std.testing.expectEqual(want.required, got.required);
+        }
+    }
+}

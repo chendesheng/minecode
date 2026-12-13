@@ -759,15 +759,16 @@ supported) and secondary cursors should be cell runs; this keeps IME viable.
 
 ### 6.7 Width and capability contract
 
-Terminal cells are measured by the `ui` package itself. It builds the C11
-`libwcwidth` library from the pinned `ui/third_party/libwcwidth` submodule (MIT,
-Unicode 18 data) and uses the reference `wcwidth` policy: Wide/Fullwidth scalars are two cells,
+Terminal cells are measured by the `ui` package itself in pure Zig
+(`ui/src/text_width.zig` + Unicode 18.0.0 2-level paged tables in
+`ui/src/text_width_tables.zig`, zero-allocation streaming UAX #29 segmentation)
+using the reference `wcwidth` policy: Wide/Fullwidth scalars are two cells,
 ambiguous scalars are narrow, combining/format scalars are zero, and UAX #29
 grapheme clusters (combining sequences, flags, VS16 and emoji ZWJ sequences)
 are one glyph. Layout, paint, `Document.measureText` and `ui.text` use it by
 default; a host no longer needs a callback for CJK or emoji. Icon artwork is
 measured separately: Nerd Font and Codicon glyphs are private-use scalars, the
-patched fonts paint them at their em size (two cells), and libwcwidth has no
+patched fonts paint them at their em size (two cells), and `wcwidth` has no
 font metrics, so `ui.text.iconWidth` reserves two cells while `ui.text.width`
 and layout keep the one-cell advance. `ui.Icon` is the self-sizing span for
 that artwork: the library computes its `iconWidth` and the caller only paints
