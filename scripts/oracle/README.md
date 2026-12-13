@@ -58,6 +58,16 @@ seed text/cursor, key tokens, and reference states. The Zig replay tests live
 in the engines' `test/browser/*Cassette.test.zig` files; the shared parser is
 `src/vs/editor/test/common/oracleCassette.zig`.
 
+An unfinished `:` command sets the active buffer's `mode` to `command_line`.
+Its `command_line.text` excludes the colon and `command_line.cursor` is a
+one-based UTF-8 byte column in that text. The document cursor remains a
+separate assertion. The Neovim recorder reads `getcmdline()` and `getcmdpos()`
+inside a final expression mapping before `feedkeys` returns. The Helix patch
+reads the command prompt on the compositor stack. Both editor and workbench
+replay check the prompt, including its absence after Enter or Escape.
+Helix replay also checks the primary selection's ordinal against the recorded
+cursor list in document order.
+
 Filenames must be lowercase ASCII (`a-z`, `0-9`, `_`, plus `.json`) so they
 work on case-insensitive macOS and Windows filesystems. Distinguish uppercase
 key cases with names such as `append_upper_a.json`, while keeping the original

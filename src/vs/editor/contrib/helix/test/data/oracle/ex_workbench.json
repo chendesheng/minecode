@@ -1,0 +1,62 @@
+{
+  "case": "ex_workbench",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    ":",
+    "w",
+    "r",
+    "i",
+    "<Left>"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "modal.txt",
+        "text": "abc\nxyz"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "command_line": {
+            "cursor": 3,
+            "text": "wri"
+          },
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "command_line",
+          "name": "modal.txt",
+          "text": "abc\nxyz"
+        }
+      ],
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "modal.txt"
+            ]
+          }
+        ],
+        "split": "none"
+      }
+    }
+  ],
+  "width": 80
+}

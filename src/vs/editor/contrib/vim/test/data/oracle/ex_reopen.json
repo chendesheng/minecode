@@ -1,0 +1,53 @@
+{
+  "case": "ex_reopen",
+  "engine": "vim",
+  "kind": "editor",
+  "schema": 2,
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\nxyz",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "width": 80,
+  "height": 24,
+  "keys": [
+    ":",
+    "q",
+    "<Esc>",
+    ":",
+    "w"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "abc\nxyz",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "command_line",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "command_line": {
+            "text": "w",
+            "cursor": 2
+          }
+        }
+      ]
+    }
+  ],
+  "typed": true
+}

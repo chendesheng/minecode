@@ -1,0 +1,63 @@
+{
+  "case": "ex_workbench",
+  "engine": "vim",
+  "kind": "workbench",
+  "schema": 2,
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\nxyz",
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "modal.txt"
+      }
+    ]
+  },
+  "width": 80,
+  "height": 24,
+  "keys": [
+    ":",
+    "w",
+    "r",
+    "i",
+    "<Left>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "name": "modal.txt",
+          "text": "abc\nxyz",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "command_line",
+          "command_line": {
+            "text": "wri",
+            "cursor": 3
+          }
+        }
+      ],
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "modal.txt"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
+    }
+  ],
+  "typed": true
+}

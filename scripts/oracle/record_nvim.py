@@ -84,7 +84,7 @@ def nvim_key_sequence(nvim, tokens: list[str]) -> str:
             parts.append(" ")
         elif inner == "lt":
             parts.append("<")
-        elif inner in ("Up", "Down", "Left", "Right"):
+        elif inner in ("Up", "Down", "Left", "Right", "Home", "End", "Del", "Delete"):
             parts.append(nvim.api.replace_termcodes(token, True, False, True))
         elif len(inner) == 3 and inner[0] == "C" and inner[1] == "-":
             parts.append(chr(ord(inner[2].lower()) & 0x1F))
@@ -207,21 +207,53 @@ def seed(nvim, case: dict) -> dict:
     return buffer_seed
 
 
+def feed_keys(nvim, tokens: list[str], flags: str) -> dict | None:
+    keys = nvim_key_sequence(nvim, tokens)
+    if ":" not in tokens:
+        nvim.funcs.feedkeys(keys, flags)
+        return None
+
+    # feedkeys('x') leaves an unfinished command line before returning.
+    # A final expression mapping observes it synchronously, while the
+    # getcmd* functions still refer to the live prompt. In other modes the
+    # marker does nothing (e.g. after the command was submitted or aborted).
+    marker = "<F24>"
+    nvim.vars["oracle_prompt"] = []
+    try:
+        for mode in ("n", "x", "i"):
+            nvim.api.set_keymap(mode, marker, "<Nop>", {"noremap": True})
+        nvim.api.set_keymap(
+            "c", marker,
+            "execute('let g:oracle_prompt = [getcmdtype(), getcmdline(), getcmdpos()]')",
+            {"expr": True, "noremap": True},
+        )
+        nvim.funcs.feedkeys(keys + nvim.api.replace_termcodes(marker, True, False, True), flags)
+        prompt = nvim.vars["oracle_prompt"]
+        if prompt and prompt[0] == ":":
+            return {"text": prompt[1], "cursor": prompt[2]}
+        return None
+    finally:
+        for mode in ("n", "x", "i", "c"):
+            nvim.api.del_keymap(mode, marker)
+        del nvim.vars["oracle_prompt"]
+
+
 def record_case(nvim, case: dict) -> dict:
     columns = nvim.options["columns"]
     rows = nvim.options["lines"]
     seed(nvim, case)
     if nvim.eval("mode()") != "n":
         raise SystemExit(f"{case['case']}: seed did not leave Neovim in normal mode")
-    keys = nvim_key_sequence(nvim, case["keys"])
     nvim.current.buffer.options["shiftwidth"] = case.get("shiftwidth", 8)
     # Mapped input groups undo and stops on a failed motion. Typed input is
     # needed for Esc to cancel a command-line search instead of accepting it.
-    nvim.funcs.feedkeys(keys, "xt" if case.get("typed") else "x")
+    prompt = feed_keys(nvim, case["keys"], "xt" if case.get("typed") else "x")
     # Scroll state is only updated by the redraw loop; force it so the cassette
     # records the viewport a UI would show.
     nvim.command("redraw")
     state = record_state(nvim)
+    if prompt is not None:
+        state.update(mode="command_line", command_line=prompt)
     if "visual_anchor" in state:
         nvim.funcs.feedkeys("\x1b", "x")
     if case.get("wrap"):
@@ -257,8 +289,7 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
         nvim.command("buffer " + str(paths[active]))
         nvim.current.window.height = height
         nvim.current.window.width = width
-        keys = nvim_key_sequence(nvim, case["keys"])
-        nvim.funcs.feedkeys(keys, "x")
+        prompt = feed_keys(nvim, case["keys"], "x")
         nvim.command("redraw")
 
         active_file = pathlib.Path(nvim.current.buffer.name).name
@@ -304,6 +335,8 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
         if active_index is None:
             raise SystemExit(f"{case['case']}: active buffer was not recorded")
         recorded_buffers[active_index]["cursor"] = [int(line), int(column)]
+        if prompt is not None:
+            recorded_buffers[active_index].update(mode="command_line", command_line=prompt)
         if len(ordered) > 1:
             positions = [tuple(nvim.api.win_get_position(window.handle)) for window in ordered]
             xs = {position[1] for position in positions}

@@ -148,6 +148,7 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
         printKeys(case);
         return error.UnsupportedCassetteMode;
     };
+    try oracle.checkCommandLine(state, if (harness.mode() == .command_line) &harness.engine.command_line.input else null);
     const expected_mode = helixMode(mode_text) catch {
         printKeys(case);
         return error.UnsupportedCassetteMode;
@@ -507,6 +508,7 @@ fn prevGraphemeOffset(text: []const u8, offset: usize) usize {
 }
 
 fn helixMode(name: []const u8) !Mode {
+    if (std.mem.eql(u8, name, "command_line")) return .command_line;
     if (std.mem.eql(u8, name, "normal")) return .normal;
     if (std.mem.eql(u8, name, "select")) return .select;
     if (std.mem.eql(u8, name, "insert")) return .insert;

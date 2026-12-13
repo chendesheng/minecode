@@ -20,6 +20,10 @@ scripts/oracle/.venv/bin/python scripts/oracle/record_nvim.py --nvim /path/to/nv
 ```
 
 The editor corpus covers UTF-8 documents and a single seeded cursor.
+The `ex_*` cases record an open `:` prompt as `command_line` with the command
+text and its one-based UTF-8 byte caret. Replay checks these independently of
+the document cursor.
+
 Replay asserts text, mode, cursor and viewport scroll. Paste results
 exercise the contents of registers.
 

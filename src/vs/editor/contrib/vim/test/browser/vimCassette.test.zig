@@ -94,6 +94,7 @@ fn runCase(case: oracle.Case) !void {
         printContext(case, "missing recorded mode");
         return error.UnsupportedCassetteMode;
     };
+    try oracle.checkCommandLine(state, if (harness.mode() == .command_line) &harness.engine.command_line.input else null);
     const expected_mode = vimMode(mode_text) catch {
         printContext(case, "unsupported recorded mode");
         return error.UnsupportedCassetteMode;
@@ -181,6 +182,7 @@ fn checkVisual(harness: *Harness, state: oracle.BufferState) !bool {
 }
 
 fn vimMode(name: []const u8) !Mode {
+    if (std.mem.eql(u8, name, "command_line")) return .command_line;
     if (std.mem.eql(u8, name, "normal")) return .normal;
     if (std.mem.eql(u8, name, "insert")) return .insert;
     if (std.mem.eql(u8, name, "replace")) return .replace;

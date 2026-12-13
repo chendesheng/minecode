@@ -1,0 +1,60 @@
+{
+  "case": "ex_word",
+  "engine": "vim",
+  "kind": "editor",
+  "schema": 2,
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\nxyz",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "width": 80,
+  "height": 24,
+  "keys": [
+    ":",
+    "o",
+    "p",
+    "e",
+    "n",
+    " ",
+    "f",
+    "i",
+    "l",
+    "e",
+    "<C-w>",
+    "x"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "abc\nxyz",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "command_line",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "command_line": {
+            "text": "open x",
+            "cursor": 7
+          }
+        }
+      ]
+    }
+  ],
+  "typed": true
+}

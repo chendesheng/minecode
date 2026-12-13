@@ -1,0 +1,57 @@
+{
+  "case": "ex_delete",
+  "engine": "vim",
+  "kind": "editor",
+  "schema": 2,
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\nxyz",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "width": 80,
+  "height": 24,
+  "keys": [
+    ":",
+    "w",
+    "x",
+    "q",
+    "<Home>",
+    "<Right>",
+    "<Del>",
+    "<End>",
+    "<BS>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "abc\nxyz",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "command_line",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          },
+          "command_line": {
+            "text": "w",
+            "cursor": 2
+          }
+        }
+      ]
+    }
+  ],
+  "typed": true
+}

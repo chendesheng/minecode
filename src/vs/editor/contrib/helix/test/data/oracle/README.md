@@ -11,7 +11,8 @@ zig build test-oracle-helix
 ```
 
 The main corpus covers ASCII and UTF-8 documents, one or more seeded cursors, and final
-`normal`, `select` or `insert` mode. Cases store their seed and recorded states as
+`normal`, `select`, `insert` or `command_line` mode. The `ex_*` cases check
+command text and its one-based byte caret independently of the editor cursor. Cases store their seed and recorded states as
 `buffers` arrays; a single-document case has one buffer. Workbench cases use
 `kind: "workbench"` and record one or more named buffers plus the view layout.
 Editor cases have a `height` (visible text rows, default 12) and record the

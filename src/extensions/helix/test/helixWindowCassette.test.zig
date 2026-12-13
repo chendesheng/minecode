@@ -76,6 +76,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const snapshot = case.states[case.states.len - 1];
             const layout = snapshot.layout orelse return error.MissingLayout;
             const expected = snapshot.buffers[snapshot.active];
+            try oracle.checkCommandLine(expected, workbench.statusbar.main_part.activeInput());
             const expected_name = expected.name orelse return error.MissingBufferName;
             const expected_cursor = expected.cursor orelse return error.MissingCursor;
 

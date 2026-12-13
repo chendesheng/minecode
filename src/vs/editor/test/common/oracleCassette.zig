@@ -52,6 +52,9 @@ pub const BufferState = struct {
     /// record only their text.
     cursor: ?Cursor = null,
     mode: ?[]const u8 = null,
+    /// The prompt excludes the leading colon. Both oracles report a
+    /// one-based UTF-8 byte column, independent of the document cursor.
+    command_line: ?struct { text: []const u8, cursor: usize } = null,
     /// Vim's inclusive Visual origin, independent of the editor's ranges.
     visual_anchor: ?Cursor = null,
     selection_count: ?usize = null,
@@ -337,4 +340,13 @@ test "oracle cassette loads JSON filenames in sorted order" {
     try std.testing.expectEqual(2, cases.len);
     try std.testing.expectEqualStrings("a.json", cases[0].name);
     try std.testing.expectEqualStrings("b.json", cases[1].name);
+}
+
+pub fn checkCommandLine(state: BufferState, input: ?*const ui.InputBox) !void {
+    try std.testing.expectEqual(std.mem.eql(u8, state.mode orelse "", "command_line"), state.command_line != null);
+    try std.testing.expectEqual(state.command_line != null, input != null);
+    if (state.command_line) |expected| {
+        try std.testing.expectEqualStrings(expected.text, input.?.getValue());
+        try std.testing.expectEqual(expected.cursor, input.?.cursor + 1);
+    }
 }

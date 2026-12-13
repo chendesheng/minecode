@@ -1,0 +1,47 @@
+{
+  "case": "ex_goto",
+  "engine": "vim",
+  "kind": "editor",
+  "schema": 2,
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\nxyz",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "width": 80,
+  "height": 24,
+  "keys": [
+    ":",
+    "2",
+    "<CR>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "abc\nxyz",
+          "cursor": [
+            2,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "typed": true
+}

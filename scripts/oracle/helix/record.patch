@@ -1,8 +1,13 @@
 diff --git a/helix-term/src/application.rs b/helix-term/src/application.rs
 --- a/helix-term/src/application.rs
 +++ b/helix-term/src/application.rs
-@@ -95,2 +95,14 @@
+@@ -95,2 +95,19 @@
  impl Application {
++    #[cfg(feature = "integration")]
++    pub fn test_command_line(&self) -> Option<(&str, usize)> {
++        self.compositor.test_command_line()
++    }
++
 +    #[cfg(feature = "integration")]
 +    pub fn set_test_terminal_size(&mut self, width: u16, height: u16) {
 +        // `Terminal::resize` alone does not change the TestBackend size, and
@@ -18,6 +23,32 @@ diff --git a/helix-term/src/application.rs b/helix-term/src/application.rs
      pub fn new(args: Args, config: Config, lang_loader: syntax::Loader) -> Result<Self, Error> {
          #[cfg(feature = "integration")]
          setup_integration_logging();
+diff --git a/helix-term/src/compositor.rs b/helix-term/src/compositor.rs
+--- a/helix-term/src/compositor.rs
++++ b/helix-term/src/compositor.rs
+@@ -86,3 +86,10 @@
+ impl Compositor {
++    #[cfg(feature = "integration")]
++    pub(crate) fn test_command_line(&self) -> Option<(&str, usize)> {
++        self.layers.last()?.as_ref().as_any()
++            .downcast_ref::<crate::ui::Prompt>()?
++            .test_command_line()
++    }
++
+     pub fn new(area: Rect) -> Self {
+         Self {
+diff --git a/helix-term/src/ui/prompt.rs b/helix-term/src/ui/prompt.rs
+--- a/helix-term/src/ui/prompt.rs
++++ b/helix-term/src/ui/prompt.rs
+@@ -136,3 +136,8 @@
++    #[cfg(feature = "integration")]
++    pub(crate) fn test_command_line(&self) -> Option<(&str, usize)> {
++        (self.history_register() == Some(':')).then_some((self.line(), self.cursor + 1))
++    }
++
+     pub fn line(&self) -> &String {
+         &self.line
+     }
 diff --git a/helix-term/tests/integration.rs b/helix-term/tests/integration.rs
 index 469242e..cb03f2c 100644
 --- a/helix-term/tests/integration.rs
@@ -33,7 +64,7 @@ diff --git a/helix-term/tests/test/record.rs b/helix-term/tests/test/record.rs
 new file mode 100644
 --- /dev/null
 +++ b/helix-term/tests/test/record.rs
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,467 @@
 +// CI-only cassette recorder for the minecode Helix oracle.
 +//
 +// This file is added by scripts/oracle/helix/record.patch and is never part of
@@ -161,6 +192,14 @@ new file mode 100644
 +    })
 +}
 +
++// The command prompt is a compositor layer over the current editor mode.
++fn record_prompt(app: &Application, buffer: &mut Value) {
++    if let Some((text, cursor)) = app.test_command_line() {
++        buffer["mode"] = json!("command_line");
++        buffer["command_line"] = json!({ "text": text, "cursor": cursor });
++    }
++}
++
 +fn state_of(app: &Application) -> Value {
 +    let (view, doc) = current_ref!(app.editor);
 +    let text = doc.text();
@@ -181,7 +220,7 @@ new file mode 100644
 +            })
 +        })
 +        .collect();
-+    json!({
++    let mut buffer = json!({
 +        "text": text.to_string(),
 +        "cursor": position_of(text, cursor),
 +        "cursors": cursors,
@@ -189,7 +228,9 @@ new file mode 100644
 +        "selection_count": selection.ranges().len(),
 +        "selections": selections,
 +        "scroll": scroll_of(app),
-+    })
++    });
++    record_prompt(app, &mut buffer);
++    buffer
 +}
 +
 +fn write_state(app: &Application, case: &Value, out_path: &Path) {
@@ -253,6 +294,7 @@ new file mode 100644
 +        .unwrap_or(0);
 +    if let Some(buffer) = buffers.get_mut(active_index) {
 +        buffer["cursor"] = position_of(text, cursor);
++        record_prompt(app, buffer);
 +    }
 +
 +    let (split, groups) = if views.len() > 1 {
