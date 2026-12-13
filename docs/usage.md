@@ -1059,6 +1059,11 @@ the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
 
+Markdown lists keep wrapped lines aligned under the item text. Numbered lists
+start at the first marker's number. In embedded HTML, `<ol>` accepts `start`
+and `reversed`, and `<li value="…">` sets the number for that item and the
+sequence that follows.
+
 Markdown task lists show `- [x]` as ☑ and `- [ ]` as ☐. The checkboxes are
 read-only. Edit the marker in the Markdown source to change the task state.
 

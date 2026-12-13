@@ -541,8 +541,11 @@ const Parser = struct {
         var index = self.stack.items.len;
         while (index > 0) {
             index -= 1;
+            // A new li only closes a sibling in the innermost list.
+            const current = self.stack.items[index].tag;
+            if (tags[0] == .li and (current == .ul or current == .ol)) return;
             for (tags) |tag| {
-                if (self.stack.items[index].tag == tag) {
+                if (current == tag) {
                     self.stack.items[index].end = self.pos;
                     self.stack.shrinkRetainingCapacity(index);
                     return;

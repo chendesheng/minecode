@@ -23,6 +23,9 @@
 //!  * task markers mount as disabled checkbox inputs, as in marked's
 //!    Renderer.checkbox and markdownRenderer.ts. Their terminal glyphs
 //!    also supply the cell width and plain text for row projections;
+//!  * list and item nodes group projected rows with display: contents.
+//!    The UI list counters and markers are included in row text so that
+//!    offscreen wrapping, copy and hit testing use the same columns;
 //!  * tables render as box-drawing grids; a cell wraps within its column at
 //!    browser break opportunities, and a word that cannot fit ends in the
 //!    shared text-overflow marker. The hover caps columns because it does not
@@ -198,8 +201,82 @@ pub const BlockInfo = struct {
     anchor: ?[]const u8 = null,
 };
 
+const List = struct {
+    parent: ?*const ListItem,
+    depth: usize,
+    ordered: bool,
+    reversed: bool,
+    gutter: usize = 0,
+
+    fn create(allocator: Allocator, parent: ?*const ListItem, ordered: bool, reversed: bool) !*List {
+        const list = try allocator.create(List);
+        list.* = .{
+            .parent = parent,
+            .depth = if (parent) |item| item.list.depth + 1 else 0,
+            .ordered = ordered,
+            .reversed = reversed,
+        };
+        return list;
+    }
+
+    fn itemContext(self: *const List, allocator: Allocator, ctx: Context, ordinal: ?i32) !Context {
+        const item = try allocator.create(ListItem);
+        item.* = .{ .list = self, .ordinal = ordinal };
+        var child = ctx;
+        child.list_item = item;
+        return child;
+    }
+};
+
+pub const ListItem = struct {
+    list: *const List,
+    ordinal: ?i32,
+};
+
+/// Mount one list per group and one li per item, even if the first visible
+/// row is a continuation. Only the current ancestor path needs to be kept.
+pub const ListDom = struct {
+    current: ?*const ListItem = null,
+    node: ?*ui.Node = null,
+
+    pub fn parentFor(self: *ListDom, root: *ui.Node, target: ?*const ListItem) error{ OutOfMemory, WrongDocument, Cycle }!*ui.Node {
+        const item = target orelse {
+            self.* = .{};
+            return root;
+        };
+        while (self.current) |previous| {
+            if (previous.list.depth <= item.list.depth) break;
+            self.current = previous.list.parent;
+            self.node = self.node.?.parent.?.parent;
+        }
+        if (self.current == item) return self.node.?;
+        const list = if (self.current != null and self.current.?.list == item.list)
+            self.node.?.parent.?
+        else blk: {
+            const parent = try self.parentFor(root, item.list.parent);
+            const list = try root.document.createElement(if (item.list.ordered) .ol else .ul);
+            try list.setStyle(.{ .display = .contents });
+            if (item.ordinal) |number| try setNumber(list, "start", number);
+            if (item.list.reversed) try list.setAttribute("reversed", "");
+            break :blk try parent.appendChild(list);
+        };
+        const li = try root.document.createElement(.li);
+        try li.setStyle(.{ .display = .contents });
+        if (item.ordinal) |number| try setNumber(li, "value", number);
+        self.current = item;
+        self.node = try list.appendChild(li);
+        return li;
+    }
+
+    fn setNumber(node: *ui.Node, name: []const u8, value: i32) !void {
+        var buf: [16]u8 = undefined;
+        try node.setAttribute(name, std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable);
+    }
+};
+
 pub const Line = struct {
     spans: []Span = &.{},
+    list_item: ?*const ListItem = null,
     /// Prefix spans repeated on wrapped continuation rows (block-quote bars,
     /// list indentation). Empty for unindented prose.
     continuation: []Span = &.{},
@@ -296,6 +373,7 @@ pub const MermaidRenderer = struct {
 
 const Context = struct {
     io: std.Io,
+    list_item: ?*const ListItem = null,
     request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
     mermaid: ?MermaidRenderer = null,
     math: ?TextRenderer = null,
@@ -571,6 +649,7 @@ fn makeLine(
     try all.appendSlice(allocator, spans);
     return .{
         .spans = try all.toOwnedSlice(allocator),
+        .list_item = ctx.list_item,
         .continuation = try continuation.toOwnedSlice(allocator),
         .indent = textWidth(ctx.prefix) + extra_indent,
         .rule = rule,
@@ -976,6 +1055,15 @@ fn renderList(
     depth: usize,
 ) RenderError!void {
     const list = node.data.list;
+    const group = try List.create(allocator, ctx.list_item, list.ordered, false);
+    var counter = ui.list.Counter.init(std.math.cast(i32, list.start orelse 1), false, 0);
+    if (list.ordered) {
+        var probe = counter;
+        var sibling = node.first_child;
+        while (sibling) |item| : (sibling = item.next) {
+            if (item.data == .list_item) group.gutter = @max(group.gutter, std.fmt.count("{d}. ", .{probe.next(null)}));
+        }
+    }
     var item_index: usize = 0;
     var child = node.first_child;
     while (child) |item| : (child = item.next) {
@@ -993,21 +1081,20 @@ fn renderList(
             continue;
         }
 
-        if (item_index > 0 and list.spread) {
-            try out.append(allocator, try makeLine(allocator, ctx.withoutBlock(), &.{}, 0, false, false));
-        }
-
         const item_block = nextBlock(ctx, item, .list_item, depth + 1);
-        const item_ctx = ctx.withBlock(item_block);
+        const item_ctx = try group.itemContext(allocator, ctx, if (list.ordered) counter.next(null) else null);
+        if (item_index > 0 and list.spread) {
+            // Keep the separator in document order inside the list.
+            try out.append(allocator, try makeLine(allocator, item_ctx.withoutBlock(), &.{}, 0, false, false));
+        }
         var item_lines: std.ArrayList(Line) = .empty;
-        try renderBlocks(allocator, &item_lines, definitions, item, ctx, list.spread, depth + 1);
+        try renderBlocks(allocator, &item_lines, definitions, item, item_ctx, list.spread, depth + 1);
         for (item_lines.items) |*line| {
             if (line.block.id == 0) line.block = item_block;
         }
 
         const first_is_list = item.first_child != null and item.first_child.?.data == .list;
-        const number: ?usize = if (list.ordered) (list.start orelse 1) + item_index else null;
-        try appendListItem(allocator, out, item_ctx, item_lines.items, item.data.list_item.checked, number, first_is_list);
+        try appendListItem(allocator, out, item_ctx.withBlock(item_block), item_lines.items, item.data.list_item.checked, first_is_list);
         item_index += 1;
     }
 }
@@ -1020,15 +1107,18 @@ fn appendListItem(
     ctx: Context,
     lines: []Line,
     checked: ?bool,
-    number: ?usize,
     first_is_list: bool,
 ) RenderError!void {
+    const item = ctx.list_item.?;
     const style = ui.Style{ .color = text_color };
     const gap = Span{ .text = " " };
     const marker: []const Span = if (checked) |state|
         &.{ Span.checkboxInput(state, style), gap }
-    else
-        &.{.{ .text = if (number) |n| try std.fmt.allocPrint(allocator, "{d}. ", .{n}) else "• ", .style = style }};
+    else blk: {
+        const label = try ui.list.marker(allocator, item.ordinal, item.list.depth);
+        const aligned = try ui.list.alignMarker(allocator, label, textWidth(label), item.list.gutter);
+        break :blk &.{.{ .text = aligned, .style = style }};
+    };
     const width = spansWidth(marker);
     // When the first child is a nested list the outer marker needs its own row.
     if (lines.len == 0 or first_is_list) {
@@ -2387,7 +2477,9 @@ fn appendHtmlBlockLines(
     emitted: *usize,
 ) RenderError!void {
     if (lines.len == 0) return;
-    if (emitted.* > 0) try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
+    // A nested list continues its parent item without a paragraph margin.
+    const nested_list = ctx.list_item != null and lines[0].list_item != null and lines[0].list_item != ctx.list_item;
+    if (emitted.* > 0 and !nested_list) try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
     try out.appendSlice(allocator, lines);
     emitted.* += 1;
 }
@@ -2551,40 +2643,51 @@ fn renderHtmlList(
     raw: []const u8,
     depth: usize,
 ) RenderError!void {
-    const start_number = if (ordered) parseUsizeAttribute(element, "start") orelse 1 else 0;
-    var item_index: usize = 0;
+    const reversed = ordered and element.hasAttribute("reversed");
+    const group = try List.create(allocator, ctx.list_item, ordered, reversed);
+    var count: usize = 0;
+    if (reversed) {
+        for (element.children.items) |child| {
+            if (child == .element and child.element.tag == .li and !htmlTagIsHidden(ctx, child.element)) count += 1;
+        }
+    }
+    var counter = ui.list.Counter.init(ui.list.integer(element.attribute("start")), reversed, count);
+    if (ordered) {
+        var probe = counter;
+        for (element.children.items) |child| {
+            if (child != .element or child.element.tag != .li or htmlTagIsHidden(ctx, child.element)) continue;
+            const ordinal = probe.next(ui.list.integer(child.element.attribute("value")));
+            group.gutter = @max(group.gutter, std.fmt.count("{d}. ", .{ordinal}));
+        }
+    }
     var emitted: usize = 0;
     for (element.children.items) |child| {
         const item = switch (child) {
             .element => |inner| inner,
             .text => continue,
         };
+        if (htmlTagIsHidden(ctx, item)) continue;
         if (item.tag != .li) {
             var extra: std.ArrayList(Line) = .empty;
             try renderHtmlBlockElement(allocator, &extra, item, ctx, node, raw, depth + 1);
             try appendHtmlBlockLines(allocator, out, extra.items, ctx, &emitted);
             continue;
         }
-        item_index += 1;
         const checkbox = checkboxMarker(item);
         // Only whitespace can precede the first checkbox in a list item.
         const nodes = if (checkbox) |input| item.children.items[input.index + 1 ..] else item.children.items;
 
         const item_block = htmlBlockInfo(ctx, node, raw, item, .list_item, null, depth);
-        const item_ctx = ctx.withBlock(item_block).withHtmlBlock(htmlContainerStyle(ctx, item));
+        const number = if (ordered) counter.next(ui.list.integer(item.attribute("value"))) else null;
+        const item_ctx = try group.itemContext(allocator, ctx.withBlock(item_block).withHtmlBlock(htmlContainerStyle(ctx, item)), number);
         var item_lines: std.ArrayList(Line) = .empty;
         try renderHtmlNodes(allocator, &item_lines, nodes, item_ctx, node, raw, depth + 1);
 
-        const number: ?usize = if (ordered) start_number + item_index - 1 else null;
         const checked = if (checkbox) |input| input.checked else null;
-        try appendListItem(allocator, out, item_ctx, item_lines.items, checked, number, false);
+        const first_is_list = item_lines.items.len > 0 and item_lines.items[0].list_item != item_ctx.list_item;
+        try appendListItem(allocator, out, item_ctx, item_lines.items, checked, first_is_list);
         emitted += 1;
     }
-}
-
-fn parseUsizeAttribute(element: *const html.Element, name: []const u8) ?usize {
-    const raw = element.attribute(name) orelse return null;
-    return std.fmt.parseInt(usize, std.mem.trim(u8, raw, " \t\r\n"), 10) catch null;
 }
 
 fn renderHtmlDefinitionList(
@@ -3009,13 +3112,18 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
 /// without changing the renderer's row geometry.
 pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: ?*std.ArrayList(ui.text_selection.Join)) ![]const []const Span {
     var join: ui.text_selection.Join = .newline;
-    const limit = @max(width, 1);
+    // Keep generated list prefixes out of whitespace collapsing and word
+    // wrapping, just as the inline image path does for its outside marker.
+    const prefix_count = if (line.list_item != null) line.continuation.len else 0;
+    const limit = @max(if (prefix_count > 0) width -| line.indent else width, 1);
+    const continuation_limit = if (prefix_count > 0) limit else @max(width -| line.indent, 1);
     var rows = std.array_list.Managed([]const Span).init(allocator);
     var row: std.ArrayList(Span) = .empty;
+    try row.appendSlice(allocator, line.spans[0..prefix_count]);
     var row_width: usize = 0;
 
     var tokens = std.array_list.Managed(Token).init(allocator);
-    for (line.spans) |span| try tokenize(&tokens, span);
+    for (line.spans[prefix_count..]) |span| try tokenize(&tokens, span);
     if (tokens.items.len == 0) {
         try rows.append(try row.toOwnedSlice(allocator));
         if (joins) |list| try list.append(allocator, join);
@@ -3025,10 +3133,7 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
     var index: usize = 0;
     while (index < tokens.items.len) : (index += 1) {
         const token = tokens.items[index];
-        const active_limit = if (rows.items.len == 0)
-            limit
-        else
-            limit -| @min(line.indent, limit - 1);
+        const active_limit = if (rows.items.len == 0) limit else continuation_limit;
 
         if (token.is_space) {
             if (row_width == 0) {
@@ -3072,10 +3177,7 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
 
         // A single word wider than a row is split at cell boundaries; the
         // style is preserved for every piece.
-        const split_limit = if (rows.items.len == 0)
-            limit
-        else
-            limit -| @min(line.indent, limit - 1);
+        const split_limit = if (rows.items.len == 0) limit else continuation_limit;
         var remaining = token.span.text;
         while (remaining.len > 0) {
             const split = splitAtWidth(remaining, split_limit);
@@ -3193,7 +3295,7 @@ test "markdown: headings, nested lists and code blocks" {
     try testing.expect(heading.spans[0].style.bold == true);
     try testing.expect(heading.spans[0].style.underline == true);
 
-    try testing.expect(findTextLine(testing.allocator, &content, "• nested") != null);
+    try testing.expect(findTextLine(testing.allocator, &content, "  ◦ nested") != null);
     try testing.expect(findTextLine(testing.allocator, &content, "• one") != null);
     try testing.expect(findTextLine(testing.allocator, &content, "☑ done") != null);
     try testing.expect(findTextLine(testing.allocator, &content, "☐ todo") != null);
@@ -3513,7 +3615,7 @@ test "markdown: block HTML lists and pre preserve layout" {
     const one = try lineText(testing.allocator, findLine(&content, "one").?);
     defer testing.allocator.free(one);
     try testing.expect(std.mem.indexOf(u8, one, "• one") != null);
-    try testing.expect(findLine(&content, "nested") != null);
+    try testing.expect(findTextLine(testing.allocator, &content, "  ◦ nested") != null);
     const three = try lineText(testing.allocator, findLine(&content, "three").?);
     defer testing.allocator.free(three);
     try testing.expect(std.mem.indexOf(u8, three, "3. three") != null);
@@ -3936,4 +4038,15 @@ test "markdown: actionable hover links keep destinations out of measured text" {
         }
     }
     try std.testing.expectEqual(@as(usize, 2), count);
+}
+
+test "markdown: HTML list ordinals count direct children and honor item value" {
+    const testing = std.testing;
+    var content = try parseDocument(testing.allocator, testing.io, "<ol reversed><li>one<li style=\"display:none\">hidden<li value=\"0\">two<li>three</ol>", .{});
+    defer content.deinit();
+
+    try testing.expect(findTextLine(testing.allocator, &content, " 3. one") != null);
+    try testing.expect(findLine(&content, "hidden") == null);
+    try testing.expect(findTextLine(testing.allocator, &content, " 0. two") != null);
+    try testing.expect(findTextLine(testing.allocator, &content, "-1. three") != null);
 }

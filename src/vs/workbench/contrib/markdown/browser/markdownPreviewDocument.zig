@@ -28,6 +28,7 @@ pub const Row = struct {
     rule: bool = false,
     no_wrap: bool = false,
     block: BlockInfo = .{},
+    list_item: ?*const markdown.ListItem = null,
     copy_info: ui.text_selection.RowInfo = .{},
     /// Raw HTML alignment (`align`/`text-align`) for this row.
     text_align: ui.TextAlign = .left,
@@ -280,6 +281,7 @@ fn appendLineRows(
             .indent = line.indent,
             .rule = true,
             .block = line.block,
+            .list_item = line.list_item,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -294,6 +296,7 @@ fn appendLineRows(
             .indent = inset,
             .no_wrap = true,
             .block = line.block,
+            .list_item = line.list_item,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -315,6 +318,7 @@ fn appendLineRows(
             .continuation = line.continuation,
             .indent = inset,
             .block = line.block,
+            .list_item = line.list_item,
             .text_align = line.text_align,
             .background = line.background,
         });
@@ -429,6 +433,7 @@ fn appendInlineRows(
             try rows.append(.{
                 .spans = if (is_baseline) projected.items else &.{},
                 .block = line.block,
+                .list_item = line.list_item,
                 .indent = inset,
                 .background = line.background,
                 .copy_info = .{
@@ -861,4 +866,35 @@ test "previewDocument: html alignment and background rows" {
         try testing.expectEqual(ui.Color{ .r = 0x11, .g = 0x22, .b = 0x33 }, row.background.?);
     }
     try testing.expect(found);
+}
+
+test "markdownPreviewDocument: a viewport starting on a continuation keeps the correct list ancestors" {
+    const testing = std.testing;
+    var content = try markdown.parseDocument(testing.allocator, testing.io,
+        \\<ol start="9"><li>first</li><li>two words<ul><li>sub</li></ul></li><li>end</li></ol>
+    , .{});
+    defer content.deinit();
+    var document = try build(testing.allocator, &content, 10, .{});
+    defer document.deinit();
+
+    const expected = [_][]const u8{ " 9. first", "10. two", "    words", "    ◦ sub", "11. end" };
+    try testing.expectEqual(expected.len, document.rowCount());
+    for (expected, 0..) |label, i| {
+        const text = try document.rowText(testing.allocator, i);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings(label, text);
+    }
+    try testing.expectEqual(document.rows[1].list_item, document.rows[2].list_item);
+
+    var doc = try ui.Document.init(testing.allocator, .{ .cols = 10, .rows = 3 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var lists: markdown.ListDom = .{};
+    const visible = try lists.parentFor(root, document.rows[2].list_item);
+    try testing.expectEqualStrings("10", visible.parent.?.getAttribute("start").?);
+    const nested = try lists.parentFor(root, document.rows[3].list_item);
+    try testing.expectEqual(visible, nested.parent.?.parent.?);
+    const last = try lists.parentFor(root, document.rows[4].list_item);
+    try testing.expectEqual(last, visible.nextSibling().?);
 }

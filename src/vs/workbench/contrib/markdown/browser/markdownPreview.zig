@@ -841,6 +841,7 @@ pub const MarkdownPreview = struct {
         _ = try holder.appendChild(root);
 
         const end = @min(document.rows.len, self.scroll + self.height);
+        var lists: markdown.ListDom = .{};
         var row_index = self.scroll;
         while (row_index < end) : (row_index += 1) {
             const row = document.rows[row_index];
@@ -858,7 +859,8 @@ pub const MarkdownPreview = struct {
                 .background = row.background orelse (if (is_code) code_background else null),
                 .color = preview_foreground,
             });
-            _ = try root.appendChild(row_node);
+            const row_parent = try lists.parentFor(root, row.list_item);
+            _ = try row_parent.appendChild(row_node);
 
             if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
                 const marker = try doc.createElement(.div);

@@ -200,6 +200,7 @@ pub const SuggestWidget = struct {
             return;
         };
         defer parsed.deinit();
+        var lists: markdown.ListDom = .{};
         for (parsed.lines[0..@min(parsed.lines.len, max_rows)]) |line| {
             const row = try doc.createElement(.div);
             try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
@@ -207,7 +208,8 @@ pub const SuggestWidget = struct {
                 _ = try row.appendChild(try span.createNode(doc));
             }
             try ui.text_selection.markRow(row);
-            _ = try panel.appendChild(row);
+            const row_parent = try lists.parentFor(panel, line.list_item);
+            _ = try row_parent.appendChild(row);
         }
     }
 

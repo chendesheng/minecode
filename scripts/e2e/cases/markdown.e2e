@@ -12,6 +12,10 @@ Arrived at destination.
 - [x] [Release notes](https://example.org/releases?from=README&view=full#latest)
 - [ ] Document the `[x]` marker
 
+9. Install
+   - Verify
+10. Launch
+
 ## License
 
 Bundled third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
@@ -300,6 +304,9 @@ expect-all
     expect screen(ltrb=[71,4,,]) "Arrived at destination."
     expect screen(ltrb=[71,4,,]) "☑ Release notes"
     expect screen(ltrb=[71,4,,]) "☐ Document the [x] marker"
+    expect screen(ltrb=[71,4,,]) "9. Install"
+    expect screen(ltrb=[71,4,,]) "◦ Verify"
+    expect screen(ltrb=[71,4,,]) "10. Launch"
     expect screen(ltrb=[,4,68,]) "# Guide Title"
 end
 

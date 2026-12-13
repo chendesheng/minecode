@@ -660,11 +660,13 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
     var links: LinkRenderer = .{ .opener = opener };
     for (contents, 0..) |content, content_index| {
         if (content_index > 0) row += 1; // blank separator between hover rows
+        var lists: markdown.ListDom = .{};
         for (content.lines) |line| {
+            const row_parent = try lists.parentFor(parent, line.list_item);
             links.previous_target = null;
             links.node = null;
             if (line.rule) {
-                const rule_row = try appendRow(doc, parent, row, line);
+                const rule_row = try appendRow(doc, row_parent, row, line);
                 try rule_row.setStyleField(.user_select, .none);
                 row += 1;
                 for (line.spans) |span| {
@@ -681,7 +683,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             }
 
             if (line.no_wrap) {
-                const line_row = try appendRow(doc, parent, row, line);
+                const line_row = try appendRow(doc, row_parent, row, line);
                 try ui.text_selection.markRow(line_row);
                 row += 1;
                 try appendClippedSpans(doc, line_row, line.spans, width, &links);
@@ -691,7 +693,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             var joins: std.ArrayList(ui.text_selection.Join) = .empty;
             const rows = try markdown.wrapLineWithJoins(allocator, line, width, &joins);
             for (rows, 0..) |wrapped, index| {
-                const line_row = try appendRow(doc, parent, row, line);
+                const line_row = try appendRow(doc, row_parent, row, line);
                 row += 1;
                 var prefix_width: usize = 0;
                 if (index > 0) {
@@ -890,4 +892,26 @@ test "markdown hover: rows carry HTML alignment and background" {
     });
     try testing.expectEqual(ui.TextAlign.center, row.style().text_align.?);
     try testing.expectEqual(ui.Color{ .r = 1, .g = 2, .b = 3 }, row.style().background.?);
+}
+
+test "markdown hover: ordered and nested list items own their rows" {
+    const testing = std.testing;
+    var content = try markdown.parse(testing.allocator, testing.io, "9. first\n   - nested\n10. second");
+    defer content.deinit();
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 24, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
+    const parent = try doc.createElement(.div);
+    _ = try buildMarkdownContents(&.{content}, doc, parent, 24, 0);
+    const ol = parent.firstChild().?;
+    try testing.expect(ol.asElement().tag == .ol);
+    try testing.expectEqualStrings("9", ol.getAttribute("start").?);
+    const first = ol.firstChild().?;
+    try testing.expect(first.asElement().tag == .li);
+    const nested = first.firstChild().?.nextSibling().?;
+    try testing.expect(nested.asElement().tag == .ul);
+    try testing.expect(nested.firstChild().?.asElement().tag == .li);
+    const second = first.nextSibling().?;
+    try testing.expect(second.asElement().tag == .li);
+    try testing.expectEqualStrings("10", second.getAttribute("value").?);
 }

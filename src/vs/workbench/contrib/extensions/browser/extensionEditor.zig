@@ -1104,7 +1104,9 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
+    var lists: markdown.ListDom = .{};
     for (layout.rows[start..end], 0..) |row, index| {
+        const row_parent = try lists.parentFor(parent, row.list_item);
         const row_start: usize = 1 + row.indent;
         var col: usize = row_start;
         if (row.text_align != .left) {
@@ -1125,7 +1127,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             defer doc.allocator.free(rule);
             var offset: usize = 0;
             while (offset < count) : (offset += 1) @memcpy(rule[offset * glyph.len ..][0..glyph.len], glyph[0..]);
-            _ = try appendTextRun(doc, parent, left + col, top + index, count, .{ .text = rule }, TextStyle{ .color = dim });
+            _ = try appendTextRun(doc, row_parent, left + col, top + index, count, .{ .text = rule }, TextStyle{ .color = dim });
             continue;
         }
         const content_x = row_start;
@@ -1140,7 +1142,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             const clipped = try ellipsizeText(doc.allocator, span.text, width - col);
             defer clipped.deinit(doc.allocator);
             if (clipped.used == 0) continue;
-            const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, .{ .text = clipped.text, .checkbox = span.checkbox }, style);
+            const node = try appendTextRun(doc, row_parent, left + col, top + index, clipped.used, .{ .text = clipped.text, .checkbox = span.checkbox }, style);
             try selection.paintProjectedRow(node, start + index, logical_col - content_x, clipped.used, selection_color, row.copy_info);
             col += clipped.used;
             logical_col += clipped.used;

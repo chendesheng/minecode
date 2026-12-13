@@ -1170,6 +1170,17 @@ inline image through the explicit `setImage` path and the alt-text fallback, and
 probes the terminal for kitty graphics after entering raw mode. A failed
 download keeps the alt text.
 
+`ul` and `ol` contain `li` boxes with generated outside markers. Following
+TermDOM, each list counts its own visible items in tree order. Ordered lists
+use decimal numbers with `start`, `reversed` and item `value` overrides.
+Nested unordered lists use •, ◦ and ▪. The terminal reserves the widest
+marker plus one space in each item, keeping wrapped lines aligned. As in
+WebKit, the marker follows the first inline line, including a tall image.
+It paints separately and participates in selection without adding DOM text.
+The virtual Markdown views use the same counters and marker text when
+measuring offscreen rows. Their `ul`, `ol` and `li` nodes use `display: contents`
+to avoid painting markers a second time.
+
 `zig build ui-example-markdown` shows the Quick Open shortcuts with local
 SVG icons, link labels and inline code. Task rows pair a disabled
 `input type="checkbox"` with a selectable label. The gallery hosts the same scene.

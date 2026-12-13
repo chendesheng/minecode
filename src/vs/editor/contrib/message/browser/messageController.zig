@@ -179,6 +179,7 @@ pub const MessageController = struct {
         try content.addClass(css.Class.message);
         try content.setAttribute("data-message-overlay", "true");
         if (self.content) |parsed| {
+            var lists: markdown.ListDom = .{};
             for (parsed.lines) |line| {
                 const row = try doc.createElement(.div);
                 try row.setStyle(.{ .white_space = .pre, .height = .{ .cells = 1 } });
@@ -186,7 +187,8 @@ pub const MessageController = struct {
                     const plain = markdown.Span{ .text = span.text, .checkbox = span.checkbox };
                     _ = try row.appendChild(try plain.createNode(doc));
                 }
-                _ = try content.appendChild(row);
+                const row_parent = try lists.parentFor(content, line.list_item);
+                _ = try row_parent.appendChild(row);
             }
         } else {
             _ = try content.appendChild(try doc.createText(self.message.?));

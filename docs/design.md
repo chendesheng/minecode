@@ -2884,6 +2884,13 @@ duplicate it.
   tabs expand to four spaces. MDX, math and frontmatter are disabled; command
   URI activation requires the upstream trusted Markdown contract and is not
   enabled here.
+- The Markdown renderer preserves the list and item hierarchy of marked's
+  `Renderer.list` and `Renderer.listitem`. Each projected line keeps a
+  reference to its item, so visible rows can reconstruct their `ul`, `ol`
+  and `li` ancestors even when scrolling into the middle of a list. These
+  nodes use `display: contents` because the virtual document already includes
+  the UI list marker and indentation in its wrap, selection and link columns.
+  The HTML parser scopes implied `li` end tags to the nearest list.
 - Markdown task markers and HTML checkbox inputs carry their checked state
   through wrapping and mount as disabled `input type="checkbox"` elements.
   This mirrors `marked`'s `Renderer.checkbox` and the input handling in
