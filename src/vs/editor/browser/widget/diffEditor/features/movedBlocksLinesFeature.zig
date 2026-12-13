@@ -13,6 +13,9 @@ const browser = @import("../../../editorBrowser.zig");
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
 const offsets = @import("../../../../common/core/ranges/offsetRange.zig");
 const EventHandler = @import("../../../../common/viewEventHandler.zig").ViewEventHandler;
+const cursor_events = @import("../../../../common/cursorEvents.zig");
+const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
+const Task = @import("../../../../../base/common/windowDispatch.zig").Task;
 const events = @import("../../../../common/viewEvents.zig");
 const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 
@@ -117,6 +120,8 @@ pub const MovedBlocksLinesFeature = struct {
         zones: *EditorZones,
         original: bool,
         handler: EventHandler = undefined,
+        cursor_listener: ?SignalSubscription = null,
+        focus_task: Task = .{},
         bindings: []Binding = &.{},
     };
 
@@ -197,10 +202,12 @@ pub const MovedBlocksLinesFeature = struct {
             .on_compare = on_compare,
         };
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
-            pane.handler = EventHandler.init(pane, .{ .onLineMappingChanged = onMapping, .onZonesChanged = onZones, .onConfigurationChanged = onConfiguration, .onFocusChanged = onFocus, .onCursorStateChanged = onCursor });
+            pane.handler = EventHandler.init(pane, .{ .onLineMappingChanged = onMapping, .onZonesChanged = onZones, .onConfigurationChanged = onConfiguration, .onFocusChanged = onFocus });
             pane.editor.addViewEventHandler(&pane.handler);
         }
         errdefer self.deinit();
+        self.original.cursor_listener = try original.on_did_change_cursor_position.listenDisposable(&self.original, onOriginalCursor);
+        self.modified.cursor_listener = try modified.on_did_change_cursor_selection.listenDisposable(&self.modified, onModifiedSelections);
         self.move_listener = try runOnChangeModule.runOnChange(?usize, void, self.allocator, model.activeMovedTextObservable(), self, onActiveMoveChanged);
         self.compare_listener = try runOnChangeModule.runOnChange(?usize, void, self.allocator, model.movedTextToCompareObservable(), self, onCompareChanged);
     }
@@ -214,6 +221,8 @@ pub const MovedBlocksLinesFeature = struct {
         self.alignment.beginBatch();
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
+            pane.focus_task.cancel();
+            if (pane.cursor_listener) |listener| listener.dispose();
             pane.editor.removeViewEventHandler(&pane.handler);
             _ = pane.zones.changeViewZones(pane, removeZones) catch {};
             self.allocator.free(pane.bindings);
@@ -247,6 +256,14 @@ pub const MovedBlocksLinesFeature = struct {
 
     pub fn setEnabled(self: *MovedBlocksLinesFeature, enabled: bool) !void {
         if (self.enabled == enabled) return;
+        try self.updateZones(enabled);
+    }
+
+    pub fn onDiffChanged(self: *MovedBlocksLinesFeature) !void {
+        if (self.enabled) try self.updateZones(true);
+    }
+
+    fn updateZones(self: *MovedBlocksLinesFeature, enabled: bool) !void {
         self.enabled = enabled;
         self.updating = true;
         self.alignment.beginBatch();
@@ -318,25 +335,38 @@ pub const MovedBlocksLinesFeature = struct {
     }
     fn onFocus(context: *anyopaque, event: *const events.ViewFocusChangedEvent) bool {
         const pane: *Pane = @ptrCast(@alignCast(context));
-        if (event.isFocused) {
-            pane.owner.last_focus_original = pane.original;
-            pane.owner.updateActiveMove(pane);
-        }
+        if (!event.isFocused) return false;
+        // VS Code defers widget focus until after the cursor event for the
+        // click. A standalone editor without a window has no dispatch queue.
+        pane.focus_task.cancel();
+        pane.focus_task = .{ .queue = pane.editor.window_queue, .context = pane, .run = onDeferredFocus };
+        if (pane.focus_task.queue != null) pane.focus_task.post() else _ = onDeferredFocus(pane, 0, false);
         return false;
     }
-    fn onCursor(context: *anyopaque, _: *const events.ViewCursorStateChangedEvent) bool {
+
+    fn onDeferredFocus(context: *anyopaque, _: i64, _: bool) bool {
         const pane: *Pane = @ptrCast(@alignCast(context));
-        if (pane.owner.last_focus_original == pane.original) pane.owner.updateActiveMove(pane);
+        pane.owner.last_focus_original = pane.original;
+        pane.owner.updateActiveMove(pane);
         return false;
     }
 
-    pub fn refreshActiveMove(self: *MovedBlocksLinesFeature) void {
-        self.updateActiveMove(if (self.last_focus_original) &self.original else &self.modified);
+    fn onOriginalCursor(_: cursor_events.ICursorPositionChangedEvent, pane: *Pane) !void {
+        if (pane.owner.last_focus_original) pane.owner.updateActiveMove(pane);
     }
 
-    pub fn setFocusedSide(self: *MovedBlocksLinesFeature, original: bool) void {
-        self.last_focus_original = original;
-        self.refreshActiveMove();
+    fn onModifiedSelections(event: cursor_events.ICursorSelectionChangedEvent, pane: *Pane) !void {
+        if (pane.owner.last_focus_original) return;
+        // DiffEditorEditors.modifiedCursor derives the primary position
+        // from the selections and compares it using Position.equals.
+        if (event.oldSelections) |previous| {
+            if (previous.len != 0 and std.meta.eql(previous[0].getPosition(), event.selection.getPosition())) return;
+        }
+        pane.owner.updateActiveMove(pane);
+    }
+
+    fn refreshActiveMove(self: *MovedBlocksLinesFeature) void {
+        self.updateActiveMove(if (self.last_focus_original) &self.original else &self.modified);
     }
 
     fn updateActiveMove(self: *MovedBlocksLinesFeature, pane: *Pane) void {

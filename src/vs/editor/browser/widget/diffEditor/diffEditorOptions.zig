@@ -1,12 +1,9 @@
 // Port of
 // `src/vs/editor/browser/widget/diffEditor/diffEditorOptions.ts`.
 //
-// Terminal adaptation: there is no observable/configuration service in the
-// editor layer, so the workbench reads `diffEditor.*` settings and passes a
-// normalized value. The width-based layout state is observable. `normalize`
-// preserves upstream integer and ratio validation;
-// the side-by-side breakpoint is projected to terminal cells by the
-// workbench. The provider, not options validation, owns package fallback.
+// The workbench projects the side-by-side breakpoint to terminal cells.
+// WidthBasedLayout holds the observable layout state. DiffEditorWidget
+// derives showMoves and useTrueInlineView from the effective layout.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");

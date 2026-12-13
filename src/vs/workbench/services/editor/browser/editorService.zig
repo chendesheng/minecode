@@ -755,6 +755,7 @@ pub const EditorOpening = struct {
     diff_cache: diff_provider.Cache = .{},
     pending_diff: ?struct {
         request: *DiffProvider.Request,
+        options: text_diff_editor_mod.Options,
         path: []u8,
         left: []u8,
         right: []u8,
@@ -1009,13 +1010,19 @@ pub const EditorOpening = struct {
         const right_copy = try self.allocator.dupe(u8, right);
         errdefer self.allocator.free(right_copy);
         const now = @import("../../../../base/common/timeCompat.zig").milliTimestamp(self.window_events.io);
+        // The snapshot worker runs before a DiffEditorWidget exists. Pass
+        // the layout's effective showMoves to the provider, keeping the
+        // configured value for the widget when its group is resized.
+        var computation = options;
+        if (self.part.activeView()) |pane| computation.show_moves = options.show_moves and options.renderSideBySide(pane.contentDimensions().width);
         source_owned = false;
-        const request = try DiffProvider.computeResolvedDiff(worker, &self.diff_cache, source, options, .{
+        const request = try DiffProvider.computeResolvedDiff(worker, &self.diff_cache, source, computation, .{
             .context = self,
             .run = diffCompleted,
         }, now);
         self.pending_diff = .{
             .request = request,
+            .options = options,
             .path = path_copy,
             .left = left_copy,
             .right = right_copy,
@@ -1057,9 +1064,11 @@ pub const EditorOpening = struct {
             if (request.failure) |err| self.setStatusHint("Open diff failed: {s}", .{@errorName(err)}) else self.setStatusHint("Diff computation failed", .{});
             return true;
         };
-        if (self.part.service.getGroup(pending.group) == null) return false;
+        const group = self.part.service.getGroup(pending.group) orelse return false;
+        const pane = self.part.viewForGroup(group) orelse return false;
+        const show_moves = pending.options.show_moves and pending.options.renderSideBySide(pane.contentDimensions().width);
         const editors = EditorService{ .part = self.part, .opening = self };
-        editors.openSnapshotDiffWithDiff(self.view_factory, self.io, pending.path, request.original, request.modified, pending.left, pending.right, request.options, computed, pending.group, .{ .original = request.original_resource, .modified = request.modified_resource }) catch |err| {
+        editors.openSnapshotDiffWithDiff(self.view_factory, self.io, pending.path, request.original, request.modified, pending.left, pending.right, pending.options, if (show_moves == request.options.show_moves) computed else null, pending.group, .{ .original = request.original_resource, .modified = request.modified_resource }) catch |err| {
             self.setStatusHint("Open diff failed: {s}", .{@errorName(err)});
             return true;
         };

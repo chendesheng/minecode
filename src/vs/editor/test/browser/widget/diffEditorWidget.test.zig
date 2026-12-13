@@ -34,6 +34,45 @@ pub fn Tests(comptime View: type) type {
             return null;
         }
 
+        test "diffEditorWidget: preserves previously visible unchanged lines when threshold drops" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_minimum_line_count = 100 });
+            defer widget.destroy();
+            try testing.expectEqual(@as(usize, 0), widget.view_model.unchangedRegions().len);
+            var options = widget.currentOptions();
+            options.hide_unchanged_regions_minimum_line_count = 3;
+            _ = try widget.updateOptions(options);
+            try testing.expectEqual(@as(usize, 1), widget.view_model.unchangedRegions().len);
+            try testing.expectEqual(@as(usize, 0), widget.view_model.unchangedRegions()[0].getHiddenModifiedRange().length());
+        }
+
+        test "diffEditorWidget: compare survives forced view replay without movement" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz", "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc", "Original", "Modified", 80, 10, .{ .show_moves = true });
+            defer widget.destroy();
+            const range = widget.state().?.moved_texts[0].lineRangeMapping.modified;
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = if (range.contains(1)) 6 else 1, .column = 1 });
+            const before = widget.modified_editor.modelCursorPosition();
+            widget.view_model.setMovedTextToCompare(0);
+            try testing.expectEqual(@as(?usize, 0), widget.view_model.movedTextToCompare());
+            widget.modified_editor.emitCurrentViewState();
+            try testing.expectEqual(before, widget.modified_editor.modelCursorPosition());
+            try testing.expectEqual(@as(?usize, 0), widget.view_model.movedTextToCompare());
+            try widget.modified_editor.setPosition(.{ .lineNumber = before.lineNumber, .column = 2 });
+            try testing.expectEqual(@as(?usize, null), widget.view_model.movedTextToCompare());
+        }
+
+        test "diffEditorWidget: moving to inline disables move detection for standalone model" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz", "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc", "Original", "Modified", 80, 10, .{ .show_moves = true });
+            defer widget.destroy();
+            try testing.expect(widget.showMoves());
+            try testing.expect(widget.state().?.moved_texts.len > 0);
+            widget.layout(10, 8);
+            try testing.expect(!widget.showMoves());
+            try testing.expectEqual(@as(usize, 0), widget.state().?.moved_texts.len);
+            widget.layout(80, 8);
+            try testing.expect(widget.showMoves());
+            try testing.expectEqual(@as(usize, 1), widget.state().?.moved_texts.len);
+        }
+
         test "diffEditorWidget: accessible diff retains current row after recompute" {
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{});
             defer widget.destroy();

@@ -695,7 +695,7 @@ pub const DiffEditorWidget = struct {
 
         const owns_view_model = binding.view_model == null;
         const diff_model = binding.view_model orelse try allocator.create(DiffEditorViewModel);
-        if (owns_view_model) diff_model.* = try DiffEditorViewModel.init(allocator, original_editor.model, modified_editor.model, computationOptions(normalized_options));
+        if (owns_view_model) diff_model.* = try DiffEditorViewModel.init(allocator, original_editor.model, modified_editor.model, diff_view_model.Options.fromEditor(normalized_options, !is_inline));
         errdefer if (owns_view_model) {
             diff_model.deinit();
             allocator.destroy(diff_model);
@@ -760,7 +760,7 @@ pub const DiffEditorWidget = struct {
         errdefer self.editors.detach();
         self.gutter_toolbar = .{ .allocator = allocator, .model = self.view_model, .original = original_editor, .modified = modified_editor };
         errdefer self.gutter_toolbar.deinit();
-        try self.view_model.initializeUnchangedRegions(normalized_options.hide_unchanged_regions, normalized_options.hide_unchanged_regions_minimum_line_count, normalized_options.hide_unchanged_regions_context_line_count);
+        if (owns_view_model) self.view_model.setHideUnchangedRegions(normalized_options.hide_unchanged_regions);
         try self.overview.init(allocator, original_editor, modified_editor);
         errdefer self.overview.deinit(original_editor, modified_editor);
         try self.zones.init(allocator, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), modified_view.terminal_view_host, modified_view.lineStyleFunction(), modified_view.decorationBitsFunction(), normalized_options.render_indicators, self.state().?.mappings);
@@ -908,15 +908,6 @@ pub const DiffEditorWidget = struct {
         return retained;
     }
 
-    fn computationOptions(options: Options) diff_view_model.Options {
-        return .{
-            .ignore_trim_whitespace = options.ignore_trim_whitespace,
-            .max_computation_time_ms = options.max_computation_time_ms,
-            .diff_algorithm = options.diff_algorithm,
-            .show_moves = options.show_moves,
-        };
-    }
-
     pub fn updateOptions(self: *Self, raw_options: Options) !bool {
         return self.updateOptionsWithDiff(raw_options, null);
     }
@@ -933,51 +924,36 @@ pub const DiffEditorWidget = struct {
             self.modified_editor.setReadOnly(options.read_only);
             return true;
         }
-        const next_base = computationOptions(options);
-        const needs_compute = !std.meta.eql(self.view_model.options(), next_base);
-        var result: ?IDocumentDiff = null;
-        defer if (result) |*diff| @import("../../../common/diff/documentDiffProvider.zig").deinitDiff(self.allocator, diff);
-        if (needs_compute and computed == null and self.view_model.worker == null) {
-            var provider = @import("../../../common/diff/documentDiffProvider.zig").LineDiffProvider.init(next_base.diff_algorithm);
-            result = try provider.interface().computeDiff(self.allocator, self.originalModel(), self.modifiedModel(), .{
-                .ignoreTrimWhitespace = next_base.ignore_trim_whitespace,
-                .io = self.modified_editor.clockIo(),
-                .maxComputationTimeMs = next_base.max_computation_time_ms,
-                .computeMoves = next_base.show_moves,
-            }, .None);
-        }
         self.width_based_layout.updateOptions(old, options);
         self.options_observable.set(options, null, null);
+        const side_by_side = self.width_based_layout.renderSideBySide(options, false, self.isSimpleDiff());
+        const next_base = if (self.owns_view_model) diff_view_model.Options.fromEditor(options, side_by_side) else self.view_model.options();
+        const needs_compute = !std.meta.eql(self.view_model.options(), next_base);
         if (!options.enable_split_view_resizing) self.sash.cancelDrag();
         if (!options.render_overview_ruler) self.overview.cancelDrag();
         if (old.accessibility_verbose != options.accessibility_verbose) try self.updateAriaLabels();
         self.original_editor.setReadOnly(!options.original_editable);
         self.modified_editor.setReadOnly(options.read_only);
         if (old.read_only != options.read_only) try self.gutter_toolbar.refreshMenus();
-        self.view_model.setOptions(next_base);
+        if (self.owns_view_model) self.view_model.setOptions(next_base);
         self.original_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);
         self.modified_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);
         self.zones.setRenderIndicators(options.render_indicators);
         try self.hide_unchanged.updateOptions(options);
-        const selected = if (computed) |diff| @as(?IDocumentDiff, diff) else result;
-        if (selected) |diff| {
+        if (self.owns_view_model) self.view_model.setHideUnchangedRegions(options.hide_unchanged_regions);
+        if (computed) |diff| {
             try self.view_model.applyComputedDiff(diff);
+        } else if (needs_compute and self.view_model.worker == null) {
+            try self.view_model.compute();
         } else {
             if (needs_compute) self.view_model.requestRecompute(0);
             self.zones.beginBatch();
             defer self.zones.endBatch();
-            if (old.hide_unchanged_regions != options.hide_unchanged_regions or old.hide_unchanged_regions_minimum_line_count != options.hide_unchanged_regions_minimum_line_count or old.hide_unchanged_regions_context_line_count != options.hide_unchanged_regions_context_line_count) {
-                try self.updateUnchangedRegions();
-            }
             try self.updateDiffDecorations();
         }
         self.layout(self.currentWidth(), self.currentHeight());
         try self.updateAccessibleViewerVisibility();
         return true;
-    }
-
-    fn updateUnchangedRegions(self: *Self) !void {
-        try self.view_model.initializeUnchangedRegions(self.currentOptions().hide_unchanged_regions, self.currentOptions().hide_unchanged_regions_minimum_line_count, self.currentOptions().hide_unchanged_regions_context_line_count);
     }
 
     fn updateDiffDecorations(self: *Self) !void {
@@ -1003,13 +979,9 @@ pub const DiffEditorWidget = struct {
             self.zones.endBatch();
             self.layout(self.currentWidth(), self.currentHeight());
         }
-        const compare = self.view_model.movedTextToCompare();
         try self.zones.replaceMappings(self.state().?.mappings);
-        try self.moved_blocks.setEnabled(false);
-        try self.updateUnchangedRegions();
+        try self.moved_blocks.onDiffChanged();
         try self.updateDiffDecorations();
-        try self.moved_blocks.setEnabled(self.showMoves());
-        if (self.showMoves()) self.view_model.setMovedTextToCompare(compare);
         if (self.current_change) |index| {
             if (index >= self.changeCount()) self.current_change = if (self.changeCount() > 0) self.changeCount() - 1 else null;
         }
@@ -1113,6 +1085,12 @@ pub const DiffEditorWidget = struct {
         var config = self.decorations.currentConfig();
         config.use_true_inline_view = self.useTrueInlineView();
         try self.decorations.setConfig(config, self.state().?, self.showMoves());
+        // The standalone view model observes this widget's derived showMoves.
+        // A multi-diff document owns a separate options instance.
+        if (self.owns_view_model and self.view_model.options().show_moves != self.showMoves()) {
+            self.view_model.setOptions(diff_view_model.Options.fromEditor(self.currentOptions(), self.sideBySide()));
+            self.view_model.requestRecompute(0);
+        }
     }
 
     pub fn attachWindow(self: *Self, window: *window_dispatch.Queue) void {
@@ -1235,6 +1213,9 @@ pub const DiffEditorWidget = struct {
     }
 
     fn isSimpleDiff(self: *Self) bool {
+        // initializeEmptyState provides a layout placeholder until the
+        // first worker publication. Smart mode uses the first real diff.
+        if (!self.hasModel() or self.view_model.regionsState() == null) return false;
         return self.width_based_layout.shouldRenderInlineViewInSmartMode(self.currentOptions(), self.state());
     }
 
@@ -1313,7 +1294,6 @@ pub const DiffEditorWidget = struct {
         const was_focused = self.focusedView().isFocused();
         _ = self.focusedView().setFocused(false);
         self.focused = side;
-        self.moved_blocks.setFocusedSide(side == .original);
         self.focusedView().focusEditor();
         if (was_focused) _ = self.focusedView().setFocused(true);
         self.on_did_change_focused_side.fire(side) catch {};

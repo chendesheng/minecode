@@ -56,15 +56,9 @@ pub const DocumentDiffItemViewModel = struct {
         return result;
     }
     fn computationOptions(options: Options) diff.Options {
-        return .{
-            .ignore_trim_whitespace = options.ignore_trim_whitespace,
-            .max_computation_time_ms = options.max_computation_time_ms,
-            .diff_algorithm = options.diff_algorithm,
-            .show_moves = options.show_moves,
-        };
-    }
-    fn regionOptions(options: Options) diff.UnchangedRegionOptions {
-        return .{ .enabled = options.hide_unchanged_regions, .minimum = options.hide_unchanged_regions_minimum_line_count, .context = options.hide_unchanged_regions_context_line_count };
+        // The item's DiffEditorOptions never receives a widget width. At
+        // its initial width (0) the automatic breakpoint selects inline.
+        return .fromEditor(options, options.render_side_by_side and !options.use_inline_view_when_space_is_limited);
     }
     fn getDocument(owner: *MultiDiffEditorViewModel, source: ?model.DiffItemSource, key: []const u8, side: []const u8) !*EditorDocument {
         if (source) |item| if (item.textModel) |document| {
@@ -134,7 +128,7 @@ pub const DocumentDiffItemViewModel = struct {
             self.is_focused_observable.destroy();
             self.last_template_data_observable.destroy();
         }
-        try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
+        self.diffEditorViewModel.setHideUnchangedRegions(options.hide_unchanged_regions);
         try self.diffEditorViewModel.startListening();
         if (owner.worker) |services| {
             try self.diffEditorViewModel.initializeEmptyState();
@@ -270,11 +264,8 @@ pub const DocumentDiffItemViewModel = struct {
         self.options = options;
         const next = computationOptions(options);
         const changed = !std.meta.eql(next, self.diffEditorViewModel.options());
-        if (self.diffEditorViewModel.mounted_view_count == 0) {
-            self.diffEditorViewModel.setOptions(next);
-            if (changed) self.diffEditorViewModel.requestRecompute(0);
-        }
-        try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
+        self.diffEditorViewModel.setOptions(next);
+        if (changed) self.diffEditorViewModel.requestRecompute(0);
         self.on_did_change_options.trigger(null, null);
     }
 };

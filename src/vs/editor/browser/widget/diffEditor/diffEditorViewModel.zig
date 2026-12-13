@@ -41,6 +41,21 @@ pub const Options = struct {
     max_computation_time_ms: i64 = 5000,
     diff_algorithm: DiffAlgorithmName = .advanced,
     show_moves: bool = false,
+    hide_unchanged_regions_minimum_line_count: usize = 3,
+    hide_unchanged_regions_context_line_count: usize = 3,
+
+    /// Inputs read by the compute-diff autorun. Enabling the controls
+    /// changes visibility independently of these computation inputs.
+    pub fn fromEditor(options: @import("diffEditorOptions.zig").Options, side_by_side: bool) Options {
+        return .{
+            .ignore_trim_whitespace = options.ignore_trim_whitespace,
+            .max_computation_time_ms = options.max_computation_time_ms,
+            .diff_algorithm = options.diff_algorithm,
+            .show_moves = options.show_moves and side_by_side,
+            .hide_unchanged_regions_minimum_line_count = options.hide_unchanged_regions_minimum_line_count,
+            .hide_unchanged_regions_context_line_count = options.hide_unchanged_regions_context_line_count,
+        };
+    }
 };
 
 pub const IDocumentDiff = doc_diff.IDocumentDiff;
@@ -201,8 +216,6 @@ pub const UnchangedRegion = struct {
     }
 };
 
-pub const UnchangedRegionOptions = struct { enabled: bool, minimum: usize, context: usize };
-
 /// Defers freeing a replaced diff state until the next publication, after the
 /// replacing transaction's observers have detached from it.
 const StateRetirement = struct {
@@ -280,9 +293,17 @@ const PublishDiff = struct {
     self: *DiffEditorViewModel,
     next: *DiffState,
 
+    compare: ?usize,
+
     fn run(context: *@This(), tx: ITransaction) anyerror!void {
-        context.self.state_observable.set(context.next, tx, null);
-        context.self.is_diff_up_to_date_observable.set(true, tx, null);
+        const model = context.self;
+        try model.updateUnchangedRegions(context.next, tx);
+        model.state_observable.set(context.next, tx, null);
+        model.is_diff_up_to_date_observable.set(true, tx, null);
+        model.moved_text_to_compare_observable.set(context.compare, tx, null);
+        model.active_moved_text_from_cursor_observable.set(null, tx, null);
+        model.hovered_moved_text_observable.set(null, tx, null);
+        model.diff_changed.trigger(tx, null);
     }
 };
 
@@ -303,7 +324,6 @@ pub const DiffEditorViewModel = struct {
     hovered_moved_text_observable: *observableModule.ObservableValue(?usize, void),
     active_moved_text_observable: *derivedModule.Derived(?usize, void, void),
     moved_text_context: *MovedTextContext,
-    computed_once: bool = false,
     is_diff_up_to_date_observable: *observableModule.ObservableValue(bool, void),
     worker: ?*Worker = null,
     cache: ?*diff_provider.Cache = null,
@@ -314,7 +334,6 @@ pub const DiffEditorViewModel = struct {
     last_compute_error: ?anyerror = null,
     // A virtualized diff item retains its model with no mounted widget.
     // Track the same region ranges in that interval as when a view is bound.
-    persistent_region_options: ?UnchangedRegionOptions = null,
     mounted_view_count: usize = 0,
 
     pub fn init(
@@ -553,48 +572,35 @@ pub const DiffEditorViewModel = struct {
         self.state_observable.set(state, null, null);
     }
 
-    pub fn setPersistentUnchangedRegionOptions(self: *DiffEditorViewModel, region_options: UnchangedRegionOptions) !void {
-        const changed = self.persistent_region_options == null or !std.meta.eql(self.persistent_region_options.?, region_options);
-        self.persistent_region_options = region_options;
-        if (changed and self.mounted_view_count == 0) try self.initializeUnchangedRegions(region_options.enabled, region_options.minimum, region_options.context);
+    /// The model owns the tracked ranges even when no editor is mounted.
+    /// Enabling or disabling the controls only changes their projection.
+    pub fn setHideUnchangedRegions(self: *DiffEditorViewModel, enabled: bool) void {
+        if (self.hideUnchangedRegions() == enabled) return;
+        if (!enabled) {
+            if (self.regionsState()) |state| for (state.regions) |*region| region.collapseAll();
+        }
+        self.hide_unchanged_regions_observable.set(enabled, null, null);
+        self.unchanged_regions_changed.trigger(null, .replaced);
     }
 
     pub fn applyComputedDiff(self: *DiffEditorViewModel, result: IDocumentDiff) !void {
-        const normalized = try self.normalizeDocumentDiff(result);
-        const previous = self.state_observable.get();
-        const previous_compare = if (self.moved_text_to_compare_observable.get()) |index|
-            if (previous) |state| if (index < state.moved_texts.len) state.moved_texts[index].lineRangeMapping.modified else null else null
-        else
-            null;
         const next = try self.allocator.create(DiffState);
         errdefer self.allocator.destroy(next);
-        next.* = normalized;
-        self.cancelPendingComputation();
-        var publish = PublishDiff{ .self = self, .next = next };
-        transactionModule.transaction(self.allocator, &publish, "DiffEditorViewModel.applyComputedDiff", PublishDiff.run) catch |err| {
-            var copy = next.*;
-            copy.deinit(self.allocator);
-            self.allocator.destroy(next);
-            return err;
-        };
-        self.computed_once = true;
-        self.moved_text_to_compare_observable.set(null, null, null);
-        self.active_moved_text_from_cursor_observable.set(null, null, null);
-        self.hovered_moved_text_observable.set(null, null, null);
-        if (previous_compare) |range| {
-            for (normalized.moved_texts, 0..) |move, index| {
-                if (move.lineRangeMapping.modified.intersect(range) != null) {
-                    self.moved_text_to_compare_observable.set(index, null, null);
+        next.* = try self.normalizeDocumentDiff(result);
+        errdefer next.deinit(self.allocator);
+        var compare: ?usize = null;
+        if (self.movedTextToCompare()) |index| {
+            const previous = self.stateRef().?.moved_texts[index].lineRangeMapping.modified;
+            for (next.moved_texts, 0..) |move, i| {
+                if (move.lineRangeMapping.modified.intersect(previous) != null) {
+                    compare = i;
                     break;
                 }
             }
         }
-        if (self.mounted_view_count == 0) {
-            if (self.persistent_region_options) |persistent_options| try self.initializeUnchangedRegions(persistent_options.enabled, persistent_options.minimum, persistent_options.context);
-        }
-        // Keep the old mapping allocation alive until the synchronous
-        // derived consumers have installed the new state.
-        self.diff_changed.trigger(null, null);
+        self.cancelPendingComputation();
+        var publish = PublishDiff{ .self = self, .next = next, .compare = compare };
+        try transactionModule.transaction(self.allocator, &publish, "DiffEditorViewModel.applyComputedDiff", PublishDiff.run);
     }
 
     pub fn movedTextToCompare(self: *const DiffEditorViewModel) ?usize {
@@ -639,21 +645,16 @@ pub const DiffEditorViewModel = struct {
         return &.{};
     }
 
-    pub fn initializeUnchangedRegions(self: *DiffEditorViewModel, enabled: bool, minimum: usize, context: usize) !void {
-        const state = self.stateRef() orelse return;
+    fn updateUnchangedRegions(self: *DiffEditorViewModel, state: *const DiffState, tx: ITransaction) !void {
+        const settings = self.options();
         const changes = try self.allocator.alloc(range_mapping.LineRangeMapping, state.mappings.len);
         defer self.allocator.free(changes);
         for (state.mappings, changes) |mapping, *change| change.* = mapping.line_range_mapping.toLineRangeMapping();
-        // The upstream model tracks regions even while the option is off;
-        // only its public unchangedRegions projection becomes empty.
-        const was_enabled = self.hideUnchangedRegions();
-        if (was_enabled and !enabled) {
-            if (self.regionsState()) |regions_state| for (regions_state.regions) |*region| region.collapseAll();
-        }
-        self.hide_unchanged_regions_observable.set(enabled, null, null);
-        const regions = try UnchangedRegion.fromDiffs(self.allocator, changes, self.model.original.getLineCount(), self.model.modified.getLineCount(), minimum, context);
+        const regions = try UnchangedRegion.fromDiffs(self.allocator, changes, self.model.original.getLineCount(), self.model.modified.getLineCount(), settings.hide_unchanged_regions_minimum_line_count, settings.hide_unchanged_regions_context_line_count);
         defer self.allocator.free(regions);
-        const visible = if (self.regionsState()) |old_state| if (old_state.regions.len > 0) try self.previousVisibleRegions() else null else null;
+        // An empty previous collection means all lines were visible. Only
+        // the first diff has no visibility information to carry forward.
+        const visible = if (self.regionsState() != null) try self.previousVisibleRegions() else null;
         defer if (visible) |ranges| self.allocator.free(ranges);
         var restored: std.ArrayList(UnchangedRegion) = .empty;
         defer restored.deinit(self.allocator);
@@ -669,11 +670,9 @@ pub const DiffEditorViewModel = struct {
                 try restored.appendSlice(self.allocator, restored_regions);
             } else try restored.append(self.allocator, region.*);
         }
-        const new_regions = try restored.toOwnedSlice(self.allocator);
-        try self.trackRegions(new_regions);
-        self.allocator.free(new_regions);
-        _ = try self.collapseTouchingUnchangedRanges();
-        if (enabled or was_enabled) self.unchanged_regions_changed.trigger(null, .replaced);
+        try self.trackRegions(restored.items, tx);
+        _ = try self.collapseTouchingUnchangedRanges(tx);
+        if (self.hideUnchangedRegions()) self.unchanged_regions_changed.trigger(tx, .replaced);
     }
 
     fn previousVisibleRegions(self: *DiffEditorViewModel) ![]range_mapping.LineRangeMapping {
@@ -687,10 +686,11 @@ pub const DiffEditorViewModel = struct {
             const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(state.modified_decoration_ids[index]) orelse continue);
             var region: UnchangedRegion = .{ .original_line_number = original.startLineNumber, .modified_line_number = modified.startLineNumber, .line_count = original.length() };
             region.setState(old.visible_line_count_top, old.visible_line_count_bottom);
+            // filterWithPrevious compares adjacent inputs, including a rejected predecessor.
+            defer previous = region;
             if (previous) |before| {
                 if (region.original_line_number < before.original_line_number + before.line_count or region.modified_line_number < before.modified_line_number + before.line_count) continue;
             }
-            previous = region;
             try hidden.append(self.allocator, .{ .original = region.getHiddenOriginalRange(), .modified = region.getHiddenModifiedRange() });
         }
         const clipped = try range_mapping.LineRangeMapping.clip(self.allocator, hidden.items, LineRange.ofLength(1, self.model.original.getLineCount()), LineRange.ofLength(1, self.model.modified.getLineCount()));
@@ -698,7 +698,7 @@ pub const DiffEditorViewModel = struct {
         return range_mapping.LineRangeMapping.inverse(self.allocator, clipped, self.model.original.getLineCount(), self.model.modified.getLineCount());
     }
 
-    fn trackRegions(self: *DiffEditorViewModel, regions: []const UnchangedRegion) !void {
+    fn trackRegions(self: *DiffEditorViewModel, regions: []const UnchangedRegion, tx: ?ITransaction) !void {
         const original = try self.allocator.alloc(model_mod.ModelDeltaDecoration, regions.len);
         defer self.allocator.free(original);
         const modified = try self.allocator.alloc(model_mod.ModelDeltaDecoration, regions.len);
@@ -718,7 +718,7 @@ pub const DiffEditorViewModel = struct {
         errdefer self.allocator.free(regions_copy);
         const next = try self.allocator.create(UnchangedRegionsState);
         next.* = .{ .regions = regions_copy, .original_decoration_ids = original_ids, .modified_decoration_ids = modified_ids };
-        self.regions_observable.set(next, null, null);
+        self.regions_observable.set(next, tx, null);
     }
 
     fn clearRegionDecorations(self: *DiffEditorViewModel) void {
@@ -750,7 +750,7 @@ pub const DiffEditorViewModel = struct {
 
     /// Merge adjacent hidden ranges using their model-tracked coordinates.
     /// A disclosure drag retains its own region until the gesture ends.
-    fn collapseTouchingUnchangedRanges(self: *DiffEditorViewModel) !bool {
+    fn collapseTouchingUnchangedRanges(self: *DiffEditorViewModel, tx: ?ITransaction) !bool {
         const state = self.regionsState() orelse return false;
         if (state.regions.len < 2) return false;
         for (state.regions) |region| if (region.is_dragged != null) return false;
@@ -775,15 +775,12 @@ pub const DiffEditorViewModel = struct {
             try updated.append(self.allocator, region);
         }
         if (!changed) return false;
-        const replacement = try updated.toOwnedSlice(self.allocator);
-        errdefer self.allocator.free(replacement);
-        try self.trackRegions(replacement);
-        self.allocator.free(replacement);
+        try self.trackRegions(updated.items, tx);
         return true;
     }
 
     pub fn notifyUnchangedRegions(self: *DiffEditorViewModel) !void {
-        const replaced = try self.collapseTouchingUnchangedRanges();
+        const replaced = try self.collapseTouchingUnchangedRanges(null);
         if (self.hideUnchangedRegions()) self.unchanged_regions_changed.trigger(null, if (replaced) .replaced else .visibility);
     }
 
@@ -860,7 +857,7 @@ pub const DiffEditorViewModel = struct {
 
         // The caller still owns the raw diff and frees it with
         // `deinitDiff`, so the moved texts are cloned rather than moved.
-        const moves = try self.cloneMovedTexts(diff.moves);
+        const moves = try self.cloneMovedTexts(if (self.options().show_moves) diff.moves else &.{});
         return DiffState{
             .mappings = mappings,
             .moved_texts = moves,
@@ -1001,13 +998,13 @@ test "diffEditorViewModel: adjacent tracked hidden ranges merge after drag finis
     defer modified.deinit();
     var model = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer model.deinit();
-    model.hide_unchanged_regions_observable.set(true, null, null);
+    model.setHideUnchangedRegions(true);
     const regions = try allocator.dupe(UnchangedRegion, &.{
         .{ .original_line_number = 1, .modified_line_number = 1, .line_count = 2, .is_dragged = .top },
         .{ .original_line_number = 3, .modified_line_number = 3, .line_count = 3 },
     });
     defer allocator.free(regions);
-    try model.trackRegions(regions);
+    try model.trackRegions(regions, null);
     try model.notifyUnchangedRegions();
     try std.testing.expectEqual(@as(usize, 2), model.unchangedRegions().len);
     model.regionsState().?.regions[0].is_dragged = null;
