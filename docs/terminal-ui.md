@@ -1171,7 +1171,8 @@ probes the terminal for kitty graphics after entering raw mode. A failed
 download keeps the alt text.
 
 `zig build ui-example-markdown` shows the Quick Open shortcuts with local
-SVG icons, link labels and inline code. The gallery hosts the same scene.
+SVG icons, link labels and inline code. Task rows pair a disabled
+`input type="checkbox"` with a selectable label. The gallery hosts the same scene.
 Both runners derive cell size from the terminal's pixel and grid dimensions
 on startup and resize. The document's measured height sets the scroll range.
 Without graphics support the platform names and shortcuts remain visible.

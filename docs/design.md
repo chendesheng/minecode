@@ -2884,6 +2884,11 @@ duplicate it.
   tabs expand to four spaces. MDX, math and frontmatter are disabled; command
   URI activation requires the upstream trusted Markdown contract and is not
   enabled here.
+- Markdown task markers and HTML checkbox inputs carry their checked state
+  through wrapping and mount as disabled `input type="checkbox"` elements.
+  This mirrors `marked`'s `Renderer.checkbox` and the input handling in
+  `markdownRenderer.ts`. The UI's default glyph supplies the cell width and
+  plain-text projection. Literal brackets in text and code stay unchanged.
 - Raw HTML is rendered from the sanitized tag set instead of dropped. The
   renderer parses each `.html` fragment with the terminal `html.zig` parser and
   maps VS Code's `basicMarkupHtmlTags` list (plus checkbox `input`s) onto its
@@ -2893,7 +2898,7 @@ duplicate it.
   `mark` the browser yellow, `del`/`s`/`strike` strikethrough, `ins`/`u`
   underline, `small` dim, `q` typographic quotes, `a href` the Markdown link
   style and destination metadata, `img` the image/alt path, `br` a row break,
-  checkbox inputs `[x]`/`[ ]`, and `ruby` its base text. Block tags reuse the
+  and `ruby` its base text. Block tags reuse the
   existing layout primitives: `p`/`div`/semantic containers as paragraphs,
   `h1`–`h6` headings with the `id` anchor, `hr`, `blockquote`, `pre`,
   `ul`/`ol`/`li`, `dl`/`dt`/`dd`, `details`/`summary` (always expanded), and

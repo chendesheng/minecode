@@ -592,8 +592,7 @@ fn buildRenderedMarker(
             var link_node: ?*ui.Node = null;
             for (wrapped) |span| {
                 if (span.text.len == 0) continue;
-                const text = try doc.createText(span.text);
-                try text.setStyle(span.style);
+                const text = try span.createNode(doc);
                 if (span.link != null and state.opener != null) {
                     const target = span.link.?;
                     const same_link = if (previous_link) |last| std.mem.eql(u8, last, target) else false;

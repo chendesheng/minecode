@@ -764,7 +764,7 @@ pub const SettingsEditor2 = struct {
             const link = self.clearFiltersRect();
             const message = if (link != null and link.?.y == start) no_results ++ " - " else no_results;
             try addText(self.body.?, 1, start, self.width -| 1, message, .{ .color = fg });
-            if (link) |pos| try addTextWithClass(self.body.?, pos.x, pos.y, @min(clear_filters.len, self.width -| pos.x), clear_filters, .{
+            if (link) |pos| try addTextWithClass(self.body.?, pos.x, pos.y, @min(clear_filters.len, self.width -| pos.x), .{ .text = clear_filters }, .{
                 .color = self.themeColor("textLink.foreground", .{ 55, 148, 255 }),
                 .bold = self.focus == .tree,
             }, .clear_search_filters);
@@ -1919,10 +1919,10 @@ pub const SettingsEditor2 = struct {
 };
 
 fn addText(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style) !void {
-    try addTextWithClass(parent, x, y, width, text, style, null);
+    try addTextWithClass(parent, x, y, width, .{ .text = text }, style, null);
 }
 
-fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style, class: ?settingsCss.Class) !void {
+fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, span: markdown.Span, style: ui.Style, class: ?settingsCss.Class) !void {
     const doc = parent.document;
     const node = try doc.createElement(.div);
     if (class) |id| try node.addClass(id);
@@ -1942,7 +1942,7 @@ fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, text: []
         .underline = style.underline,
         .dim = style.dim,
     });
-    if (text.len > 0) _ = try node.appendChild(try doc.createText(text));
+    if (span.text.len > 0) _ = try node.appendChild(try span.createNode(doc));
     _ = try parent.appendChild(node);
 }
 
@@ -1954,7 +1954,7 @@ fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const m
         const cells = doc.measureText(span.text);
         var style = span.style;
         style.color = style.color orelse fg;
-        try addTextWithClass(parent, x + column, y, @min(width - column, cells), span.text, style, class);
+        try addTextWithClass(parent, x + column, y, @min(width - column, cells), span, style, class);
         column += cells;
     }
 }

@@ -204,9 +204,7 @@ pub const SuggestWidget = struct {
             const row = try doc.createElement(.div);
             try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
             for (line.spans) |span| {
-                const text = try doc.createText(span.text);
-                try text.setStyle(span.style);
-                _ = try row.appendChild(text);
+                _ = try row.appendChild(try span.createNode(doc));
             }
             try ui.text_selection.markRow(row);
             _ = try panel.appendChild(row);

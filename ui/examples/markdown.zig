@@ -195,8 +195,8 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node, row_width: us
 
     try addTextRow(doc, content, 1, "• first item", .{ .color = text_color });
     try addTextRow(doc, content, 0, "  • nested item", .{ .color = text_color });
-    try addTextRow(doc, content, 0, "[x] done", .{ .color = text_color });
-    try addTextRow(doc, content, 0, "[ ] todo", .{ .color = dim });
+    try addTaskRow(doc, content, true, "done");
+    try addTaskRow(doc, content, false, "todo");
 
     row = try addRow(doc, content, 1);
     try addRun(row, "│ ", .{ .color = rule_color, .dim = true });
@@ -262,6 +262,24 @@ fn addRun(row: *ui.Node, text: []const u8, style: ui.Style) !void {
 fn addTextRow(doc: *ui.Document, parent: *ui.Node, gap: usize, text: []const u8, style: ui.Style) !void {
     const row = try addRow(doc, parent, gap);
     try addRun(row, text, style);
+}
+
+fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const u8) !void {
+    const row = try addRow(doc, parent, 0);
+    const color = if (checked) text_color else dim;
+    const input = try doc.createElement(.input);
+    try input.setAttribute("type", "checkbox");
+    if (checked) try input.setAttribute("checked", "");
+    try input.setDisabled(true);
+    try input.setStyle(.{
+        .display = .inline_,
+        .color = color,
+        .margin = .{ .right = .{ .cells = 1 } },
+        .user_select = .none,
+        .pointer = .default,
+    });
+    _ = try row.appendChild(input);
+    try addRun(row, label, .{ .color = color });
 }
 
 fn addCodeRow(doc: *ui.Document, parent: *ui.Node, gap: usize, text: []const u8) !void {
@@ -333,6 +351,31 @@ fn expectDrag(window: *ui.Window, x: usize, y: usize, end_x: usize, end_y: usize
     const value = try ui.text_selection.copy(scope, doc.text_selection.selection, std.testing.allocator);
     defer std.testing.allocator.free(value);
     try std.testing.expectEqualStrings(expected, value);
+}
+
+test "Markdown tasks use disabled checkbox inputs with selectable labels" {
+    const allocator = std.testing.allocator;
+    const example = try markdownExample(allocator);
+    defer example.deinit.?(example.context);
+    var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 26 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    try example.build(example.context, doc, root, .{ .width = doc.cols, .height = doc.rows });
+    try window.paintFrame();
+
+    const grid = window.grid();
+    const first = std.mem.indexOfScalar(u32, grid.cluster, '☑') orelse return error.MissingCheckbox;
+    const x = first % grid.cols;
+    const y = first / grid.cols;
+    for ([_]bool{ true, false }, 0..) |checked, offset| {
+        const input = (try window.elementFromPoint(x, y + offset)) orelse return error.MissingInput;
+        try std.testing.expect(input.isCheckbox());
+        try std.testing.expect(input.isDisabled());
+        try std.testing.expectEqual(checked, input.isChecked());
+    }
+    try expectDrag(&window, x + 2, y, x + 6, y + 1, "done\ntodo");
 }
 
 test "Markdown selection spans styled runs, wrapped text and separate paragraphs" {

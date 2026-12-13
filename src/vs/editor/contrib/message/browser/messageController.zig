@@ -182,7 +182,10 @@ pub const MessageController = struct {
             for (parsed.lines) |line| {
                 const row = try doc.createElement(.div);
                 try row.setStyle(.{ .white_space = .pre, .height = .{ .cells = 1 } });
-                for (line.spans) |span| _ = try row.appendChild(try doc.createText(span.text));
+                for (line.spans) |span| {
+                    const plain = markdown.Span{ .text = span.text, .checkbox = span.checkbox };
+                    _ = try row.appendChild(try plain.createNode(doc));
+                }
                 _ = try content.appendChild(row);
             }
         } else {

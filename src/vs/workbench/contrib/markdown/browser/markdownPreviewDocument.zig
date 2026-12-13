@@ -401,7 +401,7 @@ fn appendInlineRows(
             switch (segment.kind) {
                 .text => {
                     if (segment.text.len != 0) {
-                        try projected.append(allocator, .{ .text = segment.text, .style = span.style, .link = span.link, .is_code = span.is_code });
+                        try projected.append(allocator, .{ .text = segment.text, .style = span.style, .link = span.link, .is_code = span.is_code, .checkbox = span.checkbox });
                         if (span.link) |href| {
                             if (href.len != 0) try links.append(.{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
                         }

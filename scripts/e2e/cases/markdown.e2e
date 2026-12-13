@@ -9,7 +9,8 @@ Target body line.
 
 Arrived at destination.
 
-[Release notes](https://example.org/releases?from=README&view=full#latest)
+- [x] [Release notes](https://example.org/releases?from=README&view=full#latest)
+- [ ] Document the `[x]` marker
 
 ## License
 
@@ -297,8 +298,14 @@ click ltrb=[71,4,,], text="Jump to Target"
 expect-all
     expect screen(:2) "Preview README.md"
     expect screen(ltrb=[71,4,,]) "Arrived at destination."
+    expect screen(ltrb=[71,4,,]) "☑ Release notes"
+    expect screen(ltrb=[71,4,,]) "☐ Document the [x] marker"
     expect screen(ltrb=[,4,68,]) "# Guide Title"
 end
+
+# The task control stays read-only and its label remains a link.
+click ltrb=[71,4,,], text="☑"
+expect screen(ltrb=[71,4,,]) "☑ Release notes"
 
 # An external click sends the whole URL to the desktop opener.
 click ltrb=[71,4,,], text="Release notes"

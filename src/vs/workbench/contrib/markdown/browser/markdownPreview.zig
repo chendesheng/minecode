@@ -1042,15 +1042,11 @@ fn appendSpans(doc: *ui.Document, parent: *ui.Node, spans: []const markdown.Span
             // run keeps its span paint style unchanged.
             const link = try doc.createElement(.span);
             try link.setStyle(.{ .display = .inline_, .pointer = .pointer });
-            const text = try doc.createText(span.text);
-            try text.setStyle(span.style);
-            _ = try link.appendChild(text);
+            _ = try link.appendChild(try span.createNode(doc));
             _ = try parent.appendChild(link);
             continue;
         }
-        const text = try doc.createText(span.text);
-        try text.setStyle(span.style);
-        _ = try parent.appendChild(text);
+        _ = try parent.appendChild(try span.createNode(doc));
     }
 }
 
@@ -1218,6 +1214,36 @@ fn mermanAvailableForTest() bool {
     }) catch return false;
     const term = child.wait(std.testing.io) catch return false;
     return term == .exited and term.exited == 0;
+}
+
+test "markdownPreview: task inputs survive wrapping and inline images" {
+    const allocator = std.testing.allocator;
+    var content = try markdown.parseDocument(allocator, std.testing.io,
+        \\- [x] [done](https://example.org) today
+        \\- [ ] ![icon](icon.png) todo
+    , .{});
+    defer content.deinit();
+    var layout = try preview_doc.build(allocator, &content, 10, .{ .images = &.{
+        .{ .url = "icon.png", .width = 8, .height = 16 },
+    } });
+    defer layout.deinit();
+    try std.testing.expectEqual(3, layout.rowCount());
+    try std.testing.expectEqualStrings("https://example.org", layout.linkAt(0, 2) orelse return error.MissingLink);
+    try std.testing.expectEqual(1, layout.images.len);
+    try std.testing.expectEqual(2, layout.images[0].col);
+    const continuation = try layout.rowText(allocator, 1);
+    defer allocator.free(continuation);
+    try std.testing.expectEqualStrings("  today", continuation);
+
+    var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer doc.deinit();
+    for ([_]usize{ 0, 2 }) |index| {
+        const row = try doc.createElement(.div);
+        try appendSpans(&doc, row, layout.rows[index].spans);
+        const checkbox = row.firstChild().?;
+        try std.testing.expect(checkbox.isCheckbox() and checkbox.isDisabled());
+        try std.testing.expectEqual(index == 0, checkbox.isChecked());
+    }
 }
 
 test "markdownPreview: links request the pointer shape" {

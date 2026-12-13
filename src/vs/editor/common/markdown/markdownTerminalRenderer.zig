@@ -20,6 +20,9 @@
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as inline `img`
 //!    elements with pixel dimensions resolved at the terminal boundary;
+//!  * task markers mount as disabled checkbox inputs, as in marked's
+//!    Renderer.checkbox and markdownRenderer.ts. Their terminal glyphs
+//!    also supply the cell width and plain text for row projections;
 //!  * tables render as box-drawing grids; a cell wraps within its column at
 //!    browser break opportunities, and a word that cannot fit ends in the
 //!    shared text-overflow marker. The hover caps columns because it does not
@@ -51,7 +54,7 @@ const ui = @import("ui");
 const markdown = @import("markdown");
 const html = @import("html.zig");
 const base_color = @import("../../../base/common/color.zig");
-const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
+const GraphemeIterator = @import("../../../base/common/graphemeBreak.zig").GraphemeIterator;
 const IState = @import("../languages.zig").IState;
 const languages = @import("../languages.zig");
 const NullState = @import("../languages/nullTokenize.zig").NullState;
@@ -140,6 +143,27 @@ pub const Span = struct {
     /// Present on document-mode image spans. The preview document layout
     /// replaces the alt text with an atomic inline when the file is displayable.
     image: ?Image = null,
+    /// Only parsed task markers and HTML checkbox inputs carry this state.
+    checkbox: ?bool = null,
+
+    fn checkboxInput(checked: bool, style: ui.Style) Span {
+        const glyphs = ui.dom.CheckboxGlyphs{};
+        return .{ .text = if (checked) glyphs.checked else glyphs.unchecked, .style = style, .checkbox = checked };
+    }
+
+    pub fn createNode(self: Span, doc: *ui.Document) !*ui.Node {
+        if (self.checkbox) |checked| {
+            const input = try doc.createElement(.input);
+            try input.setAttribute("type", "checkbox");
+            if (checked) try input.setAttribute("checked", "");
+            try input.setDisabled(true);
+            try input.setStyle(self.style.merge(.{ .display = .inline_, .user_select = .none, .pointer = .default }));
+            return input;
+        }
+        const text = try doc.createText(self.text);
+        try text.setStyle(self.style);
+        return text;
+    }
 };
 
 pub const Mode = enum { hover, document };
@@ -555,22 +579,6 @@ fn makeLine(
         .text_align = ctx.html_block.text_align orelse .left,
         .background = ctx.html_block.background,
     };
-}
-
-fn prependSpan(allocator: Allocator, line: *Line, text: []const u8, style: ui.Style) !void {
-    if (text.len == 0) return;
-    const spans = try allocator.alloc(Span, line.spans.len + 1);
-    spans[0] = .{ .text = text, .style = style };
-    @memcpy(spans[1..], line.spans);
-    line.spans = spans;
-}
-
-fn prependContinuation(allocator: Allocator, line: *Line, text: []const u8, style: ui.Style) !void {
-    if (text.len == 0) return;
-    const spans = try allocator.alloc(Span, line.continuation.len + 1);
-    spans[0] = .{ .text = text, .style = style };
-    @memcpy(spans[1..], line.continuation);
-    line.continuation = spans;
 }
 
 fn spaces(allocator: Allocator, count: usize) ![]const u8 {
@@ -991,58 +999,54 @@ fn renderList(
 
         const item_block = nextBlock(ctx, item, .list_item, depth + 1);
         const item_ctx = ctx.withBlock(item_block);
-        const item_data = item.data.list_item;
-        const marker: []const u8 = if (item_data.checked) |checked|
-            (if (checked) "[x] " else "[ ] ")
-        else if (list.ordered)
-            try std.fmt.allocPrint(allocator, "{d}. ", .{(list.start orelse 1) + item_index})
-        else
-            "• ";
-        const marker_width = textWidth(marker);
-        const marker_style = ui.Style{ .color = text_color };
-
         var item_lines: std.ArrayList(Line) = .empty;
         try renderBlocks(allocator, &item_lines, definitions, item, ctx, list.spread, depth + 1);
         for (item_lines.items) |*line| {
             if (line.block.id == 0) line.block = item_block;
         }
 
-        if (item_lines.items.len == 0) {
-            const spans = try allocator.alloc(Span, 1);
-            spans[0] = .{ .text = marker, .style = marker_style };
-            try out.append(allocator, try makeLine(allocator, item_ctx, spans, marker_width, false, false));
-            item_index += 1;
-            continue;
-        }
-
-        const marker_spaces = try spaces(allocator, marker_width);
         const first_is_list = item.first_child != null and item.first_child.?.data == .list;
-        if (first_is_list) {
-            // A list item may start directly with a nested list. Put the outer
-            // marker on its own line so the nested marker is not doubled.
-            const marker_spans = try allocator.alloc(Span, 1);
-            marker_spans[0] = .{ .text = marker, .style = marker_style };
-            try out.append(allocator, try makeLine(allocator, item_ctx, marker_spans, marker_width, false, false));
-            for (item_lines.items) |*line| {
-                try prependSpan(allocator, line, marker_spaces, .{});
-                try prependContinuation(allocator, line, marker_spaces, .{});
-                line.indent += marker_width;
-            }
-        } else {
-            for (item_lines.items, 0..) |*line, line_index| {
-                if (line_index == 0) {
-                    try prependSpan(allocator, line, marker, marker_style);
-                } else {
-                    try prependSpan(allocator, line, marker_spaces, .{});
-                }
-                try prependContinuation(allocator, line, marker_spaces, .{});
-                line.indent += marker_width;
-            }
-        }
-
-        try out.appendSlice(allocator, item_lines.items);
+        const number: ?usize = if (list.ordered) (list.start orelse 1) + item_index else null;
+        try appendListItem(allocator, out, item_ctx, item_lines.items, item.data.list_item.checked, number, first_is_list);
         item_index += 1;
     }
+}
+
+/// Keep the marker and continuation prefixes paired, including when the
+/// preview lays out a task label containing an inline image.
+fn appendListItem(
+    allocator: Allocator,
+    out: *std.ArrayList(Line),
+    ctx: Context,
+    lines: []Line,
+    checked: ?bool,
+    number: ?usize,
+    first_is_list: bool,
+) RenderError!void {
+    const style = ui.Style{ .color = text_color };
+    const gap = Span{ .text = " " };
+    const marker: []const Span = if (checked) |state|
+        &.{ Span.checkboxInput(state, style), gap }
+    else
+        &.{.{ .text = if (number) |n| try std.fmt.allocPrint(allocator, "{d}. ", .{n}) else "• ", .style = style }};
+    const width = spansWidth(marker);
+    // When the first child is a nested list the outer marker needs its own row.
+    if (lines.len == 0 or first_is_list) {
+        try out.append(allocator, try makeLine(allocator, ctx, marker, width, false, false));
+        if (lines.len == 0) return;
+    }
+
+    const padding: []const Span = if (checked != null)
+        &.{ gap, gap }
+    else
+        &.{.{ .text = try spaces(allocator, width) }};
+    for (lines, 0..) |*line, index| {
+        const prefix = if (index == 0 and !first_is_list) marker else padding;
+        line.spans = try std.mem.concat(allocator, Span, &.{ prefix, line.spans });
+        line.continuation = try std.mem.concat(allocator, Span, &.{ padding, line.continuation });
+        line.indent += width;
+    }
+    try out.appendSlice(allocator, lines);
 }
 
 fn renderFootnoteDefinition(
@@ -1430,7 +1434,7 @@ fn sliceCellSpans(allocator: Allocator, spans: []const Span, line_start: usize, 
         const text = span.text[local_start..local_end];
         const value = if (span_end >= line_end) trimTrailingSpaces(text) else text;
         if (value.len == 0) continue;
-        try out.append(allocator, .{ .text = value, .style = span.style, .link = span.link });
+        try out.append(allocator, .{ .text = value, .style = span.style, .link = span.link, .checkbox = span.checkbox });
     }
     return try out.toOwnedSlice(allocator);
 }
@@ -1527,7 +1531,7 @@ fn rowSpans(
         for (clipped) |span| {
             var style = span.style;
             if (header) style.bold = true;
-            try spans.append(allocator, .{ .text = span.text, .style = style, .link = span.link });
+            try spans.append(allocator, .{ .text = span.text, .style = style, .link = span.link, .checkbox = span.checkbox });
         }
         if (truncated) {
             try spans.append(allocator, .{
@@ -1556,7 +1560,7 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
         const take = splitAtWidth(span.text, remaining);
         if (take == 0) break;
         if (take < span.text.len) {
-            try result.append(allocator, .{ .text = span.text[0..take], .style = span.style, .link = span.link });
+            try result.append(allocator, .{ .text = span.text[0..take], .style = span.style, .link = span.link, .checkbox = span.checkbox });
             break;
         }
         try result.append(allocator, span);
@@ -1983,10 +1987,6 @@ fn isCheckboxInput(element: *const html.Element) bool {
     return std.ascii.eqlIgnoreCase(kind, "checkbox");
 }
 
-fn checkboxText(element: *const html.Element) []const u8 {
-    return if (element.hasAttribute("checked")) "[x] " else "[ ] ";
-}
-
 fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed: ParsedStyle) ui.Style {
     var style = toUiStyle(parsed);
     switch (element.tag) {
@@ -2103,8 +2103,9 @@ fn renderHtmlInlineElement(
             return;
         },
         .input => {
-            if (isCheckboxInput(element)) {
-                try builder.appendHtmlText(checkboxText(element), style);
+            if (isCheckboxInput(element) and builder.hiddenDepth() == 0) {
+                try builder.spans.append(allocator, Span.checkboxInput(element.hasAttribute("checked"), style.merge(builder.htmlStyle())));
+                builder.suppress_space = false;
             }
             return;
         },
@@ -2529,18 +2530,13 @@ fn renderHtmlPre(
     }
 }
 
-fn checkboxMarker(element: *const html.Element) ?[]const u8 {
-    for (element.children.items) |child| switch (child) {
-        .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) return null,
-        .element => |inner| return if (isCheckboxInput(inner)) checkboxText(inner) else null,
-    };
-    return null;
-}
-
-fn checkboxChildIndex(element: *const html.Element) ?usize {
+fn checkboxMarker(element: *const html.Element) ?struct { index: usize, checked: bool } {
     for (element.children.items, 0..) |child, index| switch (child) {
         .text => |text| if (std.mem.trim(u8, text, " \t\r\n").len > 0) return null,
-        .element => |inner| return if (isCheckboxInput(inner)) index else null,
+        .element => |inner| return if (isCheckboxInput(inner))
+            .{ .index = index, .checked = inner.hasAttribute("checked") }
+        else
+            null,
     };
     return null;
 }
@@ -2570,42 +2566,18 @@ fn renderHtmlList(
             continue;
         }
         item_index += 1;
-        var marker: []const u8 = if (ordered)
-            try std.fmt.allocPrint(allocator, "{d}. ", .{start_number + item_index - 1})
-        else
-            "• ";
-        var nodes = item.children.items;
-        if (checkboxMarker(item)) |checkbox| {
-            marker = checkbox;
-            if (checkboxChildIndex(item)) |index| {
-                const filtered = try allocator.alloc(html.Node, nodes.len - 1);
-                @memcpy(filtered[0..index], nodes[0..index]);
-                @memcpy(filtered[index..], nodes[index + 1 ..]);
-                nodes = filtered;
-            }
-        }
+        const checkbox = checkboxMarker(item);
+        // Only whitespace can precede the first checkbox in a list item.
+        const nodes = if (checkbox) |input| item.children.items[input.index + 1 ..] else item.children.items;
 
         const item_block = htmlBlockInfo(ctx, node, raw, item, .list_item, null, depth);
         const item_ctx = ctx.withBlock(item_block).withHtmlBlock(htmlContainerStyle(ctx, item));
         var item_lines: std.ArrayList(Line) = .empty;
         try renderHtmlNodes(allocator, &item_lines, nodes, item_ctx, node, raw, depth + 1);
 
-        const marker_width = textWidth(marker);
-        const marker_style = ui.Style{ .color = text_color };
-        if (item_lines.items.len == 0) {
-            const spans = try allocator.alloc(Span, 1);
-            spans[0] = .{ .text = marker, .style = marker_style };
-            try out.append(allocator, try makeLine(allocator, item_ctx, spans, marker_width, false, false));
-            emitted += 1;
-            continue;
-        }
-        const marker_spaces = try spaces(allocator, marker_width);
-        for (item_lines.items, 0..) |*line, line_index| {
-            try prependSpan(allocator, line, if (line_index == 0) marker else marker_spaces, marker_style);
-            try prependContinuation(allocator, line, marker_spaces, .{});
-            line.indent += marker_width;
-        }
-        try out.appendSlice(allocator, item_lines.items);
+        const number: ?usize = if (ordered) start_number + item_index - 1 else null;
+        const checked = if (checkbox) |input| input.checked else null;
+        try appendListItem(allocator, out, item_ctx, item_lines.items, checked, number, false);
         emitted += 1;
     }
 }
@@ -3006,40 +2978,27 @@ fn flattenText(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), node:
     }
 }
 
-pub fn textWidth(text: []const u8) usize {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        width += CursorColumns.nextVisibleColumn(decoded.cp, 0, 1);
-        offset += decoded.len;
-    }
-    return width;
-}
+/// Use the painter's cell widths for wrapping, link hits and indentation.
+/// The editor's approximate emoji ranges count both checkbox glyphs twice.
+pub const textWidth = ui.text.width;
 
 /// Byte offset of the largest prefix of `text` that fits in `width` cells.
 pub fn splitAtWidth(text: []const u8, width: usize) usize {
-    var offset: usize = 0;
+    var iterator = GraphemeIterator.init(text);
     var cells: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const next = CursorColumns.nextVisibleColumn(decoded.cp, cells, 1);
-        if (next > width) break;
-        cells = next;
-        offset += decoded.len;
+    while (!iterator.eol()) {
+        const start = iterator.offset;
+        if (iterator.nextGraphemeLength() == 0) return start;
+        cells += textWidth(text[start..iterator.offset]);
+        if (cells > width) return start;
     }
-    return offset;
+    return iterator.offset;
 }
 
 const Token = struct {
-    text: []const u8,
-    style: ui.Style,
+    span: Span,
     width: usize,
-    is_space: bool = false,
-    is_code: bool = false,
-    link: ?[]const u8 = null,
+    is_space: bool,
 };
 
 pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const Span {
@@ -3075,8 +3034,8 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
             if (row_width == 0) {
                 // Keep indentation at the start of a row (code blocks rely on
                 // it), but do not start a wrapped prose row with a space.
-                if (token.is_code) {
-                    try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
+                if (token.span.is_code) {
+                    try row.append(allocator, token.span);
                     row_width += token.width;
                 } else if (rows.items.len > 0) {
                     join = .space;
@@ -3092,13 +3051,13 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
                 row_width = 0;
                 continue;
             }
-            try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
+            try row.append(allocator, token.span);
             row_width += token.width;
             continue;
         }
 
         if (token.width <= active_limit -| row_width) {
-            try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
+            try row.append(allocator, token.span);
             row_width += token.width;
             continue;
         }
@@ -3117,11 +3076,13 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
             limit
         else
             limit -| @min(line.indent, limit - 1);
-        var remaining = token.text;
+        var remaining = token.span.text;
         while (remaining.len > 0) {
             const split = splitAtWidth(remaining, split_limit);
             if (split == 0) break;
-            try row.append(allocator, .{ .text = remaining[0..split], .style = token.style, .link = token.link });
+            var part = token.span;
+            part.text = remaining[0..split];
+            try row.append(allocator, part);
             remaining = remaining[split..];
             try rows.append(try row.toOwnedSlice(allocator));
             if (joins) |list| try list.append(allocator, join);
@@ -3153,13 +3114,15 @@ fn tokenize(tokens: *std.array_list.Managed(Token), span: Span) !void {
             if (decoded.len == 0) break;
             index += decoded.len;
         }
+        var part = span;
+        part.text = text[start..index];
+        // Displayable images use the preview's atomic layout. This path
+        // wraps only their fallback text.
+        part.image = null;
         try tokens.append(.{
-            .text = text[start..index],
-            .style = span.style,
-            .width = textWidth(text[start..index]),
+            .span = part,
+            .width = textWidth(part.text),
             .is_space = space,
-            .is_code = span.is_code,
-            .link = span.link,
         });
     }
 }
@@ -3232,8 +3195,8 @@ test "markdown: headings, nested lists and code blocks" {
 
     try testing.expect(findTextLine(testing.allocator, &content, "• nested") != null);
     try testing.expect(findTextLine(testing.allocator, &content, "• one") != null);
-    try testing.expect(findTextLine(testing.allocator, &content, "[x] done") != null);
-    try testing.expect(findTextLine(testing.allocator, &content, "[ ] todo") != null);
+    try testing.expect(findTextLine(testing.allocator, &content, "☑ done") != null);
+    try testing.expect(findTextLine(testing.allocator, &content, "☐ todo") != null);
 
     const code = findTextLine(testing.allocator, &content, "const x = 1;").?;
     try testing.expectEqual(test_code_background, code.spans[0].style.background.?);
@@ -3628,10 +3591,34 @@ test "markdown: html checkbox list item" {
     var content = try parse(testing.allocator, std.testing.io, "<ul><li><input type=\"checkbox\" checked> done</li></ul>");
     defer content.deinit();
     const line = findLine(&content, "done").?;
+    try testing.expectEqual(true, line.spans[0].checkbox.?);
     const text = try lineText(testing.allocator, line);
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "[x] done") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "☑ done") != null);
     try testing.expect(std.mem.indexOf(u8, text, "•") == null);
+}
+
+test "markdown: only HTML checkbox inputs become disabled controls" {
+    const testing = std.testing;
+    var content = try parse(testing.allocator, std.testing.io,
+        \\text: <input type="text">
+        \\checkbox:<input type="checkbox">
+        \\literal: `[x]` ☑
+    );
+    defer content.deinit();
+    var doc = try ui.Document.init(testing.allocator, .{ .cols = 32, .rows = 3 });
+    defer doc.deinit();
+    var inputs: usize = 0;
+    for (content.lines) |line| {
+        for (line.spans) |span| {
+            const node = try span.createNode(&doc);
+            if (!node.isElement()) continue;
+            try testing.expect(node.isCheckbox() and !node.isChecked() and node.isDisabled());
+            inputs += 1;
+        }
+    }
+    try testing.expectEqual(1, inputs);
+    try testing.expect(findTextLine(testing.allocator, &content, "literal: [x] ☑") != null);
 }
 
 test "markdown: html tables render header and body" {
@@ -3848,6 +3835,9 @@ test "markdown: splitAtWidth keeps UTF-8 intact" {
     const split = splitAtWidth(text, 3);
     try testing.expect(std.unicode.utf8ValidateSlice(text[0..split]));
     try testing.expectEqual(@as(usize, 3), textWidth(text[0..split]));
+    try testing.expectEqual("☑".len, splitAtWidth("☑ done", 1));
+    try testing.expectEqual("☐".len, splitAtWidth("☐ todo", 1));
+    try testing.expectEqual("e\u{301}".len, splitAtWidth("e\u{301}x", 1));
 }
 
 test "markdown: document mode keeps image URLs for the preview layout" {

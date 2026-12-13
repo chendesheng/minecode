@@ -1125,7 +1125,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             defer doc.allocator.free(rule);
             var offset: usize = 0;
             while (offset < count) : (offset += 1) @memcpy(rule[offset * glyph.len ..][0..glyph.len], glyph[0..]);
-            _ = try appendTextRun(doc, parent, left + col, top + index, count, rule, TextStyle{ .color = dim });
+            _ = try appendTextRun(doc, parent, left + col, top + index, count, .{ .text = rule }, TextStyle{ .color = dim });
             continue;
         }
         const content_x = row_start;
@@ -1140,7 +1140,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             const clipped = try ellipsizeText(doc.allocator, span.text, width - col);
             defer clipped.deinit(doc.allocator);
             if (clipped.used == 0) continue;
-            const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, clipped.text, style);
+            const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, .{ .text = clipped.text, .checkbox = span.checkbox }, style);
             try selection.paintProjectedRow(node, start + index, logical_col - content_x, clipped.used, selection_color, row.copy_info);
             col += clipped.used;
             logical_col += clipped.used;
@@ -1248,7 +1248,7 @@ fn singleLineText(allocator: std.mem.Allocator, value: []const u8) ![]const u8 {
     return out.toOwnedSlice(allocator);
 }
 
-fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, style: TextStyle) !*ui.Node {
+fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: markdown.Span, style: TextStyle) !*ui.Node {
     const span = try doc.createElement(.span);
     try span.setStyle(.{
         .position = .absolute,
@@ -1260,15 +1260,15 @@ fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, w
         .user_select = style.user_select,
         .overflow = .hidden,
     });
-    const text = try doc.createText(value);
-    try text.setStyle(.{
+    var run = value;
+    run.style = .{
         .color = style.color,
         .background = style.background,
         .bold = style.bold,
         .italic = style.italic,
         .underline = style.underline,
-    });
-    _ = try span.appendChild(text);
+    };
+    _ = try span.appendChild(try run.createNode(doc));
     _ = try parent.appendChild(span);
     return span;
 }
@@ -1276,7 +1276,7 @@ fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, w
 fn appendGlyph(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, glyph: u21, style: TextStyle) !void {
     var buffer: [4]u8 = undefined;
     const length = std.unicode.utf8Encode(glyph, &buffer) catch return;
-    _ = try appendTextRun(doc, parent, left, top, 1, buffer[0..length], style);
+    _ = try appendTextRun(doc, parent, left, top, 1, .{ .text = buffer[0..length] }, style);
 }
 
 /// AdditionalDetailsWidget in extensionEditor.ts. Values come from the same

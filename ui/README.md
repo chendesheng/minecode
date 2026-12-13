@@ -211,7 +211,7 @@ zig build ui-example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
 zig build ui-example-wrap    # normal/nowrap/pre text flow, clipping vs ellipsis, alignment
 zig build ui-example-borders  # margin, padding and border boxes, nested absolute child
 zig build ui-example-table    # bordered table with aligned columns
-zig build ui-example-markdown # selectable Markdown with inline icons, shortcuts, lists and a table
+zig build ui-example-markdown # selectable Markdown with inline icons, shortcuts, task checkboxes and a table
 zig build ui-example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
 zig build ui-example-image -Durl=https://example.com/pic.png # pick the downloaded image
 zig build ui-example-tree     # box-drawing file tree
@@ -259,7 +259,8 @@ quits.
 `example-markdown` supports dragging to select text across styles, images,
 and wrapped lines. Double-click a word or triple-click a paragraph. Ctrl+C
 and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
-writes. The same gestures work in the gallery.
+writes. Task rows use disabled checkbox inputs with selectable labels.
+The same gestures work in the gallery.
 `example-image` demonstrates the DOM `img` element. The block image is
 downloaded from the internet by the ui image store (`Node.setSrc` with the
 runner's `ui.WorkerIo`); the caption reports the decoded size, and

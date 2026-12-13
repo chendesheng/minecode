@@ -669,9 +669,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
                 row += 1;
                 for (line.spans) |span| {
                     if (span.text.len == 0) continue;
-                    const prefix = try doc.createText(span.text);
-                    try prefix.setStyle(span.style);
-                    _ = try rule_row.appendChild(prefix);
+                    _ = try rule_row.appendChild(try span.createNode(doc));
                 }
                 const rule_width = width -| line.indent;
                 if (rule_width > 0) {
@@ -700,9 +698,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
                     var continuation_width: usize = 0;
                     for (line.continuation) |span| {
                         if (span.text.len == 0) continue;
-                        const prefix = try doc.createText(span.text);
-                        try prefix.setStyle(span.style);
-                        _ = try line_row.appendChild(prefix);
+                        _ = try line_row.appendChild(try span.createNode(doc));
                         continuation_width += markdown.textWidth(span.text);
                     }
                     const padding = line.indent -| continuation_width;
@@ -734,8 +730,7 @@ const LinkRenderer = struct {
 
     fn append(self: *LinkRenderer, doc: *ui.Document, row: *ui.Node, span: markdown.Span) !void {
         if (span.text.len == 0) return;
-        const text = try doc.createText(span.text);
-        try text.setStyle(span.style);
+        const text = try span.createNode(doc);
         if (self.opener) |opener| if (span.link) |target| {
             if (markdown.isOpenableHoverLink(target)) {
                 const same = if (self.previous_target) |last| std.mem.eql(u8, last, target) else false;

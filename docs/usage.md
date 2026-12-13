@@ -453,7 +453,7 @@ the checkout's `.zig-cache/`, including in a fresh worktree.
 ```sh
 zig build ui-examples           # interactive gallery
 zig build ui-example-hello      # one example
-zig build ui-example-markdown   # selectable text, inline icons and shortcuts
+zig build ui-example-markdown   # selectable text, inline icons and task checkboxes
 zig build ui-test               # standalone UI suite
 zig build textmate-test         # tokenizer and baseline tests
 zig build minimist-test         # argument parser tests
@@ -1058,6 +1058,9 @@ details/changelog, drag across the rendered text and press **Ctrl+C** to copy
 the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
+
+Markdown task lists show `- [x]` as ☑ and `- [ ]` as ☐. The checkboxes are
+read-only. Edit the marker in the Markdown source to change the task state.
 
 In Markdown previews and extension READMEs, icons and badges flow alongside
 text and links. Use `<img src="icon.png" width="16" height="16">` to request

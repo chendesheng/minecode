@@ -2806,7 +2806,12 @@ test "app: hover renders a GFM table and task list" {
         defer allocator.free(text);
         if (std.mem.indexOf(u8, text, "┌") != null) found_table = true;
         if (std.mem.indexOf(u8, text, "alpha") != null) found_cell = true;
-        if (std.mem.indexOf(u8, text, "[x] done") != null) found_task = true;
+        if (std.mem.indexOf(u8, text, "☑ done") != null) {
+            const col = std.mem.indexOfScalar(u32, grid.cluster[row * grid.cols ..][0..grid.cols], '☑').?;
+            const checkbox = (try view.surface.elementFromPoint(col, row)) orelse return error.MissingCheckbox;
+            try std.testing.expect(checkbox.isCheckbox() and checkbox.isChecked() and checkbox.isDisabled());
+            found_task = true;
+        }
         if (std.mem.indexOf(u8, text, "both rows") != null and
             std.mem.indexOf(u8, text, "││") != null)
         {
