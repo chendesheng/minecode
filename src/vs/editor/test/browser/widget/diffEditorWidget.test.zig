@@ -33,6 +33,39 @@ pub fn Tests(comptime View: type) type {
             }
             return null;
         }
+
+        test "diffEditorWidget: accessible diff retains current row after recompute" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{});
+            defer widget.destroy();
+            try widget.accessibleDiffViewerNext();
+            var key: ui.KeyEvent = .{ .key = .down, .mods = .{ .shift = true } };
+            try testing.expect(!widget.dispatchKey(&key));
+            try testing.expectEqual(@as(usize, 0), widget.accessible_viewer.model.?.current_element_index);
+            key = .{ .key = .down, .mods = .{ .alt = true } };
+            try testing.expect(widget.dispatchKey(&key));
+            try testing.expectEqual(@as(usize, 1), widget.accessible_viewer.model.?.current_element_index);
+            try widget.view_model.compute();
+            try testing.expectEqual(@as(usize, 1), widget.accessible_viewer.model.?.current_element_index);
+        }
+
+        test "diffEditorWidget: accessible-only mode preserves explicit viewer visibility" {
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{});
+            defer widget.destroy();
+            var options = widget.currentOptions();
+            options.only_show_accessible_diff_viewer = true;
+            _ = try widget.updateOptions(options);
+            try testing.expect(widget.accessible_viewer.visible());
+            options.only_show_accessible_diff_viewer = false;
+            _ = try widget.updateOptions(options);
+            try testing.expect(!widget.accessible_viewer.visible());
+            try widget.accessibleDiffViewerNext();
+            options.only_show_accessible_diff_viewer = true;
+            _ = try widget.updateOptions(options);
+            options.only_show_accessible_diff_viewer = false;
+            _ = try widget.updateOptions(options);
+            try testing.expect(widget.accessible_viewer.visible());
+        }
+
         test "diffEditorWidget: both inner editors inherit the window before contributions and models" {
             const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
             const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
@@ -159,6 +192,13 @@ pub fn Tests(comptime View: type) type {
 
             try widget.accessibleDiffViewerNext();
             try testing.expect(widget.accessible_viewer.visible());
+            var down: ui.KeyEvent = .{ .key = .down };
+            try testing.expect(widget.dispatchKey(&down));
+            try testing.expectEqual(.deleted, widget.accessible_viewer.selectedLine().?.type);
+            binding.modified = first;
+            binding.modified_path = first.path;
+            try widget.setDiffModel(binding);
+            try testing.expectEqual(.deleted, widget.accessible_viewer.selectedLine().?.type);
             try widget.setDiffModel(null);
             try widget.setDiffModel(null);
             try testing.expect(!widget.hasModel());
@@ -168,7 +208,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(original_control.interface(), widget.interface().getOriginalEditor().?);
             try testing.expectEqual(modified_control.interface(), widget.interface().getModifiedEditor().?);
             try testing.expect(widget.interface().getDiffComputationResult() == null);
-            try testing.expectEqual(@as(usize, 3), changes.diff);
+            try testing.expectEqual(@as(usize, 4), changes.diff);
         }
 
         test "diffEditorOptions: commits temporary inline when smoothly enlarging from automatic inline" {
@@ -359,6 +399,14 @@ pub fn Tests(comptime View: type) type {
             const header = try frame.next.rowText(allocator, 0);
             defer allocator.free(header);
             try testing.expect(std.mem.indexOf(u8, header, "1/2: @@") != null);
+            try testing.expect(std.mem.endsWith(u8, header, "[x]"));
+            const css = @import("../../../browser/widget/diffEditor/components/accessibleDiffViewer_css.zig").Class;
+            const root = widget.accessible_viewer.view.?.root.?;
+            try testing.expect(root.hasClass(css.diff_review));
+            try testing.expect(root.first_child.?.hasClass(css.diff_review_row));
+            try testing.expect(root.first_child.?.next.?.first_child.?.hasClass(css.diff_review_line_number));
+            const summary = root.first_child.?.getAttribute("aria-label").?;
+            try testing.expect(std.mem.indexOf(u8, summary, "1 line changed") != null);
             var key: ui.KeyEvent = .{ .key = .down };
             try testing.expect(widget.dispatchKey(&key));
             try testing.expectEqual(@as(?usize, 1), widget.accessible_viewer.selectedLine().?.modified_line_number);

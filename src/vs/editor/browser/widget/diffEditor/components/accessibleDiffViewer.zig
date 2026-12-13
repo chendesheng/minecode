@@ -4,6 +4,7 @@
 // the visible row window is mounted. Code uses the shared token line renderer.
 const std = @import("std");
 const ui = @import("ui");
+const css = @import("accessibleDiffViewer_css.zig");
 const DiffMapping = @import("../diffEditorViewModel.zig").DiffMapping;
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
 const LineRangeMapping = @import("../../../../common/diff/rangeMapping.zig").LineRangeMapping;
@@ -90,15 +91,21 @@ pub const ViewModel = struct {
     current_element_index: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator, diffs: []const DiffMapping, original_count: usize, modified_count: usize, modified_position: usize) !ViewModel {
-        const groups = try computeViewElementGroups(allocator, diffs, original_count, modified_count);
-        var result: ViewModel = .{ .allocator = allocator, .groups = groups };
+        var result: ViewModel = .{ .allocator = allocator, .groups = &.{} };
+        try result.updateGroups(diffs, original_count, modified_count, modified_position);
+        return result;
+    }
+
+    fn updateGroups(self: *ViewModel, diffs: []const DiffMapping, original_count: usize, modified_count: usize, modified_position: usize) !void {
+        const groups = try computeViewElementGroups(self.allocator, diffs, original_count, modified_count);
         for (groups, 0..) |group, index| {
             if (modified_position < group.range.modified.endLineNumberExclusive) {
-                result.current_group_index = index;
+                self.current_group_index = index;
                 break;
             }
         }
-        return result;
+        freeViewElementGroups(self.allocator, self.groups);
+        self.groups = groups;
     }
 
     pub fn deinit(self: *ViewModel) void {
@@ -112,6 +119,7 @@ pub const ViewModel = struct {
 
     pub fn currentElement(self: *const ViewModel) ?ViewElement {
         const group = self.currentGroup() orelse return null;
+        if (self.current_element_index >= group.lines.len) return null;
         return group.lines[self.current_element_index];
     }
 
@@ -132,7 +140,7 @@ pub const ViewModel = struct {
     }
 
     pub fn goToPreviousLine(self: *ViewModel) void {
-        self.current_element_index -|= 1;
+        if (self.currentGroup()) |group| self.current_element_index = @min(self.current_element_index -| 1, group.lines.len - 1);
     }
 
     pub fn goToLine(self: *ViewModel, index: usize) void {
@@ -170,9 +178,17 @@ pub const AccessibleDiffViewer = struct {
         try self.updateView();
     }
 
+    pub fn updateGroups(self: *AccessibleDiffViewer, diffs: []const DiffMapping) !void {
+        const view = if (self.view) |*v| v else return;
+        try self.model.?.updateGroups(diffs, view.original.model.getLineCount(), view.modified.model.getLineCount(), view.modified.modelCursorPosition().lineNumber);
+        view.last_group = null;
+        try self.updateView();
+    }
+
     pub fn mount(self: *AccessibleDiffViewer, parent: *ui.Node) !void {
         if (self.view) |*view| {
             if (view.body.element) |element| if (element.parent == parent) return;
+            try css.registerTheme(parent.document, view.theme);
             try view.body.mount(parent);
             try self.updateView();
         }
@@ -204,6 +220,7 @@ pub const AccessibleDiffViewer = struct {
     pub fn setTheme(self: *AccessibleDiffViewer, theme: ?theme_service.IColorTheme) !void {
         if (self.view) |*view| {
             view.theme = theme;
+            if (view.body.element) |node| try css.registerTheme(node.document, theme);
             view.last_group = null;
         }
         try self.updateView();
@@ -304,6 +321,7 @@ const View = struct {
         self.last_group = model.current_group_index;
         if (model.current_element_index < self.scroll_top) self.scroll_top = model.current_element_index;
         if (model.current_element_index >= self.scroll_top + @max(self.height, 1)) self.scroll_top = model.current_element_index - @max(self.height, 1) + 1;
+        if (model.currentGroup()) |group| self.scroll_top = @min(self.scroll_top, group.lines.len -| self.height);
         if (!group_changed and previous_top == self.scroll_top and self.root != null) {
             try self.focusRow(model, self.ownsFocus());
             return;
@@ -319,7 +337,8 @@ const View = struct {
         self.root = null;
         const root = try doc.createElement(.div);
         const background = self.color("editor.background", .{ 30, 30, 30 });
-        try root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(self.width) }, .height = .{ .cells = @floatFromInt(self.height) }, .background = background, .overflow = .hidden, .white_space = .pre });
+        try root.addClass(css.Class.diff_review);
+        try root.setStyle(.{ .width = .{ .cells = @floatFromInt(self.width) }, .height = .{ .cells = @floatFromInt(self.height) } });
         try root.setAttribute("role", "list");
         try root.setAttribute("aria-label", "Accessible Diff Viewer. Use arrow up and down to navigate.");
         if (model.currentGroup()) |group| {
@@ -332,16 +351,8 @@ const View = struct {
                     .added => self.color("diffEditor.insertedLineBackground", .{ 55, 61, 41 }),
                     else => background,
                 };
-                try row.setStyle(.{
-                    .position = .absolute,
-                    .top = .{ .cells = @floatFromInt(index - self.scroll_top) },
-                    .left = .{ .cells = 0 },
-                    .width = .{ .cells = @floatFromInt(self.width) },
-                    .height = .{ .cells = 1 },
-                    .white_space = .pre,
-                    .background = row_background,
-                    .overflow = .hidden,
-                });
+                try row.addClass(css.Class.diff_review_row);
+                try row.setStyle(.{ .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .background = row_background });
                 row.asElement().focusable = true;
                 row.asElement().tab_index = -1;
                 try row.setAttribute("role", "listitem");
@@ -349,8 +360,13 @@ const View = struct {
                     var buffer: [160]u8 = undefined;
                     const r = group.range;
                     const header = try std.fmt.bufPrint(&buffer, "{d}/{d}: @@ -{d},{d} +{d},{d} @@", .{ model.current_group_index + 1, model.groups.len, r.original.startLineNumber, r.original.length(), r.modified.startLineNumber, r.modified.length() });
-                    try row.setTextContent(header);
-                    const spoken = try std.fmt.allocPrint(self.allocator, "Difference {d} of {d}: original line {d}, {d} lines changed, modified line {d}, {d} lines changed", .{ model.current_group_index + 1, model.groups.len, r.original.startLineNumber, r.original.length(), r.modified.startLineNumber, r.modified.length() });
+                    const summary = try doc.createElement(.div);
+                    try summary.addClass(css.Class.diff_review_summary);
+                    try summary.setTextContent(header);
+                    _ = try row.appendChild(summary);
+                    var original_count: [40]u8 = undefined;
+                    var modified_count: [40]u8 = undefined;
+                    const spoken = try std.fmt.allocPrint(self.allocator, "Difference {d} of {d}: original line {d}, {s}, modified line {d}, {s}", .{ model.current_group_index + 1, model.groups.len, r.original.startLineNumber, try ariaLines(&original_count, r.original.length()), r.modified.startLineNumber, try ariaLines(&modified_count, r.modified.length()) });
                     defer self.allocator.free(spoken);
                     try row.setAttribute("aria-label", spoken);
                 } else {
@@ -358,21 +374,20 @@ const View = struct {
                     const modified_line = item.modified_line_number;
                     const editor = if (modified_line != null) self.modified else self.original;
                     const line_number = modified_line orelse original_line.?;
-                    var numbers: [48]u8 = undefined;
-                    var a: [20]u8 = undefined;
-                    var b: [20]u8 = undefined;
-                    const left = if (original_line) |line| try std.fmt.bufPrint(&a, "{d}", .{line}) else "";
-                    const right = if (modified_line) |line| try std.fmt.bufPrint(&b, "{d}", .{line}) else "";
-                    const marker: u8 = switch (item.type) {
-                        .deleted => '-',
-                        .added => '+',
-                        else => ' ',
-                    };
-                    const prefix = try std.fmt.bufPrint(&numbers, "{s: >5} {s: >5} {c} ", .{ left, right, marker });
-                    const label = try doc.createElement(.div);
-                    _ = try row.appendChild(label);
-                    try label.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .width = .{ .cells = @floatFromInt(prefix.len) }, .white_space = .pre });
-                    try label.setTextContent(prefix);
+                    const left = self.original.gutterGlyphWidth() + self.original.gutterNumberWidth();
+                    const right = 1 + self.modified.gutterGlyphWidth() + self.modified.gutterNumberWidth();
+                    try appendLineNumber(row, original_line, 0, left);
+                    try appendLineNumber(row, modified_line, left, right);
+                    const marker = try doc.createElement(.span);
+                    try marker.addClass(css.Class.diff_review_spacer);
+                    try marker.setStyle(.{ .left = .{ .cells = @floatFromInt(left + right + 1) } });
+                    try marker.setTextContent(switch (item.type) {
+                        .deleted => "-",
+                        .added => "+",
+                        else => " ",
+                    });
+                    _ = try row.appendChild(marker);
+                    const content_left = left + right + 3;
                     var source = try editor.model.getLineContent(line_number);
                     defer source.deinit();
                     const line_content = if (source.items.len == 0) "blank" else source.items;
@@ -387,7 +402,7 @@ const View = struct {
                     };
                     defer self.allocator.free(spoken);
                     try row.setAttribute("aria-label", spoken);
-                    if (self.width > prefix.len) {
+                    if (self.width > content_left) {
                         var options = render_lines.RenderOptions.fromEditor(editor);
                         options.wrapping_column = 0;
                         options.empty_token_codec = editor.language_service.languageIdCodec;
@@ -396,12 +411,12 @@ const View = struct {
                         defer measurement.deinit();
                         var paint_options = self.paint_options;
                         paint_options.colors = .{ .line_background = null, .text_background = null };
-                        const content = try render_lines.renderLines(self.allocator, doc, editor.model, range, &.{}, &measurement, &editor.view_lines.classifier, options, paint_options, .{ .width = self.width - prefix.len, .height = 1, .scroll_left = 0 });
+                        const content = try render_lines.renderLines(self.allocator, doc, editor.model, range, &.{}, &measurement, &editor.view_lines.classifier, options, paint_options, .{ .width = self.width - content_left, .height = 1, .scroll_left = 0 });
                         var style = content.style().*;
                         style.position = .absolute;
-                        style.left = .{ .cells = @floatFromInt(prefix.len) };
+                        style.left = .{ .cells = @floatFromInt(content_left) };
                         style.top = .{ .cells = 0 };
-                        style.width = .{ .cells = @floatFromInt(self.width - prefix.len) };
+                        style.width = .{ .cells = @floatFromInt(self.width - content_left) };
                         style.height = .{ .cells = 1 };
                         try content.setStyle(style);
                         _ = try row.appendChild(content);
@@ -412,13 +427,32 @@ const View = struct {
         if (can_close and self.width >= 3 and self.height > 0) {
             const close = try doc.createElement(.div);
             _ = try root.appendChild(close);
-            try close.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(self.width - 3) }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .background = background });
+            try close.addClass(css.Class.diff_review_actions);
+            try close.addClass(css.Class.action_label);
+            try close.setStyle(.{ .left = .{ .cells = @floatFromInt(self.width - 3) } });
             try close.setTextContent("[x]");
             try close.setAttribute("aria-label", "Close");
         }
         _ = try parent.appendChild(root);
         self.root = root;
         try self.focusRow(model, take_focus);
+    }
+
+    fn ariaLines(buffer: []u8, count: usize) ![]const u8 {
+        return switch (count) {
+            0 => "no lines changed",
+            1 => "1 line changed",
+            else => try std.fmt.bufPrint(buffer, "{d} lines changed", .{count}),
+        };
+    }
+
+    fn appendLineNumber(row: *ui.Node, number: ?usize, left: usize, width: usize) !void {
+        const label = try row.document.createElement(.span);
+        try label.addClass(css.Class.diff_review_line_number);
+        try label.setStyle(.{ .left = .{ .cells = @floatFromInt(left) }, .width = .{ .cells = @floatFromInt(width) } });
+        var buffer: [20]u8 = undefined;
+        try label.setTextContent(if (number) |n| try std.fmt.bufPrint(&buffer, "{d}", .{n}) else " ");
+        _ = try row.appendChild(label);
     }
 
     fn ownsFocus(self: *View) bool {

@@ -196,6 +196,7 @@ pub const DiffEditorWidget = struct {
     original_scroll_anchor: ?hide_unchanged_feature.EditorScrollAnchor = null,
     modified_scroll_anchor: ?hide_unchanged_feature.EditorScrollAnchor = null,
     accessible_viewer: accessible_module.AccessibleDiffViewer,
+    accessible_viewer_should_be_visible: bool = false,
     moved_blocks: moved_feature.MovedBlocksLinesFeature = undefined,
     inline_margin_menu: inline_margin.MenuController,
     gutter_toolbar: gutter_feature.DiffGutterToolbar = undefined,
@@ -645,7 +646,6 @@ pub const DiffEditorWidget = struct {
         original: ?*View = null,
         modified: ?*View = null,
         was_focused: bool = false,
-        accessible_was_visible: bool = false,
         focus: Side = .modified,
 
         fn dispose(self: *RetainedViews) void {
@@ -657,6 +657,7 @@ pub const DiffEditorWidget = struct {
 
     fn attachModel(self: *Self, binding: ModelBinding, retained: *RetainedViews) !void {
         std.debug.assert(!self.hasModel());
+        errdefer self.accessible_viewer.close();
         const allocator = self.allocator;
         const options = binding.options;
         const normalized_options = options.normalize();
@@ -779,6 +780,7 @@ pub const DiffEditorWidget = struct {
         self.diff_listener = try runOnChangeModule.runOnChange(void, void, allocator, self.view_model.diffChangedObservable(), self, onDiffChanged);
         errdefer self.diff_listener.?.destroy();
         try self.view_model.startListening();
+        try self.updateAccessibleGroups();
         // Keep the line views alive for layout changes and recomputation.
         self.layout(width, height);
         if (!reuse_modified_view) self.selectInitialChange();
@@ -786,8 +788,7 @@ pub const DiffEditorWidget = struct {
             self.focusedView().focusEditor();
             self.setEditorFocused(true);
         }
-        errdefer self.accessible_viewer.close();
-        if (normalized_options.only_show_accessible_diff_viewer or retained.accessible_was_visible) try self.accessibleDiffViewerNext();
+        try self.updateAccessibleViewerVisibility();
         if (self.accessibility_help_keybinding != null) try self.updateAriaLabels();
         self.view_model.mounted_view_count += 1;
     }
@@ -837,7 +838,6 @@ pub const DiffEditorWidget = struct {
             .original = if (retain_original) self.original_view else null,
             .modified = if (retain_modified) self.modified_view else null,
             .was_focused = if (next != null) self.focusedView().isFocused() else false,
-            .accessible_was_visible = next != null and self.accessible_viewer.visible(),
             .focus = self.focused,
         };
         if (self.native_input_services) |services| {
@@ -849,7 +849,13 @@ pub const DiffEditorWidget = struct {
         self.sash.cancelDrag();
         self.gutter_toolbar.deinit();
         self.revert_buttons.deinit();
-        self.accessible_viewer.close();
+        // The accessible viewer is owned by the widget. A direct model
+        // replacement only updates the groups in its existing view model.
+        if (next == null) {
+            self.accessible_viewer_should_be_visible = false;
+            self.accessible_viewer.close();
+            self.accessible_viewer.can_close = true;
+        }
         self.inline_margin_menu.deinit();
         if (self.diff_listener) |listener| listener.destroy();
         if (self.move_listener) |listener| listener.destroy();
@@ -888,7 +894,6 @@ pub const DiffEditorWidget = struct {
         self.width_based_layout.modelChanged();
         self.original_scroll_anchor = null;
         self.modified_scroll_anchor = null;
-        self.accessible_viewer.can_close = true;
         self.inline_margin_menu = .{ .allocator = allocator };
         self.focused = .modified;
         self.current_change = null;
@@ -967,8 +972,7 @@ pub const DiffEditorWidget = struct {
             try self.updateDiffDecorations();
         }
         self.layout(self.currentWidth(), self.currentHeight());
-        if (options.only_show_accessible_diff_viewer and !self.accessible_viewer.visible()) try self.openAccessibleViewer();
-        try self.accessible_viewer.setCanClose(!options.only_show_accessible_diff_viewer);
+        try self.updateAccessibleViewerVisibility();
         return true;
     }
 
@@ -999,8 +1003,6 @@ pub const DiffEditorWidget = struct {
             self.zones.endBatch();
             self.layout(self.currentWidth(), self.currentHeight());
         }
-        const was_accessible = self.accessible_viewer.visible();
-        self.accessible_viewer.close();
         const compare = self.view_model.movedTextToCompare();
         try self.zones.replaceMappings(self.state().?.mappings);
         try self.moved_blocks.setEnabled(false);
@@ -1014,7 +1016,7 @@ pub const DiffEditorWidget = struct {
         self.overview.invalidate();
         try self.gutter_toolbar.updateSelection();
         try self.revert_buttons.update();
-        if (was_accessible) try self.openAccessibleViewer();
+        try self.updateAccessibleGroups();
         self.zones.endBatch();
         self.layout(self.currentWidth(), self.currentHeight());
         self.on_did_update_diff.fire({}) catch {};
@@ -2022,6 +2024,22 @@ pub const DiffEditorWidget = struct {
         try self.view_model.notifyUnchangedRegions();
     }
 
+    fn updateAccessibleGroups(self: *Self) !void {
+        if (!self.accessible_viewer.visible()) return;
+        try self.accessible_viewer.updateGroups(self.state().?.mappings);
+        self.syncAccessibleSelection();
+    }
+
+    fn updateAccessibleViewerVisibility(self: *Self) !void {
+        const forced = self.currentOptions().only_show_accessible_diff_viewer;
+        try self.accessible_viewer.setCanClose(!forced);
+        if (forced or self.accessible_viewer_should_be_visible) {
+            if (!self.accessible_viewer.visible()) try self.openAccessibleViewer();
+        } else if (self.accessible_viewer.visible()) {
+            self.closeAccessibleViewer(false);
+        }
+    }
+
     fn openAccessibleViewer(self: *Self) !void {
         const state_value = self.state() orelse return;
         const paint_args: @import("./components/diffEditorViewZones/renderLines.zig").PaintOptions = .{
@@ -2037,12 +2055,16 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn accessibleDiffViewerNext(self: *Self) !void {
-        if (self.accessible_viewer.visible()) try self.accessible_viewer.nextGroup() else try self.openAccessibleViewer();
+        const was_visible = self.accessible_viewer.visible();
+        self.accessible_viewer_should_be_visible = true;
+        try self.updateAccessibleViewerVisibility();
+        if (was_visible) try self.accessible_viewer.nextGroup();
         self.syncAccessibleSelection();
     }
 
     pub fn accessibleDiffViewerPrev(self: *Self) !void {
-        try self.openAccessibleViewer();
+        self.accessible_viewer_should_be_visible = true;
+        try self.updateAccessibleViewerVisibility();
         try self.accessible_viewer.previousGroup();
         self.syncAccessibleSelection();
     }
@@ -2052,19 +2074,24 @@ pub const DiffEditorWidget = struct {
         if (item.type == .header) return;
         const line = item.modified_line_number orelse self.state().?.mappings[item.diff_index.?].line_range_mapping.modified.startLineNumber;
         const position = self.modified_editor.model.validatePosition(.{ .lineNumber = line, .column = 1 });
-        self.modified_editor.setCursorPosition(position) catch {};
+        self.modified_editor.setPosition(position) catch {};
     }
 
     fn closeAccessibleViewer(self: *Self, reveal: bool) void {
         if (!self.accessible_viewer.can_close) return;
+        self.accessible_viewer_should_be_visible = false;
         const selected = self.accessible_viewer.selectedLine();
         self.accessible_viewer.close();
         self.setFocus(.modified);
         if (reveal) if (selected) |item| {
-            if (item.type == .deleted and self.sideBySide()) {
-                self.setFocus(.original);
-                self.original_editor.setCursorPosition(.{ .lineNumber = item.original_line_number.?, .column = 1 }) catch {};
-            } else self.syncAccessibleSelectionAfterClose(item);
+            if (item.type != .header) {
+                const deleted = item.type == .deleted;
+                const editor = if (deleted) self.original_editor else self.modified_editor;
+                const line = if (deleted) item.original_line_number.? else item.modified_line_number.?;
+                _ = editor.revealRange(Range.init(line, 1, line, 1), .Simple);
+                editor.setPosition(.{ .lineNumber = line, .column = 1 }) catch {};
+                if (deleted) self.setFocus(.original);
+            }
         };
         self.focusedView().focusEditor();
         self.original_view.invalidate();
@@ -2072,16 +2099,17 @@ pub const DiffEditorWidget = struct {
         self.updateContextState(self.isSimpleDiff());
     }
 
-    fn syncAccessibleSelectionAfterClose(self: *Self, item: accessible_module.ViewElement) void {
-        if (item.type == .header) return;
-        const line = item.modified_line_number orelse self.state().?.mappings[item.diff_index.?].line_range_mapping.modified.startLineNumber;
-        self.modified_editor.setCursorPosition(self.modified_editor.model.validatePosition(.{ .lineNumber = line, .column = 1 })) catch {};
-    }
-
     fn dispatchAccessibleKey(self: *Self, event: *ui.KeyEvent) bool {
+        const mods = event.mods;
+        const plain = mods.eql(.{});
+        const arrow_modifiers = plain or mods.eql(.{ .ctrl = true }) or mods.eql(.{ .alt = true });
         switch (event.key) {
-            .up => self.accessible_viewer.moveLine(false) catch {},
-            .down => self.accessible_viewer.moveLine(true) catch {},
+            .up, .down => if (!arrow_modifiers) return false,
+            .escape => if (!arrow_modifiers and !mods.eql(.{ .shift = true })) return false,
+            else => if (!plain) return false,
+        }
+        switch (event.key) {
+            .up, .down => self.accessible_viewer.moveLine(event.key == .down) catch {},
             .escape => self.closeAccessibleViewer(false),
             .enter => self.closeAccessibleViewer(true),
             .char => |c| if (c == ' ') self.closeAccessibleViewer(true) else return false,

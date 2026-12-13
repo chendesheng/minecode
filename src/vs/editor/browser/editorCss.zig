@@ -17,6 +17,7 @@ const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 // `editor/contrib/editorContribCss.zig`.
 const folding_css = @import("./viewParts/margin/folding_css.zig");
 pub const diff_editor = @import("widget/diffEditor/style_css.zig");
+pub const accessible_diff_viewer = @import("widget/diffEditor/components/accessibleDiffViewer_css.zig");
 pub const multi_diff_editor = @import("widget/multiDiffEditor/style_css.zig");
 pub const hover_widget = @import("../../base/browser/ui/hover/hoverWidget_css.zig");
 pub const code_editor = @import("widget/codeEditor/editor_css.zig");
@@ -37,6 +38,7 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(sash_css.sheet);
     _ = try doc.registerSheet(code_editor.sheet);
     _ = try doc.registerSheet(diff_editor.sheet);
+    _ = try doc.registerSheet(accessible_diff_viewer.sheet);
     _ = try doc.registerSheet(multi_diff_editor.sheet);
     _ = try doc.registerSheet(hover_widget.sheet);
 }
@@ -78,6 +80,10 @@ test "editor css: sheets register into disjoint class ranges" {
     try std.testing.expectEqual(ui.style.BackgroundPattern.diagonal, doc.classStyle(@backingInt(diff_editor.Class.diagonal_fill)).?.background_pattern.?);
 
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(multi_diff_editor.Class.header_content)).?.display.?);
+
+    const review = accessible_diff_viewer.Class;
+    try std.testing.expectEqual(ui.TextAlign.right, doc.classStyle(@backingInt(review.diff_review_line_number)).?.text_align.?);
+    try std.testing.expectEqual(ui.WhiteSpace.pre, doc.classStyle(@backingInt(review.diff_review_row)).?.white_space.?);
 
     // Ranges are disjoint.
     try std.testing.expect(block_decorations_css.base < view_lines_css.base);
