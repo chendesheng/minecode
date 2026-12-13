@@ -1641,7 +1641,7 @@ pub const TerminalWorkbench = struct {
         self.focus_subscriptions[1] = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[2] = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[3] = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
-        self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, updatePartFocus);
+        self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
         self.activity_bar_subscription = try self.activity_service.on_did_change_activity.listenSignal(self, updateActivityBar);
         _ = try self.layout.on_did_change.listen(self, onGridChanged);
         self.menu_service.useContextService(self.context_keys.?);
@@ -6971,6 +6971,13 @@ pub const TerminalWorkbench = struct {
     fn onTerminalListFocus(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.updatePartFocus() catch {};
+    }
+
+    fn onActivityBarChanged(self: *TerminalWorkbench) !void {
+        // Registering a view can change the active container without moving
+        // DOM focus. Only an explicit focus request should focus the editor.
+        self.updateContextKeys();
+        self.requestFrame();
     }
 
     fn updateActivityBar(self: *TerminalWorkbench) !void {

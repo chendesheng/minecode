@@ -1811,7 +1811,9 @@ in [terminal-ui.md](terminal-ui.md).
   For `:` and Helix's search, select, split, keep and remove prompts, the
   mode entry mounts the engine's `ui.InputBox` after a fixed prompt label.
   The native extension API lends the widget to `StatusbarPart` for layout
-  and focus. The engine handles submit and cancel and reads the
+  and focus. When an extension adds a view to the Activity Bar, the
+  workbench updates context keys and requests a frame without taking
+  focus from the prompt. The engine handles submit and cancel and reads the
   same input value used by headless replay. The status bar releases the
   widget and returns focus to the invoking element if it still owns focus.
   This is a native extension capability. The Node status bar protocol is

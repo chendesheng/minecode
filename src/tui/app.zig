@@ -3234,6 +3234,42 @@ test "app: Helix mouse reset keeps wrapped sticky header and body click targets"
     try std.testing.expectEqual(body_top, editor.scrollTop());
 }
 
+test "app: registering an activity preserves Vim prompt focus between frames" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "modal.txt", .data = "ModalText\n" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "modal.txt", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 140, 40);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const vim = try VimRuntime.init(allocator, workbench.builtin_host);
+    defer vim.deinit();
+    try vim.enable();
+    const host = vim.host.?;
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    var keys = try input.decodeKeys(allocator, ":e 猫x\x1b[D\x7f");
+    defer keys.deinit(allocator);
+    const backspace = keys.items.len - 1;
+    for (keys.items[0..backspace]) |*key| try std.testing.expect(host.dispatchKey(key));
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    const box = workbench.statusbar.main_part.activeInput() orelse return error.MissingPrompt;
+    const node = box.currentNode() orelse return error.MissingPromptNode;
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+    try std.testing.expectEqualStrings("e 猫x", box.getValue());
+
+    // The extension host can contribute a view after the prompt is painted
+    // and before the next key. No intervening render should be necessary.
+    try workbench.activity_bar_part.addActivity(.{ .id = "test.view", .name = "Test View" });
+    try std.testing.expect(host.dispatchKey(&keys.items[backspace]));
+    try std.testing.expectEqualStrings("e x", box.getValue());
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+}
+
 test "app: Helix pattern prompts mount an editable status input and release focus" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
