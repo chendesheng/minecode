@@ -297,11 +297,15 @@ provider decision and compatible-query fallback.
 
 ## Fixing bugs
 
-1. **Compare with upstream before changing anything.** Find the upstream file
-   named in the Zig file's header comment and read the corresponding code and
-   tests at the pinned `vscode/` commit. A reported problem is usually a
-   deviation from that code, not a missing feature.
-2. **Port the upstream behavior literally** unless the problem is specific to:
+1. **Compare with pinned VS Code before editing.** Read the corresponding
+   implementation and tests in `vscode/`. Start with the upstream file named
+   in the Zig header and follow the affected code path through its callers,
+   state owners and event handlers. Identify where Minecode first diverges
+   and how that difference causes the reported behavior.
+2. **Port the upstream implementation faithfully and literally.** Restore
+   the upstream ownership, control flow, event order and lifecycle at the
+   point of divergence. If a required upstream component or contract is
+   missing, port it first. Limit adaptations to the following boundaries.
    - the terminal UI layer (`ui/`, `src/tui/`), which replaces the browser DOM,
      CSS and event plumbing; or
    - the UTF-16 ↔ UTF-8 boundary (token offsets, `OnigString`, string slices).
@@ -309,11 +313,14 @@ provider decision and compatible-query fallback.
    For everything else — defaults, control flow, argument handling, event order,
    error reporting — copy upstream, including values it leaves implicit (for
    example a defaulted parameter that upstream passes as `true`).
-3. Do not patch the symptom locally when the upstream implementation fits. Fix
-   the ported line so the Zig code reads like the upstream code, and state any
-   unavoidable UI/UTF-16 adaptation in the file header.
-4. Add a regression test that fails before the fix. A change that only silences
-   a diagnostic without restoring the upstream behavior is not a fix.
+3. **Verify the port against upstream.** Compare the changed code path
+   with the pinned implementation again. Remove local workarounds that
+   bypass it. In the fix summary, name the upstream files or methods,
+   explain the divergence and describe any remaining differences. Document
+   unavoidable terminal or encoding adaptations in the Zig file header.
+4. Add a regression test that fails before the fix and passes afterward.
+   Port the relevant upstream test cases where available and exercise the
+   same code path that triggered the report.
 5. **Prove CI fixes in CI.** A CI failure is fixed only when the fix is
    committed, pushed and the workflow run for that commit passes. Local
    `zig build test` is necessary but not sufficient: CI runs Linux, macOS and
