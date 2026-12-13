@@ -34,7 +34,10 @@ expect-all
     expect screen() "other"
 end
 type Escape
-expect-not screen(.status) "1↓"
+expect-all
+    expect-not screen() "Select a remote to fetch"
+    expect-not screen(.status) "1↓"
+end
 type Ctrl+P ">Git: Fetch" Enter
 expect screen() "Select a remote to fetch"
 type Enter

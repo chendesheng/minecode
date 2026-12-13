@@ -64,6 +64,7 @@ expect-all
 end
 type Escape
 expect-all
+    expect-not screen() "Are you sure you want to create an empty"
     expect screen(.sidepanel.scm.input) "Empty"
     expect-not screen(.sidepanel.scm.graph) "Empty"
 end

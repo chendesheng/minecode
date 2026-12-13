@@ -30,8 +30,13 @@ expect-all
 end
 click .sidepanel.scm, text="Commit"
 expect screen(.editor) "Please enter the commit message"
-type Home "ViaEdit" Ctrl+S
-expect screen(.editor) "ViaEdit"
+type Home "ViaEdit"
+expect-all
+    expect screen(.editor) "ViaEdit"
+    expect screen(:2) "COMMIT_EDITMSG ●"
+end
+type Ctrl+S
+expect screen(:2) "COMMIT_EDITMSG ×"
 type Ctrl+W
 expect-all
     expect screen(.sidepanel.scm.graph) "ViaEdit" --count 1

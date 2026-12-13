@@ -6,7 +6,10 @@ type Ctrl+P ">Git: Initialize Repository"
 click .picker, text="Git: Initialize Repository"
 expect screen(.picker) "workspace"
 type Escape
-expect-not screen(.status) "start-here"
+expect-all
+    expect-not screen() "Pick workspace folder"
+    expect-not screen(.status) "start-here"
+end
 type Ctrl+P ">Git: Initialize Repository"
 click .picker, text="Git: Initialize Repository"
 click .picker, text="workspace"

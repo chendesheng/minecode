@@ -24,6 +24,7 @@ click .picker, text="Git: Stash (Include Untracked)"
 expect screen() "Stash message"
 type "Canceled" Escape
 expect-all
+    expect-not screen() "Stash message"
     expect screen(.sidepanel.scm.changes) "note.txt"
     expect screen(.sidepanel.scm.changes) "extra.txt"
     expect screen(.editor) "EditedText"
