@@ -28,6 +28,7 @@ pub const WorkspaceContextService = struct {
     allocator: Allocator,
     workspace: Workspace,
     owned: bool = true,
+    on_did_change_workbench_state: Emitter(WorkbenchState),
     on_did_add_folder: Emitter([]const u8),
     on_did_change_workspace_folders: Emitter(WorkspaceFoldersChangeEvent),
 
@@ -37,6 +38,7 @@ pub const WorkspaceContextService = struct {
         self.* = .{
             .allocator = allocator,
             .workspace = try Workspace.init(allocator, id),
+            .on_did_change_workbench_state = .init(allocator),
             .on_did_add_folder = .init(allocator),
             .on_did_change_workspace_folders = .init(allocator),
         };
@@ -53,6 +55,7 @@ pub const WorkspaceContextService = struct {
     }
 
     pub fn deinit(self: *WorkspaceContextService) void {
+        self.on_did_change_workbench_state.deinit();
         self.on_did_add_folder.deinit();
         self.on_did_change_workspace_folders.deinit();
         self.workspace.deinit();
@@ -64,8 +67,10 @@ pub const WorkspaceContextService = struct {
     }
 
     pub fn addFolder(self: *WorkspaceContextService, resource: []const u8) !void {
+        const previous = self.getWorkbenchState();
         const name = std.fs.path.basename(resource);
         const folder = try self.workspace.addFolder(resource, name);
+        self.notifyStateChanged(previous);
         const added = [_]WorkspaceFolder{folder.*};
         self.on_did_add_folder.fire(added[0].resource) catch {};
         self.on_did_change_workspace_folders.fire(.{ .added = &added }) catch {};
@@ -80,6 +85,7 @@ pub const WorkspaceContextService = struct {
     }
 
     pub fn notifyWorkspaceFoldersChanged(self: *WorkspaceContextService, previous: *const Workspace) !void {
+        self.notifyStateChanged(stateOf(previous));
         var added: std.ArrayList(WorkspaceFolder) = .empty;
         defer added.deinit(self.allocator);
         var removed: std.ArrayList(WorkspaceFolder) = .empty;
@@ -104,12 +110,23 @@ pub const WorkspaceContextService = struct {
     }
 
     pub fn setConfiguration(self: *WorkspaceContextService, configuration: ?[]const u8) !void {
+        const previous = self.getWorkbenchState();
         try self.workspace.setConfiguration(configuration);
+        self.notifyStateChanged(previous);
     }
 
     pub fn getWorkbenchState(self: *const WorkspaceContextService) WorkbenchState {
-        if (self.workspace.configuration != null) return .WORKSPACE;
-        if (self.workspace.folders.items.len > 0) return .FOLDER;
+        return stateOf(&self.workspace);
+    }
+
+    fn notifyStateChanged(self: *WorkspaceContextService, previous: WorkbenchState) void {
+        const state = self.getWorkbenchState();
+        if (state != previous) self.on_did_change_workbench_state.fire(state) catch {};
+    }
+
+    fn stateOf(workspace: *const Workspace) WorkbenchState {
+        if (workspace.configuration != null) return .WORKSPACE;
+        if (workspace.folders.items.len > 0) return .FOLDER;
         return .EMPTY;
     }
 

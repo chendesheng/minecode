@@ -574,7 +574,8 @@ lists every registered command. All of these can be rebound in
 | Problems | `Ctrl-Shift-M` |
 | Zen mode | `Ctrl-K Z` |
 | Markdown preview to the side / toggle | `Ctrl-K V` / `Ctrl-Shift-V` |
-| Hover / suggest | `gh` / `Ctrl-Space` |
+| Show or Focus Hover | Command Palette, `Space k` in Helix or `gh` in Vim |
+| Suggest | `Ctrl-Space` |
 | Rename / go to definition | `F2` / `F12` |
 | Go to symbol / workspace symbol | `Ctrl-Shift-O` / `Ctrl-T` |
 | Next / previous problem | `F8` / `Shift-F8` |
@@ -691,6 +692,14 @@ comments and trailing commas are accepted. The TUI profile lives at
 `Code/User` directory (`~/Library/Application Support/Code/User` on macOS,
 `~/.config/Code/User` on Linux, `%APPDATA%\Code\User` on Windows).
 
+In a configured user or workspace settings file, hover over the key text
+to see **Unknown Configuration Setting** for an unregistered key. From the
+keyboard, put the cursor on the key and run **Show or Focus Hover** from
+the Command Palette. In normal mode, press `Space` then `k` in Helix or
+`g` then `h` in Vim. This hint leaves the warning count unchanged. JSON
+schema warnings still count. Other applications' files named `settings.json`
+do not receive Minecode settings hints.
+
 Press `Ctrl+,` or choose **Manage → Settings** to open Settings in a centered
 floating editor. **Preferences: Open Settings (UI)** always opens the graphical
 editor, even if `workbench.settings.editor` selects JSON. Both versions float
@@ -732,8 +741,8 @@ own input background. Flat object settings show **Item** and **Value**
 columns. Arrays and file patterns use lists. Click **Add Item** or **Add
 Pattern** to add an entry. Enter accepts
 the field, Escape cancels, and Delete removes a selected item. `Shift+F9` or a right-click opens the row menu (Reset
-Setting, Copy Setting ID/JSON/URL, Edit in settings.json). With a
-`settings.json` editor active, **Open Setting Under Cursor in Settings UI**
+Setting, Copy Setting ID/JSON/URL, Edit in settings.json). In a recognized
+settings resource, **Open Setting Under Cursor in Settings UI**
 resolves the key on the cursor line and opens the filtered catalog. **Open
 Default Settings** shows the generated defaults as read-only JSONC in the
 Settings tab. The keybindings editor, settings sync, policy/managed settings and

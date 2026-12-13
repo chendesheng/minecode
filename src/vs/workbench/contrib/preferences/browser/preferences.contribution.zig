@@ -163,7 +163,8 @@ fn openSettingsFromJson(_: *anyopaque, accessor: ServicesAccessor) !void {
     const editors = try accessor.get(code_editor_service.code_editor_service_id);
     const editor = editors.getActiveCodeEditor() orelse return;
     const model = editor.getModel() orelse return;
-    if (!std.mem.endsWith(u8, (editor.getDocument() orelse return).path, "settings.json")) return;
+    const contribution = editor.getContribution(SettingsEditorContribution) orelse return;
+    if (contribution.current_renderer == null) return;
     const selection = editor.getSelection();
     const line = model.getLineContent(selection.positionLineNumber) catch return;
     defer line.deinit();
@@ -216,3 +217,72 @@ test "settingKeyAtLine: finds keys and ignores values/comments" {
     try std.testing.expect(settingKeyAtLine("// \"editor.tabSize\": 4", 6) == null);
     try std.testing.expectEqualStrings("files.exclude", settingKeyAtLine("    \"files.exclude\": {", 7).?);
 }
+
+const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const UserSettingsRenderer = @import("preferencesRenderers.zig").UserSettingsRenderer;
+
+/// The editor owns the contribution across model replacements. The terminal
+/// can install language services after opening the first editor.
+pub const SettingsEditorContribution = struct {
+    pub const ID = "editor.contrib.settings";
+    editor: *Editor,
+    service: preferences.IPreferencesService,
+    workspace: *workspace_context.WorkspaceContextService,
+    config: configuration.IConfigurationService,
+    current_renderer: ?*UserSettingsRenderer = null,
+    model_listener: ?Subscription = null,
+    workspace_listener: ?Subscription = null,
+    profile_listener: ?Subscription = null,
+    language_listener: ?Subscription = null,
+
+    pub fn attach(accessor: ServicesAccessor, editor: *Editor) !void {
+        if (editor.getContribution(SettingsEditorContribution) != null) return;
+        const prefs = try accessor.get(preferences.preferences_service_id);
+        const workspace = try accessor.get(workspace_context.workspace_context_service_id);
+        const config = try accessor.get(configuration.configuration_service_id);
+        const self = try editor.allocator.create(SettingsEditorContribution);
+        self.* = .{ .editor = editor, .service = prefs.*, .workspace = workspace, .config = config.* };
+        errdefer self.dispose();
+        try self.createPreferencesRenderer();
+        self.model_listener = try editor.on_did_change_model.listenSignal(self, createPreferencesRenderer);
+        self.workspace_listener = try workspace.on_did_change_workbench_state.listenSignal(self, createPreferencesRenderer);
+        if (prefs.on_did_change_settings_resource) |event| self.profile_listener = try event.listenSignal(self, createPreferencesRenderer);
+        self.language_listener = try editor.on_did_change_language_features.listenSignal(self, changeLanguageServices);
+        try editor.registerOwnedContribution(SettingsEditorContribution, self, dispose);
+    }
+
+    fn changeLanguageServices(self: *SettingsEditorContribution) !void {
+        const renderer = self.current_renderer orelse return;
+        try renderer.setMarkerService(self.editor.marker_service);
+    }
+
+    fn clear(self: *SettingsEditorContribution) void {
+        if (self.current_renderer) |renderer| {
+            self.current_renderer = null;
+            const settings_model = renderer.settings;
+            renderer.deinit();
+            settings_model.deinit();
+        }
+    }
+
+    fn createPreferencesRenderer(self: *SettingsEditorContribution) !void {
+        self.clear();
+        const model = self.editor.getModel() orelse return;
+        var scratch = std.heap.ArenaAllocator.init(self.editor.allocator);
+        defer scratch.deinit();
+        const path = try @import("../../../../base/common/stdUri.zig").path(model.uri(), scratch.allocator());
+        if (!std.mem.endsWith(u8, path, ".json") and !std.mem.endsWith(u8, path, ".code-workspace")) return;
+        const settings_model = try self.service.createPreferencesEditorModel(model) orelse return;
+        errdefer settings_model.deinit();
+        self.current_renderer = try UserSettingsRenderer.init(self.editor, settings_model, self.config, .{ .io = self.editor.io, .workspace = self.workspace });
+    }
+
+    fn dispose(self: *SettingsEditorContribution) void {
+        inline for (.{ self.model_listener, self.workspace_listener, self.profile_listener, self.language_listener }) |listener| if (listener) |l| l.dispose();
+        self.clear();
+        self.editor.allocator.destroy(self);
+    }
+};

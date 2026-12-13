@@ -28,6 +28,20 @@ pub fn getDefaultValue(allocator: Allocator, value_type: ?[]const u8) std.json.V
     return .null;
 }
 
+pub const PolicyValueDescription = *const fn (std.mem.Allocator, std.json.Value, std.json.Value) anyerror!?[]const u8;
+
+/// OVERRIDE_PROPERTY_PATTERN: one or more nonempty bracketed identifiers.
+pub fn isOverrideProperty(key: []const u8) bool {
+    var rest = key;
+    while (rest.len != 0) {
+        if (rest[0] != '[') return false;
+        const end = std.mem.indexOfScalar(u8, rest, ']') orelse return false;
+        if (end == 1) return false;
+        rest = rest[end + 1 ..];
+    }
+    return key.len != 0;
+}
+
 pub const PropertySchema = struct {
     minimum: ?f64 = null,
     maximum: ?f64 = null,
@@ -48,6 +62,7 @@ pub const PropertySchema = struct {
     restricted: bool = false,
     disallow_configuration_default: bool = false,
     policy: ?[]const u8 = null,
+    policy_value_description: ?PolicyValueDescription = null,
     policy_reference: ?[]const u8 = null,
     policy_managed_settings: ?bool = null,
     policy_restricted_value: ?std.json.Value = null,
@@ -106,6 +121,7 @@ pub const Property = struct {
     restricted: bool = false,
     disallow_configuration_default: bool = false,
     policy: ?[]const u8 = null,
+    policy_value_description: ?PolicyValueDescription = null,
     policy_reference: ?[]const u8 = null,
     policy_managed_settings: ?bool = null,
     policy_restricted_value: ?std.json.Value = null,
@@ -289,6 +305,7 @@ pub const ConfigurationRegistry = struct {
                 .restricted = schema.restricted,
                 .disallow_configuration_default = schema.disallow_configuration_default,
                 .policy = if (schema.policy) |policy| try arena.dupe(u8, policy) else null,
+                .policy_value_description = schema.policy_value_description,
                 .policy_reference = if (schema.policy_reference) |reference| try arena.dupe(u8, reference) else null,
                 .policy_managed_settings = schema.policy_managed_settings,
                 .policy_restricted_value = if (schema.policy_restricted_value) |value| try cloneValue(arena, value) else null,
@@ -592,6 +609,7 @@ pub const ConfigurationRegistry = struct {
             .restricted = property.restricted,
             .disallow_configuration_default = property.disallow_configuration_default,
             .policy = try cloneOptString(arena, property.policy),
+            .policy_value_description = property.policy_value_description,
             .policy_reference = try cloneOptString(arena, property.policy_reference),
             .policy_managed_settings = property.policy_managed_settings,
             .policy_restricted_value = if (property.policy_restricted_value) |value| try cloneValue(arena, value) else null,

@@ -69,6 +69,8 @@ or `gN` to select a search match.
 
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
+Hover over an unknown key in your user or workspace settings to see the
+diagnostic. These hints leave the status bar warning count unchanged.
 
 Markdown previews and extension READMEs show nested lists, aligned numbers,
 read-only task checkboxes and tables that wrap to fit the pane. Click a

@@ -207,7 +207,13 @@ pub const SettingsTarget = union(enum) {
     }
 };
 
+const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
+const SettingsEditorModel = @import("preferencesModels.zig").SettingsEditorModel;
+
 pub const IPreferencesService = struct {
+    create_preferences_editor_model_fn: ?*const fn (*anyopaque, *TextModel) anyerror!?*SettingsEditorModel = null,
+    on_did_change_settings_resource: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
+
     context: *anyopaque,
     open_user_settings_fn: *const fn (*anyopaque) anyerror!void,
     open_global_keybinding_settings_fn: *const fn (*anyopaque, bool) anyerror!void,
@@ -215,6 +221,11 @@ pub const IPreferencesService = struct {
     open_settings_json_fn: ?*const fn (*anyopaque) anyerror!void = null,
     open_default_settings_fn: ?*const fn (*anyopaque) anyerror!void = null,
     open_default_keybindings_file_fn: ?*const fn (*anyopaque) anyerror!void = null,
+
+    pub fn createPreferencesEditorModel(self: IPreferencesService, model: *TextModel) !?*SettingsEditorModel {
+        const create = self.create_preferences_editor_model_fn orelse return null;
+        return create(self.context, model);
+    }
 
     pub fn openUserSettings(self: IPreferencesService) !void {
         try self.open_user_settings_fn(self.context);

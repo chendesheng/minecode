@@ -1284,26 +1284,12 @@ pub const TerminalWorkbench = struct {
                     }
                 }.apply,
                 .configure_tab = struct {
-                    fn rendererDeinit(context: *anyopaque) void {
-                        const Renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer;
-                        const renderer: *Renderer = @ptrCast(@alignCast(context));
-                        renderer.deinit();
-                    }
-
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
                         if (host.json_features) |json| json.attachDocument(tab.editor.document);
                         if (host.markdown_features) |markdown| markdown.attachDocument(tab.editor.document);
                         host.attachLanguageContributionServices(tab);
-                        if (tab.settings_json_renderer == null) {
-                            if (host.configuration) |service| {
-                                const Renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer;
-                                if (Renderer.attach(host.allocator, tab.editor, service.registry) catch null) |renderer| {
-                                    tab.settings_json_renderer = .{ .context = renderer, .deinit = rendererDeinit };
-                                }
-                            }
-                        }
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
                         tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
                         if (tab.diff != null) {
@@ -2980,6 +2966,7 @@ pub const TerminalWorkbench = struct {
         // (tests and `--user-settings` both set paths early). Build it from
         // the new paths so the Settings editor and every consumer see them.
         try self.ensureConfiguration();
+        if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
         self.configureJsonLanguage();
         try self.layout.onZenModeConfigurationChange(null);
         self.layoutAll();

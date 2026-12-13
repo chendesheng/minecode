@@ -640,7 +640,7 @@ fn createModel(
 /// instead of a workbench-resolved file. Terminal adaptation: the workbench
 /// canonicalizes real files, so this only mirrors that identity for editors
 /// constructed directly from text.
-fn modelResourcePath(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
+pub fn modelResourcePath(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
     if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(allocator, &.{path});
     var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
     if (Io.Dir.cwd().realPathFile(io, path, &buffer)) |length| {

@@ -1520,6 +1520,22 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Settings, themes, and keybindings
 
+- `SettingsEditorContribution` asks `PreferencesService.createPreferencesEditorModel`
+  to match the editor URI to a configured user layer, the workspace file or
+  an active folder's settings. The editor owns the resolved model. Changes
+  to the editor model, workspace state or profile paths replace the renderer.
+  `SettingsEditorModel` uses the JSONC parser's UTF-8 spans for model ranges,
+  including language overrides and the workspace file's nested `settings`.
+  `UnsupportedSettingsRenderer` publishes unknown keys as unnecessary hints.
+  `WorkspaceConfigurationRenderer` owns unsupported workspace properties.
+  Both use the marker service, so hovers and severity counts follow the
+  ordinary editor path. A shared 200 ms window deadline refreshes the
+  renderers after edits and default changes. Disposal cancels pending work
+  and removes each owner's markers. The edit cog is a cursor-line glyph
+  for editable boolean and enum settings. The separate mouse edit widget,
+  remote and non-default profile rules, managed policy source, restricted
+  mode trust actions and MCP migration actions remain unported.
+
 - The configuration service (`src/vs/workbench/services/configuration/browser/configurationService.zig`)
   resolves defaults, the VS Code profile's user settings, the terminal's own
   user settings, the workspace file's `settings` block and each folder's

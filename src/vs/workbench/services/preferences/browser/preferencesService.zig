@@ -24,6 +24,11 @@ const clipboard = @import("../../../../platform/clipboard/common/clipboardServic
 const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
 const text_resource_input = @import("../../../common/editor/textResourceEditorInput.zig");
 
+const std_uri = @import("../../../../base/common/stdUri.zig");
+const workspace_config = @import("../../configuration/common/configuration.zig");
+const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
+const ResourceEvent = @import("../../../../base/common/event.zig").Emitter(void);
+
 const empty_editable_settings_content = "{\n}\n";
 const empty_keybindings_content = "[\n]\n";
 
@@ -55,9 +60,19 @@ pub const PreferencesService = struct {
     /// same).
     cached_default_keybindings_input: ?*text_resource_input.TextResourceEditorInput = null,
 
+    on_did_change_settings_resource: ?ResourceEvent = null,
+
     pub fn interface(self: *PreferencesService) IPreferencesService {
+        if (self.on_did_change_settings_resource == null) self.on_did_change_settings_resource = .init(self.allocator);
         return .{
             .context = self,
+            .on_did_change_settings_resource = &self.on_did_change_settings_resource.?,
+            .create_preferences_editor_model_fn = struct {
+                fn create(ctx: *anyopaque, model: *TextModel) !?*preferencesModels.SettingsEditorModel {
+                    const service: *PreferencesService = @ptrCast(@alignCast(ctx));
+                    return service.createPreferencesEditorModel(model);
+                }
+            }.create,
             .open_user_settings_fn = struct {
                 fn run(context: *anyopaque) !void {
                     const service: *PreferencesService = @ptrCast(@alignCast(context));
@@ -98,6 +113,7 @@ pub const PreferencesService = struct {
     }
 
     pub fn deinit(self: *PreferencesService) void {
+        if (self.on_did_change_settings_resource) |*event| event.deinit();
         if (self.cached_default_keybindings_input) |input| input.destroy();
         self.cached_default_keybindings_input = null;
         if (self.cached_input) |input| input.deinit();
@@ -106,6 +122,42 @@ pub const PreferencesService = struct {
         self.cached_input = null;
         self.cached_model = null;
         self.cached_defaults = null;
+    }
+
+    /// The editor already owns the resolved text model. Match its full URI
+    /// against the configured profile layers and current workspace resources.
+    pub fn createPreferencesEditorModel(self: *PreferencesService, model: *TextModel) !?*preferencesModels.SettingsEditorModel {
+        const registry = self.registry orelse return null;
+        const uri = model.uri();
+        if (!std.mem.eql(u8, uri.scheme, "file")) return null;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        const key = try std_uri.resourceKey(a, uri);
+        for (self.settings_paths.*) |path| {
+            if (try self.matchesResource(a, key, path))
+                return try preferencesModels.SettingsEditorModel.init(self.allocator, model, registry, .USER_LOCAL, false);
+        }
+        const workspace = self.workspace orelse return null;
+        const current = workspace.getWorkspace();
+        const folder = switch (workspace.getWorkbenchState()) {
+            .EMPTY => return null,
+            .FOLDER => &current.folders.items[0],
+            .WORKSPACE => blk: {
+                if (try self.matchesResource(a, key, current.configuration.?))
+                    return try preferencesModels.SettingsEditorModel.init(self.allocator, model, registry, .WORKSPACE, true);
+                break :blk workspace.getWorkspaceFolder(try std_uri.fsPath(uri, a)) orelse return null;
+            },
+        };
+        const path = try workspace_config.folderSettingsPath(a, folder.resource);
+        if (!try self.matchesResource(a, key, path)) return null;
+        const target: configuration.ConfigurationTarget = if (current.configuration == null) .WORKSPACE else .WORKSPACE_FOLDER;
+        return try preferencesModels.SettingsEditorModel.init(self.allocator, model, registry, target, false);
+    }
+
+    fn matchesResource(self: *PreferencesService, a: std.mem.Allocator, key: []const u8, path: []const u8) !bool {
+        const absolute = if (self.io) |io| try @import("../../../../editor/common/services/editorDocument.zig").modelResourcePath(a, io, path) else path;
+        return std.mem.eql(u8, key, try std_uri.resourceKeyFromComponents(a, .{ .scheme = "file", .path = absolute }));
     }
 
     pub fn createSettings2EditorModel(self: *PreferencesService) !*preferencesModels.Settings2EditorModel {

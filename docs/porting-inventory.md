@@ -1151,7 +1151,9 @@ are `services/configuration/common/jsonEditing.zig` (JSONC property edits),
 rendering and upstream title/id/extension grouping in `preferencesModels.zig`,
 the read-only default-settings view in the Settings pane, and
 `workbench.action.openSettingsFromJson` (cursor-key navigation) and
-`settingsJsonRenderer.zig` (cog/unsupported gutter markers),
+`preferencesRenderers.zig` (cursor edit cog, unsupported settings and
+workspace property markers), `preferencesRenderers.test.zig` (policy
+descriptions, JSONC ranges and scopes),
 
 `browser/parts/editor/editorPaneRegistry.zig` (editor pane descriptors),
 `jsonLanguageSettings.zig` (registry-generated settings JSON schema),

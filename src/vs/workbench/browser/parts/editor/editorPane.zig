@@ -148,12 +148,6 @@ pub const EditorMemento = struct {
     }
 };
 
-/// Type-erased handle for the preferences contribution's JSON renderer.
-pub const SettingsJsonRendererHandle = struct {
-    context: *anyopaque,
-    deinit: *const fn (*anyopaque) void,
-};
-
 pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 pub const ImageControl = struct {
@@ -278,8 +272,6 @@ pub const Tab = struct {
     image_preview: ?ImageControl = null,
     image_input: ?ResourceInput = null,
     registered_pane: ?RegisteredPane = null,
-    /// Contribution-owned JSON settings renderer attached to the editor.
-    settings_json_renderer: ?SettingsJsonRendererHandle = null,
     terminal_control: ?TerminalControl = null,
     text_editor_header: ?TextEditorHeader = null,
     image_runtime: ?*ui.image.Runtime = null,
@@ -1143,8 +1135,6 @@ pub const Tab = struct {
     }
 
     pub fn deinit(self: *Tab) void {
-        if (self.settings_json_renderer) |renderer| renderer.deinit(renderer.context);
-        self.settings_json_renderer = null;
         // Disposable.onWillDispose: detach consumers while the code editor's
         // event handlers and its model still exist.
         if (self.on_will_dispose) |*event| {

@@ -1,4 +1,4 @@
-// Port of the `DefaultSettings` and `Settings2EditorModel` portions of
+// Port of the editable and default settings models in
 // `src/vs/workbench/services/preferences/common/preferencesModels.ts`.
 //
 // The browser model parses the generated `defaultSettings.json` text and keeps
@@ -20,6 +20,137 @@ pub const ISetting = preferences.ISetting;
 pub const ISettingsGroup = preferences.ISettingsGroup;
 pub const ISettingsSection = preferences.ISettingsSection;
 pub const SettingValueType = preferences.SettingValueType;
+
+const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
+const ContentChange = @import("../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
+const Range = @import("../../../../editor/common/core/range.zig").Range;
+const jsonc = @import("json_language_server").jsonc;
+
+/// The JSON editor owns one unnamed group and section. Keep the source
+/// ranges here, separate from the range-free catalog. The JSONC parser and
+/// TextModel both use UTF-8 byte offsets, including the model's original EOL.
+pub const SettingsEditorModel = struct {
+    allocator: Allocator,
+    model: *TextModel,
+    registry: *registry_mod.ConfigurationRegistry,
+    configuration_target: configuration.ConfigurationTarget,
+    workspace_configuration: bool,
+    arena: std.heap.ArenaAllocator,
+    groups: ?[]const Group = null,
+    configuration_groups: []const Group = &.{},
+    on_did_change_groups: Emitter(void),
+    content_listener: usize,
+
+    pub const Setting = struct {
+        key: []const u8,
+        range: Range,
+        value_range: Range,
+        overrides: []const Setting = &.{},
+    };
+    pub const Section = struct { settings: []const Setting };
+    pub const Group = struct { sections: []const Section };
+
+    pub fn init(allocator: Allocator, model: *TextModel, registry: *registry_mod.ConfigurationRegistry, target: configuration.ConfigurationTarget, workspace_configuration: bool) !*SettingsEditorModel {
+        const self = try allocator.create(SettingsEditorModel);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .model = model,
+            .registry = registry,
+            .configuration_target = target,
+            .workspace_configuration = workspace_configuration,
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .on_did_change_groups = .init(allocator),
+            .content_listener = try model.onDidChangeContentWithContextId(self, contentChanged),
+        };
+        return self;
+    }
+
+    pub fn deinit(self: *SettingsEditorModel) void {
+        self.model.removeDidChangeContentListener(self.content_listener);
+        self.on_did_change_groups.deinit();
+        self.arena.deinit();
+        self.allocator.destroy(self);
+    }
+
+    fn contentChanged(_: ContentChange, self: *SettingsEditorModel) !void {
+        self.groups = null;
+        self.configuration_groups = &.{};
+        _ = self.arena.reset(.free_all);
+        try self.on_did_change_groups.fire({});
+    }
+
+    pub fn settingsGroups(self: *SettingsEditorModel) ![]const Group {
+        if (self.groups == null) self.groups = try self.parse();
+        return self.groups.?;
+    }
+
+    fn parse(self: *SettingsEditorModel) ![]const Group {
+        const text = try self.model.getValue(.TextDefined, false);
+        defer text.deinit();
+        // parseTree is the vendored JSONC visitor with property/value spans.
+        // Keep only settings and their language overrides after parsing.
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const root = try jsonc.parseTree(scratch.allocator(), text.items, null, .{}) orelse return &.{};
+        if (root.type != .object) return &.{};
+        var list: std.ArrayList(Setting) = .empty;
+        if (self.workspace_configuration) {
+            // WorkspaceConfigurationEditorModel also exposes the outer
+            // properties separately to WorkspaceConfigurationRenderer.
+            var outer: std.ArrayList(Setting) = .empty;
+            try self.parseSettings(root, &outer, false);
+            self.configuration_groups = try self.group(outer.items);
+            for (root.children orelse &.{}) |property| {
+                const pair = property.children orelse continue;
+                if (pair.len == 2 and std.mem.eql(u8, pair[0].value.?.string, "settings"))
+                    try self.parseSettings(pair[1], &list, true);
+            }
+        } else try self.parseSettings(root, &list, true);
+        return self.group(list.items);
+    }
+
+    fn group(self: *SettingsEditorModel, entries: []const Setting) ![]const Group {
+        if (entries.len == 0) return &.{};
+        const sections = try self.arena.allocator().alloc(Section, 1);
+        sections[0] = .{ .settings = entries };
+        const groups = try self.arena.allocator().alloc(Group, 1);
+        groups[0] = .{ .sections = sections };
+        return groups;
+    }
+
+    fn parseSettings(self: *SettingsEditorModel, object: *const jsonc.Node, list: *std.ArrayList(Setting), allow_overrides: bool) Allocator.Error!void {
+        if (object.type != .object) return;
+        const arena = self.arena.allocator();
+        for (object.children orelse &.{}) |property| {
+            const pair = property.children orelse continue;
+            if (pair.len != 2) continue; // The value is still being typed.
+            const key = try arena.dupe(u8, pair[0].value.?.string);
+            const value = pair[1];
+            const start = self.model.getPositionAt(property.offset);
+            const value_start = self.model.getPositionAt(value.offset);
+            const end = self.model.getPositionAt(value.offset + value.length);
+            var overrides: std.ArrayList(Setting) = .empty;
+            if (allow_overrides and registry_mod.isOverrideProperty(key)) try self.parseSettings(value, &overrides, false);
+            try list.append(arena, .{
+                .key = key,
+                .range = Range.init(start.lineNumber, start.column, end.lineNumber, end.column),
+                .value_range = Range.init(value_start.lineNumber, value_start.column, end.lineNumber, end.column),
+                .overrides = overrides.items,
+            });
+        }
+    }
+
+    pub fn settingValue(self: *SettingsEditorModel, arena: Allocator, setting: Setting) !std.json.Value {
+        const text = try self.model.getValueInRange(setting.value_range, null);
+        defer text.deinit();
+        const stripped = try @import("../../../../platform/configuration/common/configurationModels.zig").stripJsonc(arena, text.items);
+        return std.json.parseFromSliceLeaky(std.json.Value, arena, stripped, .{ .duplicate_field_behavior = .use_last }) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return .null,
+        };
+    }
+};
 
 pub const DefaultSettings = struct {
     allocator: Allocator,

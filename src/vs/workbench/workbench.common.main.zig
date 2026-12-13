@@ -77,6 +77,7 @@ const diff_editor_contributions = [_]@import("../editor/browser/editorExtensions
 
 pub fn attachCodeEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *@import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) !void {
     const code_editors = (try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*;
+    try @import("contrib/preferences/browser/preferences.contribution.zig").SettingsEditorContribution.attach(accessor, editor);
     _ = try @import("contrib/codeEditor/browser/toggleColumnSelection.zig").ModeChange.attach(editor);
     _ = try @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController.attach(editor.allocator, editor, code_editors);
 }
