@@ -12,6 +12,7 @@ const Io = std.Io;
 const String = @import("../../../base/common/strings.zig").String;
 
 const LanguageIdCodec = @import("../languages.zig").LanguageIdCodec;
+const LanguageId = @import("../encodedTokenAttributes.zig").LanguageId;
 const StandardTokenType = @import("../encodedTokenAttributes.zig").StandardTokenType;
 const TokenPresentation = @import("../encodedTokenAttributes.zig").TokenPresentation;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
@@ -185,7 +186,13 @@ pub const LineTokens = struct {
     }
 
     pub fn getLanguageId(self: *const LineTokens, tokenIndex: usize) []const u8 {
-        return self.languageIdCodec.decodeLanguageId(self.getMetadata(tokenIndex).languageId);
+        // Auto-indent can query token zero on an empty processed line.
+        // Upstream's bit mask converts missing Uint32Array metadata to zero.
+        const language_id = if (tokenIndex < self.getCount())
+            self.getMetadata(tokenIndex).languageId
+        else
+            @backingInt(LanguageId.Null);
+        return self.languageIdCodec.decodeLanguageId(language_id);
     }
 
     pub fn getStandardTokenType(self: *const LineTokens, tokenIndex: usize) StandardTokenType {

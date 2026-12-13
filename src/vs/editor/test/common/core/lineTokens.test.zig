@@ -1,7 +1,9 @@
+// Port of `src/vs/editor/test/common/core/lineTokens.test.ts`.
 const std = @import("std");
 const LineTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens;
 const TokenPacked = @import("../../../common/tokens/lineTokens.zig").TokenPacked;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
+const NULL_LANGUAGE_ID = @import("../../../common/languages.zig").NULL_LANGUAGE_ID;
 const TokenMetadata = @import("../../../common/encodedTokenAttributes.zig").TokenMetadata;
 
 const TokenDef = struct { start: usize, foreground: u9 };
@@ -58,6 +60,35 @@ test "lineTokens: basics" {
     try std.testing.expectEqual(6, lineTokens.getEndOffset(0));
     try std.testing.expectEqual(13, lineTokens.getEndOffset(1));
     try std.testing.expectEqual(33, lineTokens.getEndOffset(6));
+}
+
+test "lineTokens: empty processed lines resolve the null language" {
+    const allocator = std.testing.allocator;
+    var codec = try LanguageIdCodec.init(allocator);
+    defer codec.deinit();
+
+    // Auto-indent processes the tokens before column one, then queries
+    // their language again when looking for a line to inherit from.
+    var tokens = try LineTokens.createFromTextAndMetadata(allocator, &.{}, &codec);
+    defer tokens.deinit();
+    try std.testing.expectEqual(0, tokens.getCount());
+    try std.testing.expectEqualStrings(NULL_LANGUAGE_ID, tokens.getLanguageId(0));
+}
+
+test "lineTokens: a zero-width slice retains its source language" {
+    const allocator = std.testing.allocator;
+    var codec = try LanguageIdCodec.init(allocator);
+    defer codec.deinit();
+    try codec.register("json");
+    var metadata = TokenMetadata.default;
+    metadata.languageId = try codec.encodeLanguageId("json");
+    var tokens = try LineTokens.createFromTextAndMetadata(allocator, &.{.{ .text = "{}", .metadata = metadata }}, &codec);
+    defer tokens.deinit();
+
+    const prefix = tokens.sliceAndInflate(0, 0, 0);
+    try std.testing.expectEqual(0, prefix.getCount());
+    try std.testing.expectEqualStrings("json", prefix.getLanguageId(0));
+    try std.testing.expectEqualStrings(NULL_LANGUAGE_ID, tokens.getLanguageId(tokens.getCount()));
 }
 
 test "lineTokens: findToken" {
