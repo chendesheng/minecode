@@ -202,6 +202,50 @@ test "Task inputs: promptString is resolved before the task is launched" {
     try std.testing.expectEqualStrings("echo chosen", host.command.?);
 }
 
+test "Task inputs: release prompts on presentation failure, cancellation and service disposal" {
+    const allocator = std.testing.allocator;
+    const Host = struct {
+        fail_show: bool = true,
+        fn show(context: *anyopaque, _: *QuickPick) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (self.fail_show) return error.PresentationFailed;
+        }
+        fn hide(_: *anyopaque) void {}
+    };
+    var host: Host = .{};
+    var commands = CommandRegistry.init(allocator);
+    defer commands.deinit();
+    const input = try QuickInputService.init(allocator, std.testing.io, .{ .context = &host, .show = Host.show, .hide = Host.hide });
+    defer input.deinit();
+    var task_arena = std.heap.ArenaAllocator.init(allocator);
+    defer task_arena.deinit();
+    const task = try std.json.parseFromSliceLeaky(std.json.Value, task_arena.allocator(),
+        \\{"execution":{"command":"echo ${input:name} ${input:choice}"},
+        \\ "__inputs":[{"id":"name","type":"promptString","description":"Name","default":"fallback"},
+        \\ {"id":"choice","type":"pickString","description":"Choice","options":["one","two"]}]}
+    , .{});
+    {
+        var service: AbstractTaskService = undefined;
+        try service.init(allocator, &commands, input, &.{}, .{ .context = &host });
+        defer service.deinit();
+        try std.testing.expectError(error.PresentationFailed, service.interface().runTask(task));
+        try std.testing.expect(!input.isVisible());
+
+        host.fail_show = false;
+        try service.interface().runTask(task);
+        try std.testing.expect(input.isVisible());
+        input.hide();
+        try std.testing.expect(!input.isVisible());
+
+        try service.interface().runTask(task);
+        try input.pickerRef().setValue("chosen");
+        input.pickerRef().accept();
+        try std.testing.expect(input.isVisible());
+        try std.testing.expectEqualStrings("one", input.pickerRef().activeItem().?.label);
+    }
+    try std.testing.expect(!input.isVisible());
+}
+
 test "Task configuration variables resolve ${config:key} before launch" {
     const allocator = std.testing.allocator;
     const Host = struct {

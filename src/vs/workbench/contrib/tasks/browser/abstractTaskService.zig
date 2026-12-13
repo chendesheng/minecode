@@ -131,6 +131,7 @@ pub const AbstractTaskService = struct {
     on_did_state_change: Emitter(contracts.TaskEvent),
     active: std.StringHashMapUnmanaged(*ActiveTask) = .empty,
     pending_dependencies: std.ArrayList(*PendingDependency) = .empty,
+    pending_input: ?*InputRun = null,
     next_handle: usize = 0,
     next_execution_id: usize = 1,
     automatic_tasks_started: bool = false,
@@ -442,16 +443,12 @@ pub const AbstractTaskService = struct {
         }
 
         fn apply(self: *InputRun, answer: ?[]const u8) !void {
-            const value = answer orelse {
-                self.destroy();
-                return;
-            };
-            const effective = if (value.len == 0) self.default orelse "" else value;
-            const a = self.arena.allocator();
-            const replaced = try replaceInputValue(a, self.task, self.name, effective);
-            const owner = self.owner;
+            self.owner.pending_input = null;
             defer self.destroy();
-            try runTask(@ptrCast(owner), replaced);
+            const value = answer orelse return;
+            const effective = if (value.len == 0) self.default orelse "" else value;
+            const replaced = try replaceInputValue(self.arena.allocator(), self.task, self.name, effective);
+            try runTask(@ptrCast(self.owner), replaced);
         }
 
         fn onString(context: *anyopaque, value: ?[]const u8) !void {
@@ -540,30 +537,35 @@ pub const AbstractTaskService = struct {
     fn beginInputResolution(self: *@This(), value: Value) !bool {
         if (value != .object) return false;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
-        var committed = false;
-        errdefer if (!committed) arena.deinit();
-        const a = arena.allocator();
-        const cloned = try cloneValue(a, value);
+        var transferred = false;
+        defer if (!transferred) arena.deinit();
+        const cloned = try cloneValue(arena.allocator(), value);
         var names: std.ArrayList([]const u8) = .empty;
-        try collectInputNames(a, cloned, &names);
+        try collectInputNames(arena.allocator(), cloned, &names);
         for (names.items) |name| {
             const definition = findInputDefinition(cloned, name) orelse continue;
             const kind = task_types.string(definition, "type") orelse continue;
             const prompt = try self.allocator.create(InputRun);
-            errdefer self.allocator.destroy(prompt);
-            prompt.* = .{ .owner = self, .arena = arena, .task = cloned, .name = try a.dupe(u8, name) };
-            committed = true;
-            prompt.default = if (task_types.string(definition, "default")) |default| try a.dupe(u8, default) else null;
+            prompt.* = .{
+                .owner = self,
+                .arena = arena,
+                .task = cloned,
+                .name = name,
+                .default = task_types.string(definition, "default"),
+            };
+            transferred = true;
+            errdefer prompt.destroy();
+            // Names and definition strings already belong to the snapshot.
+            // Further allocations must update the arena the callback frees.
+            const a = prompt.arena.allocator();
             if (std.mem.eql(u8, kind, "promptString")) {
                 const description = task_types.string(definition, "description") orelse prompt.name;
                 const placeholder = if (prompt.default) |default|
                     try std.fmt.allocPrint(a, "{s} (default: {s})", .{ description, default })
                 else
                     description;
-                self.quick_input.input(placeholder, InputRun.onString, prompt) catch |err| {
-                    prompt.destroy();
-                    return err;
-                };
+                try self.quick_input.input(placeholder, InputRun.onString, prompt);
+                self.pending_input = prompt;
                 return true;
             }
             if (std.mem.eql(u8, kind, "pickString")) {
@@ -578,12 +580,12 @@ pub const AbstractTaskService = struct {
                     const value_text = if (option == .string) option.string else task_types.string(option, "value") orelse continue;
                     const label = if (option == .object) task_types.string(option, "label") orelse value_text else value_text;
                     const index = try std.fmt.allocPrint(a, "{d}", .{values.items.len});
-                    try items.append(a, .{ .item = .{ .id = index, .label = try a.dupe(u8, label), .description = try a.dupe(u8, value_text) } });
-                    try values.append(a, try a.dupe(u8, value_text));
+                    try items.append(a, .{ .item = .{ .id = index, .label = label, .description = value_text } });
+                    try values.append(a, value_text);
                 }
                 prompt.values = values.items;
                 var active_id: ?[]const u8 = null;
-                if (task_types.string(definition, "default")) |default| {
+                if (prompt.default) |default| {
                     for (values.items, 0..) |candidate_value, index| {
                         if (!std.mem.eql(u8, candidate_value, default)) continue;
                         active_id = items.items[index].item.id;
@@ -595,17 +597,14 @@ pub const AbstractTaskService = struct {
                     return false;
                 }
                 const description = task_types.string(definition, "description") orelse "Select a value";
-                self.quick_input.pick(items.items, .{ .placeholder = description, .active_id = active_id }, InputRun.onPick, prompt) catch |err| {
-                    prompt.destroy();
-                    return err;
-                };
+                try self.quick_input.pick(items.items, .{ .placeholder = description, .active_id = active_id }, InputRun.onPick, prompt);
+                self.pending_input = prompt;
                 return true;
             }
             // Command input and unknown input kinds remain unresolved.
             prompt.destroy();
             return false;
         }
-        arena.deinit();
         return false;
     }
 
@@ -689,7 +688,8 @@ pub const AbstractTaskService = struct {
         self.cancelPending();
         self.choose_task.cancel();
         self.execution_context.deinit();
-        if (self.quick_input.isVisible() and self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
+        // input() and pick() wrap the callback context in a one-shot bridge.
+        if (self.pending_input != null or self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         for (command_ids) |id| {
             if (self.commands.get(id)) |command| {
                 if (command.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(id);
