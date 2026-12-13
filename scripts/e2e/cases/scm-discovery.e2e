@@ -40,13 +40,13 @@ sh <<SETUP
     set -e
     git init -q source
     git -C source add child.txt
-    git -C source commit -qm child
+    git -C source -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm child
     git init -q project
     git -C project -c protocol.file.allow=always submodule add -q ../source first
     git -C project -c protocol.file.allow=always submodule add -q ../source second
     git -C project config diff.ignoreSubmodules all
     git -C project add tracked.txt
-    git -C project commit -qm parent
+    git -C project -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm parent
     mkdir -p ../profile/logs
     git config --global trace2.eventTarget "$PWD/../profile/logs/git-trust.log"
 SETUP
