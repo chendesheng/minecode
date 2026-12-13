@@ -184,9 +184,12 @@ pub fn keyEvent(token: []const u8) !ui.KeyEvent {
         if (std.mem.eql(u8, inner, "PageDown")) return .{ .key = .page_down };
         if (std.mem.eql(u8, inner, "lt")) return .{ .key = .{ .char = '<' } };
 
-        if (inner.len == 3 and (inner[0] == 'C' or inner[0] == 'A') and inner[1] == '-') {
+        if (inner.len >= 3 and (inner[0] == 'C' or inner[0] == 'A') and inner[1] == '-') {
+            // Helix names a modified hyphen "minus" in macro notation.
+            const code = inner[2..];
+            if (code.len != 1 and !std.mem.eql(u8, code, "minus")) return error.UnknownKeyToken;
             return .{
-                .key = .{ .char = try singleScalar(inner[2..]) },
+                .key = .{ .char = if (code.len == 1) try singleScalar(code) else '-' },
                 .mods = .{
                     .ctrl = inner[0] == 'C',
                     .alt = inner[0] == 'A',
@@ -218,6 +221,9 @@ test "oracle cassette key tokens" {
 
     const alt = try keyEvent("<A-x>");
     try expect(alt.key == .char and alt.key.char == 'x' and alt.mods.alt);
+
+    const minus = try keyEvent("<A-minus>");
+    try expect(minus.key == .char and minus.key.char == '-' and minus.mods.alt);
 
     const space = try keyEvent("<Space>");
     try expect(space.key == .char and space.key.char == ' ');

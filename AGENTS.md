@@ -553,6 +553,24 @@ Portable editor actions use `src/vs/editor/browser/editorExtensions.zig`:
 
 ## Tests
 
+### Helix and Vim regressions
+
+- Prefer reference cassettes for Helix and Vim key sequences. Check the
+  existing cases in `src/vs/editor/contrib/{helix,vim}/test/data/oracle/`
+  first. Compare the seed, keys, cursor and selection direction, viewport
+  and assertions before treating two cases as duplicates.
+- Follow `scripts/oracle/README.md` to record the reference editor's behavior.
+  Never derive expected states from Minecode. Identify local Helix captures
+  as candidates until the pinned GitHub Actions recorder verifies them.
+  Regenerate the index with `zig run scripts/oracle/generate_cassette_index.zig`
+  and run `zig build test-oracle`. For a bug, reproduce the mismatch before
+  fixing it and replay the same case afterward.
+- Keep native Zig tests for contracts the recording cannot observe, such as
+  service calls, clipboard contents, decorations, batched terminal input and
+  internal invariants. Preserve intermediate assertions with recordings of
+  the relevant key prefixes or a native test when replay cannot capture them.
+  Avoid duplicating the same behavior in both suites.
+
 ### Cross-platform CI parity
 
 - Native CI must run the same build and test targets on Linux, macOS, and

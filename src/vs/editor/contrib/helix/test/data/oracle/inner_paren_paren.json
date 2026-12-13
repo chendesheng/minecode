@@ -1,0 +1,66 @@
+{
+  "case": "inner_paren_paren",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "m",
+    "i",
+    "(",
+    "d"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          3
+        ],
+        "text": "f(abc)"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            3
+          ],
+          "cursors": [
+            [
+              1,
+              3
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                3
+              ],
+              "head": [
+                1,
+                4
+              ]
+            }
+          ],
+          "text": "f()"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

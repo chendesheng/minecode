@@ -10,7 +10,7 @@ Replay with:
 zig build test-oracle-helix
 ```
 
-The main corpus covers ASCII documents, one or more seeded cursors, and final
+The main corpus covers ASCII and UTF-8 documents, one or more seeded cursors, and final
 `normal`, `select` or `insert` mode. Cases store their seed and recorded states as
 `buffers` arrays; a single-document case has one buffer. Workbench cases use
 `kind: "workbench"` and record several buffers plus the view layout. Each cassette has a `height` (visible text rows,
@@ -40,6 +40,17 @@ them before they are considered canonical.
 These cases cover `f/F/t/T` (including count, adjacency, no match, select mode
 and repeat), long-word motion `W/B/E`, line boundaries `gh/gl/gs`, reverse
 search `?/N`, `P/R`, `U`, indent/unindent `>/<`, and regex split `S`.
+
+The line-break regressions and cases migrated from `helixEngine.test.zig`
+were captured in a local terminal with the official Helix 25.07.1 release
+(`a05c151b`). The captures use the saved document, mode, viewport and cursor
+positions. Flipping and rotating selections exposed their other endpoints.
+Separate key prefixes preserve intermediate checks. These remain candidates
+until the pinned integration recorder verifies them in GitHub Actions.
+
+In `open_o_on_line_break`, the selected newline after `abc` ends line 1.
+Pressing `o` opens line 2 in Insert mode at column 1. Join cases check the
+mapped selection after `J` and each space selected by `Alt-J`.
 
 The `goto_line_*` cases record `G` with no count (`G` is a no-op), a counted
 jump (`2G`) and the trailing-line clamp (`9G`). They were captured locally from

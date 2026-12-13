@@ -127,8 +127,9 @@ Motions (normal mode replaces the selection; select mode extends it):
 - `w`, `b`, `e`, `W`, `B`, `E`.
 - `f`/`F`/`t`/`T` across the whole document, selecting from the block
   cursor. `f`/`F` include the match; `t`/`T` exclude it and skip an
-  immediately adjacent match. `Alt-.` repeats the last find, match-bracket or
-  bracket diagnostic motion with its original count and extend behavior.
+  immediately adjacent match. `Alt-.` repeats the last find or diagnostic
+  motion. Finds retain their count and extend behavior. Matching brackets
+  with `mm` leaves the previous repeatable motion intact.
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
 - `Home`/`End`, `Ctrl-o`/`Ctrl-i` and `Tab` (editor navigation history),
   `Ctrl-s` (save the current selection to the history jumplist).
@@ -142,9 +143,10 @@ Motions (normal mode replaces the selection; select mode extends it):
 Selection manipulation:
 
 - `v` toggles select (extend) mode.
-- `x` selects the current line and repeated `x` extends down; `X` extends to
-  whole-line bounds including the break; `Alt-x` shrinks to line bounds without
-  the break; `%` selects the whole file.
+- `x` selects the current line and repeated `x` extends down. `X` extends to
+  whole-line bounds including the break. `Alt-x` drops partial lines at the
+  ends of a multiline selection and leaves a single line alone. `%` selects
+  the whole file.
 - `;` collapses to the cursor, `Alt-;` flips anchor/head, `Alt-:` ensures a
   forward selection.
 - `,` keeps the primary selection; `Alt-,` removes it.
@@ -155,8 +157,8 @@ Selection manipulation:
   groups of the given count.
 - `[space`/`]space` add a newline above/below each selection's line range.
 - `Alt-s` splits on newlines; `Alt-minus` merges all selections; `Alt-_`
-  merges consecutive selections; `_` trims spaces and tabs while keeping line
-  breaks.
+  merges consecutive selections. `_` trims whitespace from the ends of each
+  selection without editing the document.
 - `s` opens a regex prompt and selects matches inside the current selections;
   `S` splits selections on regex matches. `%s` is the global-replace entry
   point.
@@ -244,7 +246,8 @@ service, the registers fall back to the internal unnamed/named storage.
   simple bracket or quote surround, and `mi`/`ma` select inside/around a
   text object. Text objects are `w`/`W` (word/WORD), `p` (paragraph), a
   specified bracket or quote (`(`, `[`, `{`, `"`, `'`, `` ` ``), or `m`
-  for the closest surround pair. Bracket matching and bracket text objects use
+  for the closest surround pair. `mip` includes the paragraph's final line
+  break. Bracket matching and bracket text objects use
   the editor's token-aware bracket-pair AST, so they follow the language's
   configured bracket pairs and skip brackets inside comments and strings.
   `<`/`>` is available only when the language configuration declares it
@@ -346,18 +349,19 @@ Tests:
 Run the focused suites with:
 
 ```sh
-zig build test-helix          # native engine unit tests
-zig build test-oracle-helix   # strict reference cassettes (308/308)
+zig build test-helix          # native integration and selection primitives
+zig build test-oracle-helix   # strict reference cassettes
 ```
 
 ## Reference cassettes
 
-Unlike Neovim, Helix has no embeddable RPC. The cassettes in
-`test/data/oracle/` are therefore generated **only in GitHub Actions** from the
-pinned `helix/` submodule: `.github/workflows/record-cassettes.yml` applies
+Helix has no embeddable RPC. GitHub Actions generates canonical cassettes
+from the pinned `helix/` submodule. `.github/workflows/record-cassettes.yml` applies
 `scripts/oracle/helix/record.patch`, runs Helix's own integration harness, and
-uploads the JSON artifact for review and commit. Helix is never built on a
-developer machine.
+uploads the JSON artifact for review and commit. Local observations from a
+release binary remain candidates until the pinned recorder verifies them.
+See the [cassette notes](../src/vs/editor/contrib/helix/test/data/oracle/README.md)
+for capture details. Do not build Helix locally.
 
 `helixCassette.test.zig` replays the committed data against the native engine
 via `zig build test-oracle-helix` (Helix lane) or `zig build test-oracle`
@@ -400,7 +404,7 @@ effect on editor state (unchanged). The command each key dispatches is asserted
 by the engine tests, not by the cassette. The pinned `record-cassettes` check
 verifies the recorded states.
 
-Three additional workbench cases cover vertical splits and buffer switching
+Workbench cases cover vertical splits and buffer switching
 (`C-w v`, `g n`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Helix
 extension active. Besides text/cursor, they assert split orientation, spatial

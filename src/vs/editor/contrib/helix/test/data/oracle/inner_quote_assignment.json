@@ -1,0 +1,66 @@
+{
+  "case": "inner_quote_assignment",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "m",
+    "i",
+    "\"",
+    "d"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          7
+        ],
+        "text": "x = \"hello\";"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            6
+          ],
+          "cursors": [
+            [
+              1,
+              6
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                6
+              ],
+              "head": [
+                1,
+                7
+              ]
+            }
+          ],
+          "text": "x = \"\";"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -1,0 +1,64 @@
+{
+  "case": "insert_delete_word_line_1",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "A",
+    "<C-w>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "one two"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            5
+          ],
+          "cursors": [
+            [
+              1,
+              5
+            ]
+          ],
+          "mode": "insert",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                5
+              ],
+              "head": [
+                1,
+                5
+              ]
+            }
+          ],
+          "text": "one "
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

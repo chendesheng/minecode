@@ -79,9 +79,10 @@ so it rejects case aliases even if a case-insensitive checkout hides one of
 them. CI runs this check before either reference recorder starts. Only the
 Neovim recorder needs Python.
 
-The corpus is a curated set plus generated coverage variants (348 Vim and 313
-Helix cassettes, including 28 local-release candidate Helix recordings; the 15
-LSP-action recordings' unchanged states are verified by the pinned `check`).
+The corpus combines curated cases and generated coverage variants. See the
+[Helix recording notes](../../src/vs/editor/contrib/helix/test/data/oracle/README.md)
+for the verification status of local release captures. Use `<A-minus>` for
+Alt and the hyphen key, as required by the Helix macro parser.
 Every case has `seed.buffers` and `states[].buffers`; a
 single-document case is simply a one-item array. `kind` is `editor` for the
 single-editor oracle lanes and `workbench` for split/buffer cases that replay
@@ -100,7 +101,7 @@ cell fails the cassette rather than only the raw range comparison. The Neovim re
 from `height`. Both suites gate CI in the `Linux (tests)` job. Cases are
 not removed or weakened to make either lane green.
 
-Three cases per engine have `kind: "workbench"`: they seed named buffers plus
+Cases with `kind: "workbench"` seed named buffers plus
 an active index, then record the active buffer/text/cursor, all buffer texts,
 and a `layout` object. `layout.split` is `none`, `vertical`, `horizontal` or
 `mixed`; `layout.groups` lists groups in spatial order, each with its tabs in

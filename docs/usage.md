@@ -1238,6 +1238,12 @@ persists the other off. Helix Insert mode uses the regular editor key dispatch
 for suggestions, snippets, auto-closing pairs, and indentation. Helix uses
 a block caret in Normal and Select modes and a bar in Insert mode; disabling
 it restores `editor.cursorStyle`.
+
+In Helix a selected line break belongs to the line it ends. On the break
+after line 1, `o` opens a new line 2 and `J` joins lines 1 and 2. `Alt-J`
+selects each space inserted by the join. `_` trims whitespace from the
+selection without changing the text.
+
 Bracket matching and bracket text objects in both engines use the ported VS
 Code bracket-pair AST, so they honor the language's configured bracket pairs
 and skip brackets inside comments and strings; `< >` text objects require a

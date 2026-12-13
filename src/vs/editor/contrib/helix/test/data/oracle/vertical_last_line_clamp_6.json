@@ -1,0 +1,70 @@
+{
+  "case": "vertical_last_line_clamp_6",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "j",
+    "j",
+    "j",
+    "<Down>",
+    "k",
+    "k",
+    "9",
+    "j"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          10
+        ],
+        "text": "0123456789abcdef\nab\n0123456789abcdef"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            3,
+            10
+          ],
+          "cursors": [
+            [
+              3,
+              10
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                3,
+                10
+              ],
+              "head": [
+                3,
+                11
+              ]
+            }
+          ],
+          "text": "0123456789abcdef\nab\n0123456789abcdef"
+        }
+      ]
+    }
+  ],
+  "width": 120
+}

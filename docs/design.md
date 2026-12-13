@@ -377,14 +377,17 @@ default. In the application the Helix indent/unindent commands use the active
 editor model's indentation options, but preserve Helix's transaction-based
 selection mapping rather than replacing selections with entire lines.
 
-The native key suite now covers the basic motion and editing surface:
-special key aliases, the Helix count lifecycle, select-mode exits, counted
-paste/replace, `r` Enter/Tab/multi-line/EOF cases, trailing-blank `ge`/`gg`,
-per-selection goto and bracket matching, sticky `Z`, `z` half-page keys,
-`K`/`Alt-K`, `&`, `Alt-(`/`Alt-)`, bracket-space newlines, dot-repeat of
-insert-entry commands, comment-aware joins, integer bases, append-at-EOF,
-and insert smart tab/completion/Home. Window, space and LSP keys assert
-command dispatch where the terminal host owns the effect. The remaining
+Helix line commands share the line calculation from `Range::line_range`.
+An exclusive endpoint at column 1 places the final selected grapheme on
+the preceding line. Empty ranges stay on their own line. Opening below
+uses the line of the preceding grapheme even at an empty EOF point.
+Joins map the original selection offsets before changing the document.
+`Alt-J` selects each space inserted by the join.
+
+Helix and Vim key sequences are tested primarily through reference cassettes.
+Native Helix tests cover editor integration such as bare cursor positions,
+fresh undo history, clipboard state, wrapped lines, comment tokens and
+command dispatch. The remaining
 unported Helix behavior is the tree-sitter text objects/body motions, shell
 pipes, DAP, `Alt-u`/`Alt-U`, Unicode case mapping and the unimpaired `[`/`]`
 family; those keys report an explicit unavailable status where they are

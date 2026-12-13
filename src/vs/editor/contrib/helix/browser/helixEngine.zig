@@ -75,7 +75,6 @@ const Find = struct { char: u21, forward: bool, till: bool };
 const FindMotion = struct { find: Find, count: usize, extend: bool };
 const LastMotion = union(enum) {
     find: FindMotion,
-    match_bracket,
     bracket_next,
     bracket_prev,
 };
@@ -1547,8 +1546,8 @@ pub const HelixEngine = struct {
                 self.mode = .split_regex;
             },
             'x' => try self.selectLines(self.takeCount()),
-            'X' => try self.extendToLineBounds(true),
-            'V' => try self.extendToLineBounds(true),
+            'X' => try self.extendToLineBounds(),
+            'V' => try self.extendToLineBounds(),
             '%' => try self.selectAll(),
             ';' => try self.collapseSelection(),
             '_' => try self.trimSelections(),
@@ -1635,7 +1634,6 @@ pub const HelixEngine = struct {
                     // Helix Editor::repeat_last_motion repeats the captured
                     // motion, including its original count and extend mode.
                     .find => |find| for (0..count) |_| try self.findChar(find.find.char, find.find.forward, find.find.till, find.count, find.extend),
-                    .match_bracket => for (0..count) |_| try self.matchBracket(),
                     .bracket_next => for (0..count) |_| {
                         _ = try self.commands.execute("editor.action.marker.next");
                     },
@@ -1658,7 +1656,7 @@ pub const HelixEngine = struct {
             'J' => try self.joinSelections(true),
             'd' => try self.deleteSelections(false),
             'c' => try self.changeSelections(false),
-            'x' => try self.extendToLineBounds(false),
+            'x' => try self.shrinkToLineBounds(),
             's' => try self.splitSelectionsOnNewlines(),
             '-' => try self.mergeSelections(false),
             '_' => try self.mergeSelections(true),
@@ -2151,13 +2149,13 @@ pub const HelixEngine = struct {
         return if (content.items.len == 0) line_count - 1 else line_count;
     }
 
-    fn extendToLineBounds(self: *HelixEngine, include_break: bool) !void {
+    fn extendToLineBounds(self: *HelixEngine) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const updated = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(updated);
         for (selections, 0..) |selection, index| {
-            const range = try self.lineBoundsRange(selection, include_break);
+            const range = try self.lineBoundsRange(selection, true);
             // Helix preserves the range direction (`with_direction`), so the
             // block cursor stays at the original end of a backward selection.
             updated[index] = if (selection.getDirection() == .RTL)
@@ -2166,6 +2164,27 @@ pub const HelixEngine = struct {
                 Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
         }
         try self.setNormalizedSelections(updated);
+    }
+
+    // Helix shrink_to_line_bounds leaves single-line selections untouched
+    // and excludes partial first and last lines from multiline selections.
+    fn shrinkToLineBounds(self: *HelixEngine) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        for (selections) |*selection| {
+            const lines = helixSelection.lineRange(selection.*);
+            if (lines.first == lines.last) continue;
+            const range = self.selectionRange(selection.*);
+            var start = self.lineStartOffset(lines.first);
+            var end = self.lineStartOffset(lines.last + 1);
+            if (start != range.from()) start = self.lineStartOffset(lines.first + 1);
+            if (end != range.upper()) end = self.lineStartOffset(lines.last);
+            selection.* = self.selectionFromRange(if (range.forward())
+                .{ .anchor = start, .head = end }
+            else
+                .{ .anchor = end, .head = start });
+        }
+        try self.setNormalizedSelections(selections);
     }
 
     fn selectAll(self: *HelixEngine) !void {
@@ -3281,21 +3300,20 @@ pub const HelixEngine = struct {
             try below_buffer.appendSlice(self.allocator, text.items);
         }
         switch (entry) {
-            .insert => for (normalized) |selection| {
-                const position = self.selectionCursor(selection);
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
-            },
-            .append => {
-                var before = try self.modelValue();
-                defer before.deinit();
+            .insert, .append => {
                 var changes: std.ArrayList(helixSelection.Change) = .empty;
                 defer changes.deinit(self.allocator);
                 const expanded = try self.allocator.alloc(helixSelection.Range, normalized.len);
                 defer self.allocator.free(expanded);
                 for (normalized, 0..) |selection, index| {
                     const range = self.selectionRange(selection);
-                    expanded[index] = range;
-                    const cursor = self.selectionCursor(selection);
+                    // insert_mode reverses the range before typing. Repeating
+                    // the edit must preserve that direction through the change.
+                    expanded[index] = if (entry == .insert)
+                        .{ .anchor = range.upper(), .head = range.from() }
+                    else
+                        range;
+                    const cursor = if (entry == .insert) selection.getStartPosition() else self.selectionCursor(selection);
                     const offset = self.editor.model.getOffsetAt(cursor);
                     try edits.append(.{ .range = Range.fromPositions(cursor, cursor), .text = text.items });
                     try changes.append(self.allocator, .{ .start = offset, .end = offset, .inserted_len = text.items.len });
@@ -3304,14 +3322,7 @@ pub const HelixEngine = struct {
                 self.beginUndoGroup();
                 defer self.endUndoGroup();
                 try self.applyEditBatch(edits.items, .cursor_end);
-                // append_mode expands the range before the insert; map that
-                // expanded range through the insertion rather than selecting
-                // only the inserted text.
-                std.mem.sort(helixSelection.Change, changes.items, {}, struct {
-                    fn lessThan(_: void, a: helixSelection.Change, b: helixSelection.Change) bool {
-                        return a.start < b.start;
-                    }
-                }.lessThan);
+                std.mem.sort(helixSelection.Change, changes.items, {}, helixSelection.Change.lessThan);
                 var after = try TextReader.init(self.editor.model);
                 defer after.deinit();
                 const mapped = try self.allocator.alloc(Selection, normalized.len);
@@ -3517,13 +3528,10 @@ pub const HelixEngine = struct {
         if (self.extendMode()) {
             var combined: std.ArrayList(Selection) = .empty;
             defer combined.deinit(self.allocator);
+            // Helix Selection::push makes the new match primary. The
+            // engine stores that selection first, even after normalization.
+            try combined.append(self.allocator, Selection.fromPositions(range.startPosition(), range.endPosition()));
             try combined.appendSlice(self.allocator, selections);
-            try combined.append(self.allocator, Selection.init(
-                range.startLineNumber,
-                range.startColumn,
-                range.endLineNumber,
-                range.endColumn,
-            ));
             try self.setNormalizedSelections(combined.items);
         } else {
             try self.setSelections(&[_]Selection{Selection.init(
@@ -3779,8 +3787,8 @@ pub const HelixEngine = struct {
         if (self.prompt_select) {
             var combined: std.ArrayList(Selection) = .empty;
             defer combined.deinit(self.allocator);
-            try combined.appendSlice(self.allocator, origin);
             try combined.append(self.allocator, selection);
+            try combined.appendSlice(self.allocator, origin);
             try self.setNormalizedSelections(combined.items);
         } else {
             try self.setSelections(&[_]Selection{selection});
@@ -4400,9 +4408,9 @@ pub const HelixEngine = struct {
             }
         }
 
-        if (around and end < line_count) {
-            return Range.init(start, 1, end + 1, 1);
-        }
+        // textobject_paragraph ends at the start of the next line. The
+        // inner object excludes blank lines, keeping its final line break.
+        if (end < line_count) return Range.init(start, 1, end + 1, 1);
         return Range.init(start, 1, end, self.lineMaxColumn(end));
     }
 
@@ -5250,33 +5258,43 @@ pub const HelixEngine = struct {
         try self.setNormalizedSelections(result.items);
     }
 
+    // Helix trim_selections changes the selection bounds, never the text.
     fn trimSelections(self: *HelixEngine) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
-        var edits = ArrayList(PendingEdit).init(self.allocator);
-        defer edits.deinit();
-        var owned: std.ArrayList([]u8) = .empty;
-        defer {
-            for (owned.items) |text| self.allocator.free(text);
-            owned.deinit(self.allocator);
+        var value = try self.modelValue();
+        defer value.deinit();
+        const text = value.items;
+        var kept: usize = 0;
+        var primary_kept = false;
+        for (normalized, 0..) |selection, index| {
+            const range = self.selectionRange(selection);
+            var start = range.from();
+            var end = range.upper();
+            while (start < end and trimWhitespace(codepointAt(text, start) orelse break)) {
+                start = nextCodepointOffset(text, start);
+            }
+            if (start == end) continue;
+            while (end > start) {
+                const prev = prevCodepointOffset(text, end);
+                if (!trimWhitespace(codepointAt(text, prev) orelse break)) break;
+                end = prev;
+            }
+            normalized[kept] = self.selectionFromRange(if (range.forward())
+                .{ .anchor = start, .head = end }
+            else
+                .{ .anchor = end, .head = start });
+            if (index == 0) primary_kept = true;
+            kept += 1;
         }
-        for (normalized) |selection| {
-            const range = try self.effectiveRange(selection);
-            const text = try self.rangeText(range);
-            defer self.allocator.free(text);
-            const trimmed = try trimSelectionText(self.allocator, text);
-            defer self.allocator.free(trimmed);
-            if (std.mem.eql(u8, trimmed, text)) continue;
-            const copy = try self.allocator.dupe(u8, trimmed);
-            try owned.append(self.allocator, copy);
-            try edits.append(.{ .range = range, .text = copy });
+        if (kept == 0) {
+            try self.collapseSelection();
+            return self.keepPrimary();
         }
-        if (edits.items.len == 0) return;
-        self.beginUndoGroup();
-        defer self.endUndoGroup();
-        try self.applyEditBatch(edits.items, .inserted_range);
+        if (!primary_kept) std.mem.rotate(Selection, normalized[0..kept], kept - 1);
+        try self.setNormalizedSelections(normalized[0..kept]);
     }
 
     fn mergeSelections(self: *HelixEngine, consecutive_only: bool) !void {
@@ -5341,7 +5359,6 @@ pub const HelixEngine = struct {
             found = true;
         }
         if (!found) return;
-        self.last_motion = .match_bracket;
         self.recordJump();
         try self.setMovedSelections(&text, updated);
     }
@@ -5380,19 +5397,9 @@ pub const HelixEngine = struct {
     /// Helix `surround::get_surround_pos` plain-text behavior: find the pair
     /// characters surrounding `range`, or the closest pair when `ch` is null.
     fn findSurroundOffsets(self: *HelixEngine, text: []const u8, range: helixSelection.Range, ch: ?u8) !?SurroundPairOffsets {
-        const from = range.from();
-        const to = range.upper();
-        if (from < to and to <= text.len) {
-            const first = codepointAt(text, from);
-            const last_at = prevCodepointOffset(text, to);
-            const last = codepointAt(text, last_at);
-            if (first != null and last != null and first.? <= 0xFF and last.? <= 0xFF and
-                isPair(@intCast(first.?), @intCast(last.?)))
-            {
-                return .{ .open = from, .close = last_at };
-            }
-        }
-
+        // Helix find_nth_pairs_pos rejects a range extending to EOF before
+        // searching for the requested pair around its block cursor.
+        if (ch != null and (text.len < 2 or range.upper() >= text.len)) return null;
         const cursor = range.cursor(text);
         if (ch == null) {
             const position = self.editor.model.getPositionAt(cursor);
@@ -5504,6 +5511,7 @@ pub const HelixEngine = struct {
             defer self.endUndoGroup();
             // Helix selects the original text plus both pair characters.
             try self.applyEditBatch(edits.items, .inserted_range);
+            self.exitSelectMode();
             return;
         }
 
@@ -5562,16 +5570,13 @@ pub const HelixEngine = struct {
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .cursor_start);
 
+        self.exitSelectMode();
         if (kind == .replace) {
             try self.setSelections(normalized);
             return;
         }
 
-        std.mem.sort(helixSelection.Change, changes.items, {}, struct {
-            fn lessThan(_: void, a: helixSelection.Change, b: helixSelection.Change) bool {
-                return a.start < b.start;
-            }
-        }.lessThan);
+        std.mem.sort(helixSelection.Change, changes.items, {}, helixSelection.Change.lessThan);
         var new_text = try self.modelValue();
         defer new_text.deinit();
         const updated = try self.allocator.alloc(Selection, normalized.len);
@@ -5749,28 +5754,12 @@ fn surroundPair(char: u8) struct { open: u8, close: u8 } {
     };
 }
 
-fn isPair(open: u8, close: u8) bool {
-    if (open == close and (open == '"' or open == '\'' or open == '`')) return true;
-    return switch (open) {
-        '(' => close == ')',
-        '[' => close == ']',
-        '{' => close == '}',
-        '<' => close == '>',
+// Rust char::is_whitespace (Unicode White_Space), used by trim_selections.
+fn trimWhitespace(ch: u21) bool {
+    return switch (ch) {
+        0x09...0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
         else => false,
     };
-}
-
-fn trimSelectionText(allocator: Allocator, text: []const u8) ![]u8 {
-    var output: std.ArrayList(u8) = .empty;
-    errdefer output.deinit(allocator);
-    var iterator = std.mem.splitScalar(u8, text, '\n');
-    var first = true;
-    while (iterator.next()) |line| {
-        if (!first) try output.append(allocator, '\n');
-        first = false;
-        try output.appendSlice(allocator, std.mem.trim(u8, line, " \t\r"));
-    }
-    return output.toOwnedSlice(allocator);
 }
 
 fn isEscaped(line: []const u8, index: usize) bool {
