@@ -1,0 +1,44 @@
+file visible/first.txt "Alpha\n"
+file ignored/ignore.txt "Ignored\n"
+file deep/nested/hidden.txt "Hidden\n"
+file deep/explicit/other.txt "Beta\n"
+file readme.txt "Start\n"
+sh <<SETUP
+    set -e
+    for folder in visible ignored deep/nested deep/explicit; do
+        git -C "$folder" init -q
+        git -C "$folder" symbolic-ref HEAD refs/heads/main
+    done
+SETUP
+settings {"git.repositoryScanMaxDepth":1,"git.repositoryScanIgnoredFolders":["ignored"],"git.scanRepositories":["deep/explicit"],"git.untrackedChanges":"separate","scm.repositories.selectionMode":"multiple"}
+launch readme.txt --cols 180 --rows 50
+expect screen(.editor) "Start"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect-all
+    expect screen(.sidepanel.scm.untracked) "first.txt" --count 1
+    expect screen(.sidepanel.scm.untracked) "other.txt" --count 1
+    expect-not screen(.sidepanel.scm) "ignore.txt"
+    expect-not screen(.sidepanel.scm) "hidden.txt"
+end
+# A repository initialized while the window is open appears via the file service.
+file added/later.txt "Later\n"
+sh "git -C added init -q"
+expect-all
+    expect screen(.sidepanel.scm.untracked) "later.txt" --count 1
+    expect screen(.sidepanel.scm.untracked) "first.txt" --count 1
+    expect screen(.sidepanel.scm.untracked) "other.txt" --count 1
+end
+type Alt+Q
+expect app() stopped
+settings {"git.enabled":false}
+launch visible/first.txt --cols 180 --rows 50
+expect screen(.editor) "Alpha"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect-all
+    expect screen(.sidepanel.scm) "Source Control"
+    expect-not screen(.sidepanel.scm) "first.txt"
+    expect-not screen(.sidepanel.scm) "Commit"
+    expect-not screen(.status) "main"
+end

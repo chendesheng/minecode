@@ -15,6 +15,7 @@ const Script = struct { name: Str, path: Str, source: Str };
 const Job = struct {
     script: Script,
     launcher: Str,
+    native_only: bool,
     artifacts: Str,
     dependencies: ?Str,
     root: Str,
@@ -23,7 +24,7 @@ const Suite = enum { offline, cases, extensions, pinned, gallery, smoke, languag
 const usage =
     \\zig build test-e2e [-Dtest-workers=N] -- [--package-dir DIR | --install-dir DIR]
     \\    [--suite offline|cases|extensions|pinned|gallery|smoke|languages|all] [--dependencies DIR]
-    \\    [--test GLOB ...] [--list | --check] [--artifacts-dir DIR] [FILE.e2e ...]
+    \\    [--native-only] [--test GLOB ...] [--list | --check] [--artifacts-dir DIR] [FILE.e2e ...]
     \\The default offline suite includes cases and extensions.
     \\
 ;
@@ -105,6 +106,7 @@ pub fn main(init: std.process.Init) !u8 {
     var check = false;
     var prefix: ?Str = null;
     var staged = false;
+    var native_only = false;
     var artifacts: ?Str = null;
     var dependencies: ?Str = null;
     var suite: Suite = .offline;
@@ -118,6 +120,8 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (eq(arg, "--list")) {
             list = true;
+        } else if (eq(arg, "--native-only")) {
+            native_only = true;
         } else if (eq(arg, "--check")) {
             check = true;
         } else if (!dsl.starts(arg, "-")) {
@@ -144,7 +148,7 @@ pub fn main(init: std.process.Init) !u8 {
     var generated: smoke.Generated = .empty;
     if (paths.items.len == 0) {
         if (suite == .languages or suite == .all) {
-            const exe = if (prefix) |p| try fixture.installation(a, io, p, staged) else null;
+            const exe = if (prefix) |p| try fixture.installation(a, io, p, staged, native_only) else null;
             generated = try smoke.languages(a, io, exe);
             try paths.appendSlice(a, generated.keys());
         }
@@ -205,7 +209,7 @@ pub fn main(init: std.process.Init) !u8 {
         try print(io, "{d} scripts validated\n", .{scripts.items.len});
         return 0;
     }
-    const launcher = try fixture.installation(a, io, prefix orelse return error.MissingInstallOrPackageDir, staged);
+    const launcher = try fixture.installation(a, io, prefix orelse return error.MissingInstallOrPackageDir, staged, native_only);
     const target = artifacts orelse try fixture.temp(a, io, init.environ_map, "artifacts");
     // The coordinator owns the directories even if a worker crashes or is
     // killed by the per-case timeout. A session never spans two workers.
@@ -223,6 +227,7 @@ pub fn main(init: std.process.Init) !u8 {
         input.* = try std.json.Stringify.valueAlloc(a, Job{
             .script = script,
             .launcher = launcher,
+            .native_only = native_only,
             .root = root,
             .artifacts = try std.fs.path.join(a, &.{ target, script.name }),
             .dependencies = dependencies,
@@ -264,7 +269,7 @@ fn runCase(init: std.process.Init, input: Str) !bool {
     const steps = try dsl.parse(a, script.source, &at);
     const group = std.fs.path.basename(std.fs.path.dirname(script.path) orelse "");
     const smoke_case = if (eq(group, "smoke")) script.name else "";
-    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, smoke_case, job.dependencies, steps, &at) catch |err| {
+    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, smoke_case, job.dependencies, job.native_only, steps, &at) catch |err| {
         const message = try std.fmt.allocPrint(a, "FAIL {s}:{d}: {s} ({s})\n", .{ script.path, at.line, at.source, @errorName(err) });
         try fixture.write(init.io, try std.fs.path.join(a, &.{ job.artifacts, "failure.txt" }), message);
         return false;

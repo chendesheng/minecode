@@ -273,7 +273,6 @@ pub const Extensions = struct {
         if (self.file_events_actor) |*actor| try actor.attach();
         if (self.testing_actor) |*actor| try actor.attach();
         if (self.scm_actor) |*actor| try actor.attach();
-        if (self.git_actor) |*actor| try actor.attach();
     }
 
     /// Non-blocking startup handle for interactive workbench launches: runs
@@ -869,15 +868,13 @@ pub const Extensions = struct {
         errdefer self.debug_actor.?.deinit();
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
         errdefer self.testing_actor.?.deinit();
-        self.scm_actor = .{ .allocator = allocator, .quick_diff = services.quick_diff, .proxy = .{ .context = self, .request = requestSCM, .notify = scmNotify }, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify, .refresh = refreshGit, .execute = executeSCMCommand } };
+        self.scm_actor = .{ .allocator = allocator, .quick_diff = services.quick_diff, .proxy = .{ .context = self, .request = requestSCM, .notify = scmNotify }, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify, .execute = executeSCMCommand } };
         errdefer self.scm_actor.?.deinit();
-        if (services.git_consumer) |consumer| self.git_actor = .{
+        if (services.git_model) |model| self.git_actor = .{
             .allocator = allocator,
             .context = self,
-            .service = services.scm_service,
-            .consumer = consumer,
-            .scm_actor = &self.scm_actor.?,
-            .request = requestGit,
+            .model = model,
+            .send = executeSCMCommand,
         };
         self.registerActors();
         // The same extension-point dispatch handles startup and live deltas.
@@ -1172,8 +1169,6 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTextEditors });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadEditorTabs)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
-            } else if (nid == @backingInt(protocol.MainContext.MainThreadGitExtension)) {
-                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeGit });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadSCM)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSCM });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDebugService)) {
@@ -1514,6 +1509,11 @@ pub const Extensions = struct {
     fn invokeCommands(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         _ = token;
         const self: *Extensions = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, method, "$executeCommand") and args.len > 1 and args[0] == .json and args[0].json == .string and std.mem.eql(u8, args[0].json.string, "_minecode.git.state")) {
+            if (args[1] != .json or args[1].json != .array) return error.InvalidArguments;
+            const actor = if (self.git_actor) |*actor| actor else return error.NoGit;
+            return .{ .json = try actor.invoke(arena, args[1].json.array.items) };
+        }
         if (std.mem.eql(u8, method, "$executeCommand") and args.len > 1 and args[0] == .json and args[0].json == .string and std.mem.eql(u8, args[0].json.string, "_executeCodeLensProvider")) {
             if (args[1] != .json or args[1].json != .array or args[1].json.array.items.len == 0) return error.InvalidArguments;
             const parameters = args[1].json.array.items;
@@ -1615,23 +1615,8 @@ pub const Extensions = struct {
         try self.host.executeContributedCommand(id, args);
     }
 
-    fn refreshGit(context: *anyopaque) void {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.host.executeContributedCommand("git.refresh", &.{}) catch {};
-    }
-
     fn requestSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
         return requestActorAsync(context, protocol.ExtHostContext.ExtHostSCM, method, args, callback);
-    }
-
-    fn requestGit(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
-        return requestActorAsync(context, protocol.ExtHostContext.ExtHostGitExtension, method, args, callback);
-    }
-
-    fn invokeGit(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        if (self.git_actor) |*actor| return actor.invoke(method, args);
-        return .empty;
     }
 
     fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -3846,6 +3831,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.initSCM();
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
+            for (other_extensions) |extension| {
+                if (std.mem.eql(u8, std.fs.path.basename(extension.path), "git")) {
+                    try workbench.activateGit();
+                    break;
+                }
+            }
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
             const markers = workbench.marker_service.?;
@@ -5239,13 +5230,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(result.done and result.success);
             try std.testing.expectEqual(@as(usize, 1), host.services.scm_service.repositoryCount());
-            const actor = &host.scm_actor.?;
-            try std.testing.expectEqual(@as(usize, 1), actor.providers.count());
-            var providers = actor.providers.valueIterator();
-            const provider = providers.next().?.*;
-            try std.testing.expect(provider.repository.?.provider == provider.interface());
-            try std.testing.expect(host.services.scm_service.getRepository(provider.iface.id) == provider.repository);
-            try std.testing.expect(provider.groups.count() > 0);
+            try std.testing.expectEqual(0, host.scm_actor.?.providers.count());
+            try std.testing.expectEqual(1, wb.git_model.repositories().len);
+            const native = wb.git_model.repositories()[0].interface();
+            try std.testing.expect(host.services.scm_service.getRepository(native.id).?.provider == native);
         }
 
         test "Gallery integration: Ruby LSP diagnoses real Ruby syntax in a Bundler project" {

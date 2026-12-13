@@ -1,11 +1,6 @@
 // Port of `vscode/extensions/git/src/repository.ts` (terminal SCM subset).
 //
-// With a bundled extension host, the command adapter borrows the extension's
-// ISCMProvider and receives state from MainThreadGitExtensionService. Only test
-// fixtures supply their own groups, status and quick-diff registrations.
-//
-// Groups: `Merge Changes`, `Staged Changes`, `Changes` (working-tree changes
-// with untracked files mixed in, matching `git.untrackedChanges=mixed`).
+// Native repositories own their SCM groups, watchers and Quick Diff providers.
 // The repository also projects `statusbar.ts` commands into the provider's
 // `status_bar_commands`; two string generations keep published titles valid
 // until the SCM activity controller has consumed the latest command list.
@@ -49,7 +44,6 @@ const files = @import("../../../vs/platform/files/common/files.zig");
 const time = @import("../../../vs/base/common/timeCompat.zig");
 
 pub const Host = struct {
-    scm_provider: ?*scm.ISCMProvider = null,
     auto_refresh: ?*const fn (*anyopaque) bool = null,
     refresh: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
@@ -149,7 +143,8 @@ pub const OperationRequest = union(enum) {
     checkout_remote: struct { remote_ref: []const u8 },
     checkout_detached: struct { treeish: []const u8 },
     create_branch: struct { name: []const u8, ref: ?[]const u8 },
-    stash: struct { include_untracked: bool },
+    stash: struct { include_untracked: bool, staged: bool = false, message: ?[]const u8 = null },
+    stash_apply_latest,
     stash_pop_latest,
     discard_working_changes,
     commit: struct {
@@ -194,7 +189,12 @@ fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
             .name = try arena.dupe(u8, value.name),
             .ref = if (value.ref) |ref| try arena.dupe(u8, ref) else null,
         } },
-        .stash => |value| .{ .stash = .{ .include_untracked = value.include_untracked } },
+        .stash => |value| .{ .stash = .{
+            .include_untracked = value.include_untracked,
+            .staged = value.staged,
+            .message = if (value.message) |message| try arena.dupe(u8, message) else null,
+        } },
+        .stash_apply_latest => .stash_apply_latest,
         .stash_pop_latest => .stash_pop_latest,
         .discard_working_changes => .discard_working_changes,
         .commit => |value| blk: {
@@ -328,7 +328,8 @@ const OperationJob = struct {
             },
             .checkout_detached => |value| try git.checkout(root, value.treeish, .{ .detached = true }),
             .create_branch => |value| try git.createBranch(root, value.name, true, value.ref),
-            .stash => |value| try git.createStash(root, null, value.include_untracked, false),
+            .stash => |value| try git.createStash(root, value.message, value.include_untracked, value.staged),
+            .stash_apply_latest => try git.applyStash(root, null),
             .stash_pop_latest => try git.popStash(root, null),
             .discard_working_changes => try discardWorkingChanges(git, job.io, job.owner.allocator, root),
             .commit => |value| try git.commitFiles(root, value.files, value.message, value.options),
@@ -508,10 +509,11 @@ pub const Repository = struct {
     operation_completion_idle: std.Io.Event = .is_set,
     operation_observer: ?OperationObserver = null,
     host: Host,
-    groups: [3]GitScmGroup,
-    group_pointers: [3]*scm.ISCMResourceGroup,
-    group_slice: [3]*scm.ISCMResourceGroup,
+    groups: [4]GitScmGroup,
+    group_pointers: [4]*scm.ISCMResourceGroup,
+    group_slice: [4]*scm.ISCMResourceGroup,
     base: scm.ISCMProvider,
+    input: ?scm.ISCMInput = null,
     count_observable: *observableModule.ObservableValue(?usize, void),
     active_repository_name_observable: *observableModule.ObservableValue(?[]const u8, void),
     context_value_observable: *observableModule.ObservableValue(?[]const u8, void),
@@ -550,13 +552,12 @@ pub const Repository = struct {
         root: []const u8,
         host: Host,
     ) !*Repository {
-        if (!builtin.is_test and host.scm_provider == null) return error.MissingScmProvider;
         const self = try allocator.create(Repository);
         errdefer allocator.destroy(self);
 
         const root_copy = try allocator.dupe(u8, root);
         errdefer allocator.free(root_copy);
-        const id = if (host.scm_provider) |provider| try allocator.dupe(u8, provider.id) else try std.fmt.allocPrint(allocator, "git:{s}", .{root});
+        const id = try std.fmt.allocPrint(allocator, "git:{s}", .{root});
         errdefer allocator.free(id);
         const label = try allocator.dupe(u8, "Git");
         errdefer allocator.free(label);
@@ -606,19 +607,17 @@ pub const Repository = struct {
             self.operations.deinit();
         }
 
-        if (builtin.is_test and host.scm_provider == null) try self.initFixtureProvider();
-        if (history_provider_mod.GitHistoryProvider.createWithSource(allocator, repository, host.scm_provider != null)) |history| {
+        try self.initProvider();
+        if (history_provider_mod.GitHistoryProvider.create(allocator, repository)) |history| {
             if (git) |cli| history.attachGit(cli);
             self.history = history;
-            if (host.scm_provider == null) self.history_provider_observable.set(history.interface(), null, null);
+            self.history_provider_observable.set(history.interface(), null, null);
         } else |_| {}
 
         return self;
     }
 
-    // Only the in-process test fixture creates groups, observables and quick
-    // diff providers. In the app these all belong to MainThreadSCM.
-    fn initFixtureProvider(self: *Repository) !void {
+    fn initProvider(self: *Repository) !void {
         const allocator = self.allocator;
         const root = self.root;
         const primary_id = try std.fmt.allocPrint(allocator, "git:{s}:working", .{root});
@@ -639,10 +638,10 @@ pub const Repository = struct {
         self.history_provider_observable = try observableModule.ObservableValue(?*history_mod.ISCMHistoryProvider, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.historyProvider", null), null, historyProviderEquals, null);
         errdefer self.history_provider_observable.destroy();
 
-        const group_ids = [_][]const u8{ "merge", "index", "working" };
-        const group_labels = [_][]const u8{ "Merge Changes", "Staged Changes", "Changes" };
-        const hide_when_empty = [_]bool{ true, true, false };
-        for (0..3) |index| {
+        const group_ids = [_][]const u8{ "merge", "index", "working", "untracked" };
+        const group_labels = [_][]const u8{ "Merge Changes", "Staged Changes", "Changes", "Untracked Changes" };
+        const hide_when_empty = [_]bool{ true, true, false, true };
+        for (0..self.groups.len) |index| {
             self.groups[index] = .{
                 .provider = self,
                 .index = index,
@@ -738,7 +737,7 @@ pub const Repository = struct {
 
     pub fn attachWindow(self: *Repository, window: *dispatch.Queue) void {
         self.operation_window = window;
-        if (builtin.is_test and self.host.scm_provider == null) self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
+        self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
     }
 
     /// Mirrors upstream `Model`'s per-repository operation listener: the model
@@ -798,6 +797,10 @@ pub const Repository = struct {
         job.future.await(io);
         const result: anyerror!void = if (job.canceled) error.CancellationError else if (job.result) |err| err else {};
         const queued = job.queued;
+        // Repository.commitOperationCleanup runs only after Git accepts the commit.
+        if (!job.canceled and job.result == null and queued.request == .commit and queued.request.commit.message.len != 0) {
+            if (self.input) |input| input.setValue("", false);
+        }
         // Repository.run awaits the model refresh before ending the operation.
         // The handler can suspend here while joining a watcher status request.
         queued.handler.complete(queued.handler.context, result);
@@ -854,12 +857,11 @@ pub const Repository = struct {
 
     fn updateOperationUi(self: *Repository) void {
         if (self.operation_observer) |observer| observer.notify(observer.context);
-        if (builtin.is_test and self.host.scm_provider == null) self.updateStatusBarCommands();
+        self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
     pub fn onFileChange(self: *Repository, path: []const u8) void {
-        if (self.host.scm_provider != null) return;
         if (self.configuration_service) |config| if (!config.getBool("git.autorefresh", true)) return;
         if (self.host.auto_refresh) |enabled| if (!enabled(self.host.context)) return;
         const ignore_case = @import("builtin").os.tag == .windows;
@@ -980,7 +982,7 @@ pub const Repository = struct {
         job.destroy();
     }
 
-    fn deinitFixtureProvider(self: *Repository) void {
+    fn deinitProvider(self: *Repository) void {
         const allocator = self.allocator;
         self.history_provider_observable.destroy();
         self.status_bar_commands_observable.destroy();
@@ -1015,7 +1017,7 @@ pub const Repository = struct {
             self.operation_job = null;
         }
         if (self.host_focus_listener) |listener| listener.dispose();
-        if (builtin.is_test and self.host.scm_provider == null) self.deinitFixtureProvider();
+        self.deinitProvider();
         self.detachConfiguration();
         self.cancelStatusJob();
         if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
@@ -1047,7 +1049,7 @@ pub const Repository = struct {
     }
 
     pub fn interface(self: *Repository) *scm.ISCMProvider {
-        return self.host.scm_provider orelse &self.base;
+        return &self.base;
     }
 
     pub fn historyProvider(self: *Repository) ?*GitHistoryProvider {
@@ -1065,9 +1067,19 @@ pub const Repository = struct {
         self.configuration_service = config;
         if (config) |service| self.configuration_listener = try service.listenConfigurationChange(self, onDidChangeConfiguration);
         self.applyConfiguration();
+        if (self.untrackedMode() != .mixed) self.rebuild();
+    }
+
+    pub const UntrackedMode = enum { mixed, separate, hidden };
+
+    pub fn untrackedMode(self: *const Repository) UntrackedMode {
+        const config = self.configuration_service orelse return .mixed;
+        const value = config.getValue("git.untrackedChanges", .{ .resource = self.root }) orelse return .mixed;
+        return if (value.* == .string) std.meta.stringToEnum(UntrackedMode, value.string) orelse .mixed else .mixed;
     }
 
     fn onDidChangeConfiguration(change: configuration.Change, self: *Repository) !void {
+        if (configuration.affectsConfiguration(change, "git.untrackedChanges")) self.publishStatus(false);
         if (configuration.affectsConfiguration(change, "git.showCommitInput") or
             configuration.affectsConfiguration(change, "git.commitShortHashLength") or
             configuration.affectsConfiguration(change, "git.branchSortOrder") or
@@ -1078,7 +1090,7 @@ pub const Repository = struct {
 
     fn applyConfiguration(self: *Repository) void {
         const config = self.configuration_service;
-        if (self.host.scm_provider == null) self.base.input_box_visible = if (config) |service| service.getBool("git.showCommitInput", true) else true;
+        self.base.input_box_visible = if (config) |service| service.getBool("git.showCommitInput", true) else true;
         var short_hash_length: usize = 7;
         if (config) |service| {
             if (service.getValue("git.commitShortHashLength", .{})) |value| {
@@ -1109,7 +1121,7 @@ pub const Repository = struct {
             }
         }
         self.branch_protection.update(protected_branches.items) catch {};
-        if (builtin.is_test and self.host.scm_provider == null) self.updateStatusBarCommands();
+        self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
@@ -1206,12 +1218,6 @@ pub const Repository = struct {
     }
 
     pub fn count(self: *const Repository) usize {
-        if (self.host.scm_provider) |provider| {
-            if (provider.countValue()) |n| return n;
-            var current: usize = 0;
-            for (provider.groups()) |group| current += group.resources().len;
-            return current;
-        }
         var total: usize = 0;
         for (&self.groups) |*group| total += group.resources.items.len;
         return total;
@@ -1263,9 +1269,10 @@ pub const Repository = struct {
         for (state.working_tree_changes) |change| {
             self.appendResource(2, .working, change) catch {};
         }
-        for (state.untracked_changes) |change| {
-            self.appendResource(2, .untracked, change) catch {};
-        }
+        const mode = self.untrackedMode();
+        if (mode != .hidden) for (state.untracked_changes) |change| {
+            self.appendResource(if (mode == .separate) 3 else 2, .untracked, change) catch {};
+        };
 
         for (&self.groups) |*group| {
             for (group.resources.items) |resource| {
@@ -1705,7 +1712,7 @@ test "repository: groups, status letters and resource opening" {
     try testing.expectEqualStrings("Git", interface.label);
     try testing.expectEqualStrings("repo", interface.name);
     const groups = interface.groups();
-    try testing.expectEqual(@as(usize, 3), groups.len);
+    try testing.expectEqual(@as(usize, 4), groups.len);
     try testing.expectEqualStrings("Merge Changes", groups[0].label);
     try testing.expectEqualStrings("Staged Changes", groups[1].label);
     try testing.expectEqualStrings("Changes", groups[2].label);

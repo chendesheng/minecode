@@ -1,0 +1,48 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+click .sidepanel.scm.changes, text="note.txt"
+expect-all
+    expect screen(.editor) "SeedText"
+    expect screen(.editor) "EditedText"
+end
+click .sidepanel.scm.changes, on-row="note.txt", text="+"
+expect screen(.sidepanel.scm.staged) "note.txt"
+file note.txt "ThirdVersion\n"
+expect screen(.sidepanel.scm) "note.txt" --count 2
+click .sidepanel.scm.changes, text="note.txt"
+expect-all
+    expect screen(.editor) "EditedText"
+    expect screen(.editor) "ThirdVersion"
+    expect-not screen(.editor) "SeedText"
+end
+click .sidepanel.scm.staged, text="note.txt"
+expect-all
+    expect screen(.editor) "SeedText"
+    expect screen(.editor) "EditedText"
+    expect-not screen(.editor) "ThirdVersion"
+end
+file extra.txt "another new file\n"
+expect screen(.sidepanel.scm.changes) "extra.txt"
+click .sidepanel.scm.changes, text="note.txt"
+expect-all
+    expect screen(.editor) "EditedText"
+    expect screen(.editor) "ThirdVersion"
+    expect-not screen(.editor) "SeedText"
+end

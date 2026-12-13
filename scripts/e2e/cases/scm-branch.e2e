@@ -1,0 +1,43 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+expect screen(.status) "main"
+type Ctrl+P ">Git: Create Branch..."
+click .picker, text="Git: Create Branch..."
+expect screen() "Branch name"
+type "feature-e2e" Enter
+expect-all
+    expect screen(.status) "feature-e2e"
+    expect screen(.editor) "EditedText"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+end
+type Ctrl+P ">Git: Checkout to..."
+click .picker, text="Git: Checkout to..."
+expect screen(.picker) "main"
+type Escape
+expect screen(.status) "feature-e2e"
+type Ctrl+P ">Git: Checkout to..."
+click .picker, text="Git: Checkout to..."
+click .picker, text="main"
+expect-all
+    expect screen(.status) "main"
+    expect-not screen(.status) "feature-e2e"
+    expect screen(.editor) "EditedText"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+end

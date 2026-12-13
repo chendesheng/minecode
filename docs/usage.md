@@ -6,7 +6,7 @@ project overview, [design.md](design.md) is the architecture and porting
 ledger, and the porting rules are in [AGENTS.md](../AGENTS.md).
 
 The editor is usable with no extension host installed. TypeScript, JSON,
-Git, Emmet, tasks and Copilot need the optional Node host described below.
+Emmet, tasks and Copilot need the optional Node host described below.
 
 ## Contents
 
@@ -359,11 +359,17 @@ In the Multi Diff Editor, hover over a file or focus its header or text to
 show **Open File**. For live Git changes, **Stage Changes** (`+`) or
 **Unstage Changes** (`−`) acts on the file named in that header.
 
-Git Source Control requires the Node extension host and the bundled
-`vscode.git` extension. Without them, the editor skips Git discovery.
+Git Source Control runs in the editor and requires Git on `PATH` or a
+configured `git.path`. You can build it without Node.js with
+`zig build exe builtin-extensions`. Set `git.enabled` to false to turn it off.
+For untracked files, `git.untrackedChanges` accepts `mixed`, `separate` and
+`hidden`. Use the Git commands in the Command Palette to create or check
+out branches, stash changes, and apply or pop the latest stash.
+For remote operations, configure authentication in your system Git client.
+The native extension does not yet supply an interactive password prompt.
 Open a folder to see its repositories and Git gutter markers.
 When you open a file without a workspace, Git can ask you to trust its
-folder. Approval lasts for this extension host session. The repository
+folder. Approval applies to that repository in the current window. The repository
 stays hidden in a single-file window. In a workspace with multiple
 repositories, `scm.repositories.selectionMode` controls whether one or
 multiple repositories can be visible together.

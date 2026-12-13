@@ -1,5 +1,4 @@
-// In-process SCM fixture for terminal tests and diff benchmarks. The app
-// receives Git registrations exclusively from the extension host.
+// Exercise production Git activation. Only explicit virtual URI tests use a custom discovery hook.
 const TerminalWorkbench = @import("workbenchWindow.zig").TerminalWorkbench;
 const repository_mod = @import("../extensions/git/src/repository.zig");
 
@@ -8,27 +7,22 @@ comptime {
 }
 
 pub fn init(wb: *TerminalWorkbench) !void {
-    try bind(wb);
-    for (wb.workspace.getWorkspace().folders.items) |folder| try openGitRepository(wb, folder.resource);
+    try initAsync(wb);
     // Deliver SCMViewService's batched registration event before the first render.
     const views = wb.scm.view_service orelse return;
     const time = @import("../vs/base/common/timeCompat.zig");
     const deadline = time.milliTimestamp(wb.io) + 5000;
-    while (views.visibility_task.at != null) {
+    while (wb.git_model.workspace_scans.items.len != 0 or wb.git_model.pending_repository_openings.items.len != 0 or views.visibility_task.at != null) {
         const now = time.milliTimestamp(wb.io);
         if (now >= deadline) return error.TestExpectedRepositoryRegistration;
         _ = try wb.window_events.dispatchChecked(now);
+        try @import("std").Io.sleep(wb.async_io, .fromMilliseconds(1), .awake);
     }
 }
 
 pub fn initAsync(wb: *TerminalWorkbench) !void {
-    try bind(wb);
-    for (wb.workspace.getWorkspace().folders.items) |folder| try scanGitRepository(wb, folder.resource);
-}
-
-fn bind(wb: *TerminalWorkbench) !void {
-    try wb.registerGitFileSystem();
-    try wb.git_model.bindWorkspace(wb.workspace, wb.editor_api, .{ .context = wb, .open_repository = scanGitRepository, .close_repository = closeGitRepository });
+    if (wb.scm.changes == null) try wb.initSCM();
+    try wb.activateGit();
 }
 
 pub fn enableUriDiscovery(wb: *TerminalWorkbench) !void {
@@ -59,13 +53,6 @@ fn publishGitResourceRepository(context: *anyopaque, request: *@import("../exten
 fn scanGitRepository(context: *anyopaque, root: []const u8) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     try self.git_model.requestRepositoryOpen(root, gitOpenOptions(self), .{ .context = self, .publish = publishGitResourceRepository });
-}
-
-fn closeGitRepository(context: *anyopaque, provider: *repository_mod.Repository) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.git_file_provider.detachSingleRepository(provider);
-    self.scm.unregisterProvider(provider.interface());
-    self.git_model.closeRepository(provider);
 }
 
 fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model.zig").Model.OpenOptions {

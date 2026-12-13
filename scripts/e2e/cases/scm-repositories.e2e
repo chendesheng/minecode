@@ -16,15 +16,15 @@ file alpha-repo/second.txt "modified\n"
 file beta-repo/third.txt "modified\n"
 settings {"git.autoRepositoryDetection":true,"scm.repositories.selectionMode":"multiple"}
 launch alpha-repo/first.txt --cols 180 --rows 50
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (2)"
+expect screen(.editor) "modified"
 type Ctrl+P ">Show Source Control"
 click .picker, text="Show Source Control"
 expect-all
-    expect screen(.sidebar) "alpha-repo" --count 1
-    expect screen(.sidebar) "beta-repo" --count 1
-    expect screen(.sidebar) "first.txt" --count 1
-    expect screen(.sidebar) "second.txt" --count 1
-    expect screen(.sidebar) "third.txt" --count 1
+    expect screen(.sidepanel.scm) "alpha-repo" --count 1
+    expect screen(.sidepanel.scm) "beta-repo" --count 1
+    expect screen(.sidepanel.scm) "first.txt" --count 1
+    expect screen(.sidepanel.scm) "second.txt" --count 1
+    expect screen(.sidepanel.scm) "third.txt" --count 1
 end
 click text="⚙"
 click text="Settings"
@@ -32,16 +32,34 @@ expect screen() "Search settings"
 type Escape
 expect-all
     expect-not screen() "Search settings"
-    expect screen(.sidebar, on-row="Changes") "2" --count 1
-    expect screen(.sidebar, on-row="Changes") "1" --count 1
-    expect screen(.sidebar) "first.txt" --count 1
-    expect screen(.sidebar) "second.txt" --count 1
-    expect screen(.sidebar) "third.txt" --count 1
+    expect screen(.sidepanel.scm, on-row="Changes") "2" --count 1
+    expect screen(.sidepanel.scm, on-row="Changes") "1" --count 1
+    expect screen(.sidepanel.scm) "first.txt" --count 1
+    expect screen(.sidepanel.scm) "second.txt" --count 1
+    expect screen(.sidepanel.scm) "third.txt" --count 1
 end
 file alpha-repo/first.txt "before\n"
 expect-all
-    expect-not screen(.sidebar) "first.txt"
-    expect screen(.sidebar, on-row="Changes") "1" --count 2
-    expect screen(.sidebar) "second.txt" --count 1
-    expect screen(.sidebar) "third.txt" --count 1
+    expect-not screen(.sidepanel.scm) "first.txt"
+    expect screen(.sidepanel.scm, on-row="Changes") "1" --count 2
+    expect screen(.sidepanel.scm) "second.txt" --count 1
+    expect screen(.sidepanel.scm) "third.txt" --count 1
+end
+# A clean beta repository must keep its empty group without hiding alpha.
+file alpha-repo/first.txt "AlphaOnly\n"
+file alpha-repo/second.txt "before\n"
+file beta-repo/third.txt "before\n"
+expect-all
+    expect screen(.sidepanel.scm) "alpha-repo" --count 1
+    expect screen(.sidepanel.scm) "beta-repo" --count 1
+    expect screen(.sidepanel.scm.changes, on-row="Changes") "1" --count 1
+    expect screen(.sidepanel.scm.changes, on-row="Changes") "0" --count 1
+    expect screen(.sidepanel.scm.changes) "first.txt" --count 1
+    expect-not screen(.sidepanel.scm) "second.txt"
+    expect-not screen(.sidepanel.scm) "third.txt"
+end
+click .sidepanel.scm.changes, text="first.txt"
+expect-all
+    expect screen(.editor) "before"
+    expect screen(.editor) "AlphaOnly"
 end

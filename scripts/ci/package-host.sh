@@ -12,6 +12,7 @@ tar -czf "$out/editor-assets.tar.gz" \
     vscode/LICENSE.txt vscode/product.json \
     vscode/extensions/*/{package.json,package.nls.json,*configuration.json} \
     vscode/extensions/*/{languages,syntaxes,snippets,themes,icons,fileicons} \
+    vscode/extensions/git/resources \
     vscode/extensions/microsoft-authentication/packageMocks/keytar \
     vscode/src/vs/workbench/services/search/test/node/{fixtures,fixtures2}
 

@@ -1,9 +1,7 @@
-// Port of the repository-opening lifecycle from
-// `vscode/extensions/git/src/model.ts`. Hosted windows receive repository
-// state from ExtHostGitExtension. Only test fixtures can drive native
-// discovery without starting an extension host.
+// Port of `vscode/extensions/git/src/model.ts`. Repository opens use cancellable window workers.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const files = @import("../../../vs/platform/files/common/files.zig");
 const extpath = @import("../../../vs/base/common/extpath.zig");
 const git_util = @import("util.zig");
 const Git = @import("git.zig").Git;
@@ -146,12 +144,16 @@ const SnapshotRead = struct {
 /// status on a worker, then publish the concrete repository and services
 /// on the window. All process arguments are immutable captured values.
 pub const RepositoryOpenRequest = struct {
+    pub const OpenPhase = enum { discover_and_read, discover_root, read_trusted_root };
     arena: std.heap.ArenaAllocator,
     io: std.Io,
     exe: []const u8,
     timeout: std.Io.Timeout,
     max_file_size: usize,
     path: []const u8,
+    phase: OpenPhase = .discover_and_read,
+    discovered_root: ?[]const u8 = null,
+    init_branch: ?[]const u8 = null,
     result: ?struct { root: []const u8, state: git.GitRepositoryState } = null,
     disabled_reason: ?[]const u8 = null,
 
@@ -175,7 +177,12 @@ pub const RepositoryOpenRequest = struct {
         };
         reader.timeout = self.timeout;
         reader.max_file_size = self.max_file_size;
-        const root = try reader.discover(self.path) orelse return error.NoRepository;
+        if (self.init_branch) |branch| try reader.initRepository(self.path, branch);
+        const root = if (self.phase == .read_trusted_root) self.path else try reader.discover(self.path) orelse return error.NoRepository;
+        if (self.phase == .discover_root) {
+            self.discovered_root = root;
+            return;
+        }
         const state = try reader.status(root);
         self.result = .{ .root = root, .state = state };
     }
@@ -269,8 +276,14 @@ pub const Model = struct {
     pending_repository_scans: std.AutoHashMapUnmanaged(*RepositoryScan, void) = .empty,
     repository_scan_task: dispatch.Task = .{},
     pending_repository_openings: std.ArrayList(*PendingRepositoryOpen) = .empty,
+    workspace_scans: std.ArrayList(*WorkspaceScan) = .empty,
+    possible_paths: std.StringHashMapUnmanaged(void) = .empty,
+    possible_task: dispatch.Task = .{},
+    workspace_files: ?files.IFileService = null,
+    workspace_listener: ?usize = null,
     workspace_binding: ?WorkspaceBinding = null,
     configuration_service: ?*ConfigurationService = null,
+    configuration_listener: ?usize = null,
     repository_count_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     git_missing_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     operation_in_progress_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
@@ -365,6 +378,8 @@ pub const Model = struct {
         context: *anyopaque,
         open_repository: *const fn (*anyopaque, []const u8) anyerror!void,
         close_repository: *const fn (*anyopaque, *Repository) void,
+        init_repository: ?*const fn (*anyopaque, []const u8, []const u8) anyerror!void = null,
+        configuration_changed: ?*const fn (*anyopaque) anyerror!void = null,
     };
 
     const WorkspaceBinding = struct {
@@ -395,13 +410,202 @@ pub const Model = struct {
             self.workspace_binding.?.listener.dispose();
             self.workspace_binding = null;
         }
-        try self.onDidChangeVisibleTextEditors();
+        if (host.configuration_changed == null) try self.onDidChangeVisibleTextEditors();
     }
+
+    pub fn unbindWorkspace(self: *Model) void {
+        if (self.workspace_binding) |binding| {
+            binding.listener.dispose();
+            binding.visible_listener.dispose();
+            self.workspace_binding = null;
+        }
+    }
+
+    pub fn watchWorkspace(self: *Model, service: files.IFileService, window: *WindowQueue) !void {
+        self.workspace_listener = try service.on_did_files_change.listen(self, onPossibleGitRepositoryChange);
+        self.workspace_files = service;
+        self.possible_task = .{ .queue = window, .context = self, .run = scanPossibleRepositories };
+    }
+
+    fn onPossibleGitRepositoryChange(event: files.FileChangesEvent, self: *Model) !void {
+        const binding = self.workspace_binding orelse return;
+        if (self.configuration_service) |settings| {
+            if (settings.getValue("git.autoRepositoryDetection", .{})) |v| if (v.* == .bool and !v.bool) return;
+        }
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        for (try event.nativeFileChanges(a)) |change| {
+            const marker = std.mem.find(u8, change.resource, std.fs.path.sep_str ++ ".git") orelse continue;
+            const root = std.fs.path.dirname(change.resource[0 .. marker + 5]) orelse continue;
+            if (self.possible_paths.contains(root) or self.getRepository(change.resource) != null) continue;
+            for (binding.workspace.getWorkspace().folders.items) |folder| {
+                if (!try git_util.isDescendant(a, folder.resource, root)) continue;
+                const copy = try self.allocator.dupe(u8, root);
+                errdefer self.allocator.free(copy);
+                try self.possible_paths.put(self.allocator, copy, {});
+                self.possible_task.schedule(time.milliTimestamp(self.possible_task.queue.?.io) + 500);
+                break;
+            }
+        }
+    }
+
+    fn scanPossibleRepositories(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *Model = @ptrCast(@alignCast(context));
+        const binding = self.workspace_binding orelse return false;
+        var paths = self.possible_paths;
+        self.possible_paths = .empty;
+        defer paths.deinit(self.allocator);
+        var it = paths.keyIterator();
+        while (it.next()) |path| {
+            defer self.allocator.free(path.*);
+            for (binding.workspace.getWorkspace().folders.items) |folder| {
+                if (!(git_util.isDescendant(self.allocator, folder.resource, path.*) catch false)) continue;
+                binding.host.open_repository(binding.host.context, path.*) catch {};
+                break;
+            }
+        }
+        return false;
+    }
+
+    pub fn cancelDiscovery(self: *Model) void {
+        if (self.workspace_listener) |listener| self.workspace_files.?.on_did_files_change.unlisten(listener);
+        self.workspace_listener = null;
+        self.workspace_files = null;
+        self.possible_task.schedule(null);
+        var paths = self.possible_paths.keyIterator();
+        while (paths.next()) |path| self.allocator.free(path.*);
+        self.possible_paths.clearAndFree(self.allocator);
+        while (self.workspace_scans.pop()) |scan| scan.cancel();
+        self.workspace_scans.clearAndFree(self.allocator);
+        while (self.pending_repository_openings.pop()) |pending| pending.cancel();
+        self.repository_scan_task.schedule(null);
+    }
+
+    pub fn doInitialScan(self: *Model) !void {
+        const binding = self.workspace_binding orelse return;
+        try self.onDidChangeVisibleTextEditors();
+        for (binding.workspace.getWorkspace().folders.items) |folder| {
+            try binding.host.open_repository(binding.host.context, folder.resource);
+            try self.scanWorkspaceFolder(folder.resource);
+        }
+    }
+
+    fn scanWorkspaceFolder(self: *Model, root: []const u8) !void {
+        var max_depth: usize = 1;
+        var ignored: []const std.json.Value = &.{};
+        var explicit: []const std.json.Value = &.{};
+        if (self.configuration_service) |settings| {
+            if (settings.getValue("git.autoRepositoryDetection", .{})) |value| {
+                if (value.* == .bool and !value.bool) return;
+                if (value.* == .string and !std.mem.eql(u8, value.string, "subFolders")) return;
+            }
+            if (settings.getValue("git.repositoryScanMaxDepth", .{ .resource = root })) |value| {
+                if (value.* == .integer) max_depth = if (value.integer == -1) std.math.maxInt(usize) else @intCast(@max(0, value.integer));
+            }
+            if (settings.getValue("git.repositoryScanIgnoredFolders", .{ .resource = root })) |value| {
+                if (value.* == .array) ignored = value.array.items;
+            }
+            if (settings.getValue("git.scanRepositories", .{ .resource = root })) |value| {
+                if (value.* == .array) explicit = value.array.items;
+            }
+        }
+        const queue = self.possible_task.queue orelse return;
+        const scan = try self.allocator.create(WorkspaceScan);
+        scan.* = .{
+            .owner = self,
+            .root = undefined,
+            .max_depth = max_depth,
+            .arena = .init(std.heap.page_allocator),
+            .io = queue.workerIo(),
+            .completion = .{ .queue = queue, .context = scan, .run = WorkspaceScan.complete, .progress = true },
+        };
+        errdefer scan.destroy();
+        const a = scan.arena.allocator();
+        scan.root = try a.dupe(u8, root);
+        for (ignored) |name| if (name == .string) try scan.ignored.append(a, try a.dupe(u8, name.string));
+        for (explicit) |item| {
+            if (item != .string or std.fs.path.isAbsolute(item.string) or std.mem.eql(u8, item.string, ".git")) continue;
+            try scan.paths.append(a, try std.fs.path.resolve(a, &.{ root, item.string }));
+        }
+        try self.workspace_scans.append(self.allocator, scan);
+        errdefer _ = self.workspace_scans.pop();
+        scan.future = try queue.io.concurrent(WorkspaceScan.run, .{scan});
+    }
+
+    // Only the window reads settings and publishes discoveries. Directory
+    // traversal can be unbounded when repositoryScanMaxDepth is -1.
+    const WorkspaceScan = struct {
+        owner: *Model,
+        root: []const u8,
+        max_depth: usize,
+        arena: std.heap.ArenaAllocator,
+        io: std.Io,
+        ignored: std.ArrayList([]const u8) = .empty,
+        paths: std.ArrayList([]const u8) = .empty,
+        completion: dispatch.Task,
+        future: std.Io.Future(void) = undefined,
+        canceled: std.atomic.Value(bool) = .init(false),
+
+        fn run(self: *WorkspaceScan) void {
+            defer self.completion.post();
+            dispatch.workerCall(self.completion.queue.?.io, traverse, .{self}) catch {};
+        }
+
+        fn traverse(self: *WorkspaceScan) !void {
+            const a = self.arena.allocator();
+            const Folder = struct { path: []const u8, depth: usize };
+            var folders: std.ArrayList(Folder) = .empty;
+            try folders.append(a, .{ .path = self.root, .depth = 0 });
+            var i: usize = 0;
+            while (i < folders.items.len and !self.canceled.load(.acquire)) : (i += 1) {
+                const folder = folders.items[i];
+                var dir = std.Io.Dir.cwd().openDir(self.io, folder.path, .{ .iterate = true }) catch continue;
+                defer dir.close(self.io);
+                if (folder.depth != 0) {
+                    if (dir.access(self.io, ".git", .{})) |_| try self.paths.append(a, folder.path) else |_| {}
+                }
+                if (folder.depth == self.max_depth) continue;
+                var it = dir.iterate();
+                children: while (it.next(self.io) catch null) |entry| {
+                    if (self.canceled.load(.acquire)) return;
+                    if (entry.kind != .directory or std.mem.eql(u8, entry.name, ".git")) continue;
+                    for (self.ignored.items) |name| if (try git_util.pathEquals(a, name, entry.name)) continue :children;
+                    try folders.append(a, .{ .path = try std.fs.path.join(a, &.{ folder.path, entry.name }), .depth = folder.depth + 1 });
+                }
+            }
+        }
+
+        fn complete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *WorkspaceScan = @ptrCast(@alignCast(context));
+            self.future.await(self.completion.queue.?.io);
+            defer self.destroy();
+            for (self.owner.workspace_scans.items, 0..) |candidate, index| {
+                if (candidate == self) {
+                    _ = self.owner.workspace_scans.swapRemove(index);
+                    break;
+                }
+            }
+            const binding = self.owner.workspace_binding orelse return false;
+            for (self.paths.items) |path| binding.host.open_repository(binding.host.context, path) catch {};
+            return false;
+        }
+
+        fn cancel(self: *WorkspaceScan) void {
+            self.canceled.store(true, .release);
+            self.completion.detach();
+            self.future.cancel(self.completion.queue.?.io);
+            self.destroy();
+        }
+
+        fn destroy(self: *WorkspaceScan) void {
+            self.arena.deinit();
+            self.owner.allocator.destroy(self);
+        }
+    };
 
     fn onDidChangeVisibleTextEditors(self: *Model) !void {
         const binding = self.workspace_binding orelse return;
-        // Empty windows have no workspace folders to start repository discovery.
-        if (binding.workspace.hasWorkspaceData()) return;
         if (self.configuration_service) |config| {
             if (config.getValue("git.autoRepositoryDetection", .{})) |value| {
                 const detect = switch (value.*) {
@@ -445,7 +649,20 @@ pub const Model = struct {
             var to_close: std.AutoHashMapUnmanaged(*Repository, void) = .empty;
             defer to_close.deinit(self.allocator);
             for (change.removed) |folder| {
-                self.cancelRepositoryOpen(folder.resource);
+                for (self.workspace_scans.items, 0..) |scan, i| {
+                    if (!try git_util.pathEquals(self.allocator, folder.resource, scan.root)) continue;
+                    _ = self.workspace_scans.swapRemove(i);
+                    scan.cancel();
+                    break;
+                }
+                var i = self.pending_repository_openings.items.len;
+                while (i > 0) {
+                    i -= 1;
+                    const pending = self.pending_repository_openings.items[i];
+                    if (!try git_util.isDescendant(self.allocator, folder.resource, pending.request.path)) continue;
+                    _ = self.pending_repository_openings.swapRemove(i);
+                    pending.cancel();
+                }
                 const repository = self.getRepository(folder.resource) orelse continue;
                 if (active.contains(repository)) continue;
                 var contained = false;
@@ -529,6 +746,8 @@ pub const Model = struct {
         errdefer request.destroy();
         const pending = try std.heap.page_allocator.create(PendingRepositoryOpen);
         errdefer std.heap.page_allocator.destroy(pending);
+        if (options.init_branch) |branch| request.init_branch = try request.arena.allocator().dupe(u8, branch);
+        request.phase = options.phase;
         request.io = options.window.workerIo();
         pending.* = .{
             .owner = self,
@@ -542,6 +761,8 @@ pub const Model = struct {
     }
 
     pub const OpenOptions = struct {
+        phase: RepositoryOpenRequest.OpenPhase = .discover_and_read,
+        init_branch: ?[]const u8 = null,
         io: std.Io,
         configuration: ?*ConfigurationService = null,
         context_keys: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKeyService = null,
@@ -633,24 +854,6 @@ pub const Model = struct {
         return self.publishOpenedRepository(cli, result.root, options);
     }
 
-    /// Bind command and snapshot reads to a repository already opened by
-    /// ExtHostGitExtension. Never attach discovery, focus or filesystem watchers.
-    pub fn acceptRepositoryState(self: *Model, provider: *@import("../../../vs/workbench/contrib/scm/common/scm.zig").ISCMProvider, state: @import("../../../vs/workbench/contrib/git/common/gitService.zig").GitRepositoryState, options: OpenOptions) !*Repository {
-        const root = provider.root_path.?;
-        if (self.repositoryForRoot(root)) |repository| {
-            try repository.repository.updateState(state, null);
-            repository.acceptState();
-            return repository;
-        }
-        const cli = try self.ensureGit(options) orelse return error.NoGit;
-        _ = try cli.adoptRepository(root, state);
-        var hosted = options;
-        hosted.host.scm_provider = provider;
-        hosted.scan_repository = null;
-        hosted.host_service = null;
-        return try self.publishOpenedRepository(cli, root, hosted) orelse error.NoRepository;
-    }
-
     fn publishOpenedRepository(self: *Model, cli: *Git, root: []const u8, open_options: OpenOptions) !?*Repository {
         if (self.repositoryForRoot(root)) |provider| return provider;
         const concrete = cli.repositoryForRoot(root) orelse return null;
@@ -662,7 +865,7 @@ pub const Model = struct {
         try provider.setConfiguration(open_options.configuration);
         try self.open_repositories.append(self.allocator, provider);
         errdefer _ = self.open_repositories.pop();
-        if (@import("builtin").is_test) try self.attachRepositoryScan(provider, open_options);
+        try self.attachRepositoryScan(provider, open_options);
         if (self.repository == null) {
             self.repository = provider;
             self.git_root = provider.root;
@@ -799,13 +1002,24 @@ pub const Model = struct {
         return result;
     }
 
+    fn onDidChangeConfiguration(change: @import("../../../vs/platform/configuration/common/configuration.zig").Change, self: *Model) !void {
+        const binding = self.workspace_binding orelse return;
+        if (@import("../../../vs/platform/configuration/common/configuration.zig").affectsConfiguration(change, "git.enabled")) {
+            if (binding.host.configuration_changed) |notify| try notify(binding.host.context);
+        }
+    }
+
     pub fn detachConfiguration(self: *Model) void {
+        if (self.configuration_listener) |id| self.configuration_service.?.unlistenConfigurationChange(id);
+        self.configuration_listener = null;
         self.configuration_service = null;
         for (self.open_repositories.items) |provider| provider.detachConfiguration();
     }
 
     pub fn setConfiguration(self: *Model, config: ?*ConfigurationService) !void {
+        self.detachConfiguration();
         self.configuration_service = config;
+        if (config) |service| self.configuration_listener = try service.listenConfigurationChange(self, onDidChangeConfiguration);
         for (self.open_repositories.items) |provider| try provider.setConfiguration(config);
     }
 
@@ -923,6 +1137,7 @@ pub const Model = struct {
     /// Reset makes the single-workspace extension reusable after a workspace
     /// or git.enabled change.
     pub fn deinit(self: *Model) void {
+        self.detachConfiguration();
         if (self.workspace_binding) |binding| {
             binding.listener.dispose();
             binding.visible_listener.dispose();
@@ -930,8 +1145,7 @@ pub const Model = struct {
         if (self.repository_count_key) |key| key.reset();
         if (self.git_missing_key) |key| key.reset();
         if (self.operation_in_progress_key) |key| key.reset();
-        self.repository_scan_task.schedule(null);
-        while (self.pending_repository_openings.pop()) |pending| pending.cancel();
+        self.cancelDiscovery();
         self.pending_repository_openings.deinit(self.allocator);
         for (self.repository_scans.items) |binding| binding.dispose();
         self.repository_scans.deinit(self.allocator);

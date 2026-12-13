@@ -1,0 +1,35 @@
+file primary/a.txt "Original\n"
+sh <<SETUP
+    set -e
+    git -C primary init -q
+    git -C primary symbolic-ref HEAD refs/heads/main
+    git -C primary add a.txt
+    git -C primary -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm Seed
+    git -C primary worktree add -q -b topic ../linked
+SETUP
+file primary/a.txt "PrimaryEdit\n"
+file linked/b.txt "LinkedEdit\n"
+settings {"git.detectWorktrees":true,"git.repositoryScanMaxDepth":0,"scm.repositories.selectionMode":"multiple","scm.alwaysShowActions":true}
+launch primary/a.txt --cols 180 --rows 50
+expect screen(.editor) "PrimaryEdit"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect-all
+    expect screen(.sidepanel.scm.changes) "a.txt" --count 1
+    expect screen(.sidepanel.scm.changes) "b.txt" --count 1
+end
+click .sidepanel.scm.changes, on-row="b.txt", text="+"
+expect-all
+    expect screen(.sidepanel.scm.staged) "b.txt"
+    expect screen(.sidepanel.scm.changes) "a.txt"
+    expect-not screen(.sidepanel.scm.staged) "a.txt"
+    expect-not screen(.sidepanel.scm.changes) "b.txt"
+end
+click .sidepanel.scm.staged, text="b.txt"
+expect screen(.editor) "LinkedEdit"
+click .sidepanel.scm.changes, text="a.txt"
+expect-all
+    expect screen(.editor) "Original"
+    expect screen(.editor) "PrimaryEdit"
+    expect-not screen(.editor) "LinkedEdit"
+end

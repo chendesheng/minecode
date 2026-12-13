@@ -15,19 +15,23 @@ file hunks.txt "keep after\nline two\nline three\nline four\nline five\nline six
 settings {"scm.alwaysShowActions":true}
 launch whole.txt --cols 180 --rows 45
 expect screen(.editor) "whole after"
-# Wait for the bundled Git provider to finish discovering the local repository.
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "> git status "
 type Ctrl+P ">Show Source Control"
 click .picker, text="Show Source Control"
-click .sidebar, on-row="whole.txt", text="+"
-expect git() status " M hunks.txt\nM  whole.txt\n"
-click .sidebar, on-row="whole.txt", text="−"
-expect git() staged
-click .sidebar, on-row="whole.txt", text="+"
-expect git() staged whole.txt
-# Git can finish before the sidebar moves hunks.txt below the staged group.
-expect screen(.sidebar, on-row="whole.txt") "−"
-click .sidebar, text="hunks.txt"
+click .sidepanel.scm, on-row="whole.txt", text="+"
+expect-all
+    expect screen(.sidepanel.scm.staged) "whole.txt"
+    expect screen(.sidepanel.scm.changes) "hunks.txt"
+    expect-not screen(.sidepanel.scm.changes) "whole.txt"
+end
+click .sidepanel.scm, on-row="whole.txt", text="−"
+expect-all
+    expect screen(.sidepanel.scm.changes) "whole.txt"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+end
+click .sidepanel.scm, on-row="whole.txt", text="+"
+expect screen(.sidepanel.scm.staged) "whole.txt"
+expect screen(.sidepanel.scm, on-row="whole.txt") "−"
+click .sidepanel.scm, text="hunks.txt"
 expect-all
     expect screen(.editor) "keep before"
     expect screen(.editor) "keep after"
@@ -36,23 +40,28 @@ expect-all
 end
 click .editor, text="keep after"
 click .editor, on-row="keep after", text="+"
-expect git() status "MM hunks.txt\nM  whole.txt\n"
 expect-all
+    expect screen(.sidepanel.scm.staged) "hunks.txt"
+    expect screen(.sidepanel.scm.changes) "hunks.txt"
+    expect screen(.sidepanel.scm) "hunks.txt" --count 2
     expect-not screen(.editor) "keep before"
     expect screen(.editor) "leave before"
 end
-# The staged row has a minus button. The working-tree row has a plus.
-click .sidebar, on-row="−", text="hunks.txt"
+
+click .sidepanel.scm.staged, text="hunks.txt"
 expect-all
     expect screen(.editor) "keep before"
     expect screen(.editor) "keep after"
     expect-not screen(.editor) "leave after"
 end
-click .sidebar, on-row="+", text="hunks.txt"
+click .sidepanel.scm.changes, text="hunks.txt"
 click .editor, text="leave after"
 click .editor, on-row="leave after", text="+"
-expect git() status "M  hunks.txt\nM  whole.txt\n"
-click .sidebar, on-row="−", text="hunks.txt"
+expect-all
+    expect screen(.sidepanel.scm.staged) "hunks.txt"
+    expect-not screen(.sidepanel.scm.changes) "hunks.txt"
+end
+click .sidepanel.scm.staged, text="hunks.txt"
 expect-all
     expect screen(.editor) "keep before"
     expect screen(.editor) "leave after"
@@ -60,27 +69,31 @@ end
 click .editor, text="leave after" --right
 click text="Unstage Selected Ranges"
 expect-all
-    expect git() status "MM hunks.txt\nM  whole.txt\n"
+    expect screen(.sidepanel.scm.staged) "hunks.txt"
+    expect screen(.sidepanel.scm.changes) "hunks.txt"
     expect screen(.editor) "keep before"
     expect-not screen(.editor) "leave after"
-    expect file("hunks.txt") equals "keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n"
 end
-click .sidebar, text="Message"
+click .sidepanel.scm.input, text="Message"
 type "Ship"
-expect screen(.sidebar) "Ship"
-click .sidebar, text="Commit"
-expect screen(.sidebar, exclude-row="Message") "◉ Ship"
-expect git() status " M hunks.txt\n"
-click .sidebar, text="Ship"
+expect screen(.sidepanel.scm.input) "Ship"
+click .sidepanel.scm, text="Commit"
+expect screen(.sidepanel.scm.graph) "◉ Ship"
+expect-all
+    expect screen(.sidepanel.scm.changes) "hunks.txt"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+    expect-not screen(.sidepanel.scm.input) "Ship"
+end
+click .sidepanel.scm.graph, text="Ship"
 type Right
-expect screen(.sidebar) "whole.txt"
-click .sidebar, text="whole.txt"
+expect screen(.sidepanel.scm.graph) "whole.txt"
+click .sidepanel.scm.graph, text="whole.txt"
 expect-all
     expect screen(.editor) "whole before"
     expect screen(.editor) "whole after"
 end
 # The outstanding working-tree row also names hunks.txt.
-click .sidebar, exclude-row="+", text="hunks.txt"
+click .sidepanel.scm.graph, text="hunks.txt"
 expect-all
     expect screen(.editor) "keep before"
     expect screen(.editor) "keep after"

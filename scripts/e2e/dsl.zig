@@ -78,7 +78,24 @@ fn row(s: Str) !usize {
     return if (eq(s, "last")) last else positive(s);
 }
 pub const last = std.math.maxInt(usize);
-pub const Region = enum { screen, picker, status, sidebar, editor };
+pub const Region = enum {
+    screen,
+    picker,
+    status,
+    sidebar,
+    editor,
+    @"sidepanel.scm",
+    @"sidepanel.scm.changes",
+    @"sidepanel.scm.staged",
+    @"sidepanel.scm.untracked",
+    @"sidepanel.scm.merge",
+    @"sidepanel.scm.graph",
+    @"sidepanel.scm.input",
+
+    pub fn isScm(self: Region) bool {
+        return starts(@tagName(self), "sidepanel.scm");
+    }
+};
 pub const Locator = struct {
     region: Region = .screen,
     row_number: ?usize = null,
@@ -215,8 +232,6 @@ pub const Command = enum {
     log,
     file_check,
     row_check,
-    staged,
-    status,
     pub fn assertion(c: Command) bool {
         return @backingInt(c) >= @backingInt(Command.screen);
     }
@@ -302,9 +317,9 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
     lex.rest = lex.rest[i + 1 ..];
     lex.skip();
     const names = std.StaticStringMap(Command).initComptime(.{
-        .{ "screen", .screen },     .{ "file", .file_check }, .{ "row", .row_check },
-        .{ "git", .staged },        .{ "log", .log },         .{ "app", .app },
-        .{ "children", .children }, .{ "process", .process }, .{ "extension-host", .@"extension-host" },
+        .{ "screen", .screen },   .{ "file", .file_check },                  .{ "row", .row_check },
+        .{ "log", .log },         .{ "app", .app },                          .{ "children", .children },
+        .{ "process", .process }, .{ "extension-host", .@"extension-host" },
     });
     step.cmd = names.get(name) orelse return error.UnknownSubject;
     switch (step.cmd) {
@@ -322,10 +337,6 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
             step.cmd = .cursor;
             lex.* = probe;
         } else if (step.loc.text != null) return error.ExpectedHasCursor;
-    } else if (step.cmd == .staged) {
-        const t = try lex.token(false);
-        if (t.quoted) return error.InvalidGitAssertion;
-        if (eq(t.value, "status")) step.cmd = .status else if (!eq(t.value, "staged")) return error.InvalidGitAssertion;
     }
 }
 
@@ -363,9 +374,9 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
     const n = v.len;
     const valid = switch (step.cmd) {
         .type => n > 0,
-        .staged, .launch => true,
+        .launch => true,
         .fswatch, .file, .process, .resize, .@"remember-row" => n == 2,
-        .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host", .status => n == 1,
+        .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host" => n == 1,
         .file_check => n == 2 or n == 3,
         .row_check => n == 3,
         .log => n >= 3,
@@ -379,7 +390,7 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
             if (step.git_pager != null and (step.shell or step.session or step.no_workspace or n != 0)) return error.InvalidGitPager;
             for (v) |s| try pathName(s);
         },
-        .fswatch, .staged => for (v) |s| try pathName(s),
+        .fswatch => for (v) |s| try pathName(s),
         .file => try pathName(v[0]),
         .file_check => {
             try pathName(v[0]);
@@ -507,7 +518,7 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
             .children => if (active or !launched) return error.RequiresAppExit,
             .process => if (!active and (!launched or step.running())) return error.NoActiveSession,
             .settings, .@"install-extension", .@"package-fixture" => if (active) return error.ActiveSession,
-            .file, .sh, .file_check, .log, .staged, .status => {},
+            .file, .sh, .file_check, .log => {},
             else => {
                 if (!active) return error.NoActiveSession;
                 if (cmd == .@"remember-row") try remembered.put(a, step.args[0], {});
@@ -580,7 +591,7 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect-file x \"text\"\n",
         "launch\nexpect file(\"x\") contains \"text\"\n",
         "launch\nexpect log(\"x\") equals \"text\"\n",
-        "launch\nexpect git() push\n",
+        "launch\nexpect screen(.sidepanel.scm.unknown) wrong\n",
         "launch\nexpect process(\"tsserver.js\") idle\n",
         "launch\nexpect row(.picker) equals saved\n",
         "launch\npress Enter\n",

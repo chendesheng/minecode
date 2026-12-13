@@ -26,7 +26,7 @@ pub const Services = struct {
     task_service: *@import("../../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
     debug_service: *@import("../../contrib/debug/browser/debugService.zig").DebugService,
     testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
-    git_consumer: ?@import("mainThreadGitExtensionService.zig").Consumer = null,
+    git_model: ?*@import("mainThreadGitExtensionService.zig").Model = null,
     scm_service: @import("../../contrib/scm/common/scm.zig").ISCMService,
     scm_view_service: @import("../../contrib/scm/common/scm.zig").ISCMViewService,
     log_level: log.LogLevel = log.DEFAULT_LOG_LEVEL,

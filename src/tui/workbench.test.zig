@@ -16968,6 +16968,8 @@ test "Workbench: git scm integration excludes unchanged submodule trees and disc
         const wb = window.workbench;
         try wb.setUserSettingsPaths(&.{settings});
         try wb.setWorkspaceFolders(&.{root});
+        // Isolate status-driven submodule detection from the initial folder scan.
+        try wb.setUserConfigurationValue("git.autoRepositoryDetection", .{ .bool = false });
         try wb.setUserConfigurationValue("git.detectSubmodules", .{ .bool = detect });
         try git_fixture.init(wb);
         try std.testing.expectEqual(@as(usize, 1), wb.git_model.repositories().len);
@@ -17078,6 +17080,11 @@ test "Workbench: git scm integration discovers linked worktrees from status acco
             try std.testing.expectEqual(case.count - 1, wb.git_model.pending_repository_openings.items.len);
             for (0..5000) |_| {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                // Linked worktrees are siblings of the trusted workspace.
+                if (wb.git_extension.prompts.count() != 0) {
+                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.prompts.count());
+                    wb.dialog_service.model.close(0);
+                }
                 if (wb.git_model.pending_repository_openings.items.len == 0) break;
                 std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
             }
@@ -17121,6 +17128,11 @@ test "Workbench: git scm integration discovers linked worktrees from status acco
             try std.testing.expectEqual(@as(usize, 1), wb.git_model.pending_repository_openings.items.len);
             for (0..5000) |_| {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                // Linked worktrees are siblings of the trusted workspace.
+                if (wb.git_extension.prompts.count() != 0) {
+                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.prompts.count());
+                    wb.dialog_service.model.close(0);
+                }
                 if (wb.git_model.pending_repository_openings.items.len == 0) break;
                 std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
             }

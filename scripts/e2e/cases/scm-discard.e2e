@@ -1,0 +1,46 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+click .sidepanel.scm.changes, on-row="note.txt", text="+"
+expect screen(.sidepanel.scm.staged) "note.txt"
+file note.txt "LaterText\n"
+expect-all
+    expect screen(.sidepanel.scm.changes) "note.txt"
+    expect screen(.editor) "LaterText"
+end
+click .sidepanel.scm.changes, on-row="note.txt", text="↶"
+expect screen() "Discard"
+type Escape
+expect-all
+    expect screen(.editor) "LaterText"
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+end
+click .sidepanel.scm.changes, on-row="note.txt", text="↶"
+expect screen() "Cancel"
+type Left Enter
+expect-all
+    expect screen(.editor) "EditedText"
+    expect-not screen(.editor) "LaterText"
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect-not screen(.sidepanel.scm.changes) "note.txt"
+end
+click .sidepanel.scm.staged, text="note.txt"
+expect screen(.editor) "SeedText"
+expect screen(.editor) "EditedText"

@@ -123,10 +123,8 @@ pub const Commands = struct {
             }
             return resource.open(false);
         }
-        // Only the in-process test provider supplies local resource objects.
-        if (!@import("builtin").is_test) return error.InvalidScmResource;
         const provider = host.resolve_repository(self.host.context, group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
-        if (provider.host.scm_provider != null or provider.interface() != group.provider) return error.InvalidScmResource;
+        if (provider.interface() != group.provider) return error.InvalidScmResource;
         for (&provider.groups) |*candidate| {
             if (!std.mem.eql(u8, candidate.id, group.id)) continue;
             for (candidate.resources.items) |item| {
@@ -285,6 +283,7 @@ const git_enabled = Expr{ .Defined = "config.git.enabled" };
 const git_activated = Expr{ .Defined = "gitOpenRepositoryCount" };
 const git_present = Expr{ .Not = "git.missing" };
 const git_available = Expr{ .And = @constCast(&[_]*const Expr{ &git_activated, &git_present }) };
+const can_init = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &.{ .NotEquals = .{ .key = "remoteName", .value = .{ .string = "codespaces" } } } }) };
 const git_repository_open = Expr{ .NotEquals = .{ .key = "gitOpenRepositoryCount", .value = .{ .string = "0" } } };
 const quick_diff_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &stageable_quick_diff }) };
 const not_operation = Expr{ .Not = "operationInProgress" };
@@ -505,6 +504,7 @@ pub const CommandContribution = struct {
                 self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (self.success) |message| self.contribution.status("{s}", .{message});
             } else |err| {
+                if (err == error.NoStashFound) return self.contribution.status("There are no stashes in the repository.", .{});
                 self.contribution.status("{s}: {s}", .{ self.failure, @errorName(err) });
             }
         }
@@ -2117,8 +2117,124 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn refreshActions(self: *CommandContribution) [2]platform_actions.Action2 {
+    fn stageAll(self: *CommandContribution) !void {
+        const repository = self.model.repository orelse return;
+        const state = repository.repository.stateRef();
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(self.allocator);
+        for (state.working_tree_changes) |change| try paths.append(self.allocator, change.path);
+        if (repository.untrackedMode() == .mixed) {
+            for (state.untracked_changes) |change| try paths.append(self.allocator, change.path);
+        }
+        if (paths.items.len == 0) return;
+        try repository.runResourceAction(.stage, paths.items);
+        self.host.refresh_resources(self.host.context);
+    }
+
+    fn unstageAll(self: *CommandContribution) !void {
+        const repository = self.model.repository orelse return;
+        const state = repository.repository.stateRef();
+        if (state.index_changes.len == 0) return;
+        const has_head = if (state.head) |branch_ref| branch_ref.ref.commit != null else false;
+        try repository.runResourceAction(if (has_head) .unstage else .unstage_unborn, &.{"."});
+        self.host.refresh_resources(self.host.context);
+    }
+
+    const StashMode = enum { tracked, include_untracked, staged };
+    const StashPrompt = struct {
+        owner: *CommandContribution,
+        root: []const u8,
+        mode: StashMode,
+
+        fn dispose(self: *StashPrompt) void {
+            const a = self.owner.allocator;
+            a.free(self.root);
+            a.destroy(self);
+        }
+
+        fn complete(context: *anyopaque, value: ?[]const u8) !void {
+            const prompt: *StashPrompt = @ptrCast(@alignCast(context));
+            defer prompt.dispose();
+            const message = value orelse return;
+            const self = prompt.owner;
+            const handler = self.statusHandler(prompt.root, "Stash failed", null) orelse return error.OutOfMemory;
+            self.scheduleOperation(prompt.root, operation_mod.stash, .{ .stash = .{
+                .include_untracked = prompt.mode == .include_untracked,
+                .staged = prompt.mode == .staged,
+                .message = if (message.len == 0) null else message,
+            } }, handler);
+        }
+    };
+
+    fn stash(self: *CommandContribution, mode: StashMode) !void {
+        const provider = self.model.repository orelse return;
+        const state = provider.repository.stateRef();
+        if (state.index_changes.len == 0) {
+            if (mode == .staged) return self.status("There are no staged changes to stash.", .{});
+            if (state.working_tree_changes.len == 0 and (mode != .include_untracked or state.untracked_changes.len == 0))
+                return self.status("There are no changes to stash.", .{});
+        }
+        const prompt = try self.allocator.create(StashPrompt);
+        errdefer self.allocator.destroy(prompt);
+        prompt.* = .{ .owner = self, .root = try self.allocator.dupe(u8, provider.root), .mode = mode };
+        errdefer self.allocator.free(prompt.root);
+        try self.quick_input.input("Stash message", StashPrompt.complete, prompt);
+    }
+
+    fn restoreLatest(self: *CommandContribution, pop: bool) !void {
+        const provider = self.model.repository orelse return;
+        const handler = self.statusHandler(provider.root, if (pop) "Pop stash failed" else "Apply stash failed", null) orelse return error.OutOfMemory;
+        self.scheduleOperation(provider.root, operation_mod.stash, if (pop) .stash_pop_latest else .stash_apply_latest, handler);
+    }
+
+    pub fn stashActions(self: *CommandContribution) [5]platform_actions.Action2 {
+        var actions = [_]platform_actions.Action2{
+            self.actionDescriptor("git.stash", "Stash", stash, .{StashMode.tracked}),
+            self.actionDescriptor("git.stashStaged", "Stash Staged", stash, .{StashMode.staged}),
+            self.actionDescriptor("git.stashIncludeUntracked", "Stash (Include Untracked)", stash, .{StashMode.include_untracked}),
+            self.actionDescriptor("git.stashPopLatest", "Pop Latest Stash", restoreLatest, .{true}),
+            self.actionDescriptor("git.stashApplyLatest", "Apply Latest Stash", restoreLatest, .{false}),
+        };
+        for (&actions) |*action| action.command.category = "Git";
+        return actions;
+    }
+
+    // The native picker currently offers existing workspace folders.
+    fn initRepository(self: *CommandContribution) !void {
+        const binding = self.model.workspace_binding orelse return;
+        const folders = binding.workspace.getWorkspace().folders.items;
+        if (folders.len == 0) return self.status("Open a folder to initialize a repository", .{});
+        if (self.quick_input.isVisible()) self.quick_input.hide();
+        _ = self.publish_arena.reset(.retain_capacity);
+        const a = self.publish_arena.allocator();
+        const items = try a.alloc(QuickPickItem, folders.len);
+        for (folders, items) |folder, *item| {
+            const root = try a.dupe(u8, folder.resource);
+            item.* = .{ .item = .{ .id = root, .label = try a.dupe(u8, folder.name), .description = root } };
+        }
+        try self.quick_input.showPick(items, .{ .placeholder = "Pick workspace folder to initialize git repo in" }, onInitPick, self);
+    }
+
+    fn onInitPick(context: *anyopaque, picker: *QuickPick) !void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        const binding = self.model.workspace_binding orelse return;
+        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
+        for (binding.workspace.getWorkspace().folders.items) |folder| {
+            if (!std.mem.eql(u8, item.id, folder.resource)) continue;
+            const initial_branch = try sanitizeBranchName(self.allocator, self.configString("git.defaultBranchName") orelse "main", self.configString("git.branchWhitespaceChar") orelse "-");
+            defer self.allocator.free(initial_branch);
+            if (binding.host.init_repository) |initialize| try initialize(binding.host.context, folder.resource, initial_branch);
+            break;
+        }
+    }
+
+    pub fn refreshActions(self: *CommandContribution) [5]platform_actions.Action2 {
+        var initialize = self.visibleActionDescriptor("git.init", "Initialize Repository", initRepository);
+        initialize.command.precondition = &can_init;
         return .{
+            initialize,
+            self.visibleActionDescriptor("git.stageAll", "Stage All Changes", stageAll),
+            self.visibleActionDescriptor("git.unstageAll", "Unstage All Changes", unstageAll),
             self.actionDescriptor("git.refresh", "Refresh", refresh, .{}),
             self.actionDescriptor("git.commit", "Commit", commit, .{}),
         };

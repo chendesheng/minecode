@@ -1075,7 +1075,10 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
 
     // Git contributes `operationInProgress` and other command preconditions.
     _ = workbench.ensureContextKeys() catch {};
-    if (!args.pager) try workbench.initSCM();
+    if (!args.pager) {
+        try workbench.initSCM();
+        try workbench.activateGit();
+    }
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     if (workbench.activeTab()) |active| {
         try active.ensureControllers();

@@ -1,0 +1,29 @@
+file first.txt "InitialContent\n"
+settings {"git.defaultBranchName":"start-here","git.untrackedChanges":"mixed"}
+launch first.txt --cols 164 --rows 48
+expect screen(.editor) "InitialContent"
+type Ctrl+P ">Git: Initialize Repository"
+click .picker, text="Git: Initialize Repository"
+expect screen(.picker) "workspace"
+type Escape
+expect-not screen(.status) "start-here"
+type Ctrl+P ">Git: Initialize Repository"
+click .picker, text="Git: Initialize Repository"
+click .picker, text="workspace"
+expect screen(.status) "start-here"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "first.txt" --count 1
+type Ctrl+P ">Git: Stage All Changes"
+click .picker, text="Git: Stage All Changes"
+expect-all
+    expect screen(.sidepanel.scm.staged) "first.txt" --count 1
+    expect-not screen(.sidepanel.scm.changes) "first.txt"
+end
+type Ctrl+P ">Git: Unstage All Changes"
+click .picker, text="Git: Unstage All Changes"
+expect-all
+    expect screen(.sidepanel.scm.changes) "first.txt" --count 1
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+    expect screen(.editor) "InitialContent"
+end

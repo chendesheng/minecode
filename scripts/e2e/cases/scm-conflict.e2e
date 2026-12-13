@@ -1,0 +1,37 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+    git checkout -qb side
+    printf 'TheirText\n' > note.txt
+    git commit -qam TheirChange
+    git checkout -q main
+    printf 'OurText\n' > note.txt
+    git commit -qam OurChange
+    git merge --no-edit side || :
+SETUP
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "<<<<<<< HEAD"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.merge) "note.txt"
+file note.txt "BothResolved\n"
+expect screen(.editor) "BothResolved"
+click .sidepanel.scm.merge, on-row="note.txt", text="+"
+expect-all
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect-not screen(.sidepanel.scm) "Merge Changes"
+end
+click .sidepanel.scm.input, text="Message"
+type "Resolve"
+click .sidepanel.scm, text="Commit"
+expect screen(.sidepanel.scm.graph) "Resolve"
+expect-not screen(.sidepanel.scm) "Staged Changes"

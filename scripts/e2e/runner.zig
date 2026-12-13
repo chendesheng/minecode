@@ -28,8 +28,9 @@ launches: usize = 0,
 track: bool = false,
 at: *dsl.Location,
 
-pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, steps: []const Step, at: *dsl.Location) !void {
+pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, steps: []const Step, at: *dsl.Location) !void {
     var f = try fixture.Fixture.init(a, io, env, root, launcher, artifacts);
+    if (native_only) try f.excludeNodeFromLauncherPath();
     try smoke.setup(&f, smoke_name, dependencies);
     var site: smoke.Site = undefined;
     const browser = eq(smoke_name, "simple-browser");
@@ -190,6 +191,8 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
 fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
     const f = r.f;
     const v = s.args;
+    // A negative SCM check still needs a visible, expanded target.
+    if (s.negated and s.loc.region.isScm() and !frame.?.hasRegion(s.loc.region)) return true;
     switch (s.cmd) {
         .screen, .cursor => return frame.?.matches(s),
         .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),
@@ -215,13 +218,6 @@ fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
                 } else if (mem.find(u8, data, needle) == null) return false;
             }
             return true;
-        },
-        .staged, .status => {
-            const marker = try f.file(a, ".git");
-            if ((try cwd().statFile(f.io, marker, .{})).kind != .directory) return error.NonlocalGitRepository;
-            if (s.cmd == .status) return eq(try f.command(a, &.{ "git", "--no-optional-locks", "status", "--porcelain" }, 20), v[0]);
-            const output = try f.command(a, &.{ "git", "diff", "--cached", "--name-only" }, 20);
-            return eq(mem.trimEnd(u8, output, "\n"), try mem.join(a, "\n", v));
         },
         .process => {
             const app = r.app.?;

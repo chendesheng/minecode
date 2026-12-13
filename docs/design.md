@@ -666,25 +666,28 @@ These are language-overridable schema defaults, not the detected options of
 the active editor. The file settings are exposed to extensions; registration
 alone does not implement the corresponding save participants.
 
-The development and release Node bundles include the upstream Git and Git
-Base entry points and helper scripts. In these windows `vscode.git` owns
-discovery, watches, status and SCM registration. The workbench mounts the
-views independently of activation. `MainThreadSCM` registers each extension
-handle separately, including inputs, groups, action buttons, status commands
-and quick diff. Two handles can legitimately share a root. No registration
-is merged or transferred. `MainThreadGitExtensionService` consumes the Git
-extension's repository state and notifications for the terminal commands
-and history adapter. The adapter borrows the registered provider and never
-registers a second one. Without an active Git extension the workbench
-keeps the SCM views available for other providers and does no Git discovery.
-The read-only `git:` filesystem adapter is registered when the first
-extension-owned repository opens and released when the last one closes.
+The built-in extension host activates Git and Git Base in Zig. Git owns
+repository discovery, watches, status, the read-only `git:` filesystem
+and the SCM and quick-diff registrations. Git Base contributes commit
+message folding. The pinned catalog supplies language definitions, grammars
+and icons. The native extensions use the same registration path in windows
+with and without a JavaScript host. The pager skips Git activation.
 
-History queries still use the terminal Git CLI worker with the extension's
-current refs and ref changes. Third-party history, artifact UI, source-control
-input documents and validation, timeline and file decorations are incomplete.
-The pinned `@vscode/fs-copyfile` addon is built on macOS and
-uses its own Node fallback on other platforms.
+The model scans workspace folders on workers and listens for visible
+editors, workspace folders and possible new repositories. A root outside
+the workspace requires approval before the initial status read. The
+workbench keeps SCM views available to other providers. `MainThreadSCM`
+continues to register independent providers from third-party extensions.
+The Git repository clears its input after a successful commit, so a
+failed hook or canceled confirmation leaves the message available.
+
+Optional JavaScript dependents load small API adapters. The Git adapter
+gets repository snapshots and events from `MainThreadGitExtensionService`.
+It supports repository lookup, status and change events. Other Git API
+methods and the full upstream command set remain incomplete. Git Base
+remote-source callbacks run in the JavaScript host. Native askpass and
+Git editor integration, third-party history, artifact UI, input validation,
+timeline and file decorations remain incomplete.
 
 The extension host's existing trusted local workspace initialization now uses
 its workspace trust adapter. Resource trust queries resolve canonical native
@@ -1939,10 +1942,10 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Source Control
 
-- In a hosted window, the bundled Git extension supplies the groups and
+- The native Git extension supplies the groups and
   resources, including the configured treatment of untracked files.
   `SCMViewService` selects visible repositories in discovery order and honors
-  `scm.repositories.selectionMode`. Hosted registrations are batched for
+  `scm.repositories.selectionMode`. Provider registrations are batched for
   the next window turn. A handle that disappears before delivery cancels
   its addition. Explicit selections take effect immediately.
   The Changes view subscribes to visible
@@ -1951,9 +1954,7 @@ in [terminal-ui.md](terminal-ui.md).
   detach listeners and retire rows synchronously before Zig releases borrowed
   provider or group pointers. Selection persistence and name/path sorting
   of repositories remain unported.
-  Only the test and benchmark fixture in `src/tui/gitTestFixture.zig` can
-  start in-process Git discovery and register a local provider. The app's
-  command and history adapters require an extension-owned repository.
+  The tests and diff benchmarks use the same Git activation path as the app.
   The SCM contribution (`scm.contribution.zig`) owns
   the Changes/Graph views, SCM service and quick-diff controllers. The SCM sidebar
   (`src/vs/workbench/contrib/scm/browser/scmViewPane.zig`) ports the Changes
@@ -2045,8 +2046,7 @@ in [terminal-ui.md](terminal-ui.md).
   through the Git extension API (and their `git.branchProtectionPrompt`
   commit flow), remote source publishers, and the unsaved-document save
   prompts of the smart-commit/stash flows. The activity badge follows
-  `scm.countBadge` (`all`/`focused`/`off`). There is no extension-host SCM
-  actor, so `vscode.git` is replaced by the CLI delegate and the mirrored
+  `scm.countBadge` (`all`/`focused`/`off`). Git history queries use the CLI delegate in
   `src/extensions/git/src/historyProvider.zig`.
 
 ### Source Control Graph

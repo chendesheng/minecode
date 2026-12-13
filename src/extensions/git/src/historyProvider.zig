@@ -44,10 +44,6 @@ pub const GitHistoryProvider = struct {
         allocator: Allocator,
         repository: *git_browser.GitRepository,
     ) !*GitHistoryProvider {
-        return createWithSource(allocator, repository, false);
-    }
-
-    pub fn createWithSource(allocator: Allocator, repository: *git_browser.GitRepository, hosted: bool) !*GitHistoryProvider {
         const self = try allocator.create(GitHistoryProvider);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -83,7 +79,7 @@ pub const GitHistoryProvider = struct {
             .provide_history_item_changes_fn = provideHistoryItemChangesThunk,
             .resolve_history_item_refs_common_ancestor_fn = resolveCommonAncestorThunk,
         };
-        if (!hosted) _ = self.refreshRefs(true) catch |err| {
+        _ = self.refreshRefs(true) catch |err| {
             self.last_error = err;
         };
         return self;
@@ -119,23 +115,6 @@ pub const GitHistoryProvider = struct {
         self.ref_changes_observable.set(.{}, null, {});
         for (self.history_item_refs.items) |*ref| ref.deinit(self.allocator);
         self.history_item_refs.clearRetainingCapacity();
-    }
-
-    pub fn acceptCurrentRefs(context: *anyopaque, refs: [3]?scm_history.ISCMHistoryItemRef) !void {
-        const self: *GitHistoryProvider = @ptrCast(@alignCast(context));
-        var copies: [3]?scm_history.ISCMHistoryItemRef = @splat(null);
-        errdefer for (&copies) |*copy| {
-            if (copy.*) |*item| item.deinit(self.allocator);
-        };
-        for (refs, &copies) |ref, *copy| {
-            if (ref) |item| copy.* = try item.clone(self.allocator);
-        }
-        self.setCurrentRefs(copies[0], copies[1], copies[2]);
-    }
-
-    pub fn acceptRefChanges(context: *anyopaque, change: scm_history.ISCMHistoryItemRefsChangeEvent) !void {
-        const self: *GitHistoryProvider = @ptrCast(@alignCast(context));
-        self.ref_changes_observable.set(try cloneRefChanges(self.allocator, change.added, change.removed, change.modified, change.silent), null, {});
     }
 
     fn setCurrentRefs(

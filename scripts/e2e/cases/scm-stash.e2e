@@ -1,0 +1,48 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+file extra.txt "Untracked\n"
+expect screen(.sidepanel.scm.changes) "extra.txt"
+type Ctrl+P ">Git: Stash (Include Untracked)"
+click .picker, text="Git: Stash (Include Untracked)"
+expect screen() "Stash message"
+type "Canceled" Escape
+expect-all
+    expect screen(.sidepanel.scm.changes) "note.txt"
+    expect screen(.sidepanel.scm.changes) "extra.txt"
+    expect screen(.editor) "EditedText"
+end
+type Ctrl+P ">Git: Stash (Include Untracked)"
+click .picker, text="Git: Stash (Include Untracked)"
+expect screen() "Stash message"
+type "Save both" Enter
+expect-all
+    expect screen(.editor) "SeedText"
+    expect-not screen(.sidepanel.scm) "note.txt"
+    expect-not screen(.sidepanel.scm) "extra.txt"
+    expect screen(.sidepanel.scm.graph) "Seed"
+end
+type Ctrl+P ">Git: Pop Latest Stash"
+click .picker, text="Git: Pop Latest Stash"
+expect-all
+    expect screen(.editor) "EditedText"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+    expect screen(.sidepanel.scm.changes) "extra.txt"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+end

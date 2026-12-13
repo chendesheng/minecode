@@ -1,0 +1,44 @@
+# platforms: linux, macos
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+click .sidepanel.scm.changes, on-row="note.txt", text="+"
+expect screen(.sidepanel.scm.staged) "note.txt"
+sh <<HOOK
+    set -e
+    git config core.hooksPath .git/hooks
+    printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+HOOK
+click .sidepanel.scm.input, text="Message"
+type "RetryThis"
+click .sidepanel.scm, text="Commit"
+expect-all
+    expect screen() "Commit failed"
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect screen(.sidepanel.scm.input) "RetryThis"
+    expect-not screen(.sidepanel.scm.graph) "RetryThis"
+end
+sh "chmod -x .git/hooks/pre-commit"
+click .sidepanel.scm, text="Commit"
+expect-all
+    expect screen(.sidepanel.scm.graph) "RetryThis" --count 1
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+    expect-not screen(.sidepanel.scm.input) "RetryThis"
+end

@@ -21,12 +21,20 @@ expect screen() "New Hello"
 
 ## Run
 
-From the repository root, use Zig 0.17 and run `npm ci --prefix host` to
-prepare the Node extension host and the fixture packager. The runner uses
-the repository's PTY, ConPTY, Ghostty VT and PCRE2 implementations.
+From the repository root, use Zig 0.17. For the full suite, run
+`npm ci --prefix host` to prepare the Node extension host and fixture packager.
+The native SCM suite only needs the Zig build and a system Git executable.
+Use a fresh prefix. The driver rejects packages containing the host entry
+point and removes directories containing Node from the application PATH.
+The runner uses the repository's PTY, ConPTY, Ghostty VT and PCRE2 implementations.
 
 ```sh
 zig build test-e2e-runner
+
+# Exercise Git without a JavaScript host.
+zig build exe builtin-extensions --prefix /tmp/minecode-native
+zig build test-e2e -- --package-dir /tmp/minecode-native --native-only --test 'scm*'
+
 zig build test-e2e -- --list
 zig build test-e2e -- --check --suite all
 
@@ -158,6 +166,22 @@ launch example.py
 expect screen() "Python"
 ```
 
+### Source Control regions
+
+Use `.sidepanel.scm` for the visible Source Control sidebar. Append
+`.changes`, `.staged`, `.merge`, `.untracked`, `.input` or `.graph`
+to target the corresponding expanded section. Matching groups in multiple
+repositories contribute to the same count. A negative check needs a visible
+section. Check for a vanished group using its parent.
+
+```text
+click .sidepanel.scm.changes, on-row="notes.txt", text="+"
+expect-all
+    expect screen(.sidepanel.scm.staged) "notes.txt" --count 1
+    expect-not screen(.sidepanel.scm.changes) "notes.txt"
+end
+```
+
 ### Actions
 
 | Command | Description |
@@ -237,7 +261,7 @@ including servers in their own process group.
 Assertions wait against the current completed terminal frame (or the
 associated filesystem/log state) rather than old terminal output. The
 default timeout is 20 seconds; `expect extension-host() ready` defaults to 45 seconds. Override
-with `--timeout seconds`. File, log and Git assertions are immediate if
+with `--timeout seconds`. File and log assertions are immediate if
 there is no active application session.
 
 | Command | Description |
@@ -252,8 +276,6 @@ there is no active application session.
 | `expect log("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match a profile log (PCRE2 syntax, JSON-escaped strings). |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
-| `expect git() staged [paths...]` | Verify the exact list of staged paths (empty list means none). |
-| `expect git() status "porcelain output"` | Verify exact Git porcelain status, including newlines. |
 
 For example, `expect screen(.editor, text="needle") has-cursor .steady-bar` checks
 the insertion point and its shape in the same frame. Use

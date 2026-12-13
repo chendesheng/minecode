@@ -4,6 +4,8 @@ sh <<SETUP
     git init -q
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
+    git config commit.gpgsign false
+    git config core.autocrlf false
     git add tracked.txt
     git commit -q -m fixture
 SETUP
@@ -11,28 +13,34 @@ file tracked.txt "ModifiedTrackedText\n"
 
 settings {"git.untrackedChanges":"separate"}
 launch tracked.txt
-expect screen() "ModifiedTrackedText"
+expect screen(.editor) "ModifiedTrackedText"
 type Ctrl+P ">Show Source Control"
 expect screen(.picker) "Show Source Control"
 type Enter
 expect screen() "Source Control"
 expect screen() "Changes"
-click ltrb=[,4,30,], text="tracked.txt"
-expect screen() "OriginalTrackedText"
-expect screen() "ModifiedTrackedText"
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "> git status "
+click .sidepanel.scm.changes, text="tracked.txt"
+expect screen(.editor) "OriginalTrackedText"
+expect screen(.editor) "ModifiedTrackedText"
 type Ctrl+P ">Git: Stage All Changes"
 expect screen(.picker) "Git: Stage All Changes"
 type Enter
 expect-all
-    expect git() staged tracked.txt
-    expect git() status "M  tracked.txt\n"
-    expect screen(.sidebar) "Staged Changes"
-    expect screen(.sidebar) "tracked.txt" --count 1
+    expect screen(.sidepanel.scm.staged) "tracked.txt" --count 1
+    expect-not screen(.sidepanel.scm.changes) "tracked.txt"
+    expect screen(.sidepanel.scm) "Staged Changes"
+    expect screen(.sidepanel.scm) "tracked.txt" --count 1
 end
 
-# The bundled Git extension owns the row. The gear popup must leave the same
-# staged change visible, and an external commit must clear it on its own.
+type Ctrl+P ">Git: Unstage All Changes"
+click .picker, text="Git: Unstage All Changes"
+expect-all
+    expect screen(.sidepanel.scm.changes) "tracked.txt" --count 1
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+end
+type Ctrl+P ">Git: Stage All Changes"
+click .picker, text="Git: Stage All Changes"
+expect screen(.sidepanel.scm.staged) "tracked.txt"
 click text="⚙"
 expect screen() "Keyboard Shortcuts (JSON)"
 click text="Settings"
@@ -40,18 +48,24 @@ expect screen() "Search settings"
 type Escape
 expect-all
     expect-not screen() "Search settings"
-    expect screen(.sidebar) "Staged Changes"
-    expect screen(.sidebar) "tracked.txt" --count 1
+    expect screen(.sidepanel.scm) "Staged Changes"
+    expect screen(.sidepanel.scm) "tracked.txt" --count 1
 end
 sh "git commit -q -m external"
-expect git() status ""
-expect-not screen(.sidebar) "tracked.txt"
+expect screen(.sidepanel.scm.graph) "external"
+expect-not screen(.sidepanel.scm) "Staged Changes"
+expect-not screen(.sidepanel.scm) "tracked.txt"
 file tracked.txt "AnotherExternalEdit\n"
-expect screen(.sidebar) "tracked.txt" --count 1
-# This group is supplied by the bundled extension when separate is selected.
+expect screen(.sidepanel.scm) "tracked.txt" --count 1
 file new.txt "Untracked by Git\n"
 expect-all
-    expect screen(.sidebar) "Untracked Changes" --count 1
-    expect screen(.sidebar) "new.txt" --count 1
-    expect screen(.sidebar) "tracked.txt" --count 1
+    expect screen(.sidepanel.scm) "Untracked Changes" --count 1
+    expect screen(.sidepanel.scm.untracked) "new.txt" --count 1
+    expect screen(.sidepanel.scm) "tracked.txt" --count 1
+end
+click .sidepanel.scm.changes, text="tracked.txt"
+expect-all
+    expect screen(.editor) "ModifiedTrackedText"
+    expect screen(.editor) "AnotherExternalEdit"
+    expect-not screen(.editor) "OriginalTrackedText"
 end

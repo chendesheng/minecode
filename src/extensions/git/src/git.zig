@@ -1,12 +1,6 @@
 // Port of `vscode/extensions/git/src/git.ts` (terminal CLI host).
 //
-// This is the terminal host replacement for the `Git` class of the `vscode.git`
-// extension and for the `IGitExtensionDelegate` proxy that normally sits in
-// `src/vs/workbench/api/browser/mainThreadGitExtensionService.ts`. The terminal
-// workbench has no extension host and therefore no SCM actor to proxy git
-// operations through, so spawning/parsing and the delegate implementation
-// collapse into this file. Git is driven directly through its command line:
-//
+// Native Git uses the system executable and implements IGitExtensionDelegate.
 // - every invocation is an argv array (never a shell),
 // - the repository root is passed as an explicit `cwd`,
 // - stdout/stderr are piped and bounded,
@@ -561,6 +555,17 @@ pub const Git = struct {
         return .{ .path = path, .common_path = try std.fs.path.resolveAlloc(self.allocator, &.{ root, paths.next() orelse return error.NoGit }) };
     }
 
+    pub fn initRepository(self: *Git, root: []const u8, branch: []const u8) !void {
+        const argv: []const []const u8 = if (branch.len > 0 and self.hasGitVersionAtLeast(2, 28))
+            &.{ self.exe, "init", "-b", branch }
+        else
+            &.{ self.exe, "init" };
+        const result = try self.run(argv, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+    }
+
     /// Resolves `start` to the absolute repository root, or null when git is
     /// unavailable / `start` is not inside a repository. Never panics.
     pub fn discover(self: *Git, path: []const u8) !?[]u8 {
@@ -906,9 +911,17 @@ pub const Git = struct {
 
     /// Upstream `Git.popStash`: `git stash pop [stash@{n}]`.
     pub fn popStash(self: *Git, root: []const u8, index: ?usize) !void {
+        try self.restoreStash(root, "pop", index);
+    }
+
+    pub fn applyStash(self: *Git, root: []const u8, index: ?usize) !void {
+        try self.restoreStash(root, "apply", index);
+    }
+
+    fn restoreStash(self: *Git, root: []const u8, action: []const u8, index: ?usize) !void {
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(self.allocator);
-        try argv.appendSlice(self.allocator, &.{ self.exe, "stash", "pop" });
+        try argv.appendSlice(self.allocator, &.{ self.exe, "stash", action });
         var index_buffer: [32]u8 = undefined;
         if (index) |value| try argv.append(self.allocator, try std.fmt.bufPrint(&index_buffer, "stash@{{{d}}}", .{value}));
         const result = try self.run(argv.items, root, status_output_limit);
@@ -1542,7 +1555,7 @@ pub const Git = struct {
         try argv.appendSlice(self.allocator, switch (action) {
             .stage => &.{ "add", "-A", "--" },
             .unstage => &.{ "restore", "--staged", "--" },
-            .unstage_unborn => &.{ "rm", "--cached", "-f", "--ignore-unmatch", "--" },
+            .unstage_unborn => &.{ "rm", "--cached", "-r", "-f", "--ignore-unmatch", "--" },
             .restore => &.{ "restore", "--worktree", "--" },
         });
         for (files) |file| {

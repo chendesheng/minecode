@@ -483,6 +483,9 @@ fn installBuiltinExtensions(b: *std.Build, step: *std.Build.Step, gallery_extens
                         step.dependOn(&b.addInstallFile(from, to).step);
                 },
                 .directory => {
+                    if (std.mem.eql(u8, entry.name, "git") and std.mem.eql(u8, resource.name, "resources")) {
+                        step.dependOn(&b.addInstallDirectory(.{ .source_dir = from, .install_dir = .prefix, .install_subdir = to }).step);
+                    }
                     for ([_][]const u8{ "languages", "syntaxes", "snippets", "themes", "icons", "fileicons" }) |name| {
                         if (std.mem.eql(u8, resource.name, name)) {
                             step.dependOn(&b.addInstallDirectory(.{ .source_dir = from, .install_dir = .prefix, .install_subdir = to }).step);

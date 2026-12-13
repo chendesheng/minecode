@@ -113,6 +113,7 @@ pub const Screen = struct {
     fn rect(s: Screen, region: dsl.Region) ?Rect {
         if (s.cols == 0 or s.rows == 0) return null;
         var r = Rect{ .x = 0, .right = s.cols, .y = 0, .bottom = s.rows };
+        if (region.isScm()) return s.rect(.sidebar);
         switch (region) {
             .screen => return r,
             .status => {
@@ -129,7 +130,7 @@ pub const Screen = struct {
                 if (r.right == s.cols) return null;
                 r.y = 2;
             },
-            .sidebar, .editor => {
+            else => {
                 var frames: [2]Span = undefined;
                 var count: usize = 0;
                 var x: usize = 0;
@@ -156,6 +157,8 @@ pub const Screen = struct {
         if (r.y >= s.rows or r.x >= r.right) return null;
         for (r.y..s.rows) |y| {
             if (s.cp(r.x - 1, y) == '╰' and (region == .picker or s.cp(r.right, y) == '╯')) {
+                // Quick Pick can render the input before its items arrive.
+                if (y == r.y) return null;
                 r.bottom = y;
                 return r;
             }
@@ -165,6 +168,83 @@ pub const Screen = struct {
     fn bytes(s: Screen, start: usize, end: usize) Str {
         return s.text[s.offsets[start]..s.offsets[end]];
     }
+    // Inspect only the rendered sidebar. A Changes pane may contain multiple
+    // repositories, each with its own expanded resource groups.
+    const Sections = struct {
+        screen: Screen,
+        bounds: Rect,
+        region: dsl.Region,
+        next_y: usize,
+        current: ?dsl.Region = null,
+        indent: usize = 0,
+        in_graph: bool = false,
+
+        fn header(label: Str, title: Str) bool {
+            if (dsl.starts(label, title) and label.len > title.len and label[title.len] == ' ') return true;
+            const end = mem.find(u8, label, "…") orelse return false;
+            return end >= 3 and dsl.starts(title, label[0..end]);
+        }
+
+        fn next(self: *Sections) ?Rect {
+            const r = self.bounds;
+            if (!self.region.isScm() or self.region == .@"sidepanel.scm") {
+                if (self.next_y != r.y) return null;
+                self.next_y = r.bottom;
+                return r;
+            }
+            var begin: ?usize = null;
+            while (self.next_y < r.bottom) {
+                const y = self.next_y;
+                self.next_y += 1;
+                const raw = self.screen.regionLine(r, y);
+                const line_text = mem.trimStart(u8, raw, " ");
+                const indent = raw.len - line_text.len;
+                if (y == r.y) continue;
+                if (dsl.starts(line_text, "────")) {
+                    self.current = null;
+                } else if (dsl.starts(line_text, "▾ ") or dsl.starts(line_text, "▸ ")) {
+                    const label = line_text["▾ ".len..];
+                    const expanded = dsl.starts(line_text, "▾ ");
+                    if (y == r.y + 1 and dsl.starts(label, "Changes")) {
+                        self.current = if (expanded) .@"sidepanel.scm.input" else null;
+                    } else if (!self.in_graph and indent == 1 and (dsl.starts(label, "Graph") or dsl.starts(label, "Gr…"))) {
+                        self.in_graph = true;
+                        self.current = if (expanded) .@"sidepanel.scm.graph" else null;
+                    } else if (!self.in_graph) {
+                        const group: ?dsl.Region = if (header(label, "Staged Changes")) .@"sidepanel.scm.staged" else if (header(label, "Untracked Changes")) .@"sidepanel.scm.untracked" else if (header(label, "Merge Changes")) .@"sidepanel.scm.merge" else if (header(label, "Changes")) .@"sidepanel.scm.changes" else null;
+                        if (group != null or indent <= self.indent or self.current == .@"sidepanel.scm.input") {
+                            self.current = if (expanded) group else null;
+                            self.indent = indent;
+                        }
+                    }
+                } else if (self.current == .@"sidepanel.scm.input" and (dsl.starts(line_text, "✓ ") or (indent > 3 and (dsl.starts(line_text, "Commit ") or dsl.starts(line_text, "Sync Changes"))))) {
+                    self.current = null;
+                }
+                if (self.current == self.region) {
+                    if (begin == null and !(self.region == .@"sidepanel.scm.input" and y == r.y + 1)) begin = y;
+                } else if (begin) |first| {
+                    return .{ .x = r.x, .right = r.right, .y = first, .bottom = y };
+                }
+            }
+            return .{ .x = r.x, .right = r.right, .y = begin orelse return null, .bottom = r.bottom };
+        }
+    };
+
+    fn regionLine(s: Screen, r: Rect, y: usize) Str {
+        return s.bytes(y * s.cols + r.x, y * s.cols + r.right);
+    }
+
+    fn sections(s: Screen, region: dsl.Region) ?Sections {
+        const r = s.rect(region) orelse return null;
+        if (region.isScm() and !dsl.starts(mem.trimStart(u8, s.regionLine(r, r.y), " "), "Source Control")) return null;
+        return .{ .screen = s, .bounds = r, .region = region, .next_y = r.y };
+    }
+
+    pub fn hasRegion(s: Screen, region: dsl.Region) bool {
+        var parts = s.sections(region) orelse return false;
+        return parts.next() != null;
+    }
+
     fn span(s: Screen, r: Rect, l: dsl.Locator, y: usize) ?Span {
         const index = y - r.y + 1;
         if (l.row_number) |n| if (index != if (n == dsl.last) r.bottom - r.y else n) return null;
@@ -180,8 +260,10 @@ pub const Screen = struct {
         return .{ .start = start, .end = end };
     }
     pub fn row(s: Screen, l: dsl.Locator) ?Str {
-        const r = s.rect(l.region) orelse return null;
-        for (r.y..r.bottom) |y| if (s.span(r, l, y)) |range| return s.bytes(range.start, range.end);
+        var parts = s.sections(l.region) orelse return null;
+        while (parts.next()) |r| {
+            for (r.y..r.bottom) |y| if (s.span(r, l, y)) |range| return s.bytes(range.start, range.end);
+        }
         return null;
     }
     fn column(s: Screen, range: Span, offset: usize) usize {
@@ -200,25 +282,27 @@ pub const Screen = struct {
     const Results = struct { first: ?Hit = null, count: usize = 0, rows: usize = 0, cursor: bool = false };
     pub fn search(s: Screen, step: dsl.Step, needle: Str) Results {
         var result: Results = .{};
-        const r = s.rect(step.loc.region) orelse return result;
-        for (r.y..r.bottom) |y| {
-            const range = s.span(r, step.loc, y) orelse continue;
-            result.rows += 1;
-            if (needle.len == 0) {
-                const pos = y * s.cols + s.cx;
-                if (s.cy == y and pos >= range.start and pos < range.end) result.cursor = true;
-                continue;
-            }
-            var offset = s.offsets[range.start];
-            while (mem.findPos(u8, s.text[0..s.offsets[range.end]], offset, needle)) |found| {
-                offset = found + needle.len;
-                const x = s.column(range, found);
-                const end = s.column(range, offset);
-                if (x >= end or !s.styled(x, end, step)) continue;
-                const hit = Hit{ .x = x % s.cols, .y = y, .width = end - x };
-                if (result.first == null) result.first = hit;
-                if (s.cx == hit.x and s.cy == y) result.cursor = true;
-                result.count += 1;
+        var parts = s.sections(step.loc.region) orelse return result;
+        while (parts.next()) |r| {
+            for (r.y..r.bottom) |y| {
+                const range = s.span(r, step.loc, y) orelse continue;
+                result.rows += 1;
+                if (needle.len == 0) {
+                    const pos = y * s.cols + s.cx;
+                    if (s.cy == y and pos >= range.start and pos < range.end) result.cursor = true;
+                    continue;
+                }
+                var offset = s.offsets[range.start];
+                while (mem.findPos(u8, s.text[0..s.offsets[range.end]], offset, needle)) |found| {
+                    offset = found + needle.len;
+                    const x = s.column(range, found);
+                    const end = s.column(range, offset);
+                    if (x >= end or !s.styled(x, end, step)) continue;
+                    const hit = Hit{ .x = x % s.cols, .y = y, .width = end - x };
+                    if (result.first == null) result.first = hit;
+                    if (s.cx == hit.x and s.cy == y) result.cursor = true;
+                    result.count += 1;
+                }
             }
         }
         return result;
@@ -346,4 +430,55 @@ test "mouse actions address terminal columns within the selected frame" {
     try std.testing.expectEqualStrings("\x1b[<0;11;2M\x1b[<32;13;2M\x1b[<0;13;2m", try mouse(a, steps[2], hit));
     try std.testing.expectEqualStrings("\x1b[<35;11;2M", try mouse(a, steps[3], hit));
     try std.testing.expectEqualStrings("\x1b[<65;11;2M\x1b[<65;11;2M", try mouse(a, steps[4], hit));
+}
+
+test "SCM locators isolate visible groups, graph, input and adjacent editor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: Terminal = .{};
+    try t.init(std.testing.allocator, std.testing.io, 36, 16);
+    defer t.deinit();
+    t.feed("  ╭──────────────────────╮╭────────╮\r\n" ++
+        "  │ Source Control       ││same.txt│\r\n" ++
+        "  │ ▾ Changes            ││        │\r\n" ++
+        "  │   Message            ││        │\r\n" ++
+        "  │   ✓ Commit           ││        │\r\n" ++
+        "  │ ▾ Staged Changes  1  ││        │\r\n" ++
+        "  │   same.txt           ││        │\r\n" ++
+        "  │ ▾ Changes         1  ││        │\r\n" ++
+        "  │   same.txt           ││        │\r\n" ++
+        "  │ ▸ Merge Changes   1  ││        │\r\n" ++
+        "  │ ▾ Untracked Chang… 1 ││        │\r\n" ++
+        "  │   new.txt            ││        │\r\n" ++
+        "  │ ▾ Graph              ││        │\r\n" ++
+        "  │   same.txt           ││        │\r\n" ++
+        "  ╰──────────────────────╯╰────────╯");
+    const s = try t.frame(a);
+    var at: dsl.Location = .{};
+    const steps = try dsl.parse(a,
+        \\launch
+        \\expect screen(.sidepanel.scm) "same.txt" --count 3
+        \\expect screen(.sidepanel.scm.staged) "same.txt" --count 1
+        \\expect screen(.sidepanel.scm.changes) "same.txt" --count 1
+        \\expect screen(.sidepanel.scm.input) "Message"
+        \\expect screen(.sidepanel.scm.untracked) "new.txt"
+        \\expect screen(.sidepanel.scm.graph) "same.txt" --count 1
+    , &at);
+    for (steps[1..]) |step| try std.testing.expect(s.matches(step));
+    try std.testing.expect(!s.hasRegion(.@"sidepanel.scm.merge"));
+    try std.testing.expect(s.search(steps[4], "Commit").first == null);
+    t.feed("\x1b[2;5HExplorer      ");
+    try std.testing.expect(!(try t.frame(a)).hasRegion(.@"sidepanel.scm"));
+}
+
+test "an empty picker has no item region while its results are loading" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var t: Terminal = .{};
+    try t.init(std.testing.allocator, std.testing.io, 12, 5);
+    defer t.deinit();
+    t.feed("  ╭──────╮\r\n  │query │\r\n  ╰──────╯");
+    const s = try t.frame(arena.allocator());
+    try std.testing.expect(!s.hasRegion(.picker));
 }

@@ -86,7 +86,7 @@
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",
-      "match": "(?<=\\))\\s+\\K(?:has-cursor|contains|matches|equals|exists|ready|stopped|running|absent|staged|status)(?=\\s|$)"
+      "match": "(?<=\\))\\s+\\K(?:has-cursor|contains|matches|equals|exists|ready|stopped|running|absent)(?=\\s|$)"
     },
     {
       "name": "constant.language.cursor-style.minecode-e2e",
@@ -117,7 +117,7 @@
       "patterns": [
         {
           "name": "variable.parameter.locator.minecode-e2e",
-          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status|sidebar|editor)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
+          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status|sidebar|editor|sidepanel\\.scm(?:\\.(?:changes|staged|untracked|merge|graph|input))?)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
         },
         {
           "name": "variable.parameter.filter.minecode-e2e",

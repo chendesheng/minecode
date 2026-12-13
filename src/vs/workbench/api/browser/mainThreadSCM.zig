@@ -11,7 +11,6 @@ const observableModule = @import("../../../base/common/observableInternal/observ
 const observableDebug = @import("../../../base/common/observableInternal/debugName.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
-const history_api = @import("../../contrib/scm/common/history.zig");
 const quick = @import("mainThreadQuickDiff.zig");
 const QuickProvider = quick.MainThreadQuickDiff.Provider;
 const Subscription = event.SignalSubscription;
@@ -30,7 +29,6 @@ pub const MainThreadSCM = struct {
     pub const Host = struct {
         context: *anyopaque,
         execute: ?*const fn (*anyopaque, []const u8, []const Value) anyerror!void = null,
-        refresh: ?*const fn (*anyopaque) void = null,
         notify: *const fn (*anyopaque, []const u8, []const rpc.Arg) anyerror!void,
     };
 
@@ -60,21 +58,6 @@ pub const MainThreadSCM = struct {
         var it = self.providers.valueIterator();
         while (it.next()) |p| {
             if (p.*.repository == selected) try self.host.notify(self.host.context, "$setSelectedSourceControl", &.{integer(p.*.handle)});
-        }
-    }
-
-    pub fn setGitProjection(self: *MainThreadSCM, iface: *scm.ISCMProvider, value: ?@import("mainThreadGitExtensionService.zig").Projection) void {
-        var it = self.providers.valueIterator();
-        while (it.next()) |entry| {
-            const provider = entry.*;
-            if (provider.interface() != iface) continue;
-            iface.fresh_repository = if (value) |v| v.fresh else false;
-            const first = provider.projection == null;
-            provider.projection = value;
-            if (first) provider.publishHistory("$onDidChangeHistoryProviderCurrentHistoryItemRefs") catch {};
-            provider.updateHistoryProvider();
-            provider.change.fire({}) catch {};
-            return;
         }
     }
 
@@ -141,7 +124,6 @@ const Provider = struct {
     action_button: *observableModule.ObservableValue(?*const scm.ActionButton, void),
     history: std.heap.ArenaAllocator,
     history_refs: Value = .null,
-    projection: ?@import("mainThreadGitExtensionService.zig").Projection = null,
     quick_providers: [2]?*QuickProvider = @splat(null),
     features: Value = .null,
     iface: scm.ISCMProvider,
@@ -218,7 +200,6 @@ const Provider = struct {
             .history_provider = self.history_provider_observable.observable(),
             .action_button = self.action_button.observable(),
             .execute_command = executeCommand,
-            .refresh_fn = if (eq(id, "git")) refresh else null,
             .groups_fn = getGroups,
             .on_did_change = &self.change,
             .on_did_change_resource_groups = &self.groups_change,
@@ -324,11 +305,6 @@ const Provider = struct {
         self.action_button.set(descriptor, null, null);
     }
 
-    fn refresh(context: *anyopaque) void {
-        const self: *Provider = @ptrCast(@alignCast(context));
-        if (self.owner.host.refresh) |run| run(self.owner.host.context);
-    }
-
     fn getGroups(context: *anyopaque) []const *scm.ISCMResourceGroup {
         const self: *Provider = @ptrCast(@alignCast(context));
         return self.group_interfaces.items;
@@ -356,7 +332,6 @@ const Provider = struct {
         self.count_observable.set(if (integerValue(field(next, "count"))) |value| std.math.cast(usize, value) else null, null, null);
         try setOwnedString(self.owner.allocator, self.context_value_observable, str(field(next, "contextValue")));
         try setOwnedString(self.owner.allocator, self.active_repository_name_observable, str(field(next, "activeRepositoryName")));
-        if (patch.object.contains("hasHistoryProvider")) self.updateHistoryProvider();
         if (self.owner.quick_diff) |service| {
             inline for (.{ "hasQuickDiffProvider", "hasSecondaryQuickDiffProvider" }, .{ "quickDiffLabel", "secondaryQuickDiffLabel" }, 0..) |flag, label, index| {
                 if (boolValue(field(patch, flag))) |enabled| {
@@ -384,54 +359,6 @@ const Provider = struct {
         try data.put(a, try a.dupe(u8, method), .{ .array = entries });
         std.mem.swap(std.heap.ArenaAllocator, &self.history, &storage);
         self.history_refs = .{ .object = data };
-        try self.publishHistory(method);
-    }
-
-    fn updateHistoryProvider(self: *Provider) void {
-        const enabled = boolValue(field(self.features, "hasHistoryProvider")) orelse false;
-        const projection = self.projection;
-        self.history_provider_observable.set(if (enabled and projection != null) projection.?.history else null, null, null);
-    }
-
-    fn historyRef(value: Value) ?history_api.ISCMHistoryItemRef {
-        return .{
-            .id = str(field(value, "id")) orelse return null,
-            .name = str(field(value, "name")) orelse return null,
-            .revision = str(field(value, "revision")),
-            .category = str(field(value, "category")),
-            .description = str(field(value, "description")),
-            .color = str(field(field(value, "color"), "id")),
-        };
-    }
-
-    fn refs(a: Allocator, value: Value) ![]const history_api.ISCMHistoryItemRef {
-        if (value != .array) return &.{};
-        const result = try a.alloc(history_api.ISCMHistoryItemRef, value.array.items.len);
-        for (value.array.items, result) |entry, *item| item.* = historyRef(entry) orelse return error.InvalidArguments;
-        return result;
-    }
-
-    fn publishHistory(self: *Provider, method: []const u8) !void {
-        const projection = self.projection orelse return;
-        const provider = projection.history orelse return;
-        const args = field(self.history_refs, method);
-        if (args != .array or args.array.items.len == 0) return;
-        if (eq(method, "$onDidChangeHistoryProviderCurrentHistoryItemRefs")) {
-            var current: [3]?history_api.ISCMHistoryItemRef = @splat(null);
-            for (args.array.items[0..@min(3, args.array.items.len)], 0..) |value, i| current[i] = historyRef(value);
-            try projection.current_refs(provider.context, current);
-        } else {
-            const change = args.array.items[0];
-            var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
-            defer scratch.deinit();
-            const a = scratch.allocator();
-            try projection.ref_changes(provider.context, .{
-                .added = try refs(a, field(change, "added")),
-                .modified = try refs(a, field(change, "modified")),
-                .removed = try refs(a, field(change, "removed")),
-                .silent = boolValue(field(change, "silent")) orelse false,
-            });
-        }
     }
 
     fn registerGroup(self: *Provider, dto: Value) !void {

@@ -20,6 +20,7 @@ jobs:
         run: |
           digest=$(git ls-tree -r HEAD -- vscode \
             host/build.js host/build-builtin-extensions.js host/native.mjs \
+            host/git-api.cjs host/git-base-api.cjs \
             host/extensionHost.ts host/copilot-inline host/package{,-lock}.json \
             src/vs/platform/product/common/galleryExtensions.txt \
             .github/workflows/extension-host.yml scripts/ci/package-host.sh | sha256sum)

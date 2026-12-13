@@ -1,7 +1,7 @@
 // Bundle desktop entry points from the pinned checkout. Clients locate their
 // servers, schemas and TypeScript SDK relative to the installed manifest.
 import { build } from 'esbuild';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,28 +44,20 @@ async function bundleExtension(name, client, resources = [], alias = {}, externa
     await writeFile(path.join(target, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
-// Reuse the genuine pinned Git extension's JavaScript API for extensions
-// which declare vscode.git as a dependency. The native workbench continues
-// to supply the SCM service and its terminal views.
-async function bundleGit() {
-    if (!isBundled('git')) return;
-    const root = path.join(upstream, 'git');
-    const target = path.join(destination, 'git');
-    const alias = {
-        which: 'npm-extension-which',
-        picomatch: 'git-extension-picomatch',
-        '@vscode/extension-telemetry': 'git-extension-telemetry'
-    };
-    const external = ['@vscode/fs-copyfile', 'supports-color'];
-    await bundleExtension('git', 'dist/main.js', ['resources'], alias, external);
-    for (const name of ['askpass-main', 'git-editor-main']) {
-        await build({ ...options, alias, external: [...options.external, ...external],
-            entryPoints: [path.join(root, 'src', name + '.ts')],
-            outfile: path.join(target, 'dist', name + '.js') });
-    }
-    for (const name of await readdir(path.join(root, 'src'))) {
-        if (name.endsWith('.sh')) await cp(path.join(root, 'src', name), path.join(target, 'dist', name));
-    }
+// JavaScript dependents see the same extension IDs. No upstream Git
+// implementation or executable helper is shipped in either runtime.
+async function bundleGitApi(name) {
+    const root = path.join(upstream, name);
+    const target = path.join(destination, name);
+    const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+    manifest.main = './dist/api.js';
+    manifest.activationEvents = [];
+    delete manifest.dependencies;
+    await rm(target, { recursive: true, force: true });
+    await mkdir(path.join(target, 'dist'), { recursive: true });
+    await cp(path.join(here, name + '-api.cjs'), path.join(target, 'dist/api.js'));
+    await cp(path.join(root, 'package.nls.json'), path.join(target, 'package.nls.json'));
+    await writeFile(path.join(target, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
 async function bundleWebLanguage(language) {
@@ -114,8 +106,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     await bundleExtension('terminal-suggest', 'dist/terminalSuggestMain.js');
     await bundleExtension('simple-browser', 'dist/extension.js');
     await bundleExtension('merge-conflict', 'dist/mergeConflictMain.js');
-    await bundleExtension('git-base', 'dist/extension.js');
-    await bundleGit();
+    await bundleGitApi('git-base');
+    await bundleGitApi('git');
     await bundleExtension('php-language-features', 'dist/phpMain.js');
     await bundleExtension('search-result', 'dist/extension.js');
     await bundleExtension('emmet', 'dist/node/emmetNodeMain.js');

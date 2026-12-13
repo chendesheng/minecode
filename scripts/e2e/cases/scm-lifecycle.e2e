@@ -1,0 +1,51 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+sh "git add -- note.txt"
+expect-all
+    expect screen(.sidepanel.scm.staged) "note.txt" --count 1
+    expect-not screen(.sidepanel.scm.changes) "note.txt"
+end
+file note.txt "External1\n"
+file note.txt "External2\n"
+file note.txt "External3\n"
+expect-all
+    expect screen(.editor) "External3"
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+end
+type Alt+Q
+expect app() stopped
+expect children() stopped
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "External3"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect-all
+    expect screen(.sidepanel.scm.staged) "note.txt"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+end
+sh "git restore --staged -- note.txt"
+expect-all
+    expect screen(.sidepanel.scm.changes) "note.txt"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+end
+type Alt+Q
+expect app() stopped
+expect children() stopped

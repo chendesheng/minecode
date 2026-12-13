@@ -791,8 +791,7 @@ pub const SCMViewPane = struct {
             return false;
         }
         self.host.commit(self.host.context, message, action) catch return false;
-        self.input_box.clear() catch {};
-        input.setValue("", true);
+        // The provider updates its input after the asynchronous commit succeeds.
         self.host.refresh(self.host.context);
         return true;
     }
@@ -1514,7 +1513,7 @@ pub const SCMViewPane = struct {
             !(self.list_focused and self.selection == index)) return actions;
         const group = row.group orelse return actions;
         const staged = std.mem.eql(u8, group.id, "index");
-        const working = std.mem.eql(u8, group.id, "working");
+        const working = std.mem.eql(u8, group.id, "working") or std.mem.eql(u8, group.id, "untracked");
         if (self.config.inline_open_file_action) {
             actions.items[actions.count] = if (self.config.open_diff_on_click) .open_file else .open_change;
             actions.count += 1;
@@ -3532,12 +3531,14 @@ test "scmView: commit message input and commit button" {
     try testing.expect(try view.handleKey(&typed));
     try testing.expectEqualStrings("hello!", input.value());
 
-    // Enter commits through the host and clears the input.
+    // Accept dispatches the command. Only the provider can confirm success.
     var enter = ui.KeyEvent{ .key = .enter };
     try testing.expect(try view.handleKey(&enter));
     try testing.expectEqual(@as(usize, 1), fixture.host.committed);
     try testing.expectEqualStrings("hello!", fixture.host.last_commit.?);
-    try testing.expectEqualStrings("", input.value());
+    try testing.expectEqualStrings("hello!", input.value());
+    input.setValue("", false);
+    view.refresh();
     try testing.expectEqual(@as(usize, 1), fixture.host.refreshed);
     try testing.expect(try clickAt(view, rect, 6, 3));
     try testing.expect(!view.input_focused);
@@ -3548,7 +3549,9 @@ test "scmView: commit message input and commit button" {
     try testing.expect(try clickAt(view, rect, 6, 2));
     try testing.expectEqual(@as(usize, 2), fixture.host.committed);
     try testing.expectEqualStrings("second", fixture.host.last_commit.?);
-    try testing.expectEqualStrings("", input.value());
+    try testing.expectEqualStrings("second", input.value());
+    input.setValue("", false);
+    view.refresh();
 
     // An empty message reports through the host status hint.
     try testing.expect(!view.commitInput());
@@ -3594,7 +3597,7 @@ test "scmView: commit without changes asks the host" {
     try testing.expect(fixture.view.commitInput());
     try testing.expectEqual(@as(usize, 1), fixture.host.committed);
     try testing.expectEqualStrings("message", fixture.host.last_commit.?);
-    try testing.expectEqualStrings("", input.value());
+    try testing.expectEqualStrings("message", input.value());
 }
 
 // Port the upstream ViewMode/SortKey actions here. Their existing terminal

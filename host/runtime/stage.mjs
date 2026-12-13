@@ -13,7 +13,3 @@ function npm(args) {
 }
 npm(['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
     '--os=' + platform, '--cpu=' + arch]);
-if (platform === 'darwin') {
-    npm(['exec', '--yes', '--package=node-gyp@12.2.0', '--', 'node-gyp', 'rebuild',
-        '--arch=' + arch, '--directory', 'node_modules/@vscode/fs-copyfile']);
-}

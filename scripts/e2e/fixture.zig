@@ -27,7 +27,7 @@ pub fn temp(a: Allocator, io: Io, env: *const Env, kind: Str) !Str {
 fn within(parent: Str, child: Str) bool {
     return child.len > parent.len and path.isSep(child[parent.len]) and if (windows) std.ascii.eqlIgnoreCase(parent, child[0..parent.len]) else dsl.starts(child, parent);
 }
-pub fn installation(a: Allocator, io: Io, prefix: Str, staged: bool) !Str {
+pub fn installation(a: Allocator, io: Io, prefix: Str, staged: bool, native_only: bool) !Str {
     const root = try cwd().realPathFileAlloc(io, prefix, a);
     const bin = try join(a, &.{ root, "bin", if (windows) "minecode.exe" else "minecode" });
     const exe = cwd().realPathFileAlloc(io, bin, a) catch |err| if (windows and err == error.FileNotFound) try cwd().realPathFileAlloc(io, bin[0 .. bin.len - 4], a) else return err;
@@ -35,7 +35,11 @@ pub fn installation(a: Allocator, io: Io, prefix: Str, staged: bool) !Str {
     if (staged) {
         if (!dsl.eq(root, package)) return error.LauncherOutsidePackage;
     } else if (!within(try join(a, &.{ root, "opt", "minecode" }), package)) return error.LauncherOutsideInstallation;
-    for ([_]Str{ "share/minecode/extensions", "lib/minecode/extensionHost.mjs" }) |asset| try cwd().access(io, try join(a, &.{ package, asset }), .{});
+    try cwd().access(io, try join(a, &.{ package, "share/minecode/extensions" }), .{});
+    const host = try join(a, &.{ package, "lib/minecode/extensionHost.mjs" });
+    if (native_only) {
+        if (cwd().access(io, host, .{})) |_| return error.UnexpectedExtensionHost else |err| if (err != error.FileNotFound) return err;
+    } else try cwd().access(io, host, .{});
     if (!windows) try cwd().access(io, exe, .{ .execute = true });
     return exe;
 }
@@ -76,11 +80,40 @@ pub const Fixture = struct {
     launcher: Str,
     workspace: Str,
     env: Env,
+    launcher_path: ?Str = null,
     profile: Str,
     extensions: Str,
     artifacts: Str,
     shell: Str,
     proposals: std.ArrayList(Str) = .empty,
+    // Keep the setup shell unchanged. The application and its Git children
+    // get a PATH without Node, including on systems that install it in /usr/bin.
+    pub fn excludeNodeFromLauncherPath(f: *Fixture) !void {
+        const search = f.env.get("PATH") orelse return error.MissingPath;
+        var dirs = mem.tokenizeScalar(u8, search, path.delimiter);
+        var allowed: std.ArrayList(Str) = .empty;
+        while (dirs.next()) |dir| {
+            const node = try join(f.a, &.{ dir, if (windows) "node.exe" else "node" });
+            if (cwd().access(f.io, node, .{})) |_| continue else |_| {}
+            try allowed.append(f.a, dir);
+        }
+        if (!windows) {
+            // The sync case runs a shell hook containing sleep.
+            for ([_]Str{ "git", "sh", "sleep" }) |tool| {
+                var original = mem.tokenizeScalar(u8, search, path.delimiter);
+                while (original.next()) |dir| {
+                    const source = try join(f.a, &.{ dir, tool });
+                    cwd().access(f.io, source, .{ .execute = true }) catch continue;
+                    for (allowed.items) |kept| {
+                        if (mem.eql(u8, dir, kept)) break;
+                    } else try cwd().symLink(f.io, source, try join(f.a, &.{ f.root, "bin", tool }), .{});
+                    break;
+                } else return error.MissingNativeTool;
+            }
+        }
+        f.launcher_path = try mem.join(f.a, &.{path.delimiter}, allowed.items);
+    }
+
     pub fn init(a: Allocator, io: Io, env: *const Env, root: Str, launcher: Str, artifacts: Str) !Fixture {
         const home = try join(a, &.{ root, "home" });
         const helpers = try join(a, &.{ root, "bin" });

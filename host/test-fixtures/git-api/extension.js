@@ -24,6 +24,14 @@ exports.activate = context => {
             });
         }
         await repo.status();
-        return repo.state.workingTreeChanges.some(change => change.uri.fsPath.endsWith(path.join('lib', 'probe.rb')));
+        const found = [...repo.state.workingTreeChanges, ...repo.state.indexChanges].some(change => change.uri.fsPath.endsWith(path.join('lib', 'probe.rb')));
+        if (found) {
+            const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);
+            const render = () => { status.text = "Git API " + api.repositories.length + "/" + repo.state.indexChanges.length; };
+            context.subscriptions.push(status, repo.state.onDidChange(render));
+            render();
+            status.show();
+        }
+        return found;
     }));
 };

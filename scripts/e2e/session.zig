@@ -51,7 +51,10 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Se
     }
     var env: std.ArrayList(pty.EnvVar) = .empty;
     var it = f.env.iterator();
-    while (it.next()) |entry| try env.append(a, .{ .key = entry.key_ptr.*, .value = entry.value_ptr.* });
+    while (it.next()) |entry| {
+        const value = if (std.ascii.eqlIgnoreCase(entry.key_ptr.*, "PATH")) f.launcher_path orelse entry.value_ptr.* else entry.value_ptr.*;
+        try env.append(a, .{ .key = entry.key_ptr.*, .value = value });
+    }
     var executable = f.launcher;
     var argv: []const Str = args.items[1..];
     if (s.git_pager) |command| {

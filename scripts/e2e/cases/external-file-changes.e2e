@@ -3,6 +3,8 @@ file tracked.txt "unchanged heading\noriginal line ▌\n"
 sh <<SETUP
     set -e
     git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config commit.gpgsign false
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
     git add tracked.txt
@@ -14,7 +16,6 @@ launch tracked.txt --no-workspace
 # A single file does not implicitly grant trust to its whole repository.
 expect screen() "Do you trust the authors"
 click text="Trust Folder & Continue"
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)"
 expect screen(.editor) "original line"
 expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 
@@ -30,7 +31,7 @@ file tracked.txt "unchanged heading\noriginal line ▌\n"
 # In a folder window the bundled Git extension supplies the gutter baseline.
 launch tracked.txt
 expect screen(.editor) "original line"
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)"
+expect screen(.status) "main"
 expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 # Outside writes reload a clean buffer and the gutter compares it with Git.
 file tracked.txt "unchanged heading\nfirst external edit\n"

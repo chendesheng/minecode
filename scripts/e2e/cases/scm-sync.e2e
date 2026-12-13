@@ -22,8 +22,7 @@ settings {"git.confirmSync":false,"git.ignoreRebaseWarning":true}
 
 launch tracked.txt --cols 140 --rows 40
 expect screen(.editor) "one"
-# Wait for the bundled Git provider to finish discovering the local repository.
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "> git status "
+expect screen(.status) "main"
 
 # A commit created by another tool is reflected by the status bar ahead count.
 sh <<EXTERNAL
@@ -51,7 +50,7 @@ type Ctrl+P ">Show Source Control"
 expect screen(.picker) "Show Source Control"
 type Enter
 expect screen() "Source Control"
-click .sidebar, text="Sync Changes"
+click .sidepanel.scm, text="Sync Changes"
 expect-not screen(.status) "1↑"
 expect-not screen(.status) "Sync failed"
 

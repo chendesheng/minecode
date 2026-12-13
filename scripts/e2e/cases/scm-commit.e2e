@@ -1,0 +1,53 @@
+file note.txt "SeedText\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- note.txt
+    git commit -qm Seed
+SETUP
+file note.txt "EditedText\n"
+settings {"scm.alwaysShowActions":true}
+launch note.txt --cols 164 --rows 48
+expect screen(.editor) "EditedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.changes) "note.txt"
+# Cancel smart commit, then explicitly stage only the intended file.
+click .sidepanel.scm.input, text="Message"
+type "OnlyNote"
+click .sidepanel.scm, text="Commit"
+expect screen() "There are no staged changes"
+type Escape
+expect-all
+    expect-not screen() "There are no staged changes"
+    expect screen(.sidepanel.scm.input) "OnlyNote"
+    expect screen(.sidepanel.scm.changes) "note.txt"
+    expect-not screen(.sidepanel.scm.graph) "OnlyNote"
+end
+click .sidepanel.scm.changes, on-row="note.txt", text="+"
+expect screen(.sidepanel.scm.staged) "note.txt"
+file other.txt "Leave uncommitted\n"
+expect screen(.sidepanel.scm.changes) "other.txt"
+expect screen(.sidepanel.scm.input) "OnlyNote"
+click .sidepanel.scm, text="Commit"
+expect-all
+    expect screen(.sidepanel.scm.graph) "OnlyNote"
+    expect screen(.sidepanel.scm.graph) "Seed"
+    expect-not screen(.sidepanel.scm) "Staged Changes"
+    expect-not screen(.sidepanel.scm.input) "OnlyNote"
+    expect screen(.sidepanel.scm.changes) "other.txt"
+end
+click .sidepanel.scm.graph, text="OnlyNote"
+type Right
+expect-all
+    expect screen(.sidepanel.scm.graph) "note.txt"
+    expect-not screen(.sidepanel.scm.graph) "other.txt"
+end
+click .sidepanel.scm.graph, text="note.txt"
+expect screen(.editor) "SeedText"
+expect screen(.editor) "EditedText"

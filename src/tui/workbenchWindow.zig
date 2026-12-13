@@ -627,6 +627,8 @@ pub const TerminalWorkbench = struct {
     terminal_tabbed_view: terminal_panel.TerminalTabbedView = .{},
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
+    git_base_extension: @import("../extensions/git-base/src/extension.zig").GitBaseExtension = undefined,
+    git_extension: @import("../extensions/git/src/main.zig").GitExtension = undefined,
     git_file_provider: @import("../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider,
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
     git_commands: @import("../extensions/git/src/commands.zig").CommandContribution,
@@ -2357,6 +2359,7 @@ pub const TerminalWorkbench = struct {
             .github_publish = self.github_publish.descriptor(),
             .scm_set_active_provider = scm_contribution.setActiveProviderAction(&self.scm),
             .simple_browser = &self.simple_browser.actions(),
+            .git_stash = &self.git_commands.stashActions(),
             .git_refresh = &self.git_commands.refreshActions(),
             .git_checkout = &self.git_commands.checkoutActions(),
             .git_cancel_operation = self.git_commands.cancelOperationAction(),
@@ -5063,49 +5066,41 @@ pub const TerminalWorkbench = struct {
         self.git_model.setActiveRepository(if (active) |entry| entry.repository.id else null);
     }
 
-    const git_bridge = @import("../vs/workbench/api/browser/mainThreadGitExtensionService.zig");
-
-    pub fn gitConsumer(self: *TerminalWorkbench) git_bridge.Consumer {
-        return .{ .context = self, .update = acceptGitState, .close = closeHostedGit };
-    }
-
-    fn acceptGitState(context: *anyopaque, provider: *scm_common.ISCMProvider, state: @import("../vs/workbench/contrib/git/common/gitService.zig").GitRepositoryState) !git_bridge.Projection {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const root = provider.root_path.?;
-        const first = self.git_model.repositoryForRoot(root) == null;
-        const repository = try self.git_model.acceptRepositoryState(provider, state, .{
-            .io = self.io,
-            .configuration = self.configuration,
-            .context_keys = if (self.context_keys) |keys| keys.interface() else null,
-            .window = &self.window_events,
-            .host = .{ .context = self },
-            .on_disabled = gitDisabled,
-            .on_disabled_context = self,
-        });
-        if (first) {
-            errdefer self.git_model.closeRepository(repository);
-            const register = self.git_model.repositories().len == 1;
-            if (register) try self.registerGitFileSystem();
-            errdefer if (register) self.git_file_provider.unregister();
-            try self.git_file_provider.attachRepository(repository, &self.window_events, self.host_api);
-            errdefer self.git_file_provider.detachSingleRepository(repository);
-            try onActiveScmRepositoryChanged(self.scm.view_service_api.?.activeRepository(), self);
+    pub fn activateGit(self: *TerminalWorkbench) !void {
+        if (self.language_features) |features| {
+            self.git_base_extension = .{ .features = features };
+            try self.builtin_host.registerBuiltin(self.git_base_extension.interface());
         }
-        if (self.scm.resource_events) |events| events.fire({}) catch {};
-        self.requestFrame();
-        return .{ .current_refs = repository_mod.GitHistoryProvider.acceptCurrentRefs, .ref_changes = repository_mod.GitHistoryProvider.acceptRefChanges, .history = if (repository.history) |history| history.interface() else null, .fresh = if (state.head) |head| head.ref.commit == null else true };
-    }
-
-    fn closeHostedGit(context: *anyopaque, provider: *scm_common.ISCMProvider) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const repository = self.git_model.repositoryForRoot(provider.root_path.?) orelse return;
-        self.git_file_provider.detachSingleRepository(repository);
-        self.git_model.closeRepository(repository);
-        if (self.git_model.repositories().len == 0) self.git_file_provider.unregister();
+        self.git_extension = .{
+            .model = &self.git_model,
+            .commands = &self.git_commands,
+            .provider = &self.git_file_provider,
+            .workspace = self.workspace,
+            .editors = self.editor_api,
+            .scm = &self.scm,
+            .file_service = self.file_service_api,
+            .options = .{
+                .io = self.io,
+                .window = &self.window_events,
+                .host_service = self.host_api,
+                .context_keys = (try self.ensureContextKeys()).interface(),
+                .host = .{ .context = self },
+                .notifications = self.notification_api,
+                .on_disabled = gitDisabled,
+                .on_disabled_context = self,
+            },
+            .open_documents = self.gitOpenDocuments(),
+        };
+        try self.builtin_host.registerBuiltin(self.git_extension.interface());
+        self.builtin_host.activate();
     }
 
     pub fn registerGitFileSystem(self: *TerminalWorkbench) !void {
-        try self.git_file_provider.register(self.file_service_api, .{
+        try self.git_file_provider.register(self.file_service_api, self.gitOpenDocuments());
+    }
+
+    fn gitOpenDocuments(self: *TerminalWorkbench) @import("../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider.OpenDocuments {
+        return .{
             .context = &self.text_model_resolver,
             .is_open = struct {
                 fn isOpen(context: *anyopaque, path: []const u8) bool {
@@ -5113,7 +5108,7 @@ pub const TerminalWorkbench = struct {
                     return resolver.hasResolvedModel(.{ .scheme = "file", .path = .{ .raw = path } });
                 }
             }.isOpen,
-        });
+        };
     }
 
     fn deinitGit(self: *TerminalWorkbench) void {
@@ -5123,7 +5118,6 @@ pub const TerminalWorkbench = struct {
     }
 
     /// The workbench mounts the SCM views independently of provider availability.
-    /// Repositories arrive only through the extension host.
     pub fn initSCM(self: *TerminalWorkbench) !void {
         const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
         try self.scm.attachViews(.{
