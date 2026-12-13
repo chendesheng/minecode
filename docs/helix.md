@@ -318,9 +318,9 @@ service, the registers fall back to the internal unnamed/named storage.
 - Unknown commands report `Helix: unsupported command`.
 - The `:`, `/`, `?`, `s`/`S` and replace prompts support text input,
   Backspace, `Ctrl-u`, `Ctrl-w`, Enter and Escape.
-- The status bar shows `-- NORMAL --`, `-- INSERT --`, `-- SELECT --`, pending
-  prefixes/counts, and the active prompt. Handler failures report
-  `Helix: <error>`.
+- The status bar shows `NOR` for Normal, `INS` for Insert and `SEL` for Select.
+  Pending prefixes, counts and active prompts use the same space. Handler
+  failures report `Helix: <error>`.
 
 ## Deliberate non-goals
 

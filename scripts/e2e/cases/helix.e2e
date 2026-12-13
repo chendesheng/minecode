@@ -2,12 +2,20 @@ settings {"helix.enabled": true}
 file modal.txt "ModalText\n"
 launch modal.txt
 expect screen() "ModalText"
-expect screen(.status) "NORMAL"
+expect screen(.status) " NOR "
+expect-not screen(.status) "-- NOR --"
+type "v"
+expect screen(.status) " SEL "
+expect-not screen(.status) "-- SEL --"
+type Escape
+expect screen(.status) " NOR "
 type "iModalEdit"
+expect screen(.status) " INS "
+expect-not screen(.status) "-- INS --"
 expect screen() "ModalEditModalText"
 expect screen(:2) "modal.txt ●"
 type Escape
-expect screen(.status) "NORMAL"
+expect screen(.status) " NOR "
 type ":w"
 type Enter
 expect-all

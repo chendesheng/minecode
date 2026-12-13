@@ -393,8 +393,8 @@ pub const HelixEngine = struct {
 
     pub fn statusText(self: *HelixEngine) []const u8 {
         return switch (self.mode) {
-            .insert => "-- INSERT --",
-            .select => "-- SELECT --",
+            .insert => "INS",
+            .select => "SEL",
             .normal => self.pendingStatus(),
             .goto_mode => "g",
             .match_mode => if (self.pending_text_object) |around|

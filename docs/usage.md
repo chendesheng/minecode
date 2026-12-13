@@ -1300,9 +1300,10 @@ operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 `:reload`, `:bn`, `:bp`, `:bd`, `:sp`, `:vsp`, `:noh`, `:set`) are implemented
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
 persists the other off. Helix Insert mode uses the regular editor key dispatch
-for suggestions, snippets, auto-closing pairs, and indentation. Helix uses
-a block caret in Normal and Select modes and a bar in Insert mode; disabling
-it restores `editor.cursorStyle`.
+for suggestions, snippets, auto-closing pairs, and indentation. The status
+bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. Helix uses
+a block caret in Normal and Select modes and a bar in Insert mode. Disabling
+Helix restores `editor.cursorStyle`.
 
 In Helix a selected line break belongs to the line it ends. On the break
 after line 1, `o` opens a new line 2 and `J` joins lines 1 and 2. `Alt-J`

@@ -72,7 +72,7 @@ const HelixExtensionState = struct {
             else => .Block,
         }) catch |err| std.log.warn("Helix cursor style: {s}", .{@errorName(err)});
         const text = if (engine) |value| value.statusText() else "";
-        status.setText(if (text.len == 0) "-- NORMAL --" else text);
+        status.setText(if (text.len == 0) "NOR" else text);
     }
 };
 

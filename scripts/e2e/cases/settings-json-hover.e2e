@@ -20,7 +20,7 @@ file .minecode/settings.json <<JSON
 JSON
 launch .minecode/settings.json
 expect screen(.editor) "totally.unknown"
-expect screen(.status) "NORMAL"
+expect screen(.status) " NOR "
 type "jllll" Space "k"
 expect screen(.editor) "Unknown Configuration Setting"
 expect screen(.status) "⚠ 0"

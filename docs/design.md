@@ -1795,6 +1795,9 @@ in [terminal-ui.md](terminal-ui.md).
   retains the resource's configured style and publishes the usual
   `ViewConfigurationChangedEvent` to `ViewCursors`. Active-editor and disposal
   events move or release the override without changing user settings.
+  The Helix status entry uses the default labels from Helix's
+  `ModeConfig` (`NOR`, `SEL`, `INS`). It shows `NOR` on a newly activated
+  editor before the first key creates its engine.
 
 - Storage follows the ported `base/parts/storage` layer
   (`src/vs/base/parts/storage/common/storage.zig` and
