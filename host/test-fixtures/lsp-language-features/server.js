@@ -15,7 +15,11 @@ let lastSaveText = null;
 let lastChange = null;
 let watched = [];
 let folders = [];
-let configuration;
+// A status request can arrive before the client answers workspace/configuration.
+let pendingConfiguration;
+function readConfiguration() {
+  pendingConfiguration = connection.workspace.getConfiguration('lspFixture').catch(() => undefined);
+}
 const bump = (name) => { counts[name] = (counts[name] || 0) + 1; };
 const pos = (line, character) => ({ line, character });
 const range = (line, start, end) => ({ start: pos(line, start), end: pos(line, end) });
@@ -44,18 +48,18 @@ connection.onInitialize(params => {
     workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
   }, serverInfo: { name: 'minecode-mock-zls', version: '1.0.0' } };
 });
-connection.onInitialized(async () => {
+connection.onInitialized(() => {
   bump('initialized');
-  try { configuration = await connection.workspace.getConfiguration('lspFixture'); } catch (_) {}
+  readConfiguration();
   connection.workspace.onDidChangeWorkspaceFolders(event => {
     const removed = new Set(event.removed.map(f => f.uri));
     folders = folders.filter(f => !removed.has(f.uri)).concat(event.added);
     bump('workspaceFolders');
   });
 });
-connection.onDidChangeConfiguration(async () => {
+connection.onDidChangeConfiguration(() => {
   bump('configurationChanged');
-  try { configuration = await connection.workspace.getConfiguration('lspFixture'); } catch (_) {}
+  readConfiguration();
 });
 documents.onDidOpen(({ document }) => {
   lastUri = document.uri;
@@ -104,7 +108,7 @@ connection.languages.semanticTokens.onDelta(() => { bump('semanticDelta'); retur
 connection.languages.semanticTokens.onRange(() => { bump('semanticRange'); return { data: [0, 0, 5, 1, 1] }; });
 connection.languages.inlayHint.on(() => { bump('inlayHints'); return [{ position: pos(0, 6), label: 'value:', kind: InlayHintKind.Parameter, paddingRight: true, data: { resolve: true } }]; });
 connection.languages.inlayHint.resolve(hint => { bump('resolveInlayHint'); return { ...hint, tooltip: 'Mock resolved hint' }; });
-connection.onRequest('fixture/status', () => ({ counts, initial, lastChange, lastSaveText, watched, folders, configuration }));
+connection.onRequest('fixture/status', async () => ({ counts, initial, lastChange, lastSaveText, watched, folders, configuration: await pendingConfiguration }));
 connection.onRequest('fixture/applyEdit', async () => {
   bump('applyEdit');
   if (!lastUri) return false;

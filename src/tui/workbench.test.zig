@@ -4629,6 +4629,37 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
+test "Workbench: a diff returns to side by side after widening the window" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "file.txt", "two\n");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{}, 70, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\n", "two\n", "left", "right");
+    const widget = wb.activeTab().?.diff.?.widget;
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(widget.inlineMode());
+
+    wb.window_events.fireWindowEvent(.pointer_down);
+    try wb.resize(140, 30);
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(widget.width_based_layout.temporaryInlineMode());
+    wb.window_events.fireWindowEvent(.pointer_up);
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(widget.sideBySide());
+    try std.testing.expect(widget.paneWidths().original > 40);
+
+    try wb.resize(70, 30);
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(widget.inlineMode());
+}
+
 test "Workbench: Diff Editor settings category and controls update a mounted comparison" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -4667,6 +4698,19 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     try std.testing.expectEqual(.complex, pane.catalog.getSetting("diffEditor.hideOriginalLineNumbers").?.value_type);
 
     pane.focusPane();
+    const breakpoint_key = "diffEditor.renderSideBySideInlineBreakpoint";
+    try std.testing.expectEqual(@as(i64, 80), wb.configuration.?.getValue(breakpoint_key, .{}).?.integer);
+    widget.layout(80, 10);
+    try std.testing.expect(widget.inlineMode());
+    widget.layout(81, 10);
+    try std.testing.expect(widget.sideBySide());
+    pane.setOptions("@id:" ++ breakpoint_key, .user);
+    try pane.updateValue(breakpoint_key, .{ .integer = 100 });
+    widget.layout(100, 10);
+    try std.testing.expect(widget.inlineMode());
+    widget.layout(101, 10);
+    try std.testing.expect(widget.sideBySide());
+
     pane.setOptions("@id:diffEditor.renderSideBySide", .user);
     try paintSettingsPane(wb, pane, 115, 36);
     try std.testing.expect(pane.checkboxes.contains(0));
@@ -12305,6 +12349,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
 
     // Open the working-tree diff from SCM, which owns the resource path only
     // until the next refresh.
+    try workbench.setUserConfigurationValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = false });
     const working_resource = provider.groups[2].resources.items[0];
     const working_input = workbench.findOpenInput(path).?;
     try std.testing.expectEqualStrings("a.txt", working_resource.relative_path);
@@ -12321,6 +12366,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expect(tab.diff.?.model.modified_path.ptr != working_resource.absolute_path.ptr);
 
     // The diff tab composites both panes, the center gutter and its title.
+    try std.testing.expect(tab.diff.?.widget.sideBySide());
     var diff_frame: std.Io.Writer.Allocating = .init(allocator);
     defer diff_frame.deinit();
     workbench.focusEditor();

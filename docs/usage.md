@@ -797,9 +797,15 @@ for a specific setting, such as `@id:diffEditor.wordWrap`. Changes apply to
 open comparisons. The separate **Multi-File Diff Editor** category controls
 cards and the file list.
 
-- Enable **Render Side By Side** and **Use Inline View When Space Is Limited**
-  for automatic layout. The default breakpoint of 900 pixels maps to 53
-  terminal columns. Disable the second option to keep side-by-side layout.
+- With **Render Side By Side** and **Use Inline View When Space Is Limited**
+  enabled, diffs switch to inline when the diff editor is 80 columns wide or
+  narrower. Set `"diffEditor.renderSideBySideInlineBreakpoint": 120` to switch
+  at 120 columns instead. When you widen the editor past the breakpoint,
+  side-by-side view returns after you finish resizing.
+  If you previously set a pixel value, replace it
+  with a column count or remove the override to use the default.
+  Disable the first option for inline view at any width, or leave the first
+  enabled and disable the second to keep side-by-side layout.
 - Enable **Hide Unchanged Regions** to fold unchanged lines. The context,
   minimum and reveal counts each accept whole numbers of at least one.
   Click **Show all** or double-click the hidden-line count to expand a

@@ -46,7 +46,7 @@ pub const diff_editor_properties = [_]registry.PropertySchema{
         .key = "diffEditor.renderSideBySideInlineBreakpoint",
         .value_type = "number",
         .default = .{ .integer = diff.renderSideBySideInlineBreakpoint },
-        .description = "If the diff editor width is smaller than this value, the inline view is used.",
+        .description = "In automatic mode, use inline view when the diff editor is this many terminal columns wide or narrower.",
         .scope = .LANGUAGE_OVERRIDABLE,
     },
     .{

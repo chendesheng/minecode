@@ -59,6 +59,9 @@ to review a commit the same way. Changes across multiple files open in the Multi
 Editor. Hover over a file or focus it to see its actions. In Source Control,
 you can stage or unstage that file from its header. Each file keeps its
 [folded unchanged regions](docs/usage.md#diff-editor-settings) as you scroll.
+By default, diffs switch to inline view when the diff editor is 80 columns
+wide or narrower. Set `diffEditor.renderSideBySideInlineBreakpoint` in columns
+to change that threshold.
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. Close the editor or press `Alt+Q` to quit.
