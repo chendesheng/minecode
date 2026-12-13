@@ -2108,7 +2108,10 @@ in [terminal-ui.md](terminal-ui.md).
   Git read; completion publishes on the window. Growing the list preserves
   the current scroll offset independently of the selected commit, clamping it
   only when the viewport or content bounds require it. Initial history pages
-  use the same executor; ref resolution and cursor reveal remain synchronous. `scm.graph.pageSize` (50),
+  use the same executor. As in VS Code's `AsyncDataTree.updateChildren`, a
+  refresh keeps the current rows clickable until the replacement page arrives.
+  Switching providers clears the previous graph immediately. Ref resolution
+  and cursor reveal remain synchronous. `scm.graph.pageSize` (50),
   `scm.graph.pageOnScroll` (true), `scm.graph.badges` (`filter`),
   `scm.graph.showIncomingChanges`/`showOutgoingChanges` (true),
   `scm.defaultViewMode` (`list`), `scm.compactFolders` (true) and

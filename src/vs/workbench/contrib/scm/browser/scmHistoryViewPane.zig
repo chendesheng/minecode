@@ -10,7 +10,9 @@
 // - one click selects and a second click on the selected commit toggles
 //   expansion. Open Changes uses the host's single-file diff and picker;
 // - initial history loading, pagination and the reference picker await reads on
-//   the window executor; ref resolution and cursor reveal remain synchronous.
+//   the window executor. The published graph and change rows stand in for
+//   AsyncDataTree's children until the replacement page arrives. Ref
+//   resolution and cursor reveal remain synchronous.
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
@@ -416,6 +418,7 @@ pub const SCMHistoryViewPane = struct {
     pub fn setProvider(self: *SCMHistoryViewPane, provider: ?*history.ISCMHistoryProvider) void {
         if (self.provider != provider) {
             if (self.ref_picker) |picker| picker.input.hideSession(picker);
+            self.clearGraph(.reload);
         }
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
@@ -554,8 +557,6 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn refresh(self: *SCMHistoryViewPane, kind: RefreshKind) !void {
         if (kind == .more) return self.fetchNextPage();
-        // Explicit refresh restarts at the top, unlike a load-more update.
-        if (kind == .reload) self.scroll = 0;
         const previous = self.takePageJob();
         defer if (previous) |job| job.cancel();
         self.history_items = .empty;
@@ -568,11 +569,10 @@ pub const SCMHistoryViewPane = struct {
             return;
         };
         self.last_error = null;
-        self.clearHover();
+        // Clear the data source, not the tree. As in AsyncDataTree.doRefreshNode,
+        // the current children remain interactive until setChildren. The graph
+        // owns its cloned items independently of this request's arena.
         _ = self.arena.reset(.retain_capacity);
-        _ = self.changes_arena.reset(.retain_capacity);
-        self.changes.clearRetainingCapacity();
-        self.view_models = &.{};
         self.filter_refs = &.{};
         self.merge_base = null;
 
@@ -604,10 +604,10 @@ pub const SCMHistoryViewPane = struct {
                 // without blocking the view (or mounting the workbench).
                 self.loaded_pages = 0;
                 self.load_more = .no;
-                self.rows.clearRetainingCapacity();
-                _ = self.graph_arena.reset(.retain_capacity);
-                try self.rows.append(.welcome);
-                self.clampSelection();
+                if (self.rows.items.len == 0) {
+                    try self.rows.append(.welcome);
+                    self.clampSelection();
+                }
                 try self.fetchNextPage();
                 self.revision += 1;
                 return;
@@ -662,15 +662,23 @@ pub const SCMHistoryViewPane = struct {
         self.history_items.items = items.items;
         self.history_items.capacity = items.capacity;
         self.history_exhausted = items.items.len < wanted;
-        try self.publishGraph();
+        try self.publishGraph(kind);
     }
 
-    fn publishGraph(self: *SCMHistoryViewPane) !void {
-        const provider = self.provider orelse return;
+    fn clearGraph(self: *SCMHistoryViewPane, kind: RefreshKind) void {
         self.clearHover();
         self.view_models = &.{};
         self.rows.clearRetainingCapacity();
         _ = self.graph_arena.reset(.retain_capacity);
+        if (kind != .more) {
+            self.changes.clearRetainingCapacity();
+            _ = self.changes_arena.reset(.retain_capacity);
+        }
+    }
+
+    fn publishGraph(self: *SCMHistoryViewPane, kind: RefreshKind) !void {
+        const provider = self.provider orelse return;
+        self.clearGraph(kind);
         const arena = self.graph_arena.allocator();
         const current = provider.currentRef();
         const remote = provider.remoteRef();
@@ -703,6 +711,7 @@ pub const SCMHistoryViewPane = struct {
         self.view_models = view_models;
         self.load_more = .no;
         try self.rebuildRows();
+        if (kind == .reload) self.scroll = 0;
         self.clampSelection();
         self.revision += 1;
     }
@@ -760,12 +769,13 @@ pub const SCMHistoryViewPane = struct {
     }
 
     fn appendPage(self: *SCMHistoryViewPane, page: []const history.ISCMHistoryItem, limit: usize) !void {
+        const kind: RefreshKind = if (self.loaded_pages == 0) .reload else .more;
         const allocator = self.arena.allocator();
         try self.history_items.ensureUnusedCapacity(allocator, page.len);
         for (page) |item| self.history_items.appendAssumeCapacity(try item.clone(allocator));
         self.history_exhausted = page.len < limit;
         self.loaded_pages += 1;
-        try self.publishGraph();
+        try self.publishGraph(kind);
     }
 
     fn fetchNextPage(self: *SCMHistoryViewPane) !void {

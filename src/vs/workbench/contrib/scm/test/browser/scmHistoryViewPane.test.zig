@@ -411,6 +411,53 @@ test "SCM history view pane: WorkerIo pagination publishes on completion and can
     try testing.expectEqual(@as(usize, 3), view.rows.items.len);
 }
 
+test "SCM history view pane: expanded changes remain clickable during a history refresh" {
+    const dispatch = @import("../../../../../base/common/windowDispatch.zig");
+    const time = @import("../../../../../base/common/timeCompat.zig");
+    const allocator = testing.allocator;
+    var scheduler = try ui.WorkerIo.init(allocator, testing.io, .{});
+    defer scheduler.deinit();
+    var window = dispatch.Queue.initWithWorkerIo(&scheduler);
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(allocator, 6);
+    defer provider.deinit();
+    provider.base.provide_history_item_changes_fn = struct {
+        fn changes(_: *anyopaque, arena: Allocator, _: []const u8, _: ?[]const u8) ![]history.ISCMHistoryItemChange {
+            return arena.dupe(history.ISCMHistoryItemChange, &.{ .{ .path = "hunks.txt" }, .{ .path = "whole.txt" } });
+        }
+    }.changes;
+    const view = try createView(allocator, &host, &provider);
+    defer {
+        view.deinit();
+        allocator.destroy(view);
+    }
+    try testing.expect(try view.handleKey(&.{ .key = .right }));
+    try testing.expect(try view.handleMouse(&.{ .kind = .click, .button = .left, .x = 8, .y = 2 }, testRect()));
+    try testing.expectEqual(1, host.opened);
+
+    // A ref event arrives between the two file clicks. Hold the completion
+    // in the window queue until the second click has been handled.
+    provider.base.capture_history_items_fn = TestHistoryProvider.capturePage;
+    view.host.window = &window;
+    provider.total = 1;
+    view.onHistoryItemRefsChanged(false);
+    try testing.expect(view.page_job != null);
+    try testing.expect(try view.handleMouse(&.{ .kind = .click, .button = .left, .x = 8, .y = 1 }, testRect()));
+    try testing.expectEqual(2, host.opened);
+    try testing.expectEqualStrings("hunks.txt", view.rows.items[view.selection].change.change.path);
+
+    const deadline = time.milliTimestamp(testing.io) + 5000;
+    while (view.page_job != null and time.milliTimestamp(testing.io) < deadline) {
+        _ = window.dispatch(time.milliTimestamp(testing.io));
+        if (view.page_job != null) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try testing.expect(view.page_job == null);
+    try testing.expectEqual(1, view.view_models.len);
+    try testing.expectEqual(3, view.rows.items.len);
+    try testing.expectEqualStrings("hunks.txt", view.rows.items[view.selection].change.change.path);
+}
+
 test "SCM history view pane: one click on Load More loads the next page" {
     var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
     defer ui_window.deinit();
