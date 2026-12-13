@@ -186,6 +186,7 @@ pub const Extensions = struct {
     terminal_actor: ?MainThreadTerminalService = null,
     debug_actor: ?@import("mainThreadDebugService.zig").MainThreadDebugService = null,
     testing_actor: ?@import("mainThreadTesting.zig").MainThreadTesting = null,
+    git_actor: ?@import("mainThreadGitExtensionService.zig").MainThreadGitExtensionService = null,
     scm_actor: ?@import("mainThreadSCM.zig").MainThreadSCM = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
@@ -204,6 +205,7 @@ pub const Extensions = struct {
     save_participant: @import("mainThreadSaveParticipant.zig").MainThreadSaveParticipant = undefined,
     save_participant_registered: bool = false,
     pending_document_saves: std.ArrayList(*DocumentSaveRequest) = .empty,
+    trust_requests: @import("mainThreadWorkspace.zig").ResourceTrustRequests = undefined,
     workspace_save_all: ?@import("mainThreadWorkspace.zig").SaveAll = null,
     text_editors_actor: ?MainThreadTextEditors = null,
     editor_tabs_actor: ?MainThreadEditorTabs = null,
@@ -271,6 +273,7 @@ pub const Extensions = struct {
         if (self.file_events_actor) |*actor| try actor.attach();
         if (self.testing_actor) |*actor| try actor.attach();
         if (self.scm_actor) |*actor| try actor.attach();
+        if (self.git_actor) |*actor| try actor.attach();
     }
 
     /// Non-blocking startup handle for interactive workbench launches: runs
@@ -714,6 +717,7 @@ pub const Extensions = struct {
         };
 
         self.secret_state.secrets = services.secrets;
+        self.trust_requests = .{ .allocator = allocator, .handler = .{ .dialog = services.dialog } };
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
@@ -865,8 +869,16 @@ pub const Extensions = struct {
         errdefer self.debug_actor.?.deinit();
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
         errdefer self.testing_actor.?.deinit();
-        self.scm_actor = .{ .allocator = allocator, .io = io, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify } };
+        self.scm_actor = .{ .allocator = allocator, .quick_diff = services.quick_diff, .proxy = .{ .context = self, .request = requestSCM, .notify = scmNotify }, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify, .refresh = refreshGit, .execute = executeSCMCommand } };
         errdefer self.scm_actor.?.deinit();
+        if (services.git_consumer) |consumer| self.git_actor = .{
+            .allocator = allocator,
+            .context = self,
+            .service = services.scm_service,
+            .consumer = consumer,
+            .scm_actor = &self.scm_actor.?,
+            .request = requestGit,
+        };
         self.registerActors();
         // The same extension-point dispatch handles startup and live deltas.
         // Configuration is available before $initializeConfiguration.
@@ -888,6 +900,7 @@ pub const Extensions = struct {
         if (self.workspace_listener) |listener| self.services.workspace.on_did_change_workspace_folders.unlisten(listener);
         if (self.save_participant_registered) self.services.text_files.removeDocumentSaveParticipant(&self.save_participant);
         self.save_participant_registered = false;
+        self.trust_requests.deinit();
         if (self.workspace_save_all) |*save_all| save_all.deinit();
         if (self.eager_start_request) |request| self.host.rpc.cancel(request);
         self.eager_start_request = null;
@@ -919,6 +932,7 @@ pub const Extensions = struct {
         if (self.terminal_actor) |*actor| actor.deinit();
         if (self.testing_actor) |*actor| actor.deinit();
         if (self.debug_actor) |*actor| actor.deinit();
+        if (self.git_actor) |*actor| actor.deinit();
         if (self.scm_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
@@ -1158,6 +1172,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTextEditors });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadEditorTabs)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadGitExtension)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeGit });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadSCM)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSCM });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDebugService)) {
@@ -1592,6 +1608,30 @@ pub const Extensions = struct {
     fn scmNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostSCM), method, args);
+    }
+
+    fn executeSCMCommand(context: *anyopaque, id: []const u8, args: []const std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.executeContributedCommand(id, args);
+    }
+
+    fn refreshGit(context: *anyopaque) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.host.executeContributedCommand("git.refresh", &.{}) catch {};
+    }
+
+    fn requestSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostSCM, method, args, callback);
+    }
+
+    fn requestGit(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostGitExtension, method, args, callback);
+    }
+
+    fn invokeGit(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.git_actor) |*actor| return actor.invoke(method, args);
+        return .empty;
     }
 
     fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -2746,7 +2786,7 @@ pub const Extensions = struct {
         if (std.mem.eql(u8, method, "$startFileSearch")) {
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
-        if (try @import("mainThreadWorkspace.zig").trustRequest(self.io, arena, self.services.workspace, method, args)) |reply| return reply;
+        if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, self.io, arena, self.services.workspace, method, args)) |reply| return reply;
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
     }
 
@@ -3803,12 +3843,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.registerThemeSources(catalog.themes);
             try workbench.setWorkspaceFolders(&.{workspace});
             workbench.applyThemeSettings();
-            // A genuine repository fixture must use the same native SCM
-            // startup path as a normal workspace. Do not discover the outer
-            // Minecode checkout for non-repository fixtures.
-            const dot_git = try std.fs.path.join(allocator, &.{ workspace, ".git" });
-            defer allocator.free(dot_git);
-            if (std.Io.Dir.cwd().access(io, dot_git, .{})) |_| try workbench.initGit() else |_| {}
+            try workbench.initSCM();
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
             const editor = workbench.activeTab().?.editor;
@@ -5208,7 +5243,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), actor.providers.count());
             var providers = actor.providers.valueIterator();
             const provider = providers.next().?.*;
-            try std.testing.expect(!provider.owns_repository);
+            try std.testing.expect(provider.repository.?.provider == provider.interface());
+            try std.testing.expect(host.services.scm_service.getRepository(provider.iface.id) == provider.repository);
             try std.testing.expect(provider.groups.count() > 0);
         }
 

@@ -235,6 +235,7 @@ const RowIdentity = struct {
 
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 pub const SCMViewPane = struct {
@@ -243,6 +244,8 @@ pub const SCMViewPane = struct {
     allocator: Allocator,
     service: *ISCMService,
     scm_view_service: ?scm.ISCMViewService = null,
+    window: ?*dispatch.Queue = null,
+    visible_listener: ?Subscription = null,
     added_listener: ?Subscription = null,
     removed_listener: ?Subscription = null,
     items: std.AutoHashMapUnmanaged(*ISCMRepository, *RepositoryItem) = .empty,
@@ -277,6 +280,7 @@ pub const SCMViewPane = struct {
     arena: std.heap.ArenaAllocator,
     /// The terminal projection of `SCMInputWidget` for the active repository.
     input_box: ui.InputBox,
+    formatted_placeholder: ?[]u8 = null,
     input_area: ?*ui.Node = null,
     input_editor: ?*ui.Node = null,
     input_holder: ?*ui.Node = null,
@@ -309,6 +313,7 @@ pub const SCMViewPane = struct {
     }
 
     pub fn deinit(self: *SCMViewPane) void {
+        if (self.visible_listener) |listener| listener.dispose();
         if (self.added_listener) |listener| listener.dispose();
         if (self.removed_listener) |listener| listener.dispose();
         var items = self.items.valueIterator();
@@ -318,6 +323,7 @@ pub const SCMViewPane = struct {
         self.list_focus.deinit();
         self.rows.deinit();
         self.input_box.deinit();
+        if (self.formatted_placeholder) |text| self.allocator.free(text);
         if (self.input_area) |area| {
             area.remove();
             area.release();
@@ -442,23 +448,35 @@ pub const SCMViewPane = struct {
     // Row building
     // ------------------------------------------------------------------
 
-    // onDidChangeVisibleRepositories: all registered repositories are visible
-    // in the terminal. Groups can be added after extension activation.
+    // onDidChangeVisibleRepositories owns subscriptions for visible items.
+    // Groups can be added after extension activation.
     const RepositoryItem = struct {
         view: *SCMViewPane,
-        provider: *scm.ISCMProvider,
+        repository: *ISCMRepository,
+        arena: std.heap.ArenaAllocator,
+        update: dispatch.Task,
+        button_reaction: ?*autorunModule.AutorunObserver(void) = null,
+        metadata_listener: ?Subscription = null,
+        visibility_listener: ?Subscription = null,
+        input_listener: ?Subscription = null,
         groups_listener: ?Subscription = null,
         listeners: std.AutoArrayHashMapUnmanaged(*ISCMResourceGroup, [2]Subscription) = .empty,
 
         fn destroy(self: *RepositoryItem) void {
+            self.update.detach();
+            if (self.button_reaction) |reaction| reaction.destroy();
+            if (self.metadata_listener) |listener| listener.dispose();
+            if (self.visibility_listener) |listener| listener.dispose();
+            if (self.input_listener) |listener| listener.dispose();
             if (self.groups_listener) |listener| listener.dispose();
+            self.arena.deinit();
             for (self.listeners.values()) |pair| for (pair) |listener| listener.dispose();
             self.listeners.deinit(self.view.allocator);
             self.view.allocator.destroy(self);
         }
 
         fn listenToGroups(self: *RepositoryItem) !void {
-            const groups = self.provider.groups();
+            const groups = self.repository.provider.groups();
             var index = self.listeners.count();
             while (index > 0) {
                 index -= 1;
@@ -469,54 +487,107 @@ pub const SCMViewPane = struct {
             try self.listeners.ensureTotalCapacity(self.view.allocator, groups.len);
             for (groups) |group| {
                 if (self.listeners.contains(group)) continue;
-                const changed = try group.on_did_change.listenSignal(self.view, updateChildren);
+                const changed = try group.on_did_change.listenSignal(self, updateChildren);
                 errdefer changed.dispose();
-                const resources = try group.on_did_change_resources.listenSignal(self.view, updateChildren);
+                const resources = try group.on_did_change_resources.listenSignal(self, updateChildren);
                 self.listeners.putAssumeCapacity(group, .{ changed, resources });
             }
         }
 
         fn groupsChanged(self: *RepositoryItem) !void {
-            defer self.view.refresh();
+            // Removed groups cease to exist when this event returns. Detach
+            // their listeners and replace rows borrowing them before then.
             try self.listenToGroups();
+            self.update.cancel();
+            self.view.refreshChildren(self.repository);
+        }
+
+        fn buttonChanged(self: *RepositoryItem, reader: *autorunModule.AutorunReader) !void {
+            _ = self.repository.provider.action_button.?.read(&reader.reader);
+            try self.updateChildren();
+        }
+
+        fn inputChanged(self: *RepositoryItem) !void {
+            if (self.view.activeRepository() == self.repository) self.view.syncInput();
+        }
+
+        fn updateChildren(self: *RepositoryItem) !void {
+            // The native queue serializes synchronous tree operations. A
+            // single posted task per repository coalesces each RPC burst.
+            if (self.update.queue != null) self.update.post() else self.view.refreshChildren(self.repository);
+        }
+
+        fn run(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *RepositoryItem = @ptrCast(@alignCast(context));
+            self.view.refreshChildren(self.repository);
+            return true;
         }
     };
 
-    fn updateChildren(self: *SCMViewPane) !void {
-        self.refresh();
-    }
-
     fn addRepository(self: *SCMViewPane, repository: *ISCMRepository) !void {
+        if (self.items.contains(repository) or repository.provider.is_hidden) return;
         const item = try self.allocator.create(RepositoryItem);
-        item.* = .{ .view = self, .provider = repository.provider };
+        item.* = .{ .view = self, .repository = repository, .arena = .init(self.allocator), .update = .{ .queue = self.window, .context = item, .run = RepositoryItem.run } };
         errdefer item.destroy();
+        if (repository.provider.action_button != null) {
+            item.button_reaction = try autorunModule.autorun(self.allocator, item, RepositoryItem.buttonChanged, null);
+        } else if (repository.provider.on_did_change) |metadata| item.metadata_listener = try metadata.listenSignal(item, RepositoryItem.updateChildren);
+        if (repository.input.on_did_change_visibility) |visibility| item.visibility_listener = try visibility.listenSignal(item, RepositoryItem.updateChildren);
+        item.input_listener = try repository.input.on_did_change.listenSignal(item, RepositoryItem.inputChanged);
         item.groups_listener = try repository.provider.on_did_change_resource_groups.listenSignal(item, RepositoryItem.groupsChanged);
         try item.listenToGroups();
         try self.items.put(self.allocator, repository, item);
     }
 
-    fn repositoryAdded(repository: *ISCMRepository, self: *SCMViewPane) !void {
-        try self.addRepository(repository);
+    fn visibleChanged(change: scm.VisibleRepositoryChange, self: *SCMViewPane) !void {
+        for (change.added) |repository| try self.addRepository(repository);
+        // Capture selection while all previous row arenas are still alive.
         self.refresh();
+        for (change.removed) |repository| {
+            if (self.items.fetchRemove(repository)) |entry| entry.value.destroy();
+        }
+    }
+
+    fn repositoryAdded(repository: *ISCMRepository, self: *SCMViewPane) !void {
+        try visibleChanged(.{ .added = &.{repository} }, self);
     }
 
     fn repositoryRemoved(repository: *ISCMRepository, self: *SCMViewPane) !void {
-        if (self.items.fetchRemove(repository)) |entry| entry.value.destroy();
-        self.refresh();
+        try visibleChanged(.{ .removed = &.{repository} }, self);
+    }
+
+    fn visibleRepositories(self: *const SCMViewPane) []const ISCMRepository {
+        if (self.scm_view_service) |service| if (service.visible_repositories_fn != null) return service.visibleRepositories();
+        return self.service.repositories();
     }
 
     pub fn attachRepositories(self: *SCMViewPane) !void {
-        self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
-        self.removed_listener = try self.service.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
-        for (self.service.repositories()) |entry| {
+        if (self.scm_view_service) |service| {
+            if (service.on_did_change_visible_repositories) |changes| self.visible_listener = try changes.listenDisposable(self, visibleChanged);
+        }
+        if (self.visible_listener == null) {
+            self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
+            self.removed_listener = try self.service.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
+        }
+        for (self.visibleRepositories()) |entry| {
             if (self.service.getRepository(entry.id)) |repository| try self.addRepository(repository);
         }
         self.refresh();
     }
 
-    /// Rebuilds the row list from the SCM service, preserving the selected row
-    /// by identity.
     pub fn refresh(self: *SCMViewPane) void {
+        self.refreshChildren(null);
+    }
+
+    pub fn activeChanged(self: *SCMViewPane) void {
+        const repository = self.activeRepository();
+        self.branch_action = if (repository) |entry| entry.provider.branch_action else null;
+        self.fresh_repository = if (repository) |entry| entry.provider.fresh_repository else false;
+        self.input_rows = self.inputRowCount();
+        self.syncInput();
+    }
+
+    fn refreshChildren(self: *SCMViewPane, target: ?*ISCMRepository) void {
         self.ensureInputConfigured();
         var previous: ?RowIdentity = null;
         if (self.selection) |index| {
@@ -526,14 +597,16 @@ pub const SCMViewPane = struct {
         }
         defer if (previous) |*identity| identity.deinit(self.allocator);
 
-        self.rows.clearRetainingCapacity();
         self.hovered_row = null;
-        _ = self.arena.reset(.retain_capacity);
-        self.buildRows() catch {};
-        self.input_rows = self.inputRowCount();
+        const scoped = if (target) |repository| self.replaceRepositoryRows(repository) catch false else false;
+        if (!scoped) {
+            self.rows.clearRetainingCapacity();
+            _ = self.arena.reset(.retain_capacity);
+            self.buildRows() catch {};
+        }
+        self.activeChanged();
         self.restoreSelection(previous);
         self.clampScroll();
-        self.syncInput();
     }
 
     // ------------------------------------------------------------------
@@ -552,11 +625,13 @@ pub const SCMViewPane = struct {
 
     fn activeRepository(self: *const SCMViewPane) ?*const ISCMRepository {
         if (self.scm_view_service) |service| {
-            return if (service.activeRepository()) |active| active.repository else null;
+            if (service.activeRepository()) |active| {
+                if (self.items.contains(active.repository)) return active.repository;
+            }
         }
-        const repositories = self.service.repositories();
+        const repositories = self.visibleRepositories();
         if (repositories.len == 0) return null;
-        return &repositories[0];
+        return self.service.getRepository(repositories[0].id);
     }
 
     fn activeInput(self: *const SCMViewPane) ?ISCMInput {
@@ -574,8 +649,15 @@ pub const SCMViewPane = struct {
         return if (self.inputVisible()) 2 else 0;
     }
 
+    fn providerButton(self: *const SCMViewPane) ?*const scm.ActionButton {
+        const repository = self.activeRepository() orelse return null;
+        const value = repository.provider.action_button orelse return null;
+        return value.get();
+    }
+
     fn showActionButton(self: *const SCMViewPane) bool {
         const repository = self.activeRepository() orelse return false;
+        if (repository.provider.action_button != null) return self.config.show_action_button and self.config.show_input_action_button and self.providerButton() != null;
         return (repository.input.visible() or (self.host.context_menu != null and repository.provider.detail != null)) and
             self.config.show_action_button and self.config.show_input_action_button and
             (self.config.show_commit_action or self.activeBranchAction() != null);
@@ -592,7 +674,8 @@ pub const SCMViewPane = struct {
 
     fn showCommitDropdown(self: *const SCMViewPane, width: usize) bool {
         const repo = self.activeRepository() orelse return false;
-        return repo.provider.action_button_secondary_commands.len != 0 and self.activeBranchAction() == null and
+        const has_commands = if (self.providerButton()) |button| button.secondary.len != 0 else repo.provider.action_button_secondary_commands.len != 0;
+        return has_commands and self.activeBranchAction() == null and
             self.host.context_menu != null and self.host.views_service != null and width >= css.dropdown_width + 4;
     }
 
@@ -611,12 +694,17 @@ pub const SCMViewPane = struct {
 
     fn syncInput(self: *SCMViewPane) void {
         const repository = self.activeRepository() orelse {
+            self.input_box.placeholder = "";
             self.setInputFocused(false);
             return;
         };
         const input = repository.input;
         self.input_box.setEnabled(input.enabled());
-        self.input_box.placeholder = input.placeholder();
+        // scmInput.ts formats the provider template with the accept-input
+        // binding. The single-line terminal input accepts Enter.
+        if (self.formatted_placeholder) |text| self.allocator.free(text);
+        self.formatted_placeholder = std.mem.replaceOwned(u8, self.allocator, input.placeholder(), "{0}", "Enter") catch null;
+        self.input_box.placeholder = self.formatted_placeholder orelse "";
         self.input_box.setValue(input.value()) catch {};
         if (!input.visible() or !input.enabled()) self.setInputFocused(false);
     }
@@ -626,6 +714,14 @@ pub const SCMViewPane = struct {
     /// index is empty; successful commits clear the input and refresh the
     /// repository state.
     pub fn commitInput(self: *SCMViewPane) bool {
+        if (self.activeRepository()) |repository| {
+            const provider = repository.provider;
+            if (provider.accept_input_command) |cmd| {
+                const run = provider.execute_command orelse return false;
+                run(provider.context, cmd) catch return false;
+                return true;
+            }
+        }
         return self.commitInputWithAction(.commit);
     }
 
@@ -653,6 +749,27 @@ pub const SCMViewPane = struct {
                 _ = view.commitInputWithAction(action.action);
             }
         };
+        if (self.providerButton()) |button| {
+            const ProviderAction = struct {
+                views: @TypeOf(views_service),
+                repository_id: []const u8,
+                group: usize,
+                index: usize,
+                pub fn run(action: *@This()) !void {
+                    const view = action.views.getViewWithId(SCMViewPane) orelse return;
+                    const active = view.activeRepository() orelse return;
+                    if (!std.mem.eql(u8, active.id, action.repository_id)) return;
+                    const current = view.providerButton() orelse return;
+                    if (action.group >= current.secondary.len or action.index >= current.secondary[action.group].len) return;
+                    const execute = active.provider.execute_command orelse return;
+                    try execute(active.provider.context, current.secondary[action.group][action.index]);
+                }
+            };
+            for (button.secondary, 0..) |group, i| {
+                if (menu.items.items.len != 0) try menu.separator();
+                for (group, 0..) |cmd, j| try menu.addAction(try arena.dupe(u8, cmd.id), try arena.dupe(u8, cmd.title), null, ProviderAction{ .views = views_service, .repository_id = repository_id, .group = i, .index = j });
+            }
+        }
         for (repository.provider.action_button_secondary_commands) |commands| {
             if (commands.len == 0) continue;
             if (menu.items.items.len != 0) try menu.separator();
@@ -699,7 +816,7 @@ pub const SCMViewPane = struct {
     }
 
     fn buildRows(self: *SCMViewPane) !void {
-        const repositories = self.service.repositories();
+        const repositories = self.visibleRepositories();
         if (repositories.len == 0) {
             try self.rows.append(.{
                 .kind = .welcome,
@@ -710,28 +827,56 @@ pub const SCMViewPane = struct {
         }
 
         const show_repositories = self.config.always_show_repositories or repositories.len > 1;
-        if (!show_repositories) {
-            try self.appendGroups(self.service.getRepository(repositories[0].id).?, 0);
-            return;
-        }
-
         for (repositories) |entry| {
-            const repository = self.service.getRepository(entry.id).?;
-            const count = repositoryResourceCount(repository);
-            const collapsed = self.collapsed_repositories.contains(repository.id);
-            try self.rows.append(.{
-                .kind = .repository,
-                .repository = repository,
-                .key = try self.arena.allocator().dupe(u8, repository.id),
-                .label = try self.arena.allocator().dupe(u8, repository.provider.name),
-                .count = count,
-                .depth = 0,
-                .collapsible = true,
-                .collapsed = collapsed,
-            });
-            if (collapsed) continue;
-            try self.appendGroups(repository, 1);
+            const repository = self.service.getRepository(entry.id) orelse continue;
+            if (repository.provider.is_hidden) continue;
+            if (self.items.get(repository)) |item| {
+                item.update.cancel();
+                _ = item.arena.reset(.retain_capacity);
+                std.mem.swap(std.heap.ArenaAllocator, &self.arena, &item.arena);
+                defer std.mem.swap(std.heap.ArenaAllocator, &self.arena, &item.arena);
+                try self.appendRepository(repository, show_repositories);
+            } else try self.appendRepository(repository, show_repositories);
         }
+    }
+
+    fn replaceRepositoryRows(self: *SCMViewPane, repository: *ISCMRepository) !bool {
+        const item = self.items.get(repository) orelse return false;
+        const start = for (self.rows.items, 0..) |row, i| {
+            if (row.kind == .repository and row.repository == repository) break i;
+        } else return false;
+        var end = start + 1;
+        while (end < self.rows.items.len and self.rows.items[end].kind != .repository) end += 1;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        var children = std.array_list.Managed(Row).init(self.allocator);
+        defer children.deinit();
+        {
+            std.mem.swap(std.heap.ArenaAllocator, &self.arena, &arena);
+            defer std.mem.swap(std.heap.ArenaAllocator, &self.arena, &arena);
+            std.mem.swap(@TypeOf(self.rows), &self.rows, &children);
+            defer std.mem.swap(@TypeOf(self.rows), &self.rows, &children);
+            try self.appendRepository(repository, true);
+        }
+        try self.rows.replaceRange(start, end - start, children.items);
+        std.mem.swap(std.heap.ArenaAllocator, &item.arena, &arena);
+        return true;
+    }
+
+    fn appendRepository(self: *SCMViewPane, repository: *ISCMRepository, show_repositories: bool) !void {
+        if (!show_repositories) return self.appendGroups(repository, 0);
+        const collapsed = self.collapsed_repositories.contains(repository.id);
+        try self.rows.append(.{
+            .kind = .repository,
+            .repository = repository,
+            .key = try self.arena.allocator().dupe(u8, repository.id),
+            .label = try self.arena.allocator().dupe(u8, repository.provider.name),
+            .count = repositoryResourceCount(repository),
+            .depth = 0,
+            .collapsible = true,
+            .collapsed = collapsed,
+        });
+        if (!collapsed) try self.appendGroups(repository, 1);
     }
 
     fn appendGroups(self: *SCMViewPane, repository: *const ISCMRepository, depth: usize) !void {
@@ -749,7 +894,7 @@ pub const SCMViewPane = struct {
                 .repository = repository,
                 .group = group,
                 .key = group_key,
-                .label = group.label,
+                .label = try arena.dupe(u8, group.label),
                 .count = resources.len,
                 .depth = depth,
                 .collapsible = true,
@@ -1447,7 +1592,10 @@ pub const SCMViewPane = struct {
                 if (action) |target| {
                     switch (target) {
                         .commit => {
-                            if (self.activeBranchAction()) |branch| {
+                            if (self.providerButton()) |button| {
+                                const provider = self.activeRepository().?.provider;
+                                if (button.enabled) if (provider.execute_command) |execute| try execute(provider.context, button.command);
+                            } else if (self.activeBranchAction()) |branch| {
                                 if (self.host.branch_action) |run| run(self.host.context, branch);
                             } else if (self.canCommit()) {
                                 _ = self.commitInput();
@@ -1496,6 +1644,14 @@ pub const SCMViewPane = struct {
         self.setInputFocused(false);
         self.input_box.focused = false;
         self.hovered_input_action = null;
+    }
+
+    fn buttonLabel(self: *const SCMViewPane, buffer: []u8, title: []const u8) []const u8 {
+        if (!std.mem.startsWith(u8, title, "$(")) return title;
+        const end = std.mem.indexOfScalar(u8, title, ')') orelse return title;
+        const name = std.mem.sliceTo(title[2..end], '~');
+        const fallback: []const u8 = if (std.mem.eql(u8, name, "check")) "✓" else if (std.mem.eql(u8, name, "sync")) "↻" else if (std.mem.eql(u8, name, "cloud-upload")) "⇧" else "";
+        return std.fmt.bufPrint(buffer, "{s}{s}", .{ self.iconText(icon_presentation.icon(name, fallback)), title[end + 1 ..] }) catch title[end + 1 ..];
     }
 
     fn iconText(self: *const SCMViewPane, value: icon_presentation.Icon) []const u8 {
@@ -1795,10 +1951,11 @@ pub const SCMViewPane = struct {
         const button_row = self.actionButtonRow();
         if (self.showActionButton() and button_row >= first_row and button_row - first_row < rows) {
             const branch_action = self.activeBranchAction();
-            const enabled = branch_action != null or self.canCommit();
+            const descriptor = self.providerButton();
+            const enabled = if (descriptor) |button| button.enabled else branch_action != null or self.canCommit();
             const background = if (enabled) palette.button_background else palette.button_secondary;
             var label_buffer: [96]u8 = undefined;
-            const label = if (branch_action) |action| switch (action) {
+            const label = if (descriptor) |button| self.buttonLabel(&label_buffer, button.command.title) else if (branch_action) |action| switch (action) {
                 .publish => std.fmt.bufPrint(&label_buffer, "{s} Publish Branch", .{self.iconText(icon_presentation.codicon(codicons.Codicon.cloudUpload, "⇧"))}) catch "Publish Branch",
                 .sync => |counts| std.fmt.bufPrint(&label_buffer, "{s} Sync Changes {d}{s} {d}{s}", .{
                     self.iconText(icon_presentation.codicon(codicons.Codicon.sync, "↻")),
@@ -3060,6 +3217,39 @@ test "scmView: follow extension repository changes without a configuration refre
     }
     try testing.expect(!other.groups_changed.hasListeners());
     try testing.expect(!other.groups[0].resources_changed.hasListeners());
+    try testing.expectEqual(@as(usize, 1), view.rows.items.len);
+}
+
+test "scmView: queued updates preserve unrelated rows and detach on removal" {
+    const a = testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    var fixture: Fixture = undefined;
+    try fixture.init(a, &.{}, .{ .always_show_repositories = true });
+    defer fixture.deinit();
+    const view = &fixture.view;
+    view.window = &queue;
+    var other: TestProvider = undefined;
+    try other.init(a, &.{.{ .id = "workingTree", .label = "Changes", .resources = &.{} }});
+    defer other.deinit();
+    other.base.id = "other";
+    const repo = try fixture.service.registerSCMProvider(&other.base);
+    const unchanged = view.rows.items[0].key.ptr;
+    view.selection = 0;
+    const group = &other.groups[0];
+    group.base.label = "Updated";
+    try group.changed.fire({});
+    try group.resources_changed.fire({});
+    try testing.expectEqualStrings("Changes", view.rows.items[2].label);
+    _ = queue.dispatch(std.math.maxInt(i64));
+    try testing.expectEqualStrings("Updated", view.rows.items[2].label);
+    try testing.expectEqual(unchanged, view.rows.items[0].key.ptr);
+    try testing.expectEqual(@as(?usize, 0), view.selection);
+    try testing.expect(queue.scheduled.first == null);
+    repo.iface.input.setVisible(false);
+    try testing.expect(queue.scheduled.first != null);
+    repo.dispose();
+    try testing.expect(queue.scheduled.first == null);
+    try testing.expect(!group.changed.hasListeners());
     try testing.expectEqual(@as(usize, 1), view.rows.items.len);
 }
 

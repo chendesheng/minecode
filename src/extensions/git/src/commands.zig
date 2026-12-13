@@ -93,7 +93,50 @@ pub const Commands = struct {
     /// This is the single-resource subset of stage, unstage, open and clean.
     pub fn runResourceAction(self: Commands, action: scm.ResourceAction, resource: *const scm.ISCMResource) !void {
         const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        const git_resource: *repository_mod.GitScmResource = @ptrCast(@alignCast(resource.context));
+        const group = resource.resource_group;
+        if (!std.mem.eql(u8, group.provider.provider_id, "git")) return error.InvalidScmResource;
+        if (resource.execute_command_fn) |execute| {
+            switch (action) {
+                .stage => return execute(resource.context, "git.stage"),
+                .unstage => return execute(resource.context, "git.unstage"),
+                .discard => return execute(resource.context, "git.clean"),
+                .open_file => if (!resource.decorations.strike_through) {
+                    try host.open_path(self.host.context, resource.source_path);
+                    return host.focus_editor(self.host.context);
+                },
+                .open_change => {},
+            }
+            const original = resource.multi_diff_original_uri;
+            if (std.mem.eql(u8, group.id, "index")) {
+                if (original) |encoded| {
+                    var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                    defer scratch.deinit();
+                    const params = try @import("uri.zig").fromGitUri(scratch.allocator(), try std.Uri.parse(encoded));
+                    if (!std.mem.eql(u8, params.path, resource.source_path)) {
+                        return host.open_ref_diff(self.host.context, resource.source_path, params.path, "HEAD", "", "HEAD", "Index");
+                    }
+                }
+                return host.open_diff(self.host.context, resource.source_path, .head, .index);
+            }
+            if (std.mem.eql(u8, group.id, "workingTree") or std.mem.eql(u8, group.id, "untracked")) {
+                return host.open_diff(self.host.context, resource.source_path, if (original == null) .empty else .index, .working);
+            }
+            return resource.open(false);
+        }
+        const provider = host.resolve_repository(self.host.context, group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
+        // The extension host owns the row context. Resolve the command input
+        // by its group and resource instead of casting an RPC object.
+        for (&provider.groups) |*candidate| {
+            if (!std.mem.eql(u8, candidate.id, group.id)) continue;
+            for (candidate.resources.items) |item| {
+                if (std.mem.eql(u8, item.absolute_path, resource.source_path)) return self.runGitResourceAction(action, item);
+            }
+        }
+        return error.InvalidScmResource;
+    }
+
+    fn runGitResourceAction(self: Commands, action: scm.ResourceAction, git_resource: *repository_mod.GitScmResource) !void {
+        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
         const provider = git_resource.provider;
         switch (action) {
             .open_file => {
@@ -1615,8 +1658,11 @@ pub const CommandContribution = struct {
         const params = try git_uri.fromGitUri(a, index.uri());
         if (!std.mem.eql(u8, head.ref, "HEAD") or params.ref.len != 0) return;
         const provider = self.model.getRepository(params.path) orelse return;
-        for (provider.groups[1].resources.items) |resource| {
-            if (try @import("util.zig").pathEquals(a, resource.absolute_path, params.path)) break;
+        const index_group = for (provider.interface().groups()) |group| {
+            if (std.mem.eql(u8, group.id, "index")) break group;
+        } else return;
+        for (index_group.resources()) |resource| {
+            if (try @import("util.zig").pathEquals(a, resource.source_path, params.path)) break;
         } else return;
 
         const result = diff.getDiffComputationResult() orelse return;
@@ -1720,20 +1766,26 @@ pub const CommandContribution = struct {
     pub fn multiDiffGroupCommandId(group: *const scm.ISCMResourceGroup) ?[]const u8 {
         if (!std.mem.eql(u8, group.provider.provider_id, "git")) return null;
         if (std.mem.eql(u8, group.id, "index")) return "git.viewStagedChanges";
-        if (std.mem.eql(u8, group.id, "working")) return "git.viewChanges";
+        if (matchesResourceGroup(group.id, "working")) return "git.viewChanges";
         return null;
+    }
+
+    // The standalone provider calls the extension's workingTree group "working".
+    fn matchesResourceGroup(actual: []const u8, requested: []const u8) bool {
+        return std.mem.eql(u8, actual, requested) or
+            (std.mem.eql(u8, requested, "working") and std.mem.eql(u8, actual, "workingTree"));
     }
 
     fn viewResourceGroupChanges(self: *CommandContribution, group_id: []const u8, resource_group: ?*const scm.ISCMResourceGroup) !void {
         const repository = if (resource_group) |group| blk: {
-            if (!std.mem.eql(u8, group.provider.provider_id, "git") or !std.mem.eql(u8, group.id, group_id)) return error.InvalidScmResource;
+            if (!std.mem.eql(u8, group.provider.provider_id, "git") or !matchesResourceGroup(group.id, group_id)) return error.InvalidScmResource;
             break :blk self.model.repositoryForRoot(group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
         } else if (self.host.selected_resource(self.host.context)) |resource|
             self.model.getRepository(resource.source_path) orelse self.model.repository orelse return error.NoRepository
         else
             self.model.repository orelse return error.NoRepository;
         const group = for (repository.interface().groups()) |candidate| {
-            if (std.mem.eql(u8, candidate.id, group_id)) break candidate;
+            if (matchesResourceGroup(candidate.id, group_id)) break candidate;
         } else return;
         if (group.resources().len == 0) {
             self.host.report_status(self.host.context, if (std.mem.eql(u8, group_id, "index")) "The repository does not have any staged changes." else "The repository does not have any changes.");
@@ -1797,7 +1849,7 @@ pub const CommandContribution = struct {
                 defer self.allocator.free(key);
                 for (self.model.repositories()) |repository| {
                     for (repository.interface().groups()) |group| {
-                        if (!std.mem.eql(u8, group.id, group_id)) continue;
+                        if (!matchesResourceGroup(group.id, group_id)) continue;
                         for (group.resources()) |*resource| {
                             for ([_]?[]const u8{ resource.multi_diff_modified_uri, resource.multi_diff_original_uri }) |candidate| {
                                 const parsed = try std.Uri.parse(candidate orelse continue);

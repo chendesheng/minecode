@@ -175,8 +175,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
   run the kqueue/inotify scan on a watcher worker thread. Opening a folder
   therefore no longer walks the whole workspace on the UI thread before first
   paint. The remaining pre-paint costs are theme discovery, workbench setup,
-  and the native git initialization; those are separate upstream service
-  ports. `main.log`
+  and Source Control view setup. `main.log`
   records `startup:` stage timings (`workbench-init`, `themes`,
   `workspace-git`, `first-frame`, `after-restored`) for diagnosing them.
 - Interactive file and directory workflows use the window-owned `ui.WorkerIo`
@@ -636,28 +635,30 @@ These are language-overridable schema defaults, not the detected options of
 the active editor. The file settings are exposed to extensions; registration
 alone does not implement the corresponding save participants.
 
-The development and release Node bundles include the genuine upstream Git
-and Git Base entry points and their helper scripts. This makes the upstream
-`vscode.git` extension exports available to dependent Node extensions instead
-of advertising only the native Git manifest. The native SCM service remains
-workbench owner. MainThreadSCM receives provider/group/resource diffs and
-input/focus events. Native Git and the Git extension discover repositories
-concurrently. When the provider ID and canonical root match, they share one
-native repository. If the extension registers first, the bridge transfers
-its input, focus and pin to the native repository and releases the temporary
-registration. The Changes view subscribes to repository and resource group
-events from both sources and releases listeners as groups and repositories
-leave the view.
-The extension host retains its real Git API repository model. External
-provider history/quick diff/artifact UI, source-control input document and
-validation, timeline, and file decorations remain incomplete. The pinned `@vscode/fs-copyfile` addon is built on macOS and
+The development and release Node bundles include the upstream Git and Git
+Base entry points and helper scripts. In these windows `vscode.git` owns
+discovery, watches, status and SCM registration. The workbench mounts the
+views independently of activation. `MainThreadSCM` registers each extension
+handle separately, including inputs, groups, action buttons, status commands
+and quick diff. Two handles can legitimately share a root. No registration
+is merged or transferred. `MainThreadGitExtensionService` consumes the Git
+extension's repository state and notifications for the terminal commands
+and history adapter. The adapter borrows the registered provider and never
+registers a second one. Standalone windows without the extension host use
+the native Git implementation.
+
+History queries still use the terminal Git CLI worker with the extension's
+current refs and ref changes. Third-party history, artifact UI, source-control
+input documents and validation, timeline and file decorations are incomplete.
+The pinned `@vscode/fs-copyfile` addon is built on macOS and
 uses its own Node fallback on other platforms.
 
 The extension host's existing trusted local workspace initialization now uses
 its workspace trust adapter. Resource trust queries resolve canonical native
-paths and only inherit trust inside selected workspace roots. External roots
-receive no grant; the persisted restricted-mode manager and trust prompt UI
-remain unported. The workspace `saveAll` request resolves through
+paths and only inherit trust inside selected workspace roots. Requests for
+other local folders show a trust dialog. An explicit grant lasts for the
+extension host session. Persisted trust and restricted mode remain unported.
+The workspace `saveAll` request resolves through
 `IEditorService`, deduplicates modified documents across editor groups and
 awaits their ordinary save participants and disk writes before replying. Untitled
 Save As remains unsupported rather than reporting a successful save. Cursor
@@ -1905,25 +1906,22 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Source Control
 
-- Source Control runs Git through the CLI. `src/extensions/git/src/git.zig` implements
-  the ported `IGitExtensionDelegate` over the Git command line (argv, never a
-  shell; explicit cwd; bounded stdout/stderr; per-command deadline), and
-  `src/vs/workbench/contrib/git/{common,browser}/gitService.zig` keep the
-  upstream repository state/ref/diff/commit contract. The native extension
-  `src/extensions/git/src/model.zig` owns repository discovery and service lifetime
-  for workspace roots, submodules and worktrees. Background discovery is
-  cancellable when its workspace is removed or the window closes; parent,
-  ignored and unsafe repository tracking remain unported. The terminal provider
-  (`src/extensions/git/src/repository.zig`) exposes the upstream `Merge Changes`,
-  `Staged Changes` and `Changes` groups (untracked files mixed into `Changes`,
-  matching `git.untrackedChanges=mixed`), v2 status letters, rename/delete and
-  unmerged entries, maps porcelain statuses to the upstream letters, tooltips
-  and theme colors (`M`/`U`/`!`, `Modified`/`Untracked`/`Conflict: ...`), and
-  registers primary (`working ↔ index`) and secondary (`index ↔ HEAD`)
-  quick-diff providers. Automatic Git status and history-ref reads use detached
-  subprocess work, publishing the results through the window dispatcher after
-  the upstream debounce/focus/throttle checks; editor input does not wait for
-  those reads. The SCM contribution (`scm.contribution.zig`) owns
+- In a hosted window, the bundled Git extension supplies the groups and
+  resources, including the configured treatment of untracked files.
+  `SCMViewService` selects visible repositories in discovery order and honors
+  `scm.repositories.selectionMode`. Hosted registrations are batched for
+  the next window turn. A handle that disappears before delivery cancels
+  its addition. Explicit selections take effect immediately.
+  The Changes view subscribes to visible
+  repositories and their inputs and groups. Resource events queue updates
+  for the affected repository on the window dispatcher. Membership changes
+  detach listeners and retire rows synchronously before Zig releases borrowed
+  provider or group pointers. Selection persistence and name/path sorting
+  of repositories remain unported.
+  The standalone Git model in `src/extensions/git/src/model.zig` handles
+  discovery, watches and status only without a host. Its CLI delegate uses
+  an explicit working directory, bounded output and command deadlines.
+  The SCM contribution (`scm.contribution.zig`) owns
   the Changes/Graph views, SCM service and quick-diff controllers. The SCM sidebar
   (`src/vs/workbench/contrib/scm/browser/scmViewPane.zig`) ports the Changes
   view: with one repository the resource groups sit at the top level, while
@@ -1959,8 +1957,9 @@ in [terminal-ui.md](terminal-ui.md).
   Gaps include multi-line commit messages, input
   validation/history, hover tooltips, multi-selection, the tree filter/find,
   drag/drop and auto-reveal. The status bar is projected from the active
-  provider's `statusBarCommands` (`src/extensions/git/src/statusbar.zig`, a
-  port of `statusbar.ts`): a checkout entry (`⎇ branch` plus `*`/`+`/`!`
+  provider's `statusBarCommands`. Hosted commands retain the extension's
+  arguments. The standalone provider uses `src/extensions/git/src/statusbar.zig`.
+  A checkout entry (`⎇ branch` plus `*`/`+`/`!`
   markers, or tag/commit glyphs) opens the branch/tag quick pick
   (`git.checkout`), and a sync/publish entry (`↻`/`⇧`, with
   `behind↓ ahead↑` when an upstream is configured) runs `git.sync` or
@@ -4165,9 +4164,9 @@ result operand. The three source files are read-only. See
 
 The Git repository and Source Control features use the same observable
 library. `IGitRepository.state` is an observable over a retired
-state-generation slot, and both SCM provider adapters (the
-native Git repository and the extension-host `MainThreadSCM`) own the
-upstream provider observables: count, context value, active repository name,
+state-generation slot, and the active implementation (standalone Git or
+extension-host `MainThreadSCM`) owns the upstream provider observables for
+count, context value, active repository name,
 status-bar commands and history provider. The native history provider owns
 the current/remote/base ref and ref-delta observables and publishes the current
 refs before the delta. `SCMViewService` derives `activeRepository` from

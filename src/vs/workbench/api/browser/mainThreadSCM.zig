@@ -1,7 +1,6 @@
 // Port of source-control registration, provider/group/resource updates and
 // input/focus events in src/vs/workbench/api/browser/mainThreadSCM.ts.
-// Native and extension-host discovery run concurrently. A matching provider
-// identity and canonical root share the native repository in either order.
+// Each source control handle owns its registration and its input subscription.
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const scm = @import("../../contrib/scm/common/scm.zig");
@@ -12,65 +11,41 @@ const observableModule = @import("../../../base/common/observableInternal/observ
 const observableDebug = @import("../../../base/common/observableInternal/debugName.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
+const history_api = @import("../../contrib/scm/common/history.zig");
+const quick = @import("mainThreadQuickDiff.zig");
+const QuickProvider = quick.MainThreadQuickDiff.Provider;
 const Subscription = event.SignalSubscription;
 
 pub const MainThreadSCM = struct {
     allocator: Allocator,
-    io: std.Io,
     service: scm.ISCMService,
     view_service: scm.ISCMViewService,
     host: Host,
+    quick_diff: ?@import("../../contrib/scm/common/quickDiff.zig").IQuickDiffService = null,
+    proxy: ?quick.HostProxy = null,
     providers: std.AutoHashMapUnmanaged(i64, *Provider) = .empty,
-    added_listener: ?Subscription = null,
     removed_listener: ?usize = null,
     focus_listener: ?usize = null,
 
     pub const Host = struct {
         context: *anyopaque,
+        execute: ?*const fn (*anyopaque, []const u8, []const Value) anyerror!void = null,
+        refresh: ?*const fn (*anyopaque) void = null,
         notify: *const fn (*anyopaque, []const u8, []const rpc.Arg) anyerror!void,
     };
 
     pub fn attach(self: *MainThreadSCM) !void {
-        self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
-        errdefer self.added_listener.?.dispose();
         self.removed_listener = try self.service.on_did_remove_repository.listen(self, repositoryRemoved);
         errdefer self.service.on_did_remove_repository.unlisten(self.removed_listener.?);
         self.focus_listener = try self.view_service.on_did_focus_repository.listen(self, repositoryFocused);
     }
 
     pub fn deinit(self: *MainThreadSCM) void {
-        if (self.added_listener) |listener| listener.dispose();
         if (self.removed_listener) |listener| self.service.on_did_remove_repository.unlisten(listener);
         if (self.focus_listener) |listener| self.view_service.on_did_focus_repository.unlisten(listener);
         var it = self.providers.valueIterator();
         while (it.next()) |provider| provider.*.destroy();
         self.providers.deinit(self.allocator);
-    }
-
-    fn repositoryAdded(repository: *scm.ISCMRepository, self: *MainThreadSCM) !void {
-        var it = self.providers.valueIterator();
-        while (it.next()) |entry| {
-            const provider = entry.*;
-            if (!provider.owns_repository or !provider.matches(repository.provider)) continue;
-            const previous = provider.repository.?;
-            defer previous.dispose();
-            const focused = self.view_service.focusedRepository() == previous;
-            const active = self.view_service.activeRepository();
-            if (repository.input.value().len == 0) repository.input.setValue(previous.input.value(), false);
-            // Transfer every handle sharing this registration before disposing
-            // the extension-owned repository and its input emitter.
-            var handles = self.providers.valueIterator();
-            while (handles.next()) |handle| {
-                if (handle.*.repository != previous) continue;
-                handle.*.unbind();
-                try handle.*.bindRepository(repository);
-            }
-            if (focused) self.view_service.focus(repository);
-            if (active) |value| {
-                if (value.pinned and value.repository == previous) self.view_service.pinActiveRepository(repository);
-            }
-            return;
-        }
     }
 
     fn repositoryRemoved(repository: *scm.ISCMRepository, self: *MainThreadSCM) !void {
@@ -88,6 +63,21 @@ pub const MainThreadSCM = struct {
         }
     }
 
+    pub fn setGitProjection(self: *MainThreadSCM, iface: *scm.ISCMProvider, value: ?@import("mainThreadGitExtensionService.zig").Projection) void {
+        var it = self.providers.valueIterator();
+        while (it.next()) |entry| {
+            const provider = entry.*;
+            if (provider.interface() != iface) continue;
+            iface.fresh_repository = if (value) |v| v.fresh else false;
+            const first = provider.projection == null;
+            provider.projection = value;
+            if (first) provider.publishHistory("$onDidChangeHistoryProviderCurrentHistoryItemRefs") catch {};
+            provider.updateHistoryProvider();
+            provider.change.fire({}) catch {};
+            return;
+        }
+    }
+
     fn register(self: *MainThreadSCM, args: []const rpc.Arg) !void {
         const handle = intArg(args, 0) orelse return error.InvalidArguments;
         if (self.providers.fetchRemove(handle)) |old| old.value.destroy();
@@ -95,6 +85,7 @@ pub const MainThreadSCM = struct {
         const label = str(arg(args, 3)) orelse return error.InvalidArguments;
         const provider = try Provider.create(self, handle, id, label, arg(args, 4), boolValue(arg(args, 6)) orelse false);
         errdefer provider.destroy();
+        if (intArg(args, 1)) |parent| provider.iface.parent_id = try std.fmt.allocPrint(provider.arena.allocator(), "scm{d}", .{parent});
         try self.providers.put(self.allocator, handle, provider);
         errdefer _ = self.providers.remove(handle);
         try provider.bind();
@@ -135,8 +126,6 @@ pub const MainThreadSCM = struct {
                 try provider.rememberInput();
             }
         } else if (eq(method, "$onDidChangeHistoryProviderCurrentHistoryItemRefs") or eq(method, "$onDidChangeHistoryProviderHistoryItemRefs")) {
-            // Keep the actual history-reference data alongside the provider.
-            // Existing native history providers retain their own graph model.
             try provider.historyChanged(method, args[1..]);
         } else return ext_host_proxy.unsupportedActorReply(@backingInt(@import("../common/extHost.protocol.zig").MainContext.MainThreadSCM), method, arena);
         return .empty;
@@ -148,8 +137,12 @@ const Provider = struct {
     handle: i64,
     arena: std.heap.ArenaAllocator,
     metadata: std.heap.ArenaAllocator,
+    button_arena: std.heap.ArenaAllocator,
+    action_button: *observableModule.ObservableValue(?*const scm.ActionButton, void),
     history: std.heap.ArenaAllocator,
     history_refs: Value = .null,
+    projection: ?@import("mainThreadGitExtensionService.zig").Projection = null,
+    quick_providers: [2]?*QuickProvider = @splat(null),
     features: Value = .null,
     iface: scm.ISCMProvider,
     groups: std.AutoArrayHashMapUnmanaged(i64, *Group) = .empty,
@@ -158,7 +151,6 @@ const Provider = struct {
     groups_change: event.Emitter(void),
     resources_change: event.Emitter(void),
     repository: ?*scm.ISCMRepository = null,
-    owns_repository: bool = false,
     input_listener: ?Subscription = null,
     input_value: ?[]u8 = null,
     updating_input: bool = false,
@@ -178,12 +170,14 @@ const Provider = struct {
         const root: ?[]const u8 = if (uri == .object) try resourcePath(s, uri) else null;
         const owned_label = try s.dupe(u8, label);
         const provider_id = try s.dupe(u8, id);
-        const repository_id = try std.fmt.allocPrint(s, "ext-host-scm:{d}:{s}", .{ handle, id });
+        const repository_id = try std.fmt.allocPrint(s, "scm{d}", .{handle});
         self.* = .{
             .owner = owner,
             .handle = handle,
             .arena = storage,
             .metadata = .init(a),
+            .button_arena = .init(a),
+            .action_button = try observableModule.observableValue(?*const scm.ActionButton, void, a, "MainThreadSCM.actionButton", null, null),
             .history = .init(a),
             .change = .init(a),
             .groups_change = .init(a),
@@ -195,6 +189,7 @@ const Provider = struct {
             .status_bar_commands_observable = undefined,
             .history_provider_observable = undefined,
         };
+        errdefer self.action_button.destroy();
         self.count_observable = try observableModule.ObservableValue(?usize, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.count", null), null, optionalCountEquals, null);
         errdefer self.count_observable.destroy();
         self.active_repository_name_observable = try observableModule.ObservableValue(?[]const u8, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.activeRepositoryName", null), null, optionalStringEquals, null);
@@ -205,7 +200,7 @@ const Provider = struct {
         self.context_value_observable.dispose_value = disposeOptionalString;
         self.status_bar_commands_observable = try observableModule.ObservableValue([]const scm.Command, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.statusBarCommands", null), &.{}, commandsEqual, null);
         errdefer self.status_bar_commands_observable.destroy();
-        self.status_bar_commands_observable.dispose_value = disposeCommands;
+
         self.history_provider_observable = try observableModule.ObservableValue(?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.historyProvider", null), null, historyProviderEquals, null);
         errdefer self.history_provider_observable.destroy();
         self.iface = .{
@@ -221,6 +216,9 @@ const Provider = struct {
             .context_value = self.context_value_observable.observable(),
             .status_bar_commands = self.status_bar_commands_observable.observable(),
             .history_provider = self.history_provider_observable.observable(),
+            .action_button = self.action_button.observable(),
+            .execute_command = executeCommand,
+            .refresh_fn = if (eq(id, "git")) refresh else null,
             .groups_fn = getGroups,
             .on_did_change = &self.change,
             .on_did_change_resource_groups = &self.groups_change,
@@ -233,30 +231,8 @@ const Provider = struct {
         return &self.iface;
     }
 
-    fn matches(self: *Provider, candidate: *const scm.ISCMProvider) bool {
-        if (!eq(candidate.provider_id, self.iface.provider_id)) return false;
-        const root = self.iface.root_path orelse return false;
-        const other_root = candidate.root_path orelse return false;
-        if (eq(root, other_root)) return true;
-        var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
-        defer scratch.deinit();
-        const a = scratch.allocator();
-        const canonical = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, root, a) catch root;
-        const other = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, other_root, a) catch other_root;
-        return if (@import("builtin").os.tag == .windows) std.ascii.eqlIgnoreCase(canonical, other) else eq(canonical, other);
-    }
-
     fn bind(self: *Provider) !void {
-        for (self.owner.service.repositories()) |candidate| {
-            if (!self.matches(candidate.provider)) continue;
-            if (self.owner.service.getRepository(candidate.id)) |repository| return self.bindRepository(repository);
-        }
         const repository = try self.owner.service.registerSCMProvider(self.interface());
-        self.owns_repository = true;
-        try self.bindRepository(repository);
-    }
-
-    fn bindRepository(self: *Provider, repository: *scm.ISCMRepository) !void {
         self.repository = repository;
         try self.rememberInput();
         self.input_listener = try repository.input.on_did_change.listenSignal(self, inputChanged);
@@ -268,15 +244,14 @@ const Provider = struct {
         if (self.input_listener) |listener| listener.dispose();
         self.input_listener = null;
         self.repository = null;
-        self.owns_repository = false;
     }
 
     fn destroy(self: *Provider) void {
         const a = self.owner.allocator;
         const repository = self.repository;
-        const owns = self.owns_repository;
         self.unbind();
-        if (owns) if (repository) |repo| repo.dispose();
+        if (repository) |repo| repo.dispose();
+        for (self.quick_providers) |provider| if (provider) |q| q.destroy();
         if (self.input_value) |value| a.free(value);
         for (self.groups.values()) |group| group.destroy();
         self.groups.deinit(a);
@@ -290,6 +265,8 @@ const Provider = struct {
         self.active_repository_name_observable.destroy();
         self.count_observable.destroy();
         self.history.deinit();
+        self.action_button.destroy();
+        self.button_arena.deinit();
         self.metadata.deinit();
         self.arena.deinit();
         a.destroy(self);
@@ -315,6 +292,43 @@ const Provider = struct {
         try self.owner.host.notify(self.owner.host.context, "$onInputBoxValueChange", &.{ integer(self.handle), .{ .json = .{ .string = value } } });
     }
 
+    fn executeCommand(context: *anyopaque, cmd: scm.Command) !void {
+        const self: *Provider = @ptrCast(@alignCast(context));
+        const host = self.owner.host;
+        const execute = host.execute orelse return error.CommandNotFound;
+        const args = cmd.arguments orelse .null;
+        try execute(host.context, cmd.id, if (args == .array) args.array.items else &.{});
+    }
+
+    fn setActionButton(self: *Provider, value: Value) !void {
+        var arena = std.heap.ArenaAllocator.init(self.owner.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const next = try copyValue(a, value);
+        const descriptor = if (command(field(next, "command"))) |cmd| blk: {
+            const groups = field(next, "secondaryCommands");
+            var secondary: std.ArrayList([]const scm.Command) = .empty;
+            if (groups == .array) for (groups.array.items) |group| {
+                if (group != .array) continue;
+                var commands: std.ArrayList(scm.Command) = .empty;
+                for (group.array.items) |dto| {
+                    if (command(dto)) |entry| try commands.append(a, entry);
+                }
+                if (commands.items.len != 0) try secondary.append(a, commands.items);
+            };
+            const button = try a.create(scm.ActionButton);
+            button.* = .{ .command = cmd, .enabled = boolValue(field(next, "enabled")) orelse true, .secondary = secondary.items };
+            break :blk button;
+        } else null;
+        std.mem.swap(std.heap.ArenaAllocator, &self.button_arena, &arena);
+        self.action_button.set(descriptor, null, null);
+    }
+
+    fn refresh(context: *anyopaque) void {
+        const self: *Provider = @ptrCast(@alignCast(context));
+        if (self.owner.host.refresh) |run| run(self.owner.host.context);
+    }
+
     fn getGroups(context: *anyopaque) []const *scm.ISCMResourceGroup {
         const self: *Provider = @ptrCast(@alignCast(context));
         return self.group_interfaces.items;
@@ -323,7 +337,7 @@ const Provider = struct {
     fn update(self: *Provider, patch: Value) !void {
         if (patch != .object) return error.InvalidArguments;
         var storage = std.heap.ArenaAllocator.init(self.owner.allocator);
-        errdefer storage.deinit();
+        defer storage.deinit();
         const a = storage.allocator();
         var merged: std.json.ObjectMap = .empty;
         if (self.features == .object) for (self.features.object.keys(), self.features.object.values()) |key, value| try merged.put(a, try a.dupe(u8, key), try copyValue(a, value));
@@ -334,34 +348,90 @@ const Provider = struct {
         if (commands == .array) for (commands.array.items) |dto| {
             if (command(dto)) |entry| try status_commands.append(a, entry);
         };
-        self.metadata.deinit();
-        self.metadata = storage;
+        std.mem.swap(std.heap.ArenaAllocator, &self.metadata, &storage);
         self.features = next;
+        self.iface.accept_input_command = command(field(next, "acceptInputCommand"));
+        self.status_bar_commands_observable.set(status_commands.items, null, null);
+        if (patch.object.get("actionButton")) |button| try self.setActionButton(button);
         self.count_observable.set(if (integerValue(field(next, "count"))) |value| std.math.cast(usize, value) else null, null, null);
         try setOwnedString(self.owner.allocator, self.context_value_observable, str(field(next, "contextValue")));
         try setOwnedString(self.owner.allocator, self.active_repository_name_observable, str(field(next, "activeRepositoryName")));
-        const owned_commands = try cloneCommands(self.owner.allocator, status_commands.items);
-        if (commandsEqual(self.status_bar_commands_observable.get(), owned_commands)) {
-            freeCommands(self.owner.allocator, owned_commands);
-        } else {
-            self.status_bar_commands_observable.set(owned_commands, null, null);
+        if (patch.object.contains("hasHistoryProvider")) self.updateHistoryProvider();
+        if (self.owner.quick_diff) |service| {
+            inline for (.{ "hasQuickDiffProvider", "hasSecondaryQuickDiffProvider" }, .{ "quickDiffLabel", "secondaryQuickDiffLabel" }, 0..) |flag, label, index| {
+                if (boolValue(field(patch, flag))) |enabled| {
+                    const slot = &self.quick_providers[index];
+                    if (enabled and slot.* == null) {
+                        slot.* = try QuickProvider.registerSCM(self.owner.allocator, self.owner.proxy.?, service, self.handle, if (index == 0) .primary else .secondary, self.iface.provider_id, str(field(patch, label)) orelse self.iface.label, self.iface.root_path);
+                    } else if (!enabled) {
+                        if (slot.*) |p| p.destroy();
+                        slot.* = null;
+                    }
+                }
+            }
         }
         self.change.fire({}) catch {};
     }
 
     fn historyChanged(self: *Provider, method: []const u8, args: []const rpc.Arg) !void {
         var storage = std.heap.ArenaAllocator.init(self.owner.allocator);
-        errdefer storage.deinit();
+        defer storage.deinit();
         const a = storage.allocator();
         var data: std.json.ObjectMap = .empty;
         if (self.history_refs == .object) for (self.history_refs.object.keys(), self.history_refs.object.values()) |key, value| try data.put(a, try a.dupe(u8, key), try copyValue(a, value));
         var entries = std.json.Array.init(a);
         for (args) |entry| try entries.append(try copyValue(a, entry.jsonValue() orelse .null));
         try data.put(a, try a.dupe(u8, method), .{ .array = entries });
-        self.history.deinit();
-        self.history = storage;
+        std.mem.swap(std.heap.ArenaAllocator, &self.history, &storage);
         self.history_refs = .{ .object = data };
-        self.change.fire({}) catch {};
+        try self.publishHistory(method);
+    }
+
+    fn updateHistoryProvider(self: *Provider) void {
+        const enabled = boolValue(field(self.features, "hasHistoryProvider")) orelse false;
+        const projection = self.projection;
+        self.history_provider_observable.set(if (enabled and projection != null) projection.?.history else null, null, null);
+    }
+
+    fn historyRef(value: Value) ?history_api.ISCMHistoryItemRef {
+        return .{
+            .id = str(field(value, "id")) orelse return null,
+            .name = str(field(value, "name")) orelse return null,
+            .revision = str(field(value, "revision")),
+            .category = str(field(value, "category")),
+            .description = str(field(value, "description")),
+            .color = str(field(field(value, "color"), "id")),
+        };
+    }
+
+    fn refs(a: Allocator, value: Value) ![]const history_api.ISCMHistoryItemRef {
+        if (value != .array) return &.{};
+        const result = try a.alloc(history_api.ISCMHistoryItemRef, value.array.items.len);
+        for (value.array.items, result) |entry, *item| item.* = historyRef(entry) orelse return error.InvalidArguments;
+        return result;
+    }
+
+    fn publishHistory(self: *Provider, method: []const u8) !void {
+        const projection = self.projection orelse return;
+        const provider = projection.history orelse return;
+        const args = field(self.history_refs, method);
+        if (args != .array or args.array.items.len == 0) return;
+        if (eq(method, "$onDidChangeHistoryProviderCurrentHistoryItemRefs")) {
+            var current: [3]?history_api.ISCMHistoryItemRef = @splat(null);
+            for (args.array.items[0..@min(3, args.array.items.len)], 0..) |value, i| current[i] = historyRef(value);
+            try projection.current_refs(provider.context, current);
+        } else {
+            const change = args.array.items[0];
+            var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
+            defer scratch.deinit();
+            const a = scratch.allocator();
+            try projection.ref_changes(provider.context, .{
+                .added = try refs(a, field(change, "added")),
+                .modified = try refs(a, field(change, "modified")),
+                .removed = try refs(a, field(change, "removed")),
+                .silent = boolValue(field(change, "silent")) orelse false,
+            });
+        }
     }
 
     fn registerGroup(self: *Provider, dto: Value) !void {
@@ -542,6 +612,7 @@ const Resource = struct {
             .command = command(dto[7]),
             .multi_diff_original_uri = original_uri,
             .multi_diff_modified_uri = modified_uri,
+            .execute_command_fn = executeCommand,
             .open_fn = open,
         } };
         return self;
@@ -555,6 +626,23 @@ const Resource = struct {
         self.arena.deinit();
         a.destroy(self);
     }
+    fn executeCommand(context: *anyopaque, id: []const u8) !void {
+        const self: *Resource = @ptrCast(@alignCast(context));
+        const provider = self.group.provider;
+        const host = provider.owner.host;
+        const execute = host.execute orelse return error.CommandNotFound;
+        var arena = std.heap.ArenaAllocator.init(provider.owner.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        // MarshalledId.ScmResource, revived by ExtHostSCM's argument processor.
+        var arg_object: std.json.ObjectMap = .empty;
+        try arg_object.put(a, "$mid", .{ .integer = 3 });
+        try arg_object.put(a, "sourceControlHandle", .{ .integer = provider.handle });
+        try arg_object.put(a, "groupHandle", .{ .integer = self.group.handle });
+        try arg_object.put(a, "handle", .{ .integer = self.handle });
+        try execute(host.context, id, &.{.{ .object = arg_object }});
+    }
+
     fn open(context: *anyopaque, preserve_focus: bool) !void {
         const self: *Resource = @ptrCast(@alignCast(context));
         const provider = self.group.provider;
@@ -610,47 +698,6 @@ fn disposeOptionalString(_: ?*anyopaque, allocator: std.mem.Allocator, value: ?[
     if (value) |text| allocator.free(text);
 }
 
-fn cloneCommands(allocator: std.mem.Allocator, commands: []const scm.Command) ![]scm.Command {
-    if (commands.len == 0) return &.{};
-    const result = try allocator.alloc(scm.Command, commands.len);
-    var initialized: usize = 0;
-    errdefer {
-        freeCommands(allocator, result[0..initialized]);
-        allocator.free(result);
-    }
-    for (commands, 0..) |entry, index| {
-        const id = try allocator.dupe(u8, entry.id);
-        errdefer allocator.free(id);
-        const title = try allocator.dupe(u8, entry.title);
-        errdefer allocator.free(title);
-        const tooltip = if (entry.tooltip) |text| try allocator.dupe(u8, text) else null;
-        errdefer if (tooltip) |text| allocator.free(text);
-        result[index] = .{
-            .id = id,
-            .title = title,
-            .tooltip = tooltip,
-            // Terminal status-bar commands never use argument payloads; do
-            // not retain JSON from the provider metadata arena.
-            .arguments = null,
-        };
-        initialized += 1;
-    }
-    return result;
-}
-
-fn freeCommands(allocator: std.mem.Allocator, commands: []const scm.Command) void {
-    for (commands) |entry| {
-        allocator.free(entry.id);
-        allocator.free(entry.title);
-        if (entry.tooltip) |text| allocator.free(text);
-    }
-    if (commands.len > 0) allocator.free(@constCast(commands));
-}
-
-fn disposeCommands(_: ?*anyopaque, allocator: std.mem.Allocator, commands: []const scm.Command) void {
-    freeCommands(allocator, commands);
-}
-
 fn historyProviderEquals(
     a: ?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider,
     b: ?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider,
@@ -659,15 +706,7 @@ fn historyProviderEquals(
 }
 
 fn commandsEqual(a: []const scm.Command, b: []const scm.Command) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
-        if (!eq(left.id, right.id)) return false;
-        if (!eq(left.title, right.title)) return false;
-        const left_tooltip = left.tooltip orelse "";
-        const right_tooltip = right.tooltip orelse "";
-        if (!eq(left_tooltip, right_tooltip)) return false;
-    }
-    return true;
+    return a.ptr == b.ptr and a.len == b.len;
 }
 
 fn command(value: Value) ?scm.Command {
@@ -744,7 +783,7 @@ const TestView = struct {
     }
 };
 
-test "MainThreadSCM: reconcile a late native repository and keep its input binding" {
+test "MainThreadSCM: each handle owns its repository even with equal roots and provider ids" {
     const a = std.testing.allocator;
     var service = @import("../../contrib/scm/common/scmService.zig").SCMService.init(a);
     defer service.deinit();
@@ -759,7 +798,7 @@ test "MainThreadSCM: reconcile a late native repository and keep its input bindi
         }
     };
     var capture: Capture = .{};
-    var actor: MainThreadSCM = .{ .allocator = a, .io = std.testing.io, .service = service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
+    var actor: MainThreadSCM = .{ .allocator = a, .service = service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
     defer actor.deinit();
     try actor.attach();
     var scratch = std.heap.ArenaAllocator.init(a);
@@ -772,30 +811,19 @@ test "MainThreadSCM: reconcile a late native repository and keep its input bindi
     const provider = actor.providers.get(1).?;
     view.interface().focus(provider.repository.?);
     provider.repository.?.input.setValue("draft", true);
-    const native = try Provider.create(&actor, 2, "git", "Git", dto, false);
-    defer native.destroy();
-    native.iface.id = "native-git";
-    native.iface.root_path = "..";
-    {
-        const other = try service.registerSCMProvider(native.interface());
-        defer other.dispose();
-        try std.testing.expectEqual(@as(usize, 2), service.repositoryCount());
-        try std.testing.expect(provider.owns_repository);
-    }
-    native.iface.root_path = ".";
-    const repo = try service.registerSCMProvider(native.interface());
-    defer repo.dispose();
-    try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
-    try std.testing.expect(provider.repository == &repo.iface and !provider.owns_repository);
-    try std.testing.expect(view.selection == &repo.iface);
-    try std.testing.expectEqualStrings("draft", repo.iface.input.value());
-    repo.iface.input.setValue("next", true);
+    var second = args;
+    second[0] = integer(2);
+    _ = try actor.invoke("$registerSourceControl", &second, temp);
+    const other = actor.providers.get(2).?.repository.?;
+    try std.testing.expectEqual(@as(usize, 2), service.repositoryCount());
+    try std.testing.expect(view.selection == provider.repository);
+    try std.testing.expectEqualStrings("", other.input.value());
+    other.input.setValue("next", true);
     try std.testing.expect(capture.sent);
-    _ = try actor.invoke("$unregisterSourceControl", &.{integer(1)}, temp);
+    try std.testing.expectEqualStrings("draft", provider.repository.?.input.value());
+    _ = try actor.invoke("$unregisterSourceControl", &.{integer(2)}, temp);
     try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
-    _ = try actor.invoke("$registerSourceControl", &args, temp);
-    try std.testing.expect(actor.providers.get(1).?.repository == &repo.iface);
-    try std.testing.expectEqual(@as(usize, 1), service.repositoryCount());
+    try std.testing.expect(provider.repository.?.provider == provider.interface());
 }
 
 test "MainThreadSCM: provider lifecycle, groups, resource commands and input events" {
@@ -818,7 +846,7 @@ test "MainThreadSCM: provider lifecycle, groups, resource commands and input eve
         }
     };
     var capture: Capture = .{};
-    var actor: MainThreadSCM = .{ .allocator = a, .io = std.testing.io, .service = scm_service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
+    var actor: MainThreadSCM = .{ .allocator = a, .service = scm_service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
     defer actor.deinit();
     try actor.attach();
     var scratch = std.heap.ArenaAllocator.init(a);
@@ -827,6 +855,17 @@ test "MainThreadSCM: provider lifecycle, groups, resource commands and input eve
     _ = try actor.invoke("$registerSourceControl", &.{ integer(1), .{ .json = .null }, .{ .json = .{ .string = "fixture" } }, .{ .json = .{ .string = "Fixture" } } }, temp);
     const repo = actor.providers.get(1).?.repository.?;
     try std.testing.expectEqual(@as(usize, 1), scm_service.repositoryCount());
+    const features = try std.json.parseFromSliceLeaky(Value, temp,
+        \\{"actionButton":{"command":{"id":"run","title":"Apply","arguments":["primary"]},"enabled":true,"secondaryCommands":[[{"id":"other","title":"Other"}]]},"statusBarCommands":[{"id":"delegate","arguments":["cached-id"]}]}
+    , .{});
+    _ = try actor.invoke("$updateSourceControl", &.{ integer(1), .{ .json = features } }, temp);
+    const metadata = try std.json.parseFromSliceLeaky(Value, temp, "{\"count\":2}", .{});
+    _ = try actor.invoke("$updateSourceControl", &.{ integer(1), .{ .json = metadata } }, temp);
+    const button = repo.provider.action_button.?.get().?;
+    try std.testing.expect(button.enabled);
+    try std.testing.expectEqualStrings("other", button.secondary[0][0].id);
+    try std.testing.expectEqualStrings("primary", button.command.arguments.?.array.items[0].string);
+    try std.testing.expectEqualStrings("cached-id", repo.provider.status_bar_commands.?.get()[0].arguments.?.array.items[0].string);
     const groups = try std.json.parseFromSliceLeaky(Value, temp, "[[2,\"changes\",\"Changes\",{\"hideWhenEmpty\":true},false]]", .{});
     const splices = try std.json.parseFromSliceLeaky(Value, temp, "[[2,[[0,0,[[3,{\"scheme\":\"file\",\"path\":\"/probe.txt\"},[null,null],\"Modified\",false,false,\"changed\",null,null,null]]]]]]", .{});
     _ = try actor.invoke("$registerGroups", &.{ integer(1), .{ .json = groups }, .{ .json = splices } }, temp);

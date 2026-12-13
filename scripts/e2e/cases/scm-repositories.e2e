@@ -1,0 +1,47 @@
+# Both repositories must keep their own Changes group through Settings.
+file alpha-repo/first.txt "before\n"
+file alpha-repo/second.txt "before\n"
+file beta-repo/third.txt "before\n"
+sh <<SETUP
+    set -e
+    git -C alpha-repo init -q
+    git -C alpha-repo add first.txt second.txt
+    git -C alpha-repo -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm seed
+    git -C beta-repo init -q
+    git -C beta-repo add third.txt
+    git -C beta-repo -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm seed
+SETUP
+file alpha-repo/first.txt "modified\n"
+file alpha-repo/second.txt "modified\n"
+file beta-repo/third.txt "modified\n"
+settings {"git.autoRepositoryDetection":true,"scm.repositories.selectionMode":"multiple"}
+launch alpha-repo/first.txt --cols 180 --rows 50
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (2)"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect-all
+    expect screen(.sidebar) "alpha-repo" --count 1
+    expect screen(.sidebar) "beta-repo" --count 1
+    expect screen(.sidebar) "first.txt" --count 1
+    expect screen(.sidebar) "second.txt" --count 1
+    expect screen(.sidebar) "third.txt" --count 1
+end
+click text="⚙"
+click text="Settings"
+expect screen() "Search settings"
+type Escape
+expect-all
+    expect-not screen() "Search settings"
+    expect screen(.sidebar, on-row="Changes") "2" --count 1
+    expect screen(.sidebar, on-row="Changes") "1" --count 1
+    expect screen(.sidebar) "first.txt" --count 1
+    expect screen(.sidebar) "second.txt" --count 1
+    expect screen(.sidebar) "third.txt" --count 1
+end
+file alpha-repo/first.txt "before\n"
+expect-all
+    expect-not screen(.sidebar) "first.txt"
+    expect screen(.sidebar, on-row="Changes") "1" --count 2
+    expect screen(.sidebar) "second.txt" --count 1
+    expect screen(.sidebar) "third.txt" --count 1
+end

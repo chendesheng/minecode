@@ -68,8 +68,12 @@ pub const SCMActiveRepositoryController = struct {
     active_name_key: ?contextkey.IContextKey = null,
     branch_name_key: ?contextkey.IContextKey = null,
 
+    selection_observable: ?*FromEventObservable(scm.VisibleRepositoryChange, void) = null,
     added_observable: *FromEventObservable(*scm.ISCMRepository, []const scm.ISCMRepository),
     removed_observable: *FromEventObservable(*scm.ISCMRepository, []const scm.ISCMRepository),
+    // Keep the array returned by the observable valid while the view service
+    // coalesces changes to its own selection for the next window turn.
+    visible_entries: std.ArrayList(scm.ISCMRepository) = .empty,
     visible_repositories: *Derived([]const scm.ISCMRepository, void, void),
     resource_signal: *FromEventObservable(void, void),
     count_badge: *Derived(usize, void, void),
@@ -108,6 +112,7 @@ pub const SCMActiveRepositoryController = struct {
         };
         errdefer {
             for (&self.status_arenas) |*arena| arena.deinit();
+            self.visible_entries.deinit(allocator);
             self.status_entries.deinit();
             allocator.destroy(self);
         }
@@ -115,6 +120,10 @@ pub const SCMActiveRepositoryController = struct {
         self.count_badge_mode = try @import("../../../../base/common/observableInternal/observables/observableValue.zig").observableValue(CountBadgeMode, void, allocator, "SCMActiveRepositoryController.countBadgeConfig", .all, null);
         errdefer self.count_badge_mode.destroy();
 
+        if (views.on_did_change_visible_repositories) |changes| {
+            self.selection_observable = try observableFromEvent.observableFromEventOpts(scm.VisibleRepositoryChange, void, allocator, .{ .debug_name = "SCMVisibleRepositories.selection", .equality = deps.alwaysFalse(void) }, changes, self, selectionValue, null);
+        }
+        errdefer if (self.selection_observable) |obs| obs.destroy();
         self.added_observable = try observableFromEvent.observableFromEventOpts(
             *scm.ISCMRepository,
             []const scm.ISCMRepository,
@@ -140,7 +149,7 @@ pub const SCMActiveRepositoryController = struct {
         self.visible_repositories = try derivedModule.derivedOpts(
             []const scm.ISCMRepository,
             allocator,
-            .{ .debug_name = "SCMVisibleRepositories" },
+            .{ .debug_name = "SCMVisibleRepositories", .equality = deps.alwaysFalse([]const scm.ISCMRepository) },
             self,
             visibleRepositoriesValue,
             null,
@@ -235,7 +244,18 @@ pub const SCMActiveRepositoryController = struct {
         return {};
     }
 
+    fn selectionValue(_: *SCMActiveRepositoryController, _: ?scm.VisibleRepositoryChange) anyerror!void {
+        return {};
+    }
+
     fn visibleRepositoriesValue(self: *SCMActiveRepositoryController, reader: *derivedModule.DerivedReader(void)) ![]const scm.ISCMRepository {
+        if (self.selection_observable) |obs| {
+            _ = obs.observable().read(reader);
+            const entries = self.scm_view_service.visibleRepositories();
+            try self.visible_entries.resize(self.allocator, entries.len);
+            @memcpy(self.visible_entries.items, entries);
+            return self.visible_entries.items;
+        }
         _ = self.added_observable.observable().read(reader);
         _ = self.removed_observable.observable().read(reader);
         return self.scm_service.repositories();
@@ -356,7 +376,7 @@ pub const SCMActiveRepositoryController = struct {
                 .text = try allocator.dupe(u8, command.title),
                 .aria_label = tooltip,
                 .tooltip = tooltip,
-                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = try allocator.dupe(u8, command.id) },
+                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = try allocator.dupe(u8, command.id), .json_arguments = command.arguments },
             };
             if (index < self.status_entries.items.len) {
                 self.status_entries.items[index].accessor.update(entry);
@@ -442,6 +462,8 @@ pub const SCMActiveRepositoryController = struct {
         self.count_badge.destroy();
         self.resource_signal.destroy();
         self.visible_repositories.destroy();
+        self.visible_entries.deinit(self.allocator);
+        if (self.selection_observable) |obs| obs.destroy();
         self.removed_observable.destroy();
         self.added_observable.destroy();
         self.clearStatusEntries();

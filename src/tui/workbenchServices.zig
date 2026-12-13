@@ -260,6 +260,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .task_service = host.task_service.?,
         .testing_service = &host.testing_service,
         .debug_service = &host.debug_service,
+        .git_consumer = host.gitConsumer(),
         .scm_service = host.scm.service_api.?.*,
         .scm_view_service = host.scm.view_service_api.?.*,
         .language_status = host.language_status_api,

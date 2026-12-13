@@ -35,6 +35,7 @@ pub const SCMInput = struct {
     enabled: bool = true,
     visible: bool = true,
     change: Emitter(void),
+    visibility: Emitter(bool),
 
     pub fn init(allocator: Allocator) !SCMInput {
         return .{
@@ -42,11 +43,13 @@ pub const SCMInput = struct {
             .value = try allocator.dupe(u8, ""),
             .placeholder = try allocator.dupe(u8, "Message"),
             .change = Emitter(void).init(allocator),
+            .visibility = .init(allocator),
         };
     }
 
     pub fn deinit(self: *SCMInput) void {
         self.change.deinit();
+        self.visibility.deinit();
         self.allocator.free(self.value);
         self.allocator.free(self.placeholder);
         self.* = undefined;
@@ -80,6 +83,7 @@ pub const SCMInput = struct {
             .visible_fn = visibleThunk,
             .set_visible_fn = setVisibleThunk,
             .on_did_change = &self.change,
+            .on_did_change_visibility = &self.visibility,
         };
     }
 
@@ -121,6 +125,7 @@ pub const SCMInput = struct {
     fn setVisibleThunk(context: *anyopaque, visible: bool) void {
         const self: *SCMInput = @ptrCast(@alignCast(context));
         self.visible = visible;
+        self.visibility.fire(visible) catch {};
     }
 };
 

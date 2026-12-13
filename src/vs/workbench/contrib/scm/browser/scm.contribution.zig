@@ -161,7 +161,7 @@ pub const SCMContribution = struct {
         container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 
-    pub fn attachProvider(self: *SCMContribution, provider: *scm.ISCMProvider, quick_providers: []const *quick_diff.QuickDiffProvider, options: Options) !void {
+    pub fn attachViews(self: *SCMContribution, options: Options) !void {
         const allocator = self.allocator;
         if (self.changes != null) return error.ProviderAlreadyExists;
         errdefer self.detachProvider();
@@ -179,11 +179,11 @@ pub const SCMContribution = struct {
         self.resource_events = resource_events;
         self.activity = try SCMActiveRepositoryController.create(allocator, api.*, scm_views.*, resource_events, options.activity_service, options.statusbar_service, options.configuration, options.context_keys);
         try models.setRepositoryResources(resource_events);
-        try self.registerProvider(provider, quick_providers);
 
         const view = try allocator.create(scm_view.SCMViewPane);
         view.* = scm_view.SCMViewPane.init(allocator, api, options.changes_host);
         view.scm_view_service = scm_views.*;
+        view.window = options.window;
         self.changes = view;
         try view.attachRepositories();
 
@@ -261,6 +261,7 @@ pub const SCMContribution = struct {
     fn applyViewConfiguration(self: *SCMContribution) void {
         const config = self.configuration_service orelse return;
         const service = config.interface();
+        if (self.view_service) |views| views.setSingleSelection(std.mem.eql(u8, service.getString("scm.repositories.selectionMode") orelse "multiple", "single")) catch {};
         if (self.history) |view| view.setConfig(scm_history.Config.read(service));
         if (self.changes) |view| {
             view.setConfiguration(if (self.configuration_service) |service_config| service_config.interface() else null) catch {};
@@ -295,14 +296,7 @@ pub const SCMContribution = struct {
             if (provider.input_box_visible) |visible| repository.input.setVisible(visible);
             if (provider.input_box_placeholder) |placeholder| repository.input.setPlaceholder(placeholder);
         }
-        const repository = if (self.view_service_api) |view_service| active: {
-            break :active if (view_service.activeRepository()) |active| active.repository else null;
-        } else null;
-        if (self.changes) |view| {
-            view.branch_action = if (repository) |entry| entry.provider.branch_action else null;
-            view.fresh_repository = if (repository) |entry| entry.provider.fresh_repository else false;
-            view.refresh();
-        }
+        if (self.changes) |view| view.activeChanged();
         if (self.view_descriptors) |descriptors| {
             var any_history = false;
             if (self.context_keys) |keys| {

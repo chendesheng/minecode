@@ -358,6 +358,14 @@ In the Multi Diff Editor, hover over a file or focus its header or text to
 show **Open File**. For live Git changes, **Stage Changes** (`+`) or
 **Unstage Changes** (`−`) acts on the file named in that header.
 
+The bundled `vscode.git` extension discovers repositories in a folder
+window. Open the folder to see Source Control and Git gutter markers.
+When you open a file without a workspace, Git can ask you to trust its
+folder. Approval lasts for this extension host session. The repository
+stays hidden in a single-file window. In a workspace with multiple
+repositories, `scm.repositories.selectionMode` controls whether one or
+multiple repositories can be visible together.
+
 In Source Control, use the row’s `+` or `−` to stage or unstage a file. Open a
 working-tree diff and click a changed line to reveal its **Stage Block**
 (`+`) gutter button. To unstage lines, open the file under **Staged Changes**,

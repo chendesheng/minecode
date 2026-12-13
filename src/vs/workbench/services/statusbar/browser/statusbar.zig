@@ -70,6 +70,7 @@ pub const StatusbarProgress = enum { off, loading, syncing };
 /// registry currently ignores arguments, but they stay in the contract so
 /// callers keep upstream metadata.
 pub const StatusbarCommand = struct {
+    json_arguments: ?std.json.Value = null,
     id: []const u8,
     arguments: []const []const u8 = &.{},
 };

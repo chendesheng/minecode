@@ -11,9 +11,27 @@ SETUP
 
 # The fixture includes a literal gutter bar. Only editor column 7 is the Git gutter.
 launch tracked.txt --no-workspace
+# A single file does not implicitly grant trust to its whole repository.
+expect screen() "Do you trust the authors"
+click text="Trust Folder & Continue"
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)"
 expect screen(.editor) "original line"
 expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 
+# VS Code hides repositories in an empty window. Even after an explicit
+# trust grant the editor reloads outside writes without a Git gutter.
+file tracked.txt "unchanged heading\nhidden repository edit\n"
+expect screen(.editor) "hidden repository edit"
+expect-not screen(.editor, on-row="hidden repository edit", ltrb=[7,,7,]) "▌"
+type Alt+Q
+expect app() stopped
+file tracked.txt "unchanged heading\noriginal line ▌\n"
+
+# In a folder window the bundled Git extension supplies the gutter baseline.
+launch tracked.txt
+expect screen(.editor) "original line"
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)"
+expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 # Outside writes reload a clean buffer and the gutter compares it with Git.
 file tracked.txt "unchanged heading\nfirst external edit\n"
 expect-all

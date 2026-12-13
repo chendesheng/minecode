@@ -1,12 +1,7 @@
 // Port of the repository-opening lifecycle from
-// `vscode/extensions/git/src/model.ts`. The terminal Git extension uses its
-// existing Repository/ISCMProvider adapter instead of a JavaScript extension
-// host. Repository discovery and the Git service delegate are owned here,
-// separate from the workbench's Source Control view and status UI.
-//
-// Parent-repository consent and ignored/unsafe repository tracking remain
-// unported. The full opened repository list is owned here; the SCM view
-// service supplies the active selection used by commands and history.
+// `vscode/extensions/git/src/model.ts`. Hosted windows receive repository
+// state from ExtHostGitExtension. Standalone fixtures can drive native
+// discovery without starting an extension host.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const extpath = @import("../../../vs/base/common/extpath.zig");
@@ -640,6 +635,24 @@ pub const Model = struct {
         if (self.repositoryForRoot(result.root)) |provider| return provider;
         _ = try cli.adoptRepository(result.root, result.state);
         return self.publishOpenedRepository(cli, result.root, options);
+    }
+
+    /// Bind command and snapshot reads to a repository already opened by
+    /// ExtHostGitExtension. Never attach discovery, focus or filesystem watchers.
+    pub fn acceptRepositoryState(self: *Model, provider: *@import("../../../vs/workbench/contrib/scm/common/scm.zig").ISCMProvider, state: @import("../../../vs/workbench/contrib/git/common/gitService.zig").GitRepositoryState, options: OpenOptions) !*Repository {
+        const root = provider.root_path.?;
+        if (self.repositoryForRoot(root)) |repository| {
+            try repository.repository.updateState(state, null);
+            repository.acceptState();
+            return repository;
+        }
+        const cli = try self.ensureGit(options) orelse return error.NoGit;
+        _ = try cli.adoptRepository(root, state);
+        var hosted = options;
+        hosted.host.scm_provider = provider;
+        hosted.scan_repository = null;
+        hosted.host_service = null;
+        return try self.publishOpenedRepository(cli, root, hosted) orelse error.NoRepository;
     }
 
     fn publishOpenedRepository(self: *Model, cli: *Git, root: []const u8, open_options: OpenOptions) !?*Repository {

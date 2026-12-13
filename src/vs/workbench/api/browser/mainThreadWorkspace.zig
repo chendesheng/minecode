@@ -2,7 +2,7 @@
 // `src/vs/workbench/api/browser/mainThreadWorkspace.ts`.
 // The window owns a single local workspace context; queries reuse the
 // native ripgrep walker. Selected local roots inherit existing workspace trust;
-// external trust prompts, remote and workspace editing APIs remain gaps.
+// explicit grants last for the host session. Remote and workspace editing APIs remain gaps.
 const std = @import("std");
 const search = @import("../../services/search/common/search.zig");
 const FileWalker = @import("../../services/search/node/fileSearch.zig").FileWalker;
@@ -90,7 +90,85 @@ pub fn workspaceTrusted(io: std.Io, context: *WorkspaceContextService) bool {
     return (WorkspaceTrust{ .io = io, .workspace = context }).isWorkspaceTrusted();
 }
 
-pub fn trustRequest(io: std.Io, arena: std.mem.Allocator, context: *WorkspaceContextService, method: []const u8, args: []const rpc.Arg) !?rpc.HandlerReply {
+/// The extension host owns outstanding replies. Requests for the same
+/// canonical path share a dialog and settle together, including cancellation.
+pub const ResourceTrustRequests = struct {
+    allocator: std.mem.Allocator,
+    handler: @import("../../contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler,
+    pending: std.StringHashMapUnmanaged(*Request) = .empty,
+    granted: std.StringHashMapUnmanaged(void) = .empty,
+
+    pub fn deinit(self: *@This()) void {
+        while (self.pending.count() > 0) {
+            var entries = self.pending.valueIterator();
+            const request = entries.next().?.*;
+            if (request.handle) |handle| handle.cancel() else Request.dispose(request);
+        }
+        self.pending.deinit(self.allocator);
+        var keys = self.granted.keyIterator();
+        while (keys.next()) |key| self.allocator.free(key.*);
+        self.granted.deinit(self.allocator);
+    }
+
+    fn requestFolder(self: *@This(), path: []const u8, message: ?[]const u8) !rpc.HandlerReply {
+        if (self.pending.get(path)) |existing| return .{ .deferred = .{ .context = existing, .start = Request.start } };
+        const entry = try self.allocator.create(Request);
+        errdefer self.allocator.destroy(entry);
+        entry.* = .{ .owner = self, .arena = .init(self.allocator), .path = undefined, .message = null };
+        errdefer entry.arena.deinit();
+        entry.path = try entry.arena.allocator().dupe(u8, path);
+        if (message) |text| entry.message = try entry.arena.allocator().dupe(u8, text);
+        try self.pending.put(self.allocator, entry.path, entry);
+        return .{ .deferred = .{ .context = entry, .start = Request.start } };
+    }
+
+    const Request = struct {
+        owner: *ResourceTrustRequests,
+        arena: std.heap.ArenaAllocator,
+        path: []const u8,
+        message: ?[]const u8,
+        channel: *rpc.RpcProtocol = undefined,
+        ids: std.ArrayList(u32) = .empty,
+        handle: ?@import("../../../platform/dialogs/common/dialogs.zig").IDialogHandle = null,
+
+        fn start(context: *anyopaque, channel: *rpc.RpcProtocol, id: u32) void {
+            const self: *Request = @ptrCast(@alignCast(context));
+            self.channel = channel;
+            self.ids.append(self.arena.allocator(), id) catch {
+                channel.sendReply(id, .empty);
+                if (self.handle == null) dispose(self);
+                return;
+            };
+            if (self.handle != null) return;
+            self.handle = self.owner.handler.prompt(self.arena.allocator(), self.path, self.message, .{ .context = self, .complete = complete, .dispose = dispose }) catch {
+                complete(self, null);
+                dispose(self);
+                return;
+            };
+        }
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *Request = @ptrCast(@alignCast(context));
+            const accepted = selected == 0;
+            if (accepted) {
+                const a = self.owner.allocator;
+                if (a.dupe(u8, self.path)) |key| {
+                    self.owner.granted.put(a, key, {}) catch a.free(key);
+                } else |_| {}
+            }
+            for (self.ids.items) |id| self.channel.sendReply(id, .{ .json = .{ .bool = accepted } });
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *Request = @ptrCast(@alignCast(context));
+            _ = self.owner.pending.remove(self.path);
+            self.arena.deinit();
+            self.owner.allocator.destroy(self);
+        }
+    };
+};
+
+pub fn trustRequest(requests: *ResourceTrustRequests, io: std.Io, arena: std.mem.Allocator, context: *WorkspaceContextService, method: []const u8, args: []const rpc.Arg) !?rpc.HandlerReply {
     const trust: WorkspaceTrust = .{ .io = io, .workspace = context };
     if (std.mem.eql(u8, method, "$requestWorkspaceTrust")) return .{ .json = .{ .bool = trust.isWorkspaceTrusted() } };
     const request = std.mem.eql(u8, method, "$requestResourceTrust");
@@ -98,11 +176,14 @@ pub fn trustRequest(io: std.Io, arena: std.mem.Allocator, context: *WorkspaceCon
     if (args.len == 0 or args[0] != .json or args[0].json != .object) return error.InvalidArguments;
     const resource = if (request) args[0].json.object.get("uri") orelse return error.InvalidArguments else args[0].json;
     const uri = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, resource));
-    if (request) {
-        const granted = try trust.requestResourcesTrust(arena, uri);
-        return if (granted) |value| .{ .json = .{ .bool = value } } else .empty;
-    }
-    return .{ .json = .{ .bool = try trust.getUriTrustInfo(arena, uri) } };
+    if (try trust.getUriTrustInfo(arena, uri)) return .{ .json = .{ .bool = true } };
+    if (!std.mem.eql(u8, uri.scheme, "file")) return .{ .json = .{ .bool = false } };
+    const path = try std_uri.fsPath(uri, arena);
+    const canonical = std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch return .{ .json = .{ .bool = false } };
+    if (requests.granted.contains(canonical)) return .{ .json = .{ .bool = true } };
+    if (!request) return .{ .json = .{ .bool = false } };
+    const message = args[0].json.object.get("message") orelse .null;
+    return try requests.requestFolder(canonical, if (message == .string) message.string else null);
 }
 
 /// Workbench counterpart of workspaceContains.checkGlobFileExists.

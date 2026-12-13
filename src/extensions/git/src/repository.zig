@@ -1,11 +1,8 @@
 // Port of `vscode/extensions/git/src/repository.ts` (terminal SCM subset).
 //
-// There is no `vscode.git` extension-host SCM actor in this port, so this
-// terminal `Repository` implements `ISCMProvider` directly over the
-// command-line git service instead of calling `scm.createSourceControl`. The
-// upstream `git` extension's resource groups, status letters and quick-diff
-// providers are reproduced here; the group/resource rows are painted by
-// `src/vs/workbench/contrib/scm/browser/scmViewPane.zig`.
+// With a bundled extension host, the command adapter borrows the extension's
+// ISCMProvider and receives state from MainThreadGitExtensionService. Only a
+// standalone window creates native groups, status and quick-diff registrations.
 //
 // Groups: `Merge Changes`, `Staged Changes`, `Changes` (working-tree changes
 // with untracked files mixed in, matching `git.untrackedChanges=mixed`).
@@ -52,6 +49,7 @@ const files = @import("../../../vs/platform/files/common/files.zig");
 const time = @import("../../../vs/base/common/timeCompat.zig");
 
 pub const Host = struct {
+    scm_provider: ?*scm.ISCMProvider = null,
     auto_refresh: ?*const fn (*anyopaque) bool = null,
     refresh: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
@@ -556,7 +554,7 @@ pub const Repository = struct {
 
         const root_copy = try allocator.dupe(u8, root);
         errdefer allocator.free(root_copy);
-        const id = try std.fmt.allocPrint(allocator, "git:{s}", .{root});
+        const id = if (host.scm_provider) |provider| try allocator.dupe(u8, provider.id) else try std.fmt.allocPrint(allocator, "git:{s}", .{root});
         errdefer allocator.free(id);
         const label = try allocator.dupe(u8, "Git");
         errdefer allocator.free(label);
@@ -674,9 +672,9 @@ pub const Repository = struct {
             .dispose_fn = null,
         };
 
-        self.rebuild();
+        if (host.scm_provider == null) self.rebuild();
 
-        if (history_provider_mod.GitHistoryProvider.create(allocator, repository)) |history| {
+        if (history_provider_mod.GitHistoryProvider.createWithSource(allocator, repository, host.scm_provider != null)) |history| {
             if (git) |cli| history.attachGit(cli);
             self.history = history;
             self.history_provider_observable.set(history.interface(), null, null);
@@ -845,7 +843,7 @@ pub const Repository = struct {
 
     fn updateOperationUi(self: *Repository) void {
         if (self.operation_observer) |observer| observer.notify(observer.context);
-        self.updateStatusBarCommands();
+        if (self.host.scm_provider == null) self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
@@ -1029,7 +1027,7 @@ pub const Repository = struct {
     }
 
     pub fn interface(self: *Repository) *scm.ISCMProvider {
-        return &self.base;
+        return self.host.scm_provider orelse &self.base;
     }
 
     pub fn historyProvider(self: *Repository) ?*GitHistoryProvider {
@@ -1091,7 +1089,7 @@ pub const Repository = struct {
             }
         }
         self.branch_protection.update(protected_branches.items) catch {};
-        self.updateStatusBarCommands();
+        if (self.host.scm_provider == null) self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
@@ -1203,6 +1201,11 @@ pub const Repository = struct {
             } else |_| {}
         }
         self.publishStatus(status_succeeded);
+    }
+
+    pub fn acceptState(self: *Repository) void {
+        self.on_change.fire({}) catch {};
+        self.on_did_run_git_status.fire({}) catch {};
     }
 
     fn publishStatus(self: *Repository, status_succeeded: bool) void {

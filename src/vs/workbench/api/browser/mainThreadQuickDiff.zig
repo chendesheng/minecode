@@ -74,7 +74,8 @@ pub const MainThreadQuickDiff = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         provider.* = .{
-            .owner = self,
+            .allocator = self.allocator,
+            .proxy = self.proxy,
             .handle = handle,
             .arena = undefined,
             .base = .{
@@ -93,17 +94,43 @@ pub const MainThreadQuickDiff = struct {
         self.providers.putAssumeCapacity(handle, provider);
     }
 
-    const Provider = struct {
-        owner: *MainThreadQuickDiff,
+    pub const Provider = struct {
+        allocator: Allocator,
+        proxy: HostProxy,
         handle: u32,
         arena: std.heap.ArenaAllocator,
         base: quick_diff.QuickDiffProvider,
         registration: IDisposable = .none,
         requests: std.ArrayList(*Request) = .empty,
 
+        pub fn registerSCM(allocator: Allocator, proxy: HostProxy, service: quick_diff.IQuickDiffService, handle: i64, kind: quick_diff.QuickDiffProviderKind, id: []const u8, label: []const u8, root: ?[]const u8) !*Provider {
+            const self = try allocator.create(Provider);
+            errdefer allocator.destroy(self);
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            errdefer arena.deinit();
+            const a = arena.allocator();
+            self.* = .{
+                .allocator = allocator,
+                .proxy = proxy,
+                .handle = std.math.cast(u32, handle) orelse return error.InvalidArguments,
+                .arena = undefined,
+                .base = .{
+                    .context = self,
+                    .kind = kind,
+                    .id = try std.fmt.allocPrint(a, "{s}.{s}", .{ id, if (kind == .primary) "quickDiffProvider" else "secondaryQuickDiffProvider" }),
+                    .label = try a.dupe(u8, label),
+                    .root_uri = if (root) |path| .{ .scheme = "file", .path = .{ .raw = try a.dupe(u8, path) } } else null,
+                    .request_original_fn = requestOriginal,
+                },
+            };
+            self.arena = arena;
+            self.registration = try service.addQuickDiffProvider(&self.base);
+            return self;
+        }
+
         fn requestOriginal(context: *anyopaque, allocator: Allocator, resource: std.Uri, listener: quick_diff.OriginalListener) !quick_diff.OriginalResolution {
             const self: *Provider = @ptrCast(@alignCast(context));
-            const owner = self.owner;
+            const owner = self;
             const request = try owner.allocator.create(Request);
             errdefer owner.allocator.destroy(request);
             request.* = .{ .provider = self, .allocator = allocator, .listener = listener };
@@ -111,7 +138,7 @@ pub const MainThreadQuickDiff = struct {
             errdefer _ = self.requests.pop();
             var arena = std.heap.ArenaAllocator.init(owner.allocator);
             defer arena.deinit();
-            request.rpc_request = try owner.proxy.request(owner.proxy.context, "$provideOriginalResource", &.{
+            request.rpc_request = try owner.proxy.request(owner.proxy.context, if (self.base.kind == .secondary) "$provideSecondaryOriginalResource" else "$provideOriginalResource", &.{
                 .{ .json = .{ .integer = self.handle } },
                 .{ .json = try std_uri.jsonComponents(arena.allocator(), resource) },
             }, .{ .context = request, .callback = Request.onReply });
@@ -127,7 +154,7 @@ pub const MainThreadQuickDiff = struct {
             }
         }
 
-        fn destroy(self: *Provider) void {
+        pub fn destroy(self: *Provider) void {
             self.registration.dispose();
             // An unregistered provider settles its pending getOriginalResource
             // requests as absent. Their query slots own the metadata.
@@ -136,7 +163,7 @@ pub const MainThreadQuickDiff = struct {
                 request.rpc_request.dispose();
                 request.finish(null);
             }
-            const allocator = self.owner.allocator;
+            const allocator = self.allocator;
             self.requests.deinit(allocator);
             self.arena.deinit();
             allocator.destroy(self);
@@ -166,14 +193,14 @@ pub const MainThreadQuickDiff = struct {
         fn finish(self: *Request, original: ?quick_diff.Original) void {
             const listener = self.listener;
             self.provider.removeRequest(self);
-            self.provider.owner.allocator.destroy(self);
+            self.provider.allocator.destroy(self);
             listener.complete(listener.context, original);
         }
 
         fn cancel(self: *Request) void {
             self.rpc_request.dispose();
             self.provider.removeRequest(self);
-            self.provider.owner.allocator.destroy(self);
+            self.provider.allocator.destroy(self);
         }
     };
 

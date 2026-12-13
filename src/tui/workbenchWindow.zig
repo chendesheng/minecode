@@ -627,6 +627,7 @@ pub const TerminalWorkbench = struct {
     terminal_tabbed_view: terminal_panel.TerminalTabbedView = .{},
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
+    hosted_scm: bool = false,
     git_file_provider: @import("../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider,
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
     git_commands: @import("../extensions/git/src/commands.zig").CommandContribution,
@@ -3239,7 +3240,7 @@ pub const TerminalWorkbench = struct {
                 .{ .context = self, .callback = reportWatcherMessage },
             );
         }
-        for (self.git_model.repositories()) |provider| provider.watch(self.file_service_api) catch {};
+        if (!self.hosted_scm) for (self.git_model.repositories()) |provider| provider.watch(self.file_service_api) catch {};
     }
 
     fn onWorkspaceFileChanges(event: @import("../vs/platform/files/common/files.zig").FileChangesEvent, self: *TerminalWorkbench) !void {
@@ -5074,6 +5075,36 @@ pub const TerminalWorkbench = struct {
         self.git_model.setActiveRepository(if (active) |entry| entry.repository.id else null);
     }
 
+    const git_bridge = @import("../vs/workbench/api/browser/mainThreadGitExtensionService.zig");
+
+    pub fn gitConsumer(self: *TerminalWorkbench) ?git_bridge.Consumer {
+        if (!self.hosted_scm) return null;
+        return .{ .context = self, .update = acceptGitState, .close = closeHostedGit };
+    }
+
+    fn acceptGitState(context: *anyopaque, provider: *scm_common.ISCMProvider, state: @import("../vs/workbench/contrib/git/common/gitService.zig").GitRepositoryState) !git_bridge.Projection {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const root = provider.root_path.?;
+        const first = self.git_model.repositoryForRoot(root) == null;
+        const repository = try self.git_model.acceptRepositoryState(provider, state, self.gitOpenOptions());
+        if (first) {
+            errdefer self.git_model.closeRepository(repository);
+            try self.git_file_provider.attachRepository(repository, &self.window_events, self.host_api);
+            errdefer self.git_file_provider.detachSingleRepository(repository);
+            try onActiveScmRepositoryChanged(self.scm.view_service_api.?.activeRepository(), self);
+        }
+        if (self.scm.resource_events) |events| events.fire({}) catch {};
+        self.requestFrame();
+        return .{ .current_refs = repository_mod.GitHistoryProvider.acceptCurrentRefs, .ref_changes = repository_mod.GitHistoryProvider.acceptRefChanges, .history = if (repository.history) |history| history.interface() else null, .fresh = if (state.head) |head| head.ref.commit == null else true };
+    }
+
+    fn closeHostedGit(context: *anyopaque, provider: *scm_common.ISCMProvider) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const repository = self.git_model.repositoryForRoot(provider.root_path.?) orelse return;
+        self.git_file_provider.detachSingleRepository(repository);
+        self.git_model.closeRepository(repository);
+    }
+
     fn deinitGit(self: *TerminalWorkbench) void {
         self.git_file_provider.detachRepository();
         self.scm.detachProvider();
@@ -5105,13 +5136,13 @@ pub const TerminalWorkbench = struct {
         // The Git filesystem provider implicitly opens repositories only when
         // there are no workspace folders (the native equivalent of an empty
         // editor window). Normal workspaces use their discovered repositories.
-        if (self.workspaceFolderPath() != null) return;
+        if (self.hosted_scm or self.workspaceFolderPath() != null) return;
         try self.openGitRepository(path);
     }
 
     fn captureGitResourceRepository(context: *anyopaque, path: []const u8) !?*@import("../extensions/git/src/model.zig").RepositoryOpenRequest {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.workspaceFolderPath() != null) return null;
+        if (self.hosted_scm or self.workspaceFolderPath() != null) return null;
         return self.git_model.captureRepositoryOpen(path, self.gitOpenOptions());
     }
 
@@ -5169,8 +5200,21 @@ pub const TerminalWorkbench = struct {
             self.requestFrame();
             return;
         }
+        try self.mountSCM(provider);
+        provider.watch(self.file_service_api) catch {};
+    }
+
+    /// SCM views exist independently of extension activation. Only the bundled
+    /// Git extension discovers and registers repositories in a hosted window.
+    pub fn initSCM(self: *TerminalWorkbench) !void {
+        self.hosted_scm = true;
+        try self.mountSCM(null);
+        self.scm.view_service.?.attachWindow(&self.window_events);
+    }
+
+    fn mountSCM(self: *TerminalWorkbench, provider: ?*repository_mod.Repository) !void {
         const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
-        try self.scm.attachProvider(provider.interface(), &quick_providers, .{
+        try self.scm.attachViews(.{
             .text_model_service = self.text_model_api,
             .activity_service = &self.activity_service,
             .statusbar_service = &self.statusbar,
@@ -5207,7 +5251,13 @@ pub const TerminalWorkbench = struct {
                 .focus_editor = scmFocusEditor,
             },
         });
-        self.scm.attachHistoryProvider(provider.interface(), self.theme_palette);
+        if (provider) |native| {
+            const quick = native.quickDiffProviders();
+            try self.scm.registerProvider(native.interface(), &quick);
+            self.scm.attachHistoryProvider(native.interface(), self.theme_palette);
+        } else if (self.theme_palette) |theme| {
+            self.scm.history.?.setThemeColors(theme);
+        }
         if (self.scm.changes) |view| {
             view.input_box.copy_support = &self.copy_support;
             try view.registerList(&self.lists);
@@ -5219,15 +5269,20 @@ pub const TerminalWorkbench = struct {
             try view.registerList(&self.lists);
         }
 
-        try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, provider.historyProvider() != null);
-
-        provider.watch(self.file_service_api) catch {};
+        try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, self.scm.history.?.provider != null);
         self.requestFrame();
     }
 
     /// Re-reads git status, the SCM rows, the quick-diff baselines, the
     /// branch/status entry and the activity badge.
     pub fn refreshGitStatus(self: *TerminalWorkbench) void {
+        if (self.hosted_scm) {
+            if (self.scm.view_service_api.?.activeRepository()) |entry| {
+                const provider = entry.repository.provider;
+                if (provider.refresh_fn) |refresh| refresh(provider.context);
+            }
+            return;
+        }
         for (self.git_model.repositories()) |provider| {
             provider.refresh() catch {};
             _ = provider.refreshHistoryRefs(true);
@@ -5327,7 +5382,11 @@ pub const TerminalWorkbench = struct {
         return self.git_commands.commandsFor(provider).openChange(resource);
     }
 
-    fn scmViewOpen(_: *anyopaque, resource: *scm_common.ISCMResource) !void {
+    fn scmViewOpen(context: *anyopaque, resource: *scm_common.ISCMResource) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (self.hosted_scm and std.mem.eql(u8, resource.resource_group.provider.provider_id, "git")) {
+            return self.git_commands.runResourceAction(.open_change, resource);
+        }
         try resource.open(false);
     }
 
@@ -7672,6 +7731,10 @@ fn statusFocusEditor(context: *anyopaque) void {
 fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.StatusbarCommand) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (statusbar_types.isTooltipCommand(command)) return;
+    if (command.json_arguments) |arguments| {
+        const host = self.providerCommandHost();
+        return host.execute(host.context, .{ .id = command.id, .arguments = arguments });
+    }
     _ = try self.commands.platform.execute(command.id);
 }
 

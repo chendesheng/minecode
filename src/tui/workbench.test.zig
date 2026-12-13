@@ -16471,6 +16471,56 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
     }
 }
 
+test "Workbench: git scm integration coalesces hosted registrations and cancels transient handles" {
+    const a = std.testing.allocator;
+    const window = try TestWindow.init(a, std.testing.io, &.{}, 100, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSCM();
+    const rpc = @import("../vs/workbench/services/extensions/common/rpcProtocol.zig");
+    const scm = @import("../vs/workbench/contrib/scm/common/scm.zig");
+    const Probe = struct {
+        events: usize = 0,
+        added: usize = 0,
+        removed: usize = 0,
+        fn notify(_: *anyopaque, _: []const u8, _: []const rpc.Arg) !void {}
+        fn changed(change: scm.VisibleRepositoryChange, self: *@This()) !void {
+            self.events += 1;
+            self.added += change.added.len;
+            self.removed += change.removed.len;
+        }
+    };
+    var probe: Probe = .{};
+    const listener = try wb.scm.view_service.?.on_did_change_visible_repositories.listenDisposable(&probe, Probe.changed);
+    defer listener.dispose();
+    var actor: @import("../vs/workbench/api/browser/mainThreadSCM.zig").MainThreadSCM = .{
+        .allocator = a,
+        .service = wb.scm.service_api.?.*,
+        .view_service = wb.scm.view_service_api.?.*,
+        .host = .{ .context = &probe, .notify = Probe.notify },
+    };
+    defer actor.deinit();
+    try actor.attach();
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    for (1..4) |id| {
+        _ = try actor.invoke("$registerSourceControl", &.{
+            .{ .json = .{ .integer = @intCast(id) } }, .{ .json = .null },
+            .{ .json = .{ .string = "fixture" } },     .{ .json = .{ .string = "Fixture" } },
+        }, scratch.allocator());
+    }
+    try std.testing.expectEqual(0, probe.events);
+    _ = try actor.invoke("$unregisterSourceControl", &.{.{ .json = .{ .integer = 2 } }}, scratch.allocator());
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+    try std.testing.expectEqual(1, probe.events);
+    try std.testing.expectEqual(2, probe.added);
+    try std.testing.expectEqual(0, probe.removed);
+    try std.testing.expectEqual(2, wb.scm.changes.?.items.count());
+    _ = try actor.invoke("$unregisterSourceControl", &.{.{ .json = .{ .integer = 1 } }}, scratch.allocator());
+    try std.testing.expectEqual(1, probe.removed);
+    try std.testing.expectEqual(1, wb.scm.changes.?.items.count());
+}
+
 test "Workbench: git scm integration discovers Git URI repositories in empty windows and multi-root workspaces" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -16603,6 +16653,26 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expect(scm_view_service.activeRepository().?.repository == first_scm);
         try std.testing.expectEqual(first_provider.interface().historyProvider(), wb.scm.history.?.provider);
         try std.testing.expectEqual(first_provider.count() + second_provider.count(), wb.scm.activity.?.count);
+
+        // Selecting one repository changes the tree and badge without
+        // unregistering either provider. Only visible groups have listeners.
+        const second_group = second_provider.interface().groups()[2];
+        const subscriptions = second_group.on_did_change_resources.listenerCount();
+        try std.testing.expect(subscriptions > 0);
+        try wb.setUserConfigurationValue("scm.repositories.selectionMode", .{ .string = "single" });
+        try std.testing.expectEqual(@as(usize, 2), wb.scm.service_api.?.repositoryCount());
+        try std.testing.expectEqual(@as(usize, 1), scm_view_service.visibleRepositories().len);
+        try std.testing.expectEqualStrings(first_scm.id, scm_view_service.visibleRepositories()[0].id);
+        try std.testing.expectEqual(subscriptions - 1, second_group.on_did_change_resources.listenerCount());
+        try std.testing.expectEqual(first_provider.count(), wb.scm.activity.?.count);
+        try wb.scm.view_service.?.setVisibleRepositories(&.{second_scm.*});
+        try std.testing.expect(scm_view_service.focusedRepository() == second_scm);
+        try std.testing.expectEqual(subscriptions, second_group.on_did_change_resources.listenerCount());
+        try std.testing.expectEqual(second_provider.count(), wb.scm.activity.?.count);
+        try wb.setUserConfigurationValue("scm.repositories.selectionMode", .{ .string = "multiple" });
+        try std.testing.expectEqual(@as(usize, 2), scm_view_service.visibleRepositories().len);
+        try std.testing.expectEqual(first_provider.count() + second_provider.count(), wb.scm.activity.?.count);
+        scm_view_service.focus(first_scm);
         try wb.editor_api.openEditor(paths[1], .{});
         try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
         try std.testing.expectEqual(second_provider, wb.git_model.repository.?);

@@ -2,8 +2,9 @@
 // src/vs/workbench/services/workspaces/common/workspaceTrust.ts.
 // Minecode currently initializes the local extension host with a trusted
 // workspace. Only the selected workspace roots and their canonical local
-// descendants inherit that trust. External roots do not receive a grant;
-// a persisted restricted-mode/trust-management UI is not yet ported.
+// descendants inherit that trust. MainThreadWorkspace handles explicit
+// grants for other local folders for the lifetime of the extension host.
+// Persistent trust management and restricted mode are not yet ported.
 const std = @import("std");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const WorkspaceContextService = @import("workspaceContextService.zig").WorkspaceContextService;

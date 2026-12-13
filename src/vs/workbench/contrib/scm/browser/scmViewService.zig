@@ -4,7 +4,9 @@
 // editor events feed observables, `latestChangedValue` picks the most recent
 // input, and the pinned observable overrides both. The native SCM registry
 // stays an event stream (`onDidAddRepository`/`onDidRemoveRepository`), and
-// repository visibility, sorting and persisted selection remain separate gaps.
+// the selection order determines visible repositories in discovery mode.
+// Terminal removal is delivered before borrowed provider pointers are freed.
+// Sorting by name/path and persisted selection remain separate gaps.
 //
 // Terminal adaptation: `ISCMViewService.on_did_change_active_repository` is a
 // port-only adapter for the TUI host, driven by an `autorun` over the portable
@@ -13,6 +15,7 @@ const std = @import("std");
 const scm = @import("../common/scm.zig");
 const editor_service = @import("../../../services/editor/common/editorService.zig");
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const events = @import("../../../../base/common/event.zig");
 const uri_util = @import("../../../../base/common/stdUri.zig");
 const observable = @import("../../../../base/common/observable.zig");
@@ -41,6 +44,11 @@ pub const SCMViewService = struct {
     allocator: std.mem.Allocator,
     scm_service: scm.ISCMService,
     editor_service: editor_service.IEditorService,
+    visible: std.ArrayList(scm.ISCMRepository) = .empty,
+    single_selection: bool = false,
+    visibility_task: dispatch.Task = .{},
+    pending_added: std.ArrayList(*scm.ISCMRepository) = .empty,
+    on_did_change_visible_repositories: events.Emitter(scm.VisibleRepositoryChange),
     focused_repository: ?*scm.ISCMRepository = null,
     editor_context: ?*EditorRepositoryContext = null,
     on_did_change_active_repository: events.Emitter(?scm.ActiveRepository),
@@ -64,6 +72,7 @@ pub const SCMViewService = struct {
             .editor_service = editors,
             .on_did_change_active_repository = .init(allocator),
             .on_did_focus_repository = .init(allocator),
+            .on_did_change_visible_repositories = .init(allocator),
             .focused_observable = undefined,
             .active_editor_observable = undefined,
             .active_editor_repository_observable = undefined,
@@ -74,6 +83,8 @@ pub const SCMViewService = struct {
         };
         errdefer {
             for (self.subscriptions) |subscription| if (subscription) |value| value.dispose();
+            self.visible.deinit(self.allocator);
+            self.on_did_change_visible_repositories.deinit();
             self.on_did_focus_repository.deinit();
             self.on_did_change_active_repository.deinit();
             allocator.destroy(self);
@@ -161,6 +172,8 @@ pub const SCMViewService = struct {
     }
 
     pub fn destroy(self: *SCMViewService) void {
+        self.visibility_task.detach();
+        self.pending_added.deinit(self.allocator);
         self.active_adapter.destroy();
         self.active_repository_observable.destroy();
         self.latest_repository_observable.destroy();
@@ -169,6 +182,8 @@ pub const SCMViewService = struct {
         self.active_editor_observable.destroy();
         self.focused_observable.destroy();
         for (self.subscriptions) |subscription| if (subscription) |value| value.dispose();
+        self.visible.deinit(self.allocator);
+        self.on_did_change_visible_repositories.deinit();
         self.on_did_focus_repository.deinit();
         self.on_did_change_active_repository.deinit();
         self.allocator.destroy(self);
@@ -179,11 +194,7 @@ pub const SCMViewService = struct {
     }
 
     pub fn activeRepository(self: *SCMViewService) ?scm.ActiveRepository {
-        const value = self.active_repository_observable.observable().get();
-        if (value == null) {
-            std.debug.print("SCMDBG active null repos={d} focused={?s}\n", .{ self.scm_service.repositories().len, if (self.focused_repository) |f| f.id else null });
-        }
-        return value;
+        return self.active_repository_observable.observable().get();
     }
 
     fn focusedValue(context: *SCMViewService, _: ?(?*scm.ISCMRepository)) anyerror!?*scm.ISCMRepository {
@@ -243,11 +254,116 @@ pub const SCMViewService = struct {
         }
     };
 
+    fn visibleRepositories(context: *anyopaque) []const scm.ISCMRepository {
+        const self: *SCMViewService = @ptrCast(@alignCast(context));
+        return self.visible.items;
+    }
+
+    fn indexOf(entries: []const scm.ISCMRepository, repository: *scm.ISCMRepository) ?usize {
+        for (entries, 0..) |entry, index| if (entry.context == repository.context) return index;
+        return null;
+    }
+
+    /// Event.debounce(onDidChangeRepositories, 0) in a hosted window.
+    /// Standalone callers without an event loop deliver events inline.
+    pub fn attachWindow(self: *SCMViewService, window: *dispatch.Queue) void {
+        self.visibility_task = .{ .queue = window, .context = self, .run = deliverChanges };
+    }
+
+    fn deliverChanges(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *SCMViewService = @ptrCast(@alignCast(context));
+        self.flushChanges(null) catch {};
+        return true;
+    }
+
+    fn flushChanges(self: *SCMViewService, removed: ?*scm.ISCMRepository) !void {
+        self.visibility_task.cancel();
+        var added = self.pending_added;
+        self.pending_added = .empty;
+        defer added.deinit(self.allocator);
+        var published = removed;
+        if (removed) |repository| {
+            if (std.mem.indexOfScalar(*scm.ISCMRepository, added.items, repository)) |index| {
+                _ = added.orderedRemove(index);
+                published = null;
+            }
+        }
+        try self.on_did_change_visible_repositories.fire(.{
+            .added = added.items,
+            .removed = if (published) |repository| &.{repository} else &.{},
+        });
+    }
+
+    pub fn setVisibleRepositories(self: *SCMViewService, selection: []const scm.ISCMRepository) !void {
+        if (self.pending_added.items.len > 0) try self.flushChanges(null);
+        const a = self.allocator;
+        var next: std.ArrayList(scm.ISCMRepository) = .empty;
+        defer next.deinit(a);
+        var added: std.ArrayList(*scm.ISCMRepository) = .empty;
+        defer added.deinit(a);
+        var removed: std.ArrayList(*scm.ISCMRepository) = .empty;
+        defer removed.deinit(a);
+        for (selection) |entry| {
+            const repository = self.scm_service.getRepository(entry.id) orelse continue;
+            if (repository.provider.is_hidden or indexOf(next.items, repository) != null) continue;
+            try next.append(a, repository.*);
+            if (indexOf(self.visible.items, repository) == null) try added.append(a, repository);
+            if (self.single_selection) break;
+        }
+        for (self.visible.items) |entry| {
+            const repository = self.scm_service.getRepository(entry.id) orelse continue;
+            if (indexOf(next.items, repository) == null) try removed.append(a, repository);
+        }
+        std.mem.swap(std.ArrayList(scm.ISCMRepository), &next, &self.visible);
+        if (added.items.len == 0 and removed.items.len == 0) return;
+        try self.on_did_change_visible_repositories.fire(.{ .added = added.items, .removed = removed.items });
+        if (self.focused_repository) |focused| {
+            if (indexOf(self.visible.items, focused) == null) {
+                if (self.firstRepository()) |first| self.focus(first) else {
+                    self.focused_repository = null;
+                    try self.on_did_focus_repository.fire(null);
+                }
+            }
+        }
+    }
+
+    pub fn setSingleSelection(self: *SCMViewService, single: bool) !void {
+        if (self.single_selection == single) return;
+        self.single_selection = single;
+        if (single and self.visible.items.len > 1) {
+            try self.setVisibleRepositories(self.visible.items[0..1]);
+        } else if (!single and self.scm_service.repositoryCount() > 1) {
+            try self.setVisibleRepositories(self.scm_service.repositories());
+        }
+    }
+
     fn onDidAddRepository(repository: *scm.ISCMRepository, self: *SCMViewService) !void {
-        if (self.focused_repository == null and !repository.provider.is_hidden) self.focus(repository);
+        if (repository.provider.is_hidden) return;
+        if (!self.single_selection or self.visible.items.len == 0) {
+            try self.visible.append(self.allocator, repository.*);
+            if (self.visibility_task.queue != null) {
+                try self.pending_added.append(self.allocator, repository);
+                self.visibility_task.post();
+            } else try self.on_did_change_visible_repositories.fire(.{ .added = &.{repository} });
+        }
+        if (self.focused_repository == null) self.focus(repository);
     }
 
     fn onDidRemoveRepository(repository: *scm.ISCMRepository, self: *SCMViewService) !void {
+        if (indexOf(self.visible.items, repository)) |index| {
+            _ = self.visible.orderedRemove(index);
+            if (self.visible.items.len == 0) {
+                for (self.scm_service.repositories()) |entry| {
+                    if (entry.provider.is_hidden) continue;
+                    const replacement = self.scm_service.getRepository(entry.id) orelse continue;
+                    try self.pending_added.append(self.allocator, replacement);
+                    try self.visible.append(self.allocator, entry);
+                    break;
+                }
+            }
+            // Flush removals before the registry frees the borrowed repository.
+            try self.flushChanges(repository);
+        }
         if (self.pinned_observable.get() == repository) self.pinned_observable.set(null, null, null);
         if (self.focused_repository == repository) {
             self.focused_repository = null;
@@ -269,7 +385,7 @@ pub const SCMViewService = struct {
     }
 
     fn firstRepository(self: *SCMViewService) ?*scm.ISCMRepository {
-        for (self.scm_service.repositories()) |repository| {
+        for (self.visible.items) |repository| {
             if (!repository.provider.is_hidden) return self.scm_service.getRepository(repository.id);
         }
         return null;
@@ -292,6 +408,8 @@ pub const SCMViewService = struct {
         return .{
             .context = self,
             .active_repository = self.observable(),
+            .visible_repositories_fn = visibleRepositories,
+            .on_did_change_visible_repositories = &self.on_did_change_visible_repositories,
             .focused_repository_fn = focusedRepositoryThunk,
             .focus_fn = focusThunk,
             .pin_active_repository_fn = pinActiveRepositoryThunk,

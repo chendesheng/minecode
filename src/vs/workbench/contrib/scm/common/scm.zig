@@ -19,6 +19,11 @@ const observable = @import("../../../../base/common/observable.zig");
 const history = @import("./history.zig");
 
 pub const Command = languages.Command;
+pub const ActionButton = struct {
+    command: Command,
+    enabled: bool,
+    secondary: []const []const Command,
+};
 /// Terminal projection of the Git commit dropdown / post-commit command.
 pub const CommitAction = enum { commit, amend, push, sync };
 /// Terminal action-button command projection; repository and post-commit
@@ -65,6 +70,7 @@ pub const ISCMResource = struct {
     /// Encoded resource URIs (including virtual Git snapshots).
     multi_diff_original_uri: ?[]const u8 = null,
     multi_diff_modified_uri: ?[]const u8 = null,
+    execute_command_fn: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     open_fn: ?*const fn (context: *anyopaque, preserve_focus: bool) anyerror!void = null,
 
     pub fn open(self: ISCMResource, preserve_focus: bool) !void {
@@ -115,6 +121,10 @@ pub const ISCMProvider = struct {
     // actionButton properties. The native provider owns the borrowed text.
     input_box_visible: ?bool = null,
     input_box_placeholder: ?[]const u8 = null,
+    action_button: ?observable.Observable(?*const ActionButton) = null,
+    accept_input_command: ?Command = null,
+    execute_command: ?*const fn (*anyopaque, Command) anyerror!void = null,
+    refresh_fn: ?*const fn (*anyopaque) void = null,
     branch_action: ?BranchAction = null,
     action_button_secondary_commands: []const []const CommitActionDescriptor = &.{},
     fresh_repository: bool = false,
@@ -176,6 +186,8 @@ pub const ISCMInput = struct {
     set_visible_fn: *const fn (context: *anyopaque, visible: bool) void,
     on_did_change: *Emitter(void),
 
+    on_did_change_visibility: ?*Emitter(bool) = null,
+
     pub fn value(self: ISCMInput) []const u8 {
         return self.value_fn(self.context);
     }
@@ -228,7 +240,15 @@ pub const ActiveRepository = struct {
 
 /// Observable active-repository and focus portions of upstream ISCMViewService.
 /// The native implementation delivers the corresponding change events.
+pub const VisibleRepositoryChange = struct {
+    added: []const *ISCMRepository = &.{},
+    removed: []const *ISCMRepository = &.{},
+};
+
 pub const ISCMViewService = struct {
+    visible_repositories_fn: ?*const fn (*anyopaque) []const ISCMRepository = null,
+    on_did_change_visible_repositories: ?*Emitter(VisibleRepositoryChange) = null,
+
     context: *anyopaque,
     /// Upstream `activeRepository` observable.
     active_repository: ?observable.Observable(?ActiveRepository) = null,
@@ -238,6 +258,11 @@ pub const ISCMViewService = struct {
     /// Port-only host adapter; portable consumers read `active_repository`.
     on_did_change_active_repository: *Emitter(?ActiveRepository),
     on_did_focus_repository: *Emitter(?*ISCMRepository),
+
+    pub fn visibleRepositories(self: ISCMViewService) []const ISCMRepository {
+        const get = self.visible_repositories_fn orelse return &.{};
+        return get(self.context);
+    }
 
     pub fn activeRepository(self: ISCMViewService) ?ActiveRepository {
         return if (self.active_repository) |value| value.get() else null;
