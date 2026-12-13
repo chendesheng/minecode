@@ -627,7 +627,6 @@ pub const TerminalWorkbench = struct {
     terminal_tabbed_view: terminal_panel.TerminalTabbedView = .{},
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
-    hosted_scm: bool = false,
     git_file_provider: @import("../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider,
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
     git_commands: @import("../extensions/git/src/commands.zig").CommandContribution,
@@ -809,16 +808,6 @@ pub const TerminalWorkbench = struct {
         self.model_service_api = self.text_model_resolver.modelService();
         self.git_file_provider = .init(allocator, &self.git_model, self.worker_io);
         errdefer self.git_file_provider.deinit();
-        self.git_file_provider.setRepositoryDiscovery(.{ .context = self, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
-        try self.git_file_provider.register(self.file_service_api, .{
-            .context = &self.text_model_resolver,
-            .is_open = struct {
-                fn isOpen(context: *anyopaque, path: []const u8) bool {
-                    const resolver: *@import("../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService = @ptrCast(@alignCast(context));
-                    return resolver.hasResolvedModel(.{ .scheme = "file", .path = .{ .raw = path } });
-                }
-            }.isOpen,
-        });
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
         errdefer self.user_keybindings.destroy();
         _ = try self.user_keybindings.on_did_change.listen(self, onUserKeybindingsChanged);
@@ -3240,7 +3229,6 @@ pub const TerminalWorkbench = struct {
                 .{ .context = self, .callback = reportWatcherMessage },
             );
         }
-        if (!self.hosted_scm) for (self.git_model.repositories()) |provider| provider.watch(self.file_service_api) catch {};
     }
 
     fn onWorkspaceFileChanges(event: @import("../vs/platform/files/common/files.zig").FileChangesEvent, self: *TerminalWorkbench) !void {
@@ -5077,8 +5065,7 @@ pub const TerminalWorkbench = struct {
 
     const git_bridge = @import("../vs/workbench/api/browser/mainThreadGitExtensionService.zig");
 
-    pub fn gitConsumer(self: *TerminalWorkbench) ?git_bridge.Consumer {
-        if (!self.hosted_scm) return null;
+    pub fn gitConsumer(self: *TerminalWorkbench) git_bridge.Consumer {
         return .{ .context = self, .update = acceptGitState, .close = closeHostedGit };
     }
 
@@ -5086,9 +5073,20 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const root = provider.root_path.?;
         const first = self.git_model.repositoryForRoot(root) == null;
-        const repository = try self.git_model.acceptRepositoryState(provider, state, self.gitOpenOptions());
+        const repository = try self.git_model.acceptRepositoryState(provider, state, .{
+            .io = self.io,
+            .configuration = self.configuration,
+            .context_keys = if (self.context_keys) |keys| keys.interface() else null,
+            .window = &self.window_events,
+            .host = .{ .context = self },
+            .on_disabled = gitDisabled,
+            .on_disabled_context = self,
+        });
         if (first) {
             errdefer self.git_model.closeRepository(repository);
+            const register = self.git_model.repositories().len == 1;
+            if (register) try self.registerGitFileSystem();
+            errdefer if (register) self.git_file_provider.unregister();
             try self.git_file_provider.attachRepository(repository, &self.window_events, self.host_api);
             errdefer self.git_file_provider.detachSingleRepository(repository);
             try onActiveScmRepositoryChanged(self.scm.view_service_api.?.activeRepository(), self);
@@ -5103,6 +5101,19 @@ pub const TerminalWorkbench = struct {
         const repository = self.git_model.repositoryForRoot(provider.root_path.?) orelse return;
         self.git_file_provider.detachSingleRepository(repository);
         self.git_model.closeRepository(repository);
+        if (self.git_model.repositories().len == 0) self.git_file_provider.unregister();
+    }
+
+    pub fn registerGitFileSystem(self: *TerminalWorkbench) !void {
+        try self.git_file_provider.register(self.file_service_api, .{
+            .context = &self.text_model_resolver,
+            .is_open = struct {
+                fn isOpen(context: *anyopaque, path: []const u8) bool {
+                    const resolver: *@import("../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService = @ptrCast(@alignCast(context));
+                    return resolver.hasResolvedModel(.{ .scheme = "file", .path = .{ .raw = path } });
+                }
+            }.isOpen,
+        });
     }
 
     fn deinitGit(self: *TerminalWorkbench) void {
@@ -5111,108 +5122,9 @@ pub const TerminalWorkbench = struct {
         self.git_model.deinit();
     }
 
-    /// Creates the git CLI/service, the SCM provider/view and the quick-diff
-    /// controller for the workspace folder. A missing git binary, a disabled
-    /// `git.enabled` or a non-repository leaves the editor untouched.
-    pub fn initGit(self: *TerminalWorkbench) !void {
-        try self.git_model.bindWorkspace(self.workspace, self.editor_api, .{ .context = self, .open_repository = scanGitRepository, .close_repository = closeGitRepository });
-        for (self.workspace.getWorkspace().folders.items) |folder| {
-            try self.openGitRepository(folder.resource);
-        }
-    }
-
-    /// Asynchronous startup counterpart of `initGit`: binds workspace folder
-    /// listeners and launches Git discovery/status on `worker_io` so startup
-    /// never blocks the first frame on Git CLI latency.
-    pub fn initGitAsync(self: *TerminalWorkbench) !void {
-        try self.git_model.bindWorkspace(self.workspace, self.editor_api, .{ .context = self, .open_repository = scanGitRepository, .close_repository = closeGitRepository });
-        for (self.workspace.getWorkspace().folders.items) |folder| {
-            try scanGitRepository(self, folder.resource);
-        }
-    }
-
-    fn discoverGitResourceRepository(context: *anyopaque, path: []const u8) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        // The Git filesystem provider implicitly opens repositories only when
-        // there are no workspace folders (the native equivalent of an empty
-        // editor window). Normal workspaces use their discovered repositories.
-        if (self.hosted_scm or self.workspaceFolderPath() != null) return;
-        try self.openGitRepository(path);
-    }
-
-    fn captureGitResourceRepository(context: *anyopaque, path: []const u8) !?*@import("../extensions/git/src/model.zig").RepositoryOpenRequest {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.hosted_scm or self.workspaceFolderPath() != null) return null;
-        return self.git_model.captureRepositoryOpen(path, self.gitOpenOptions());
-    }
-
-    fn publishGitResourceRepository(context: *anyopaque, request: *@import("../extensions/git/src/model.zig").RepositoryOpenRequest) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (try self.git_model.publishRepositoryOpen(request, self.gitOpenOptions())) |provider| try self.registerOpenedGitRepository(provider);
-    }
-
-    fn scanGitRepository(context: *anyopaque, root: []const u8) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.git_model.requestRepositoryOpen(root, self.gitOpenOptions(), .{ .context = self, .publish = publishGitResourceRepository });
-    }
-
-    fn closeGitRepository(context: *anyopaque, provider: *@import("../extensions/git/src/repository.zig").Repository) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.git_file_provider.detachSingleRepository(provider);
-        self.scm.unregisterProvider(provider.interface());
-        self.git_model.closeRepository(provider);
-    }
-
-    fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model.zig").Model.OpenOptions {
-        return .{
-            .io = self.io,
-            .configuration = self.configuration,
-            .context_keys = if (self.context_keys) |keys| keys.interface() else null,
-            .window = &self.window_events,
-            .host_service = self.host_api,
-            .host = .{ .context = self, .open_change = providerOpenChange },
-            .on_disabled = gitDisabled,
-            .on_disabled_context = self,
-            .scan_repository = scanGitRepository,
-            .notifications = self.notification_api,
-        };
-    }
-
-    fn openGitRepository(self: *TerminalWorkbench, root: []const u8) !void {
-        const provider = (try self.git_model.openRepository(root, self.gitOpenOptions())) orelse return;
-        try self.registerOpenedGitRepository(provider);
-    }
-
-    fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *@import("../extensions/git/src/repository.zig").Repository) !void {
-        const scm_api = try self.scm.ensureService();
-        if (scm_api.getRepository(provider.id) != null) return;
-        const first = self.scm.changes == null;
-        errdefer {
-            if (first) self.scm.detachProvider();
-            self.git_file_provider.detachSingleRepository(provider);
-            self.git_model.closeRepository(provider);
-        }
-        try self.git_file_provider.attachRepository(provider, &self.window_events, self.host_api);
-        const quick_providers = provider.quickDiffProviders();
-        if (!first) {
-            try self.scm.registerProvider(provider.interface(), &quick_providers);
-            provider.watch(self.file_service_api) catch {};
-            self.requestFrame();
-            return;
-        }
-        try self.mountSCM(provider);
-        provider.watch(self.file_service_api) catch {};
-    }
-
-    /// SCM views exist independently of extension activation. Only the bundled
-    /// Git extension discovers and registers repositories in a hosted window.
+    /// The workbench mounts the SCM views independently of provider availability.
+    /// Repositories arrive only through the extension host.
     pub fn initSCM(self: *TerminalWorkbench) !void {
-        self.hosted_scm = true;
-        try self.mountSCM(null);
-        self.scm.view_service.?.attachWindow(&self.window_events);
-    }
-
-    fn mountSCM(self: *TerminalWorkbench, provider: ?*repository_mod.Repository) !void {
         const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
         try self.scm.attachViews(.{
             .text_model_service = self.text_model_api,
@@ -5251,13 +5163,8 @@ pub const TerminalWorkbench = struct {
                 .focus_editor = scmFocusEditor,
             },
         });
-        if (provider) |native| {
-            const quick = native.quickDiffProviders();
-            try self.scm.registerProvider(native.interface(), &quick);
-            self.scm.attachHistoryProvider(native.interface(), self.theme_palette);
-        } else if (self.theme_palette) |theme| {
-            self.scm.history.?.setThemeColors(theme);
-        }
+        self.scm.view_service.?.attachWindow(&self.window_events);
+        if (self.theme_palette) |theme| self.scm.history.?.setThemeColors(theme);
         if (self.scm.changes) |view| {
             view.input_box.copy_support = &self.copy_support;
             try view.registerList(&self.lists);
@@ -5273,20 +5180,11 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
-    /// Re-reads git status, the SCM rows, the quick-diff baselines, the
-    /// branch/status entry and the activity badge.
     pub fn refreshGitStatus(self: *TerminalWorkbench) void {
-        if (self.hosted_scm) {
-            if (self.scm.view_service_api.?.activeRepository()) |entry| {
-                const provider = entry.repository.provider;
-                if (provider.refresh_fn) |refresh| refresh(provider.context);
-            }
-            return;
-        }
-        for (self.git_model.repositories()) |provider| {
-            provider.refresh() catch {};
-            _ = provider.refreshHistoryRefs(true);
-        }
+        const views = self.scm.view_service_api orelse return;
+        const entry = views.activeRepository() orelse return;
+        const provider = entry.repository.provider;
+        if (provider.refresh_fn) |refresh| refresh(provider.context);
     }
 
     /// Opens a diff between two refs of `path`. `working` uses the open buffer
@@ -5377,14 +5275,9 @@ pub const TerminalWorkbench = struct {
         self.setStatusHint("Source Control disabled: {s}", .{reason});
     }
 
-    fn providerOpenChange(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.git_commands.commandsFor(provider).openChange(resource);
-    }
-
     fn scmViewOpen(context: *anyopaque, resource: *scm_common.ISCMResource) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.hosted_scm and std.mem.eql(u8, resource.resource_group.provider.provider_id, "git")) {
+        if (resource.execute_command_fn != null and std.mem.eql(u8, resource.resource_group.provider.provider_id, "git")) {
             return self.git_commands.runResourceAction(.open_change, resource);
         }
         try resource.open(false);

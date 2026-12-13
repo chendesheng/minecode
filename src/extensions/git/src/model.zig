@@ -1,6 +1,6 @@
 // Port of the repository-opening lifecycle from
 // `vscode/extensions/git/src/model.ts`. Hosted windows receive repository
-// state from ExtHostGitExtension. Standalone fixtures can drive native
+// state from ExtHostGitExtension. Only test fixtures can drive native
 // discovery without starting an extension host.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -10,8 +10,6 @@ const Git = @import("git.zig").Git;
 const git = @import("git.zig");
 const repository_mod = @import("repository.zig");
 const Repository = repository_mod.Repository;
-const GitService = @import("../../../vs/workbench/contrib/git/browser/gitService.zig").GitService;
-const IGitExtensionDelegate = @import("../../../vs/workbench/contrib/git/common/gitService.zig").IGitExtensionDelegate;
 const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 const dispatch = @import("../../../vs/base/common/windowDispatch.zig");
 const WindowQueue = dispatch.Queue;
@@ -259,8 +257,6 @@ pub const GitResourceRead = struct {
 pub const Model = struct {
     allocator: Allocator,
     git: ?*Git = null,
-    git_delegate: ?*IGitExtensionDelegate = null,
-    git_service: ?*GitService = null,
     /// Initial selection for the current native SCM view. Ownership lives
     /// exclusively in open_repositories; each repository has a stable root.
     repository: ?*Repository = null,
@@ -658,19 +654,6 @@ pub const Model = struct {
     fn publishOpenedRepository(self: *Model, cli: *Git, root: []const u8, open_options: OpenOptions) !?*Repository {
         if (self.repositoryForRoot(root)) |provider| return provider;
         const concrete = cli.repositoryForRoot(root) orelse return null;
-        if (self.git_service == null) {
-            const service = try self.allocator.create(GitService);
-            errdefer self.allocator.destroy(service);
-            service.* = GitService.init(self.allocator);
-            errdefer service.deinit();
-            const delegate = try self.allocator.create(IGitExtensionDelegate);
-            errdefer self.allocator.destroy(delegate);
-            delegate.* = cli.interface();
-            _ = try service.setDelegate(delegate);
-            self.git_service = service;
-            self.git_delegate = delegate;
-        }
-
         const provider = try Repository.create(self.allocator, cli, concrete, root, open_options.host);
         errdefer provider.destroy();
         provider.setOperationObserver(.{ .context = self, .notify = operationStateChanged });
@@ -679,7 +662,7 @@ pub const Model = struct {
         try provider.setConfiguration(open_options.configuration);
         try self.open_repositories.append(self.allocator, provider);
         errdefer _ = self.open_repositories.pop();
-        try self.attachRepositoryScan(provider, open_options);
+        if (@import("builtin").is_test) try self.attachRepositoryScan(provider, open_options);
         if (self.repository == null) {
             self.repository = provider;
             self.git_root = provider.root;
@@ -960,11 +943,6 @@ pub const Model = struct {
         self.open_repositories.deinit(self.allocator);
         self.on_did_open_repository.deinit();
         self.on_did_close_repository.deinit();
-        if (self.git_service) |service| {
-            service.deinit();
-            self.allocator.destroy(service);
-        }
-        if (self.git_delegate) |delegate| self.allocator.destroy(delegate);
         if (self.git) |cli| cli.deinit();
         self.* = init(self.allocator);
     }

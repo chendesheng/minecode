@@ -1,8 +1,8 @@
 // Port of `vscode/extensions/git/src/repository.ts` (terminal SCM subset).
 //
 // With a bundled extension host, the command adapter borrows the extension's
-// ISCMProvider and receives state from MainThreadGitExtensionService. Only a
-// standalone window creates native groups, status and quick-diff registrations.
+// ISCMProvider and receives state from MainThreadGitExtensionService. Only test
+// fixtures supply their own groups, status and quick-diff registrations.
 //
 // Groups: `Merge Changes`, `Staged Changes`, `Changes` (working-tree changes
 // with untracked files mixed in, matching `git.untrackedChanges=mixed`).
@@ -54,7 +54,7 @@ pub const Host = struct {
     refresh: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
     /// Opens the change represented by `resource` (usually a diff tab).
-    open_change: *const fn (context: *anyopaque, provider: *Repository, resource: *GitScmResource) anyerror!void,
+    open_change: ?*const fn (context: *anyopaque, provider: *Repository, resource: *GitScmResource) anyerror!void = null,
 };
 
 // The extension host normally awaits Git subprocesses. Here the window owns
@@ -534,6 +534,7 @@ pub const Repository = struct {
     dot_git_watcher: ?files.FileWatch = null,
     upstream_watcher: ?files.FileWatch = null,
     dot_git: ?Git.DotGit = null,
+    operation_window: ?*dispatch.Queue = null,
     status_timer: dispatch.Task = .{},
     status_job: ?*StatusJob = null,
     refresh_after_status: bool = false,
@@ -549,6 +550,7 @@ pub const Repository = struct {
         root: []const u8,
         host: Host,
     ) !*Repository {
+        if (!builtin.is_test and host.scm_provider == null) return error.MissingScmProvider;
         const self = try allocator.create(Repository);
         errdefer allocator.destroy(self);
 
@@ -561,11 +563,6 @@ pub const Repository = struct {
         const name = std.fs.path.basename(std.mem.trimEnd(u8, root, "/\\"));
         const name_copy = if (name.len > 0) try allocator.dupe(u8, name) else try allocator.dupe(u8, root);
         errdefer allocator.free(name_copy);
-        const primary_id = try std.fmt.allocPrint(allocator, "git:{s}:working", .{root});
-        errdefer allocator.free(primary_id);
-        const secondary_id = try std.fmt.allocPrint(allocator, "git:{s}:staged", .{root});
-        errdefer allocator.free(secondary_id);
-
         self.* = .{
             .allocator = allocator,
             .git = git,
@@ -608,6 +605,26 @@ pub const Repository = struct {
             self.operation_queue.deinit();
             self.operations.deinit();
         }
+
+        if (builtin.is_test and host.scm_provider == null) try self.initFixtureProvider();
+        if (history_provider_mod.GitHistoryProvider.createWithSource(allocator, repository, host.scm_provider != null)) |history| {
+            if (git) |cli| history.attachGit(cli);
+            self.history = history;
+            if (host.scm_provider == null) self.history_provider_observable.set(history.interface(), null, null);
+        } else |_| {}
+
+        return self;
+    }
+
+    // Only the in-process test fixture creates groups, observables and quick
+    // diff providers. In the app these all belong to MainThreadSCM.
+    fn initFixtureProvider(self: *Repository) !void {
+        const allocator = self.allocator;
+        const root = self.root;
+        const primary_id = try std.fmt.allocPrint(allocator, "git:{s}:working", .{root});
+        errdefer allocator.free(primary_id);
+        const secondary_id = try std.fmt.allocPrint(allocator, "git:{s}:staged", .{root});
+        errdefer allocator.free(secondary_id);
 
         self.count_observable = try observableModule.ObservableValue(?usize, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.count", null), null, optionalCountEquals, null);
         errdefer self.count_observable.destroy();
@@ -655,11 +672,11 @@ pub const Repository = struct {
 
         self.base = .{
             .context = self,
-            .id = id,
+            .id = self.id,
             .provider_id = "git",
-            .label = label,
-            .name = name_copy,
-            .root_path = root_copy,
+            .label = self.label,
+            .name = self.name,
+            .root_path = self.root,
             .count = self.count_observable.observable(),
             .active_repository_name = self.active_repository_name_observable.observable(),
             .context_value = self.context_value_observable.observable(),
@@ -672,17 +689,10 @@ pub const Repository = struct {
             .dispose_fn = null,
         };
 
-        if (host.scm_provider == null) self.rebuild();
-
-        if (history_provider_mod.GitHistoryProvider.createWithSource(allocator, repository, host.scm_provider != null)) |history| {
-            if (git) |cli| history.attachGit(cli);
-            self.history = history;
-            self.history_provider_observable.set(history.interface(), null, null);
-        } else |_| {}
+        self.rebuild();
 
         self.primary_quick_diff = .init(self, primary_id);
         self.secondary_quick_diff = .init(self, secondary_id);
-        return self;
     }
 
     pub fn watch(self: *Repository, service: files.IFileService) !void {
@@ -727,7 +737,8 @@ pub const Repository = struct {
     }
 
     pub fn attachWindow(self: *Repository, window: *dispatch.Queue) void {
-        self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
+        self.operation_window = window;
+        if (builtin.is_test and self.host.scm_provider == null) self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
     }
 
     /// Mirrors upstream `Model`'s per-repository operation listener: the model
@@ -742,7 +753,7 @@ pub const Repository = struct {
     /// delegate. The handler is consumed on success.
     pub fn startOperation(self: *Repository, operation: operation_mod.Operation, request: OperationRequest, handler: OperationHandler) !void {
         if (self.git == null) return error.NoGit;
-        if (self.status_timer.detached) return error.RepositoryDisposed;
+        if (self.operation_window == null) return error.RepositoryDisposed;
         const queued = try QueuedOperation.create(self.allocator, operation, request, handler);
         if (self.operation_job != null) {
             errdefer queued.destroy(self.allocator);
@@ -759,7 +770,7 @@ pub const Repository = struct {
     fn beginOperation(self: *Repository, queued: *QueuedOperation) !void {
         try self.operations.start(queued.operation);
         errdefer self.operations.end(queued.operation);
-        const window = self.status_timer.queue orelse return error.WindowUnavailable;
+        const window = self.operation_window orelse return error.WindowUnavailable;
         const job = try OperationJob.create(self, queued, window);
         errdefer std.heap.page_allocator.destroy(job);
         job.future = window.io.concurrent(OperationJob.run, .{job}) catch return error.OperationStartFailed;
@@ -795,7 +806,7 @@ pub const Repository = struct {
         std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
         self.updateOperationUi();
-        if (!self.status_timer.detached) self.startNextOperation();
+        if (self.operation_window != null) self.startNextOperation();
         return true;
     }
 
@@ -843,11 +854,12 @@ pub const Repository = struct {
 
     fn updateOperationUi(self: *Repository) void {
         if (self.operation_observer) |observer| observer.notify(observer.context);
-        if (self.host.scm_provider == null) self.updateStatusBarCommands();
+        if (builtin.is_test and self.host.scm_provider == null) self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
     pub fn onFileChange(self: *Repository, path: []const u8) void {
+        if (self.host.scm_provider != null) return;
         if (self.configuration_service) |config| if (!config.getBool("git.autorefresh", true)) return;
         if (self.host.auto_refresh) |enabled| if (!enabled(self.host.context)) return;
         const ignore_case = @import("builtin").os.tag == .windows;
@@ -968,34 +980,13 @@ pub const Repository = struct {
         job.destroy();
     }
 
-    pub fn destroy(self: *Repository) void {
+    fn deinitFixtureProvider(self: *Repository) void {
         const allocator = self.allocator;
-        self.status_timer.detach();
-        if (self.status_timer.queue) |window| self.operation_completion_idle.waitUncancelable(window.io);
-        if (self.operation_job) |job| {
-            job.completion.detach();
-            job.cancellation.cancel();
-            job.future.await(job.io);
-            job.queued.handler.dispose(job.queued.handler.context);
-            job.queued.destroy(allocator);
-            std.heap.page_allocator.destroy(job);
-            self.operation_job = null;
-        }
         self.history_provider_observable.destroy();
         self.status_bar_commands_observable.destroy();
         self.context_value_observable.destroy();
         self.active_repository_name_observable.destroy();
         self.count_observable.destroy();
-        if (self.host_focus_listener) |listener| listener.dispose();
-        self.detachConfiguration();
-        self.cancelStatusJob();
-        if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
-        if (self.upstream_watcher) |w| w.dispose();
-        if (self.dot_git_watcher) |w| w.dispose();
-        if (self.root_watcher) |w| w.dispose();
-        if (self.dot_git) |dot| dot.deinit(allocator);
-        if (self.history) |history| history.destroy();
-        self.history = null;
         allocator.free(@constCast(self.primary_quick_diff.base.id));
         allocator.free(@constCast(self.secondary_quick_diff.base.id));
         for (&self.groups) |*group| {
@@ -1005,6 +996,35 @@ pub const Repository = struct {
             group.resources_changed.deinit();
             group.changed.deinit();
         }
+    }
+
+    pub fn destroy(self: *Repository) void {
+        const allocator = self.allocator;
+        self.status_timer.detach();
+        if (self.operation_window) |window| {
+            self.operation_window = null;
+            self.operation_completion_idle.waitUncancelable(window.io);
+        }
+        if (self.operation_job) |job| {
+            job.completion.detach();
+            job.cancellation.cancel();
+            job.future.await(job.io);
+            job.queued.handler.dispose(job.queued.handler.context);
+            job.queued.destroy(allocator);
+            std.heap.page_allocator.destroy(job);
+            self.operation_job = null;
+        }
+        if (self.host_focus_listener) |listener| listener.dispose();
+        if (builtin.is_test and self.host.scm_provider == null) self.deinitFixtureProvider();
+        self.detachConfiguration();
+        self.cancelStatusJob();
+        if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
+        if (self.upstream_watcher) |w| w.dispose();
+        if (self.dot_git_watcher) |w| w.dispose();
+        if (self.root_watcher) |w| w.dispose();
+        if (self.dot_git) |dot| dot.deinit(allocator);
+        if (self.history) |history| history.destroy();
+        self.history = null;
         self.on_resources.deinit();
         self.on_change.deinit();
         self.on_did_run_git_status.deinit();
@@ -1058,7 +1078,7 @@ pub const Repository = struct {
 
     fn applyConfiguration(self: *Repository) void {
         const config = self.configuration_service;
-        self.base.input_box_visible = if (config) |service| service.getBool("git.showCommitInput", true) else true;
+        if (self.host.scm_provider == null) self.base.input_box_visible = if (config) |service| service.getBool("git.showCommitInput", true) else true;
         var short_hash_length: usize = 7;
         if (config) |service| {
             if (service.getValue("git.commitShortHashLength", .{})) |value| {
@@ -1089,7 +1109,7 @@ pub const Repository = struct {
             }
         }
         self.branch_protection.update(protected_branches.items) catch {};
-        if (self.host.scm_provider == null) self.updateStatusBarCommands();
+        if (builtin.is_test and self.host.scm_provider == null) self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
@@ -1186,6 +1206,12 @@ pub const Repository = struct {
     }
 
     pub fn count(self: *const Repository) usize {
+        if (self.host.scm_provider) |provider| {
+            if (provider.countValue()) |n| return n;
+            var current: usize = 0;
+            for (provider.groups()) |group| current += group.resources().len;
+            return current;
+        }
         var total: usize = 0;
         for (&self.groups) |*group| total += group.resources.items.len;
         return total;
@@ -1526,7 +1552,8 @@ fn groupResources(context: *anyopaque) []const scm.ISCMResource {
 fn openResource(context: *anyopaque, preserve_focus: bool) anyerror!void {
     _ = preserve_focus;
     const resource: *GitScmResource = @ptrCast(@alignCast(context));
-    return resource.provider.host.open_change(
+    const open = resource.provider.host.open_change orelse return error.InvalidScmResource;
+    return open(
         resource.provider.host.context,
         resource.provider,
         resource,

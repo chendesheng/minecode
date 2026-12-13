@@ -10,6 +10,7 @@ fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
 }
 
 const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createWorkbenchHandle);
+const git_fixture = @import("gitTestFixture.zig");
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
 const cursorCell = @import("workbench.zig").cursorCell;
@@ -11665,7 +11666,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     const provider = workbench.git_model.repository.?;
     const resource = provider.groups[2].resources.items[0];
     try workbench.scm.changes.?.host.open_change(workbench.scm.changes.?.host.context, &resource.iface);
@@ -11794,7 +11795,7 @@ test "Workbench: git unstage selected ranges preserves other staged lines and th
     const workbench = window.workbench;
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     try workbench.openDiff(path, .head, .index);
     try pumpDiffForTests(workbench);
     const widget = workbench.activeTab().?.diff.?.widget;
@@ -11859,7 +11860,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.lifecycle.setPhase(.Restored);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
 
     try std.testing.expect(workbench.git_model.repository != null);
     try std.testing.expect(workbench.scm.changes != null);
@@ -12436,7 +12437,7 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     defer workbench_window.deinit();
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     _ = try workbench.showActivityById("scm");
     try workbench.layout.setSize(.sidebar, 40);
 
@@ -13244,7 +13245,7 @@ test "Git resource actions stage unstage and resolve discard confirmation agains
     const workbench = window.workbench;
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
     const host = workbench.scm.changes.?.host;
     try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
@@ -14449,7 +14450,7 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     const second = wb.activeTab().?.editor.model;
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     try wb.openDiff(first_path, .head, .working);
     try pumpDiffForTests(wb);
     const widget = wb.activeTab().?.diff.?.widget;
@@ -15078,7 +15079,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.lifecycle.setPhase(.Restored);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     const provider = workbench.git_model.repository.?;
     const entry = workbench.quick_diff.instance.?.entries.items[0];
     const primary = provider.quickDiffProviders()[0].id;
@@ -15282,7 +15283,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try wb.setUserSettingsPaths(&.{settings_path});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     try wb.enableLanguageFeatures();
     try wb.setUserConfigurationValue("diffEditor.codeLens", .{ .bool = true });
     const graph = wb.scm.history orelse return error.TestExpectedHistoryView;
@@ -15415,7 +15416,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try wb.setUserSettingsPaths(&.{settings_path});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     const changes = wb.scm.changes orelse return error.TestExpectedChangesView;
     changes.config.always_show_actions = true;
     var frame = try ui.Frame.init(allocator, 60, 20);
@@ -15744,7 +15745,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
         try wb.setUserSettingsPaths(&.{settings_path});
         try wb.initSidebar(root);
         pumpSidebarForTests(wb);
-        try wb.initGit();
+        try git_fixture.init(wb);
         try wb.commands.execute("git.viewChanges");
         for (0..6000) |_| {
             if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
@@ -15785,7 +15786,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     try wb.setUserSettingsPaths(&.{settings_path});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     for (0..6000) |_| {
         if (!multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -16202,7 +16203,7 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     try wb.setUserSettingsPaths(&.{settings_path});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     try wb.openPath(outside_path);
     const working = wb.activeTab().?.editor.document;
     try wb.activeTab().?.editor.insertText("unsaved ");
@@ -16281,7 +16282,7 @@ test "Workbench: git scm integration URI models distinguish missing and binary r
     try wb.setUserSettingsPaths(&.{settings});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
 
     const resolver = @import("../vs/editor/common/services/resolverService.zig");
     const git_uri = @import("../extensions/git/src/uri.zig");
@@ -16444,7 +16445,7 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
     try wb.setUserSettingsPaths(&.{settings});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    try wb.initGit();
+    try git_fixture.init(wb);
     const provider = wb.git_model.repository orelse return error.TestExpectedRepository;
     try std.testing.expectEqual(@as(usize, 2), provider.groups[0].resources.items.len);
     var arena = std.heap.ArenaAllocator.init(a);
@@ -16469,6 +16470,43 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
         try std.testing.expectEqualStrings("~1", original_params.ref);
         try std.testing.expectEqualStrings(stage, modified_params.ref);
     }
+}
+
+test "Workbench: git scm integration stays empty without the Git extension" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+    try tmp.dir.writeFile(io, .{ .sub_path = "note.txt", .data = "untracked" });
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const path = try std.fs.path.join(scratch.allocator(), &.{ root, "note.txt" });
+    const revision = try @import("../extensions/git/src/uri.zig").toGitUri(scratch.allocator(), path, "HEAD");
+    const window = try TestWindow.init(a, io, &.{}, 100, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSCM();
+    try std.testing.expect(!wb.file_service_api.hasProvider(revision));
+    try wb.setWorkspaceFolders(&.{root});
+    try wb.openPath(path);
+    wb.refreshGitStatus();
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+    try std.testing.expect(wb.scm.changes != null);
+    try std.testing.expectEqual(0, wb.scm.service_api.?.repositoryCount());
+    try std.testing.expectEqual(0, wb.git_model.repositories().len);
+    try std.testing.expect(wb.git_model.git == null);
+    const keys = try wb.ensureContextKeys();
+    const palette = @import("../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette;
+    for ([_][]const u8{ "git.checkout", "git.commit", "git.refresh", "git.sync", "git.viewChanges" }) |id| {
+        const item = wb.commands.menus.getMenuItemPtr(palette, id).?;
+        try std.testing.expect(!keys.contextMatchesRules(item.when));
+    }
+    try std.testing.expect(wb.git_model.workspace_binding == null);
+    try std.testing.expectEqual(0, wb.git_model.pending_repository_openings.items.len);
+    try std.testing.expect(!wb.file_service_api.hasProvider(revision));
 }
 
 test "Workbench: git scm integration coalesces hosted registrations and cancels transient handles" {
@@ -16567,8 +16605,9 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "all" });
         if (!empty_window) {
             try wb.setWorkspaceFolders(&roots);
-            try wb.initGit();
+            try git_fixture.init(wb);
         } else {
+            try git_fixture.enableUriDiscovery(wb);
             try std.testing.expectEqual(@as(usize, 0), wb.git_model.repositories().len);
             const Probe = struct {
                 calls: usize = 0,
@@ -16841,7 +16880,7 @@ test "Workbench: git scm integration excludes unchanged submodule trees and disc
         try wb.setUserSettingsPaths(&.{settings});
         try wb.setWorkspaceFolders(&.{root});
         try wb.setUserConfigurationValue("git.detectSubmodules", .{ .bool = detect });
-        try wb.initGit();
+        try git_fixture.init(wb);
         try std.testing.expectEqual(@as(usize, 1), wb.git_model.repositories().len);
         const parent = wb.git_model.repository.?;
         try std.testing.expectEqual(@as(usize, 1), parent.repository.stateRef().submodules.len);
@@ -16928,7 +16967,7 @@ test "Workbench: git scm integration discovers linked worktrees from status acco
         try wb.setWorkspaceFolders(&.{root});
         try wb.setUserConfigurationValue("git.detectWorktrees", .{ .bool = case.detect });
         try wb.setUserConfigurationValue("git.detectWorktreesLimit", .{ .integer = case.limit });
-        try wb.initGit();
+        try git_fixture.init(wb);
         try std.testing.expectEqual(@as(usize, 1), wb.git_model.repositories().len);
         const parent = wb.git_model.repository.?;
         const state = parent.repository.stateRef();
@@ -18186,7 +18225,7 @@ test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM 
     try expectLine(model, 2, "line 1");
 }
 
-test "Workbench: initGitAsync discovers repository without blocking and attaches SCM on dispatch" {
+test "Workbench: git scm integration fixture discovers repository without blocking and attaches SCM on dispatch" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -18208,7 +18247,7 @@ test "Workbench: initGitAsync discovers repository without blocking and attaches
     });
     defer workbench.deinit();
 
-    try workbench.initGitAsync();
+    try git_fixture.initAsync(workbench);
     const deadline = time_compat.milliTimestamp(io) + 10_000;
     while (workbench.git_model.repository == null and time_compat.milliTimestamp(io) < deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -18571,7 +18610,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
 
     const first = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(std.mem.indexOf(u8, first.item.text(), "main") != null);
@@ -18788,7 +18827,7 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(local_root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
     const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
@@ -18865,7 +18904,7 @@ test "Workbench: git sync pushes commits created outside the workbench from both
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(local_root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
     const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
@@ -18988,7 +19027,7 @@ test "Workbench: git sync waits for a silent slow push" {
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(local_root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
     const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
@@ -19067,7 +19106,7 @@ test "Workbench: git sync warns when the branch might have been rebased" {
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(local_root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
     var frame: std.Io.Writer.Allocating = .init(allocator);
@@ -19129,7 +19168,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
 
     const scm_repository = workbench.scm.service_api.?.repositories()[0];
 
@@ -19240,7 +19279,7 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.initGit();
+    try git_fixture.init(workbench);
     const keys = (try workbench.ensureContextKeys()).interface();
 
     const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
@@ -20990,7 +21029,7 @@ test "Workbench: shutdown disposes Quick Diff while the decorated editor is aliv
     try wb.lifecycle.setPhase(.Restored);
     try std.testing.expect(wb.quick_diff.instance != null);
     try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
-    try wb.initGit();
+    try git_fixture.init(wb);
     try std.testing.expect(editor.lineDecorationsWidth() > 0);
     wb.lifecycle.shutdown(.quit);
     try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());

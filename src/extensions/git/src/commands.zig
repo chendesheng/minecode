@@ -123,9 +123,10 @@ pub const Commands = struct {
             }
             return resource.open(false);
         }
+        // Only the in-process test provider supplies local resource objects.
+        if (!@import("builtin").is_test) return error.InvalidScmResource;
         const provider = host.resolve_repository(self.host.context, group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
-        // The extension host owns the row context. Resolve the command input
-        // by its group and resource instead of casting an RPC object.
+        if (provider.host.scm_provider != null or provider.interface() != group.provider) return error.InvalidScmResource;
         for (&provider.groups) |*candidate| {
             if (!std.mem.eql(u8, candidate.id, group.id)) continue;
             for (candidate.resources.items) |item| {
@@ -278,7 +279,12 @@ const Expr = @import("../../../vs/platform/contextkey/common/contextkey.zig").Ex
 const stageable_diff = Expr{ .Regex = .{ .key = "diffEditorOriginalUri", .source = "^git:.*%22ref%22%3A%22~%22%7D$", .flags = "" } };
 const stageable_quick_diff = Expr{ .Regex = .{ .key = "originalResource", .source = "^git:.*%22ref%22%3A%22%22%7D$", .flags = "" } };
 const git_enabled = Expr{ .Defined = "config.git.enabled" };
-const git_available = Expr{ .Not = "git.missing" };
+// The terminal command adapters are registered with the workbench. Wait for
+// the Git extension to publish gitOpenRepositoryCount (main.ts) before
+// exposing them, including in a window with no extension host.
+const git_activated = Expr{ .Defined = "gitOpenRepositoryCount" };
+const git_present = Expr{ .Not = "git.missing" };
+const git_available = Expr{ .And = @constCast(&[_]*const Expr{ &git_activated, &git_present }) };
 const git_repository_open = Expr{ .NotEquals = .{ .key = "gitOpenRepositoryCount", .value = .{ .string = "0" } } };
 const quick_diff_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &stageable_quick_diff }) };
 const not_operation = Expr{ .Not = "operationInProgress" };
@@ -1770,7 +1776,7 @@ pub const CommandContribution = struct {
         return null;
     }
 
-    // The standalone provider calls the extension's workingTree group "working".
+    // The test fixture calls the extension's workingTree group "working".
     fn matchesResourceGroup(actual: []const u8, requested: []const u8) bool {
         return std.mem.eql(u8, actual, requested) or
             (std.mem.eql(u8, requested, "working") and std.mem.eql(u8, actual, "workingTree"));
@@ -2051,7 +2057,7 @@ pub const CommandContribution = struct {
 
     fn actionDescriptor(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) platform_actions.Action2 {
         return .{
-            .command = .{ .id = id, .title = title, .category = "Source Control" },
+            .command = .{ .id = id, .title = title, .category = "Source Control", .precondition = &git_command_visible },
             .f1 = true,
             .context = self,
             .run_fn = struct {
@@ -2066,7 +2072,6 @@ pub const CommandContribution = struct {
     fn visibleActionDescriptor(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype) platform_actions.Action2 {
         var action = self.actionDescriptor(id, title, run, .{});
         action.command.category = "Git";
-        action.command.precondition = &git_command_visible;
         return action;
     }
 

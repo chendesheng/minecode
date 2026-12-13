@@ -644,8 +644,10 @@ and quick diff. Two handles can legitimately share a root. No registration
 is merged or transferred. `MainThreadGitExtensionService` consumes the Git
 extension's repository state and notifications for the terminal commands
 and history adapter. The adapter borrows the registered provider and never
-registers a second one. Standalone windows without the extension host use
-the native Git implementation.
+registers a second one. Without an active Git extension the workbench
+keeps the SCM views available for other providers and does no Git discovery.
+The read-only `git:` filesystem adapter is registered when the first
+extension-owned repository opens and released when the last one closes.
 
 History queries still use the terminal Git CLI worker with the extension's
 current refs and ref changes. Third-party history, artifact UI, source-control
@@ -1918,9 +1920,9 @@ in [terminal-ui.md](terminal-ui.md).
   detach listeners and retire rows synchronously before Zig releases borrowed
   provider or group pointers. Selection persistence and name/path sorting
   of repositories remain unported.
-  The standalone Git model in `src/extensions/git/src/model.zig` handles
-  discovery, watches and status only without a host. Its CLI delegate uses
-  an explicit working directory, bounded output and command deadlines.
+  Only the test and benchmark fixture in `src/tui/gitTestFixture.zig` can
+  start in-process Git discovery and register a local provider. The app's
+  command and history adapters require an extension-owned repository.
   The SCM contribution (`scm.contribution.zig`) owns
   the Changes/Graph views, SCM service and quick-diff controllers. The SCM sidebar
   (`src/vs/workbench/contrib/scm/browser/scmViewPane.zig`) ports the Changes
@@ -1958,7 +1960,7 @@ in [terminal-ui.md](terminal-ui.md).
   validation/history, hover tooltips, multi-selection, the tree filter/find,
   drag/drop and auto-reveal. The status bar is projected from the active
   provider's `statusBarCommands`. Hosted commands retain the extension's
-  arguments. The standalone provider uses `src/extensions/git/src/statusbar.zig`.
+  arguments.
   A checkout entry (`⎇ branch` plus `*`/`+`/`!`
   markers, or tag/commit glyphs) opens the branch/tag quick pick
   (`git.checkout`), and a sync/publish entry (`↻`/`⇧`, with
@@ -1982,9 +1984,8 @@ in [terminal-ui.md](terminal-ui.md).
   `status.scm.1`, ... and re-reads them when the active provider's metadata
   changes; with more than one repository it also renders `▣ <provider>`
   (`▣*` when pinned), whose `scm.setActiveProvider` picker pins Auto or a
-  repository. Terminal adaptations: codicons are single-cell glyphs, command
-  arguments and source-control handles are not carried (commands target the
-  active repository), the checkout picker keeps its command rows above the
+  repository. Codicons are single-cell glyphs. The terminal checkout picker
+  keeps its command rows above the
   filtered refs instead of moving them below, and Force Checkout deletes
   untracked files without a trash step. Blocking Git work does not run on the
   window thread: `Repository` owns the ported `operation.zig`
@@ -4164,8 +4165,7 @@ result operand. The three source files are read-only. See
 
 The Git repository and Source Control features use the same observable
 library. `IGitRepository.state` is an observable over a retired
-state-generation slot, and the active implementation (standalone Git or
-extension-host `MainThreadSCM`) owns the upstream provider observables for
+state-generation slot, and `MainThreadSCM` owns the provider observables for
 count, context value, active repository name,
 status-bar commands and history provider. The native history provider owns
 the current/remote/base ref and ref-delta observables and publishes the current

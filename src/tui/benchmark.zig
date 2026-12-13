@@ -14,6 +14,7 @@
 //! structural checks (viewport tokenization, unattached model) assert.
 
 const editor_all = @import("../vs/editor/editor.all.zig");
+const git_fixture = @import("gitTestFixture.zig");
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
 const std = @import("std");
@@ -941,7 +942,7 @@ fn benchmarkGitDiffAllocationProfile(code: bool) !void {
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             if (wb.sidebar.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
-        try wb.initGit();
+        try git_fixture.init(wb);
         try wb.setUserConfigurationValue("diffEditor.renderSideBySide", .{ .bool = true });
         try wb.setUserConfigurationValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = false });
         try wb.setUserConfigurationValue("diffEditor.hideUnchangedRegions.enabled", .{ .bool = false });
@@ -1015,7 +1016,7 @@ test "benchmark: native Git diff editor open, scroll, input and refresh" {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         if (wb.sidebar.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    try wb.initGit();
+    try git_fixture.init(wb);
     try wb.setUserConfigurationValue("diffEditor.renderSideBySide", .{ .bool = true });
     try wb.setUserConfigurationValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = false });
     try wb.setUserConfigurationValue("diffEditor.hideUnchangedRegions.enabled", .{ .bool = false });
@@ -1257,8 +1258,8 @@ test "benchmark: startup" {
         counter.report("startup-workbench-and-open", t_wb);
 
         const t_git = counter.snapshot();
-        workbench.initGitAsync() catch {};
-        counter.report("startup-git-kickoff", t_git);
+        try workbench.initSCM();
+        counter.report("startup-scm", t_git);
 
         const t_frame = counter.snapshot();
         var out: std.Io.Writer.Allocating = .init(allocator);

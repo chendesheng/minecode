@@ -141,10 +141,15 @@ pub const GitFileSystemProvider = struct {
         self.clearCache();
     }
 
-    pub fn deinit(self: *GitFileSystemProvider) void {
+    pub fn unregister(self: *GitFileSystemProvider) void {
         self.detachRepository();
         if (self.registration) |registration| registration.dispose();
         self.registration = null;
+        self.open_documents = null;
+    }
+
+    pub fn deinit(self: *GitFileSystemProvider) void {
+        self.unregister();
         self.listeners.deinit(self.allocator);
         self.cache.deinit(self.allocator);
         self.repository_bindings.deinit(self.allocator);
@@ -294,7 +299,7 @@ pub const GitFileSystemProvider = struct {
         defer arena.deinit();
         const params = try @import("uri.zig").fromGitUri(arena.allocator(), resource);
         const repository = if (params.submoduleOf) |parent| self.model.repositoryForRoot(parent) else self.model.getRepository(params.path);
-        if (repository == null) if (self.repository_discovery) |discovery| {
+        if (@import("builtin").is_test and repository == null) if (self.repository_discovery) |discovery| {
             if (try discovery.capture(discovery.context, params.submoduleOf orelse params.path)) |request| {
                 return DiscoveringRead.create(self, request, resource, params.path);
             }
@@ -370,7 +375,7 @@ pub const GitFileSystemProvider = struct {
 
     fn statUri(context: *anyopaque, resource: std.Uri) files.FileSystemProviderError!files.IStat {
         const self: *GitFileSystemProvider = @ptrCast(@alignCast(context));
-        self.getOrOpenRepository(resource) catch |err| return mapError(err);
+        if (@import("builtin").is_test) self.getOrOpenRepository(resource) catch |err| return mapError(err);
         const request = self.model.captureGitResource(self.io, resource) catch |err| return mapError(err);
         defer request.destroy();
         const size = request.stat(self.allocator) catch |err| return mapError(err);

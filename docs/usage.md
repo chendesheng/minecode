@@ -358,8 +358,9 @@ In the Multi Diff Editor, hover over a file or focus its header or text to
 show **Open File**. For live Git changes, **Stage Changes** (`+`) or
 **Unstage Changes** (`−`) acts on the file named in that header.
 
-The bundled `vscode.git` extension discovers repositories in a folder
-window. Open the folder to see Source Control and Git gutter markers.
+Git Source Control requires the Node extension host and the bundled
+`vscode.git` extension. Without them, the editor skips Git discovery.
+Open a folder to see its repositories and Git gutter markers.
 When you open a file without a workspace, Git can ask you to trust its
 folder. Approval lasts for this extension host session. The repository
 stays hidden in a single-file window. In a workspace with multiple

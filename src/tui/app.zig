@@ -1075,6 +1075,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
 
     // Git contributes `operationInProgress` and other command preconditions.
     _ = workbench.ensureContextKeys() catch {};
+    if (!args.pager) try workbench.initSCM();
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     if (workbench.activeTab()) |active| {
         try active.ensureControllers();
@@ -1140,14 +1141,6 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     const host_script_path = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
     defer allocator.free(host_script_path);
     const host_bundle_exists = if (std.Io.Dir.cwd().access(io, host_script_path, .{})) |_| true else |_| false;
-
-    if (!args.pager) {
-        // A standalone build without a Node runtime uses the compiled Git
-        // extension. A hosted window never starts that second discovery path.
-        if (!host_bundle_exists or profile.user_data_dir == null) {
-            workbench.initGitAsync() catch {};
-        } else try workbench.initSCM();
-    }
 
     if (args.pager) {
         // The built-in modal runtimes above own pager input. No Node host.
