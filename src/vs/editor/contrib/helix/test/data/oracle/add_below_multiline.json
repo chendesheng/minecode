@@ -1,0 +1,66 @@
+{
+  "case": "add_below_multiline",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "x",
+    "x",
+    "]",
+    "<Space>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "one\ntwo\nthree"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            2,
+            4
+          ],
+          "cursors": [
+            [
+              2,
+              4
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                3,
+                1
+              ]
+            }
+          ],
+          "text": "one\ntwo\n\nthree"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

@@ -1,0 +1,65 @@
+{
+  "case": "select_reverse_on_line_break",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "x",
+    "<A-;>",
+    "X"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          4
+        ],
+        "text": "abc\ndef\nghi\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            1
+          ],
+          "cursors": [
+            [
+              1,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                2,
+                1
+              ],
+              "head": [
+                1,
+                1
+              ]
+            }
+          ],
+          "text": "abc\ndef\nghi\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

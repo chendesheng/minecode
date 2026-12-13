@@ -11,12 +11,34 @@
 // - sticky position mapping through one content-change batch
 //   (`ChangeSet::update_positions` with `Assoc::BeforeSticky`/`AfterSticky`)
 //
-// Positions are UTF-8 byte offsets into the whole document text. The engine
-// converts editor `Position`s at its boundary; offsets keep the Helix rules
-// independent of the editor's line/column model.
+// Range positions are UTF-8 byte offsets into the whole document text.
+// Line queries use the editor's one-based ordered selection endpoints so
+// they can resolve a trailing line break without reading the document.
 
 const std = @import("std");
 const grapheme = @import("../../../../base/common/graphemeBreak.zig");
+const Selection = @import("../../../common/core/selection.zig").Selection;
+
+pub const LineRange = struct { first: usize, last: usize };
+
+/// Line of Helix's prev_grapheme_boundary(range.to()). In model coordinates
+/// only column 1 crosses a line boundary, for both LF and CRLF. Open below
+/// uses this even at an empty point at EOF.
+pub fn lineBeforeEnd(selection: Selection) usize {
+    return if (selection.endColumn == 1 and selection.endLineNumber > 1)
+        selection.endLineNumber - 1
+    else
+        selection.endLineNumber;
+}
+
+/// Helix Range::line_range, in one-based editor lines. An empty selection
+/// stays on its own line. Selection's start/end are ordered in both directions.
+pub fn lineRange(selection: Selection) LineRange {
+    return .{
+        .first = selection.startLineNumber,
+        .last = @max(selection.startLineNumber, lineBeforeEnd(selection)),
+    };
+}
 
 pub const Range = struct {
     anchor: usize,
@@ -59,6 +81,10 @@ pub const Change = struct {
     start: usize,
     end: usize,
     inserted_len: usize,
+
+    pub fn lessThan(_: void, a: Change, b: Change) bool {
+        return a.start < b.start;
+    }
 };
 
 /// Helix `prev_grapheme_boundary`.

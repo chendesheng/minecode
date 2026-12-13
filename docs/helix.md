@@ -171,13 +171,15 @@ Changes:
   mode followed by the typed insert text (including `c`, `a`, `A` and
   `o`/`O`), and honors a count; `u`/`U` undo/redo; `Ctrl-R` is a TUI redo
   alias. `a` on the final grapheme appends a line ending before entering
-  insert mode, matching the reference.
+  insert mode, matching the reference. A selected line break belongs to the
+  line it ends. With the cursor on the break after line 1, `o` opens line 2.
 - `>`/`<` indent/outdent selected lines using the active editor model's
   indentation settings, mapping the original ranges through the edits and
   returning to normal mode. `=` runs format selection through the command service.
 - `J` joins lines inside the selections and strips a matching line-comment
-  token from the joined lines using the active language configuration;
-  `Alt-J` joins and selects the inserted space.
+  token from the joined lines using the active language configuration.
+  `J` maps the original selections through the join. `Alt-J` selects each
+  inserted space.
 - `Ctrl-a`/`Ctrl-x` increment/decrement a number when the whole selection is
   that number; surrounding text makes the command a no-op like the reference.
   Decimal, `0x`/`0o`/`0b` integers, `_` separators, zero padding, signs and

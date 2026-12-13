@@ -1,0 +1,78 @@
+{
+  "case": "join_space_trailing",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "%",
+    "<A-J>"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "aaa   \n\nbb  \n\nc "
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            7
+          ],
+          "cursors": [
+            [
+              1,
+              7
+            ],
+            [
+              1,
+              12
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 2,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                7
+              ],
+              "head": [
+                1,
+                8
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                12
+              ],
+              "head": [
+                1,
+                13
+              ]
+            }
+          ],
+          "text": "aaa    bb   c "
+        }
+      ]
+    }
+  ],
+  "width": 60
+}
