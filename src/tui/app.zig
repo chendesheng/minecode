@@ -1216,8 +1216,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer if (wait_invocation != null) wait_window.deinit();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
-    if (workbench.activeTab()) |active| try active.view.refresh();
-    try terminal_host.render();
+    try renderFirstFrame(&terminal_host);
     infoLog(log_service, "startup: first-frame={d}ms active-editor-wraps={d}", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
         if (workbench.activeTab()) |active| active.editor.view_lines.rebuildAllCount() else 0,
@@ -1291,6 +1290,40 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
             try terminal_host.render();
         }
     }
+}
+
+fn renderFirstFrame(host: *TerminalHostLoop) !void {
+    // Use the same pane dispatch as later frames. A registered pane owns
+    // its surface and has no mounted text view.
+    if (host.workbench.activeTab()) |active| try active.refresh();
+    try host.render();
+}
+
+test "app: first frame renders an SVG image preview without a mounted text view" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "badge.svg",
+        .data = "<svg width='24' height='16'><rect width='24' height='16' fill='green'/></svg>",
+    });
+    var path: [Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "badge.svg", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
+    terminal_workbench.setCellPixelSize(workbench, 8, 16);
+    try std.testing.expect(workbench.activeTab().?.isImage());
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
+    defer host.deinit();
+    try renderFirstFrame(&host);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
 }
 
 fn recoverWorkingCopies(workbench: *Workbench, backups: *BackupService, registry: *EditorFactoryRegistry) !void {
