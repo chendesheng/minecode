@@ -53,6 +53,8 @@ pub const ITextEditor = struct {
     apply_edits_fn: *const fn (context: *anyopaque, edits: []const ITextEdit, cursors: []const Position) anyerror!void,
     insert_text_fn: *const fn (context: *anyopaque, text: []const u8) anyerror!void,
     newline_fn: *const fn (context: *anyopaque) anyerror!void,
+    insert_line_before_fn: *const fn (context: *anyopaque) anyerror!void,
+    insert_line_after_fn: *const fn (context: *anyopaque) anyerror!void,
     insert_tab_fn: *const fn (context: *anyopaque) anyerror!void,
     outdent_fn: *const fn (context: *anyopaque) anyerror!void,
     indent_lines_fn: *const fn (context: *anyopaque) anyerror!void,
@@ -132,6 +134,12 @@ pub const ITextEditor = struct {
     }
     pub fn newline(self: ITextEditor) !void {
         return self.newline_fn(self.context);
+    }
+    pub fn insertLineBefore(self: ITextEditor) !void {
+        return self.insert_line_before_fn(self.context);
+    }
+    pub fn insertLineAfter(self: ITextEditor) !void {
+        return self.insert_line_after_fn(self.context);
     }
     pub fn insertTab(self: ITextEditor) !void {
         return self.insert_tab_fn(self.context);
@@ -283,6 +291,8 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .apply_edits_fn = editorApplyEdits,
         .insert_text_fn = editorInsertText,
         .newline_fn = editorNewline,
+        .insert_line_before_fn = editorInsertLineBefore,
+        .insert_line_after_fn = editorInsertLineAfter,
         .insert_tab_fn = editorInsertTab,
         .outdent_fn = editorOutdent,
         .indent_lines_fn = editorIndentLines,
@@ -378,6 +388,14 @@ fn editorInsertText(context: *anyopaque, text: []const u8) anyerror!void {
 
 fn editorNewline(context: *anyopaque) anyerror!void {
     return editorFrom(context).newline();
+}
+
+fn editorInsertLineBefore(context: *anyopaque) anyerror!void {
+    return editorFrom(context).insertLineBefore();
+}
+
+fn editorInsertLineAfter(context: *anyopaque) anyerror!void {
+    return editorFrom(context).insertLineAfter();
 }
 
 fn editorInsertTab(context: *anyopaque) anyerror!void {

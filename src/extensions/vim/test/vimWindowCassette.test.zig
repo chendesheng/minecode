@@ -1,4 +1,5 @@
-// Replays Vim split/buffer cassettes through the real terminal workbench.
+// Replays named Vim buffers through the terminal workbench. The Neovim
+// recorder joins buffer lines with LF, including for files read as CRLF.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -12,7 +13,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
     return struct {
         const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
 
-        test "Vim window cassettes: splits and buffer switches" {
+        test "Vim window cassettes: editing, splits and buffer switches" {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
             for (cassettes.files) |file| {

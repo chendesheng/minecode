@@ -1,0 +1,57 @@
+{
+  "case": "vim_open_below_blank_run",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "modal.ts",
+        "text": "const x = \"\u732b\";\n\n\n42",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 0
+  },
+  "keys": [
+    "j",
+    "j",
+    "o",
+    "1",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "name": "modal.ts",
+          "text": "const x = \"\u732b\";\n\n\n1\n42",
+          "cursor": [
+            4,
+            1
+          ]
+        }
+      ],
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "modal.ts"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
+    }
+  ],
+  "kind": "workbench"
+}

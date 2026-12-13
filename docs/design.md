@@ -398,6 +398,11 @@ separator when available and the preceding separator at EOF. This keeps
 the register contents consistent when the file lacks a trailing newline.
 Normal-mode numeric edits follow Neovim's default `nrformats=bin,hex`.
 
+Vim `O` and `o` call the editor's insert-line-before and insert-line-after
+operations. The editor positions the cursor on the new line and applies the
+language's indentation rules. On Escape, the cursor backs up one character
+within the current line and stays put at column one.
+
 Neovim's Visual anchor and active cursor are inclusive. The Vim engine
 keeps these endpoints across motions, searches and `gv`, then projects
 them into directed, half-open `Selection` values. Character selections

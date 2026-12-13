@@ -1,0 +1,55 @@
+{
+  "case": "vim_open_below_utf8_no_eol",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "modal.json",
+        "text": "\"\u732b\ud83d\ude00\"",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 0
+  },
+  "keys": [
+    "o",
+    "1",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "name": "modal.json",
+          "text": "\"\u732b\ud83d\ude00\"\n1",
+          "cursor": [
+            2,
+            1
+          ]
+        }
+      ],
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "modal.json"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
+    }
+  ],
+  "kind": "workbench"
+}

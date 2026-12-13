@@ -1,0 +1,57 @@
+{
+  "case": "vim_open_below_blank_undo",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "modal.jsonc",
+        "text": "{}\n\n[]",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 0
+  },
+  "keys": [
+    "j",
+    "o",
+    "0",
+    "<Esc>",
+    "u"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "name": "modal.jsonc",
+          "text": "{}\n\n[]",
+          "cursor": [
+            2,
+            1
+          ]
+        }
+      ],
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "modal.jsonc"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
+    }
+  ],
+  "kind": "workbench"
+}

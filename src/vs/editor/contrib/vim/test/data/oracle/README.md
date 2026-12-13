@@ -23,6 +23,10 @@ The editor corpus covers UTF-8 documents and a single seeded cursor.
 Replay asserts text, mode, cursor and viewport scroll. Paste results
 exercise the contents of registers.
 
+The `open_above_empty_last_line` and `open_below_empty_last_line` cases
+seed the last empty row directly in the editor. `open_below_escape_at_eof`
+checks that Escape leaves the cursor on the new row at column one.
+
 ## Visual checkpoints
 
 Final modes `visual`, `visual_line` and `visual_block` record Neovim's
@@ -65,11 +69,15 @@ window layout or the fold UI.
 
 ## Workbench cases
 
-Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
-files, replay through the terminal workbench, and assert the active document,
-every buffer's text, and the `layout` record: split orientation, spatial
+Cases with `kind: "workbench"` seed one or more named files and replay
+through the terminal workbench. They check the active document and cursor,
+every buffer's text, and the `layout` record with split orientation, spatial
 group order, per-group tab order and active tab. They use the same buffer-array
 schema as the editor cases and run as part of the full `zig build test` suite
 plus the focused `zig build test-window-cassettes` lane (the per-engine oracle
 lanes replay only `kind: "editor"`). They are recorded by the same
 `record_nvim.py --all` invocation.
+
+The single-file cases exercise `o`, `O`, Enter, Escape and undo in JSON,
+JSONC and TypeScript. Neovim reads CRLF files as lines and the recorder
+joins those lines with LF. The replay compares the same representation.

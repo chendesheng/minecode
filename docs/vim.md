@@ -226,7 +226,8 @@ map selected scenarios to Zed's Vim recordings. Every editor cassette also
 records `height` and the viewport `scroll.top_line`/`scroll.left` (captured
 from `winsaveview()` after a redraw), and the replay asserts them.
 
-Workbench cases cover vertical splits and buffer switching
+Workbench cases cover opening and splitting lines in named JSON, JSONC and
+TypeScript files, vertical splits and buffer switching
 (`:vsp`, `C-w` navigation, `:bn`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Vim
 extension active. Besides text/cursor, they assert split orientation, spatial

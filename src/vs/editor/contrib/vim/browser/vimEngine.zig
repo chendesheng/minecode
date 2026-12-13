@@ -1588,12 +1588,12 @@ pub const VimEngine = struct {
         const cursor = self.editor.cursorPosition();
         try self.rememberLine(cursor.lineNumber);
         self.editor.beginUndoGroup();
+        errdefer self.editor.endUndoGroup();
         if (above) {
-            try self.editor.setCursor(Position.init(cursor.lineNumber, 1));
+            try self.editor.insertLineBefore();
         } else {
-            try self.editor.setCursor(self.lineEndPosition(cursor.lineNumber, false));
+            try self.editor.insertLineAfter();
         }
-        try self.editor.newline();
         self.insert_group = true;
         self.mode = .insert;
         self.resetPending();
@@ -1603,24 +1603,18 @@ pub const VimEngine = struct {
         if (self.mode == .insert) self.editor.cancelEditorSuggestions();
         if (self.mode == .replace) self.clearReplaceUndo();
         self.last_insert_position = self.editor.cursorPosition();
-        if (self.block_insert) {
-            self.block_insert = false;
-            if (self.insert_group) {
-                self.editor.endUndoGroup();
-                self.insert_group = false;
-            }
-            self.mode = .normal;
-            const first = self.editor.getSelection().getPosition();
-            try self.editor.setSelections(&[_]Selection{Selection.init(first.lineNumber, first.column, first.lineNumber, first.column)});
-            try self.moveLeft(1, false);
-            return;
-        }
         if (self.insert_group) {
             self.editor.endUndoGroup();
             self.insert_group = false;
         }
         self.mode = .normal;
-        try self.moveLeft(1, false);
+        if (self.block_insert) {
+            self.block_insert = false;
+            const first = self.editor.getSelection().getPosition();
+            try self.editor.setSelections(&[_]Selection{Selection.init(first.lineNumber, first.column, first.lineNumber, first.column)});
+        }
+        // Neovim ins_esc backs up only when there is a character to the left.
+        try self.moveLeftOnLine(1, false);
     }
 
     fn handleInsert(self: *VimEngine, event: *const KeyInputEvent) !bool {

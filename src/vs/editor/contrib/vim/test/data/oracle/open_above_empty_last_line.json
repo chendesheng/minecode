@@ -1,0 +1,47 @@
+{
+  "case": "open_above_empty_last_line",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "width": 60,
+  "height": 12,
+  "seed": {
+    "buffers": [
+      {
+        "text": "x\n",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 0
+  },
+  "keys": [
+    "G",
+    "O",
+    "X",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "x\nX\n",
+          "cursor": [
+            2,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "kind": "editor"
+}
