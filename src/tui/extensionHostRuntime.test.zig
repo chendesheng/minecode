@@ -60,7 +60,7 @@ fn verifyRestart(from_extension: bool) !void {
     try std.testing.expect(activation.activate_call_time >= 0);
     const tab = workbench.activeTab().?;
     if (from_extension) {
-        const old_pid = host.?.host.child.native.id;
+        const original_host = host.?;
         var vetoed = false;
         const listener = try runtime.on_will_stop.?.listenDisposable(&vetoed, struct {
             fn veto(event: @import("../vs/workbench/services/extensions/common/extensions.zig").WillStopEvent, called: *bool) !void {
@@ -70,17 +70,31 @@ fn verifyRestart(from_extension: bool) !void {
         }.veto);
         try workbench.commands.execute("workbench.action.restartExtensionHost");
         try std.testing.expect(vetoed);
-        try std.testing.expectEqual(old_pid, host.?.host.child.native.id);
+        try std.testing.expect(host == original_host);
+        try std.testing.expect(!runtime.restarting);
         listener.dispose();
+        // Windows can reuse the closed child process handle. Observe the
+        // replacement host's startup handshake before checking reactivation.
+        var restarted = false;
+        runtime.on_start_context = &restarted;
+        runtime.on_start = struct {
+            fn complete(context: ?*anyopaque, started: bool, _: ?anyerror) void {
+                const success: *bool = @ptrCast(@alignCast(context.?));
+                success.* = started;
+            }
+        }.complete;
+        defer runtime.on_start = null;
+        defer runtime.on_start_context = null;
         try tab.editor.insertText("dirty ");
         try workbench.commands.execute("fixture.active.command");
         const restart_deadline = time_compat.milliTimestamp(io) + 10_000;
         while (time_compat.milliTimestamp(io) < restart_deadline) {
             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-            if (host != null and host.?.host.child.native.id != old_pid and !runtime.restarting and workbench.commands.get("fixture.active.command") != null) break;
+            if (restarted and workbench.commands.get("fixture.active.command") != null) break;
             time_compat.sleepMillis(io, 1);
         }
-        try std.testing.expect(host != null and host.?.host.child.native.id != old_pid);
+        try std.testing.expect(restarted);
+        try std.testing.expect(host != null);
         try std.testing.expect(!runtime.restarting);
         try std.testing.expect(workbench.commands.get("fixture.active.command") != null);
         try std.testing.expect(workbench.activeTab().? == tab);
