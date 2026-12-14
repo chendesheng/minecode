@@ -13627,6 +13627,18 @@ test "Editor: actions resolve the same mounted contribution through getContribut
     const hover = tab.editor.getContribution(Hover).?;
     try std.testing.expectEqual(tab.view, hover.mounted.?.view);
     try std.testing.expect(tab.editor.getInstantiatedContribution(Suggest) == null);
+    const Toolbar = @import("../vs/editor/contrib/floatingMenu/browser/floatingMenu.zig").FloatingEditorToolbar;
+    const menu_id = @import("../vs/platform/actions/common/actions.zig").menu_ids.EditorContent;
+    const toolbar = tab.editor.getContribution(Toolbar).?;
+    try std.testing.expect(!toolbar.widget.overlay.visible);
+    {
+        const item = try wb.commands.menus.appendMenuItemTracked(menu_id, .{ .command = .{ .id = "actions.find", .title = "Find" }, .group = "navigation" });
+        defer item.dispose();
+        try std.testing.expect(toolbar.widget.overlay.visible);
+        try std.testing.expectEqual(1, toolbar.widget.count);
+        try std.testing.expectEqual(tab.view, toolbar.widget.overlay.attached.?);
+    }
+    try std.testing.expect(!toolbar.widget.overlay.visible);
     var key: ui.KeyEvent = .{ .key = .right };
     var pasting = false;
     _ = try tab.handleEditorKey(&key, &pasting, time_compat.milliTimestamp(std.testing.io), null);

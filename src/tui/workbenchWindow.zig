@@ -2584,11 +2584,6 @@ pub const TerminalWorkbench = struct {
             service.deinit();
         }
         self.user_keybindings.destroy();
-        if (self.context_keys) |service| {
-            self.configuration_context.deinit();
-            service.deinit();
-            self.allocator.destroy(service);
-        }
         if (self.theme_palette) |palette| self.allocator.destroy(palette);
         self.icon_registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.shutdown();
@@ -2599,9 +2594,6 @@ pub const TerminalWorkbench = struct {
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
-        self.menu_service.deinit();
-        self.editor_bindings.deinit();
-        self.commands.deinit();
         self.allocator.free(self.environment_api.cwd);
         self.history.deinit();
         // Dispose the service (and unregister editor listeners) before tab
@@ -2624,6 +2616,16 @@ pub const TerminalWorkbench = struct {
         if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        // Per-editor menus unsubscribe from the menu registry and context
+        // keys when their owning editor contributions are disposed.
+        self.menu_service.deinit();
+        self.editor_bindings.deinit();
+        self.commands.deinit();
+        if (self.context_keys) |service| {
+            self.configuration_context.deinit();
+            service.deinit();
+            self.allocator.destroy(service);
+        }
         // Editor contributions borrow root singletons. CodeLensCache, in
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
