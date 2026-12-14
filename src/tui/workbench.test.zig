@@ -151,6 +151,28 @@ fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/m
     return root.textContentAlloc(allocator);
 }
 
+const WorkspaceWatcher = @import("../vs/workbench/contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
+
+fn waitForContributions(wb: *Workbench) !void {
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (wb.contributions.idle_phase != null) {
+        const now = time_compat.milliTimestamp(std.testing.io);
+        if (now >= deadline) return error.WorkbenchContributionsTimeout;
+        _ = wb.window_events.dispatch(now);
+    }
+}
+
+fn restoreContributions(wb: *Workbench) !void {
+    if (!wb.lifecycle.phase.reached(.Restored)) try wb.lifecycle.setPhase(.Restored);
+    try waitForContributions(wb);
+}
+
+fn eventuallyContributions(wb: *Workbench) !void {
+    try restoreContributions(wb);
+    if (!wb.lifecycle.phase.reached(.Eventually)) try wb.lifecycle.setPhase(.Eventually);
+    try waitForContributions(wb);
+}
+
 fn pumpDiffForTests(workbench: *Workbench) !void {
     var guard: usize = 0;
     while (workbench.editor_opening.pending_diff != null and guard < 5000) : (guard += 1) {
@@ -440,6 +462,7 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
     try std.testing.expect(workbench.markdown_features != null);
 
@@ -2818,6 +2841,7 @@ test "Workbench: Problems panel, status count and range highlight" {
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.enableLanguageFeatures();
+    try restoreContributions(workbench);
     const service = workbench.marker_service orelse return error.TestUnexpectedResult;
 
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
@@ -5712,6 +5736,7 @@ test "Workbench: settings JSON publishes hints, shows hover and counts only real
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try restoreContributions(workbench);
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.editor_api.openEditor(settings_path, .{});
     const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
@@ -6699,10 +6724,16 @@ test "Workbench: starts a workspace file watcher for absolute folders" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
-    try std.testing.expect(workbench.workspace_watcher == null);
-    try workbench.lifecycle.setPhase(.Restored);
-    try std.testing.expect(workbench.workspace_watcher != null);
+    try std.testing.expect(workbench.contributions.getIfCreated(WorkspaceWatcher) == null);
+    try restoreContributions(workbench);
+    const watcher = workbench.contributions.getIfCreated(WorkspaceWatcher) orelse return error.MissingWatcher;
     try std.testing.expect(workbench.disk_resource_provider.client != null);
+    const settings = try std.fs.path.join(allocator, &.{ root, "settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.setWorkspaceFolders(&.{});
+    try workbench.setWorkspaceFolders(&.{root});
+    try std.testing.expectEqual(watcher, workbench.contributions.getIfCreated(WorkspaceWatcher).?);
 }
 
 test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
@@ -6729,7 +6760,7 @@ test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
-    try workbench.lifecycle.setPhase(.Restored);
+    try restoreContributions(workbench);
 
     const disk = &workbench.disk_resource_provider;
     const included = try std.fs.path.join(allocator, &.{ root, "included" });
@@ -6824,11 +6855,13 @@ fn expectWatcherReload(scenario: enum { workspace, standalone, standalone_before
     const tab = workbench.activeTab().?;
 
     if (scenario == .workspace) try workbench.setWorkspaceFolders(&.{root});
-    try workbench.lifecycle.setPhase(.Restored);
     const disk = &workbench.disk_resource_provider;
     if (scenario == .standalone_before_ready) {
+        // Write before dispatching the first idle slice or native watcher reply.
+        try workbench.lifecycle.setPhase(.Restored);
         try std.testing.expect(!disk.isWatchReady());
     } else {
+        try restoreContributions(workbench);
         const ready_deadline = time_compat.milliTimestamp(io) + 3000;
         while (time_compat.milliTimestamp(io) < ready_deadline and !disk.isWatchReady()) {
             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -7952,6 +7985,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
     const features = workbench.language_features.?;
     var context: usize = 0;
@@ -9613,6 +9647,7 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try eventuallyContributions(workbench);
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.enableLanguageFeatures();
     const registration = try workbench.language_features.?.document_symbol_provider.register(.{ .language = "*" }, .{
@@ -12032,7 +12067,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.lifecycle.setPhase(.Restored);
+    try restoreContributions(workbench);
     try git_fixture.init(workbench);
 
     try std.testing.expect(workbench.git_model.repository != null);
@@ -15321,7 +15356,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.lifecycle.setPhase(.Restored);
+    try restoreContributions(workbench);
     try git_fixture.init(workbench);
     const provider = workbench.git_model.repository.?;
     const entry = workbench.quick_diff.instance.?.entries.items[0];
@@ -15414,7 +15449,9 @@ test "Diff editor commands: legacy collapse configuration migrates at Eventually
     const widget = wb.activeTab().?.diff.?.widget;
     try std.testing.expect(!widget.currentOptions().hide_unchanged_regions);
     try std.testing.expect(wb.configuration.?.getBool("diffEditor.experimental.collapseUnchangedRegions", false));
+    try restoreContributions(wb);
     try wb.lifecycle.setPhase(.Eventually);
+    try waitForContributions(wb);
     try std.testing.expect(wb.configuration_migrations.started);
     try std.testing.expect(widget.currentOptions().hide_unchanged_regions);
     try std.testing.expect(wb.configuration.?.getValue("diffEditor.experimental.collapseUnchangedRegions", .{}) == null);
@@ -16846,6 +16883,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         const wb = window.workbench;
         try wb.setUserSettingsPaths(&.{settings});
         try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "all" });
+        try restoreContributions(wb);
         if (!empty_window) {
             try wb.setWorkspaceFolders(&roots);
             try git_fixture.init(wb);
@@ -18770,6 +18808,7 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try restoreContributions(workbench);
     try workbench.setUserSettingsPaths(&.{settings_file});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
@@ -18867,6 +18906,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
@@ -19084,6 +19124,7 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
@@ -19161,6 +19202,7 @@ test "Workbench: git sync pushes commits created outside the workbench from both
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
@@ -19284,6 +19326,7 @@ test "Workbench: git sync waits for a silent slow push" {
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
@@ -19363,6 +19406,7 @@ test "Workbench: git sync warns when the branch might have been rebased" {
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
@@ -19535,6 +19579,7 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     defer window.deinit();
     const workbench = window.workbench;
+    try restoreContributions(workbench);
     _ = try workbench.ensureContextKeys();
     const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
     defer allocator.free(settings);
@@ -19663,6 +19708,7 @@ test "Workbench: View: Toggle Word Wrap command, Alt+Z keybinding, split and dif
     var clock = Clock{};
     var restore_timer = @import("../vs/base/common/async.zig").WindowTimer{ .clock = .{ .context = &clock, .now = Clock.now } };
     try wb.core.provideRestoreState(&restore_timer, null);
+    try waitForContributions(wb);
 
     // Without an editor, View: Toggle Word Wrap is hidden from the palette and context keys are false.
     try std.testing.expect(!keys.getContextKeyValue("canToggleWordWrap").boolean);
@@ -20645,6 +20691,7 @@ test "Workbench: markdown document links navigate with the open link command" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
 
     const tab = workbench.activeTab().?;
@@ -21301,7 +21348,7 @@ test "Workbench: shutdown disposes Quick Diff while the decorated editor is aliv
     try wb.initSidebar(root);
     const editor = wb.activeTab().?.editor;
     try std.testing.expect(wb.quick_diff.instance == null);
-    try wb.lifecycle.setPhase(.Restored);
+    try restoreContributions(wb);
     try std.testing.expect(wb.quick_diff.instance != null);
     try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
     try git_fixture.init(wb);

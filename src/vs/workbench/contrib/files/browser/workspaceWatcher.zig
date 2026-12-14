@@ -24,13 +24,19 @@ const WatchedFolder = struct {
 };
 
 pub const WorkspaceWatcher = struct {
+    pub const ID = "workbench.contrib.workspaceWatcher";
+    pub const Dependencies = struct { allocator: Allocator, report: ReportFn };
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const watcher = try init(args.allocator, (try accessor.get(configuration_mod.configuration_service_id)).*, try accessor.get(@import("../../../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id), (try accessor.get(files.file_service_id)).*, args.report);
+        return .from(WorkspaceWatcher, watcher, deinit);
+    }
     allocator: Allocator,
-    configuration: *ConfigurationService,
+    configuration: configuration_mod.IConfigurationService,
     workspace: *WorkspaceContextService,
     file_service: files.IFileService,
     watched: std.StringHashMap(WatchedFolder),
     folder_listener: ?usize = null,
-    config_listener: ?usize = null,
+    config_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     error_listener: ?@import("../../../../base/common/event.zig").Emitter([]const u8).ListenerId = null,
     report: ReportFn,
     report_context: *anyopaque,
@@ -42,7 +48,7 @@ pub const WorkspaceWatcher = struct {
 
     pub fn init(
         allocator: Allocator,
-        configuration: *ConfigurationService,
+        configuration: configuration_mod.IConfigurationService,
         workspace: *WorkspaceContextService,
         file_service: files.IFileService,
         report: ReportFn,
@@ -62,7 +68,7 @@ pub const WorkspaceWatcher = struct {
             .report_context = report.context,
         };
         errdefer {
-            if (self.config_listener) |listener| self.configuration.unlistenConfigurationChange(listener);
+            if (self.config_listener) |listener| listener.dispose();
             if (self.error_listener) |listener| self.file_service.on_did_watch_error.unlisten(listener);
             if (self.folder_listener) |id| workspace.on_did_change_workspace_folders.unlisten(id);
             self.unwatchAll();
@@ -70,7 +76,7 @@ pub const WorkspaceWatcher = struct {
         }
 
         self.folder_listener = try workspace.on_did_change_workspace_folders.listen(self, onFoldersChanged);
-        self.config_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
+        if (configuration.on_did_change_configuration) |changes| self.config_listener = try changes.listenDisposable(self, onConfigurationChanged);
         self.error_listener = try file_service.on_did_watch_error.listen(self, onWatchError);
         try self.refresh();
         return self;
@@ -79,7 +85,7 @@ pub const WorkspaceWatcher = struct {
     pub fn deinit(self: *WorkspaceWatcher) void {
         if (self.folder_listener) |id| self.workspace.on_did_change_workspace_folders.unlisten(id);
         if (self.config_listener) |listener| {
-            self.configuration.unlistenConfigurationChange(listener);
+            listener.dispose();
             self.config_listener = null;
         }
         if (self.error_listener) |listener| {
@@ -147,7 +153,7 @@ pub const WorkspaceWatcher = struct {
     }
 
     fn collectExcludes(self: *WorkspaceWatcher, folder: []const u8, out: *std.ArrayList([]const u8)) !void {
-        const value = self.configuration.getValue("files.watcherExclude", .{ .resource = folder }) orelse return;
+        const value = self.configuration.getValueWithOverrides("files.watcherExclude", .{ .resource = folder }) orelse return;
         if (value.* != .object) return;
         var iterator = value.object.iterator();
         while (iterator.next()) |entry| {
@@ -175,7 +181,7 @@ pub const WorkspaceWatcher = struct {
         out.appendAssumeCapacity(root);
         const ignore_case = @import("builtin").os.tag != .linux;
 
-        const value = self.configuration.getValue("files.watcherInclude", .{ .resource = folder.resource }) orelse return;
+        const value = self.configuration.getValueWithOverrides("files.watcherInclude", .{ .resource = folder.resource }) orelse return;
         if (value.* != .array) return;
         for (value.array.items) |item| {
             const include = switch (item) {
@@ -229,7 +235,7 @@ pub const WorkspaceWatcher = struct {
     }
 
     fn onConfigurationChanged(change: configuration_mod.Change, self: *WorkspaceWatcher) !void {
-        if (configuration_mod.affectsConfiguration(change, "files.watcherExclude") or
+        if (change.keys.len == 0 or configuration_mod.affectsConfiguration(change, "files.watcherExclude") or
             configuration_mod.affectsConfiguration(change, "files.watcherInclude"))
         {
             try self.refresh();
@@ -274,7 +280,7 @@ test "workspace watcher reports registered provider failures and detaches on dis
         }
     };
     var sink = Sink{};
-    const watcher = try WorkspaceWatcher.init(a, config, workspace, service.interface(), .{ .context = &sink, .callback = Sink.report });
+    const watcher = try WorkspaceWatcher.init(a, config.interface(), workspace, service.interface(), .{ .context = &sink, .callback = Sink.report });
     {
         defer watcher.deinit();
         try disk.on_did_watch_error.fire("Inotify limit reached (ENOSPC)");

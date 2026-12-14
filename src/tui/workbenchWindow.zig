@@ -105,8 +105,6 @@ const zen_mode_contribution = @import("../vs/workbench/browser/workbench.zenMode
 
 const ConfigurationService = configuration_mod.ConfigurationService;
 const contributions_mod = @import("../vs/workbench/common/contributions.zig");
-const workspace_watcher_mod = @import("../vs/workbench/contrib/files/browser/workspaceWatcher.zig");
-const WorkspaceWatcher = workspace_watcher_mod.WorkspaceWatcher;
 const working_copy_service_mod = @import("../vs/workbench/services/workingCopy/common/workingCopyService.zig");
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../vs/workbench/services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
@@ -455,7 +453,6 @@ pub const TerminalWorkbench = struct {
     files_change_listener: usize,
     /// Port of the `workspaceWatcher.ts` contribution. Instantiated by the
     /// upstream `AfterRestored` phase, after the first frame.
-    workspace_watcher: ?*WorkspaceWatcher = null,
     contributions: contributions_mod.WorkbenchContributions,
     lifecycle: @import("../vs/workbench/services/lifecycle/common/lifecycleService.zig").LifecycleService,
     user_settings_paths: []const []const u8,
@@ -910,13 +907,12 @@ pub const TerminalWorkbench = struct {
             .request_frame = requestWorkbenchFrame,
         };
         self.settings_watcher = null;
-        self.workspace_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
-        try self.contributions.register(.after_restored, self, initAfterRestoredWorkspaceWatcher);
         try self.contributions.register(.after_restored, self, runAutomaticTaskGroup);
+        self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
         errdefer freeOwnedPaths(allocator, self.user_settings_paths);
@@ -1523,6 +1519,7 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
+            .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
@@ -2650,10 +2647,6 @@ pub const TerminalWorkbench = struct {
         self.markdown_previews.deinit();
         self.service.deinit();
         if (self.settings_watcher) |watcher| watcher.deinit();
-        if (self.workspace_watcher) |watcher| {
-            watcher.deinit();
-            self.workspace_watcher = null;
-        }
         self.contributions.deinit();
         self.lifecycle.deinit();
         self.configuration_migrations.deinit();
@@ -2864,13 +2857,6 @@ pub const TerminalWorkbench = struct {
             self.sidebar = null;
         }
         self.search_window.destroy();
-        // The contribution watches the current workspace/configuration; stop
-        // it before either is replaced and recreate it below when startup has
-        // already reached the AfterRestored phase.
-        if (self.workspace_watcher) |watcher| {
-            watcher.deinit();
-            self.workspace_watcher = null;
-        }
         if (self.settings_watcher) |watcher| {
             watcher.deinit();
             self.settings_watcher = null;
@@ -2920,11 +2906,6 @@ pub const TerminalWorkbench = struct {
             try recent.record(self.allocator, self.storage_api, .{ .kind = .workspace, .path = path });
         } else for (folders) |path| try recent.record(self.allocator, self.storage_api, .{ .kind = .folder, .path = path });
         self.updateContextKeys();
-        if (self.lifecycle.phase.reached(.Restored) and self.workspace.getWorkspace().folders.items.len > 0) {
-            self.ensureWorkspaceWatcher() catch |err| {
-                std.log.scoped(.file_watcher).err("failed to start workspace watcher: {s}", .{@errorName(err)});
-            };
-        }
     }
 
     /// Sets the user settings files before the Explorer/configuration service
@@ -2941,10 +2922,6 @@ pub const TerminalWorkbench = struct {
         if (self.configuration) |configuration| {
             configuration.cancelUpdates();
             self.breadcrumbs.detachServices();
-            if (self.workspace_watcher) |watcher| {
-                watcher.deinit();
-                self.workspace_watcher = null;
-            }
             if (self.settings_watcher) |watcher| {
                 watcher.deinit();
                 self.settings_watcher = null;
@@ -2969,11 +2946,6 @@ pub const TerminalWorkbench = struct {
         self.configureJsonLanguage();
         try self.layout.onZenModeConfigurationChange(null);
         self.layoutAll();
-        if (self.lifecycle.phase.reached(.Restored) and self.workspace.getWorkspace().folders.items.len > 0) {
-            self.ensureWorkspaceWatcher() catch |err| {
-                std.log.scoped(.file_watcher).err("failed to restart workspace watcher: {s}", .{@errorName(err)});
-            };
-        }
     }
 
     /// Sets the user keybinding files. They are watched by the settings
@@ -3191,27 +3163,6 @@ pub const TerminalWorkbench = struct {
             if (!folder_open) continue;
             service.interface().runTask(task) catch |err|
                 service.logOutput(if (std.mem.eql(u8, @errorName(err), "TaskAlreadyRunning")) "Task system: automatic task is already running\n" else "Task system: automatic task could not be started\n");
-        }
-    }
-
-    fn initAfterRestoredWorkspaceWatcher(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.ensureWorkspaceWatcher();
-    }
-
-    fn ensureWorkspaceWatcher(self: *TerminalWorkbench) !void {
-        if (self.workspace.getWorkspace().folders.items.len == 0) return;
-        if (self.configuration == null) try self.ensureConfiguration();
-        const configuration = self.configuration orelse return;
-
-        if (self.workspace_watcher == null) {
-            self.workspace_watcher = try WorkspaceWatcher.init(
-                self.allocator,
-                configuration,
-                self.workspace,
-                self.file_service_api,
-                .{ .context = self, .callback = reportWatcherMessage },
-            );
         }
     }
 

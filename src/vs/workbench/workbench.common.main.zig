@@ -16,13 +16,16 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     return services;
 }
 
+const WorkspaceWatcher = @import("contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
+    watcher: WorkspaceWatcher.Dependencies,
 };
 
 pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
 }
 
