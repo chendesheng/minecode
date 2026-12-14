@@ -347,3 +347,24 @@ expect-all
     expect screen(ltrb=[71,4,,]) "Visual Studio Code"
     expect screen(ltrb=[,4,68,]) "# Guide Title"
 end
+
+type Alt+Q
+expect app() stopped
+
+# Each cursor selects a link in the source editor. Opening the first target
+# changes focus while the second link still belongs to the original document.
+settings {"markdown.links.openLocation":"beside","workbench.editor.enablePreview":false}
+file source.md "[one](first.md)\n[two](other.md)\n"
+file first.md "# Orange page\n"
+file other.md "# Purple page\n"
+launch source.md --cols 180 --rows 30
+expect screen(.editor) "[one](first.md)"
+expect screen(.status) "Markdown"
+type Ctrl+Home Right Right Right Right Right Right Right Right Ctrl+Alt+Down
+type Ctrl+P ">Open Link"
+expect screen(.picker) "Open Link"
+type Enter
+expect-all --timeout 10
+    expect screen() "Orange page"
+    expect screen() "Purple page"
+end

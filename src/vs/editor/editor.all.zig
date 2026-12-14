@@ -64,6 +64,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(smart_select.SmartSelectContribution, .lazy);
     try editor.registerEditorContribution(folding.FoldingController, .eager);
     try editor.registerEditorContribution(in_place_replace.InPlaceReplaceController, .lazy);
+    try editor.registerEditorContribution(@import("contrib/links/browser/links.zig").LinkDetector, .after_first_render);
     try snippet.SnippetController2.registerFactory(editor);
     try cursor_undo.CursorUndoRedoController.registerFactory(editor);
 }
@@ -253,7 +254,9 @@ pub fn registerSymbolNavigationActions(registrar: ActionRegistrar, navigation: *
     for (navigation.referenceActions()) |action| try registrar.registerEditorAction(action);
 }
 
-pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar) !void {
+pub const OpenUrlHost = @import("contrib/links/browser/links.zig").OpenUrlHost;
+
+pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar, link_opener: *OpenUrlHost) !void {
     try registrar.registerEditorAction(hover_actions.show_or_focus_hover_action);
     try registrar.registerEditorAction(hover_actions.hide_hover_action);
     for (hover_actions.scroll_actions) |action| try registrar.registerEditorAction(action);
@@ -265,6 +268,7 @@ pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar) !void {
     try registrar.registerEditorAction(@import("contrib/message/browser/messageController.zig").leave_message_action);
     for (@import("contrib/parameterHints/browser/parameterHints.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/rename/browser/rename.zig").editor_actions) |action| try registrar.registerEditorAction(action);
+    try registrar.registerEditorAction(@import("contrib/links/browser/links.zig").openLinkAction(link_opener));
 }
 
 pub const SymbolNavigationActionHost = @import("contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost;

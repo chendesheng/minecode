@@ -1,9 +1,7 @@
-// Port of `src/vs/editor/contrib/links/browser/links.ts` (cursor link
-// opening and `#L<line>,<col>` URL fragment parsing).
-//
-// Queries registered `LinkProvider`s synchronously or asynchronously for the
-// active editor cursor position, resolves lazy link targets, and delegates
-// URL opening to the host callback.
+// Port of LinkDetector and OpenLinkAction from `src/vs/editor/contrib/links/browser/links.ts`.
+// The editor owns the detector and pending provider work. The terminal host
+// opens resolved URLs. The current command queries providers on demand;
+// continuous link decoration and ClickLinkGesture remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -19,22 +17,67 @@ pub const OpenUrlHost = struct {
     open_url: *const fn (context: *anyopaque, url: []const u8) anyerror!void,
 };
 
-pub const OpenLinkController = struct {
-    pending: ?*PendingOpenLink = null,
+pub fn openLinkAction(host: *OpenUrlHost) @import("../../../../platform/actions/common/actions.zig").Action2 {
+    return .{
+        .command = .{ .id = "editor.action.openLink", .title = "Open Link" },
+        .f1 = true,
+        .context = host,
+        .run_fn = struct {
+            fn run(context: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+                const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+                const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
+                const detector = editor.getContribution(LinkDetector) orelse return;
+                const opener: *OpenUrlHost = @ptrCast(@alignCast(context));
+                try detector.openLinks(opener.*);
+            }
+        }.run,
+    };
+}
 
-    pub fn deinit(self: *OpenLinkController) void {
+pub const LinkDetector = struct {
+    pub const ID = "editor.linkDetector";
+    editor: *Editor,
+    pending: ?*PendingOpenLink = null,
+    model_listener: ?usize = null,
+    features_listener: ?usize = null,
+
+    pub fn create(editor: *Editor) !*LinkDetector {
+        const self = try editor.allocator.create(LinkDetector);
+        self.* = .{ .editor = editor };
+        errdefer self.dispose();
+        self.model_listener = try editor.on_will_change_model.listen(self, onModelChanged);
+        self.features_listener = try editor.on_did_change_language_features.listen(self, onFeaturesChanged);
+        return self;
+    }
+
+    fn onModelChanged(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *LinkDetector) !void {
+        self.stop();
+    }
+
+    fn onFeaturesChanged(_: ?*LanguageFeaturesService, self: *LinkDetector) !void {
+        self.stop();
+    }
+
+    fn stop(self: *LinkDetector) void {
         if (self.pending) |pending| pending.deinit();
     }
 
-    pub fn openLinkAtCursor(
-        self: *OpenLinkController,
-        allocator: Allocator,
-        editor: *Editor,
-        features: *LanguageFeaturesService,
-        host: OpenUrlHost,
-    ) !void {
-        if (self.pending) |pending| pending.deinit();
+    pub fn dispose(self: *LinkDetector) void {
+        self.stop();
+        if (self.model_listener) |id| self.editor.on_will_change_model.unlisten(id);
+        if (self.features_listener) |id| self.editor.on_did_change_language_features.unlisten(id);
+        self.editor.allocator.destroy(self);
+    }
 
+    pub fn openLinks(self: *LinkDetector, host: OpenUrlHost) !void {
+        self.stop();
+        const editor = self.editor;
+        const features = editor.language_features orelse return;
+        if (!editor.hasModel()) return;
+        const allocator = editor.allocator;
+        const selections = try editor.getSelections();
+        defer allocator.free(selections);
+        if (selections.len == 0) return;
         const pending = try allocator.create(PendingOpenLink);
         pending.* = .{
             .controller = self,
@@ -42,9 +85,14 @@ pub const OpenLinkController = struct {
             .host = host,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .editor = editor,
-            .position = editor.modelCursorPosition(),
+            .features = features,
         };
         self.pending = pending;
+        errdefer pending.deinit();
+        pending.targets = try pending.arena.allocator().alloc(Target, selections.len);
+        for (selections, pending.targets) |selection, *target| target.* = .{ .position = selection.getEndPosition() };
+        pending.registry_listener = try features.link_provider.on_did_change.listen(pending, PendingOpenLink.onProvidersChanged);
+        pending.language_listener = try editor.model.listenDidChangeLanguage(pending, PendingOpenLink.onLanguageChanged);
         pending.providers = features.link_provider.ordered(
             pending.arena.allocator(),
             editor.model,
@@ -61,22 +109,41 @@ pub const OpenLinkController = struct {
         pending.requestNext();
     }
 
+    const Target = struct { position: Position, url: ?[]const u8 = null };
+
     const PendingOpenLink = struct {
-        controller: *OpenLinkController,
+        controller: *LinkDetector,
         allocator: Allocator,
         host: OpenUrlHost,
         arena: std.heap.ArenaAllocator,
         editor: *Editor,
-        position: Position,
+        targets: []Target = &.{},
+        features: *LanguageFeaturesService,
+        registry_listener: ?usize = null,
+        language_listener: ?usize = null,
+        requesting: bool = false,
+        synchronous_result: ?anyerror!?languages.LinksList = null,
         providers: []const languages.LinkProvider = &.{},
         next_index: usize = 0,
         active_provider: ?languages.LinkProvider = null,
         request: ?IDisposable = null,
         finished: bool = false,
 
+        fn onProvidersChanged(_: usize, self: *PendingOpenLink) !void {
+            self.deinit();
+        }
+
+        fn onLanguageChanged(_: @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent, self: *PendingOpenLink) !void {
+            self.deinit();
+        }
+
         fn ready(context: *anyopaque, result: anyerror!?languages.LinksList) void {
             const self: *PendingOpenLink = @ptrCast(@alignCast(context));
             if (self.finished) return;
+            if (self.requesting) {
+                self.synchronous_result = result;
+                return;
+            }
             self.request = null;
             const list = result catch {
                 self.requestNext();
@@ -94,12 +161,20 @@ pub const OpenLinkController = struct {
                 self.next_index += 1;
                 self.active_provider = provider;
                 if (provider.request_links) |request| {
+                    self.requesting = true;
                     self.request = request(
                         provider.context,
                         self.arena.allocator(),
                         self.editor.model.interface(),
                         .{ .context = self, .complete = ready },
-                    ) catch continue;
+                    ) catch null;
+                    self.requesting = false;
+                    if (self.synchronous_result) |completion| {
+                        self.request = null;
+                        self.synchronous_result = null;
+                        if (completion catch null) |links| if (self.open(links)) return;
+                        continue;
+                    }
                     if (self.request == null) continue;
                     return;
                 }
@@ -113,48 +188,58 @@ pub const OpenLinkController = struct {
                     if (self.open(links)) return;
                 }
             }
-            self.finish("No link at cursor");
+            self.finish();
         }
 
         fn open(self: *PendingOpenLink, list: languages.LinksList) bool {
-            var cursor = self.position;
-            var selected: ?*const languages.ILink = null;
-            for (list.links) |*link| {
-                if (link.range.containsPosition(&cursor)) {
-                    selected = link;
+            const arena = self.arena.allocator();
+            var complete = true;
+            for (self.targets) |*target| {
+                if (target.url != null) continue;
+                for (list.links) |link| {
+                    if (!link.range.containsPosition(&target.position)) continue;
+                    var resolved = link;
+                    if (resolved.url == null) {
+                        const resolve = self.active_provider.?.resolve_link orelse continue;
+                        resolved = (resolve(self.active_provider.?.context, arena, link, .None) catch null) orelse continue;
+                    }
+                    target.url = arena.dupe(u8, resolved.url orelse continue) catch null;
                     break;
                 }
-            }
-            if (selected) |link| {
-                var resolved = link.*;
-                if (resolved.url == null) {
-                    if (self.active_provider.?.resolve_link) |resolve| {
-                        if (resolve(self.active_provider.?.context, self.arena.allocator(), resolved, .None) catch null) |value| {
-                            resolved = value;
-                        }
-                    }
-                }
-                if (resolved.url) |url| {
-                    self.host.open_url(self.host.context, url) catch |err| self.editor.setMessage("Cannot open link: {s}", .{@errorName(err)});
-                    if (list.disposable) |disposable| disposable.dispose();
-                    self.finish(null);
-                    return true;
-                }
+                if (target.url == null) complete = false;
             }
             if (list.disposable) |disposable| disposable.dispose();
-            return false;
+            if (complete) self.finish();
+            return complete;
         }
 
-        fn finish(self: *PendingOpenLink, message: ?[]const u8) void {
-            if (message) |text| self.editor.setMessage("{s}", .{text});
-            self.deinit();
+        fn finish(self: *PendingOpenLink) void {
+            // An opener can replace the model or dispose the source editor.
+            self.detach();
+            defer self.destroy();
+            var found = false;
+            for (self.targets) |target| {
+                const url = target.url orelse continue;
+                found = true;
+                self.host.open_url(self.host.context, url) catch |err| std.log.scoped(.links).warn("Cannot open link: {s}", .{@errorName(err)});
+            }
+            if (!found) self.editor.setMessage("No link at cursor", .{});
+        }
+
+        fn detach(self: *PendingOpenLink) void {
+            self.finished = true;
+            self.controller.pending = null;
+            if (self.registry_listener) |id| self.features.link_provider.on_did_change.unlisten(id);
+            if (self.language_listener) |id| self.editor.model.removeDidChangeLanguageListener(id);
+            if (self.request) |request| request.dispose();
         }
 
         fn deinit(self: *PendingOpenLink) void {
-            if (self.finished) return;
-            self.finished = true;
-            if (self.request) |request| request.dispose();
-            if (self.controller.pending == self) self.controller.pending = null;
+            self.detach();
+            self.destroy();
+        }
+
+        fn destroy(self: *PendingOpenLink) void {
             const allocator = self.allocator;
             self.arena.deinit();
             allocator.destroy(self);

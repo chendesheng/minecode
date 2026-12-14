@@ -149,6 +149,82 @@ test "Editor: setModel detaches shared cursor tracking and reattaches model upda
     try std.testing.expectEqual(@as(usize, 3), second.viewLineCount());
 }
 
+test "CodeEditorWidget: contribution ownership cancels only the detached editor's document links" {
+    const links = @import("../../../contrib/links/browser/links.zig");
+    const languages = @import("../../../common/languages.zig");
+    const cancellation = @import("../../../../base/common/cancellation.zig");
+    const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
+    const Probe = struct {
+        canceled: usize = 0,
+        opened: usize = 0,
+        synchronous: bool = false,
+        callback: ?languages.DocumentLinksCallback = null,
+        const list = languages.LinksList{ .links = &.{
+            .{ .range = Range.init(1, 1, 1, 3), .url = "file:///first" },
+            .{ .range = Range.init(1, 5, 1, 7), .url = "file:///last" },
+        } };
+        fn provide(_: *anyopaque, _: Allocator, _: model_module.ITextModel, _: cancellation.CancellationToken) !?languages.LinksList {
+            return null;
+        }
+        fn request(context: *anyopaque, _: Allocator, _: model_module.ITextModel, callback: languages.DocumentLinksCallback) !?cancellation.IDisposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (self.synchronous) {
+                callback.complete(callback.context, list);
+                return null;
+            }
+            self.callback = callback;
+            return cancellation.IDisposable.from(@This(), self, cancel);
+        }
+        fn cancel(self: *@This()) void {
+            self.canceled += 1;
+        }
+        fn open(context: *anyopaque, url: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try std.testing.expectEqualStrings(if (self.opened % 2 == 0) "file:///first" else "file:///last", url);
+            self.opened += 1;
+        }
+    };
+    const a = std.testing.allocator;
+    var features = Features.init(a);
+    defer features.deinit();
+    var probe: Probe = .{};
+    const host = links.OpenUrlHost{ .context = &probe, .open_url = Probe.open };
+    const registration = try features.link_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_links = Probe.provide, .request_links = Probe.request });
+    defer registration.dispose();
+    const left = try editor_all.createFromText(a, std.testing.io, "one", "left.txt", 80, 20);
+    defer {
+        left.deinit();
+        a.destroy(left);
+    }
+    left.attachLanguageServices(&features, null, null);
+    {
+        const right = try editor_all.createFromText(a, std.testing.io, "one two", "right.txt", 80, 20);
+        defer {
+            right.deinit();
+            a.destroy(right);
+        }
+        right.attachLanguageServices(&features, null, null);
+        try right.setSelections(&.{ Selection.init(1, 1, 1, 1), Selection.init(1, 6, 1, 6) });
+        const a_links = left.getContribution(links.LinkDetector).?;
+        const b_links = right.getContribution(links.LinkDetector).?;
+        try std.testing.expect(a_links != b_links);
+        try a_links.openLinks(host);
+        try b_links.openLinks(host);
+        try std.testing.expectEqual(0, probe.canceled);
+        try left.setModel(null);
+        try std.testing.expectEqual(1, probe.canceled);
+        const callback = probe.callback.?;
+        callback.complete(callback.context, Probe.list);
+        try std.testing.expectEqual(2, probe.opened);
+        probe.synchronous = true;
+        try b_links.openLinks(host);
+        try std.testing.expectEqual(4, probe.opened);
+        probe.synchronous = false;
+        try b_links.openLinks(host);
+    }
+    try std.testing.expectEqual(2, probe.canceled);
+}
+
 test "CodeEditorWidget: owned Find contribution survives model changes and restarts the query" {
     const a = std.testing.allocator;
     const io = std.testing.io;

@@ -1382,6 +1382,11 @@ feature and RPC status.
 
 ## Markdown language features
 
+**Open Link** (`editor.action.openLink`) looks for a link at the end of
+each selection in the focused editor. With multiple cursors, place one
+cursor on each link you want to open. Replacing the document cancels any
+pending lookup for that editor.
+
 `markdown` documents use a native in-process Markdown language service with no
 Node or `lib/minecode` requirement. It supplies document symbols, folding,
 document links and `editor.action.openLink`, definitions, references, rename,

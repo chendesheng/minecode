@@ -578,7 +578,7 @@ pub const TerminalWorkbench = struct {
     markdown_link_updater_edits: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider = null,
     markdown_workspace_symbols: ?*@import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider = null,
     markdown_workspace_symbols_registration: ?IDisposable = null,
-    open_link_controller: links_contrib_mod.OpenLinkController = .{},
+    link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
     sticky_definition_position: ?@import("../vs/editor/common/core/position.zig").Position = null,
@@ -853,7 +853,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_link_updater_edits = null;
         self.markdown_workspace_symbols = null;
         self.markdown_workspace_symbols_registration = null;
-        self.open_link_controller = .{};
+        self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.paste_drop = null;
         self.clipboard_copy_fallback = null;
         self.clipboard_cut_fallback = null;
@@ -2379,18 +2379,7 @@ pub const TerminalWorkbench = struct {
         try main.registerPortActions(&self.commands, self.instantiation, &self.tunnel_view.?);
         try self.references_view.init(&self.builtin_host.context, self.quick_access.inputService());
         self.references_view_registered = true;
-        try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access);
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = "editor.action.openLink", .title = "Open Link" },
-            .f1 = true,
-            .context = self,
-            .run_fn = struct {
-                fn run(context: *anyopaque, _: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.openLinkAtCursor();
-                }
-            }.run,
-        });
+        try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
         // The portable clipboard contribution owns the palette entries. Keep
         // those registrations, but route their command handlers through the
         // terminal paste/drop host so copy metadata and paste providers stay
@@ -2668,7 +2657,6 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
-        self.open_link_controller.deinit();
         if (self.markdown_link_updater) |handler| handler.deinit();
         self.markdown_link_updater = null;
         if (self.markdown_link_updater_edits) |provider| self.allocator.destroy(provider);
@@ -5232,15 +5220,6 @@ pub const TerminalWorkbench = struct {
         const range = Range.init(line + 1, character + 1, line + 1, character + 1);
         try self.openPathWithOptions(path, .{ .force_text = true, .selection_model = range });
         try self.commands.execute("editor.action.rename");
-    }
-
-    fn openLinkAtCursor(self: *TerminalWorkbench) !void {
-        const tab = self.activeTab() orelse return;
-        const features = self.language_features orelse return;
-        try self.open_link_controller.openLinkAtCursor(self.allocator, tab.editor, features, .{
-            .context = self,
-            .open_url = openLinkUrlCallback,
-        });
     }
 
     fn openLinkUrlCallback(context: *anyopaque, url: []const u8) !void {
