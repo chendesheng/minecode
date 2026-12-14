@@ -787,6 +787,9 @@ pub const Editor = struct {
         fn modelCursorPosition(ctx: *anyopaque) Position {
             return editor(ctx).modelCursorPosition();
         }
+        fn windowQueue(ctx: *anyopaque) ?*@import("../../../../base/common/windowDispatch.zig").Queue {
+            return editor(ctx).window_queue;
+        }
         fn getDocument(ctx: *anyopaque) ?*@import("../../../common/services/editorDocument.zig").EditorDocument {
             return if (editor(ctx).hasModel()) editor(ctx).document else null;
         }
@@ -971,6 +974,7 @@ pub const Editor = struct {
         .is_read_only = CodeEditorAdapter.isReadOnly,
         .model_cursor_position = CodeEditorAdapter.modelCursorPosition,
         .get_document = CodeEditorAdapter.getDocument,
+        .window_queue = CodeEditorAdapter.windowQueue,
         .get_wrapping_info = CodeEditorAdapter.getWrappingInfo,
         .get_tab_focus_mode = CodeEditorAdapter.getTabFocusMode,
         .reload_language_catalog = CodeEditorAdapter.reloadLanguageCatalog,

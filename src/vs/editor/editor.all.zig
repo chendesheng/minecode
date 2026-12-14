@@ -58,7 +58,6 @@ pub fn installContributions(editor: *Editor) !void {
     try view_binding.registerViewContribution(@import("contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController, .after_first_render);
     try view_binding.registerViewContribution(@import("contrib/gotoError/browser/gotoError.zig").MarkerController, .lazy);
     try editor.registerEditorContribution(@import("contrib/anchorSelect/browser/anchorSelect.zig").SelectionAnchorController, .lazy);
-    try editor.registerEditorContribution(indentation.ChangeIndentationSizeAction, .lazy);
     try editor.registerEditorContribution(format.FormatOnType, .before_first_interaction);
     try editor.registerEditorContribution(bracket_matching.BracketMatchingContribution, .after_first_render);
     try editor.registerEditorContribution(multicursor.MultiCursorSelectionController, .lazy);

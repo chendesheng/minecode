@@ -1,9 +1,8 @@
 // Port of the portable parts of
 // `src/vs/editor/contrib/indentation/browser/indentation.ts`.
 //
-// ChangeIndentationSizeAction uses the terminal IQuickInputService. The
-// editor owns the pending picker lifetime; only the terminal presentation
-// differs from upstream.
+// A pick callback retains the action's model until completion through a
+// document disposal listener. The window queue replaces browser setTimeout.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -268,69 +267,97 @@ fn sizeAction(comptime id: []const u8, comptime title: []const u8, comptime inse
                 const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
                 const service = try accessor.get(quick_input.quick_input_service_id);
                 const configuration = try accessor.get(config.configuration_service_id);
-                const owner = editor.getContribution(ChangeIndentationSizeAction) orelse return;
                 const document = editor.getDocument() orelse return;
                 const value = configuration.getValueWithOverrides("editor.tabSize", .{ .resource = document.path, .override_identifier = document.model.getLanguageId() });
                 const configured: usize = if (value) |v| if (v.* == .integer and v.integer > 0) @intCast(v.integer) else 4 else 4;
-                try owner.show(service.*, configured, insert_spaces, display_size_only);
+                try ChangeIndentationSizeAction.run(editor, service.*, configured, insert_spaces, display_size_only);
             }
         }.run,
     };
 }
 
 pub const ChangeIndentationSizeAction = struct {
-    pub const ID = "editor.contrib.changeIndentationSize";
-    editor: *ActionEditor,
-    active: ?*Session = null,
-
+    const labels = [_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8" };
     const Session = struct {
-        owner: ?*ChangeIndentationSizeAction,
         allocator: Allocator,
-        model: *TextModel,
-        items: [8]quick_input.QuickPickItem,
+        editor: ?ICodeEditor,
+        document: ?*@import("../../../common/services/editorDocument.zig").EditorDocument,
+        editor_listener: ?usize = null,
+        document_listener: ?usize = null,
+        service: quick_input.IQuickInputService,
+        task: @import("../../../../base/common/windowDispatch.zig").Task = .{},
+        items: [8]quick_input.QuickPickItem = undefined,
+        active_id: []const u8,
         insert_spaces: bool,
         display_size_only: bool,
 
+        fn destroy(self: *Session) void {
+            if (self.editor_listener) |id| self.editor.?.onWillDispose().unlisten(id);
+            if (self.document_listener) |id| self.document.?.on_will_dispose.unlisten(id);
+            self.allocator.destroy(self);
+        }
+
+        fn editorDisposed(_: void, self: *Session) !void {
+            self.editor_listener = null;
+            self.editor = null;
+        }
+
+        fn documentDisposed(_: void, self: *Session) !void {
+            self.document_listener = null;
+            self.document = null;
+            // Once pick has opened, its completion owns the session.
+            if (self.task.at != null) {
+                self.task.cancel();
+                self.destroy();
+            }
+        }
+
+        fn show(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *Session = @ptrCast(@alignCast(context));
+            self.service.pick(&self.items, .{ .placeholder = "Select Tab Size for Current File", .active_id = self.active_id }, selected, self) catch |err| {
+                self.destroy();
+                std.log.scoped(.indentation).warn("Cannot show tab size picker: {s}", .{@errorName(err)});
+                return false;
+            };
+            return true;
+        }
+
         fn selected(context: *anyopaque, item: ?*const quick_input.Item) !void {
-            const session: *Session = @ptrCast(@alignCast(context));
-            defer session.allocator.destroy(session);
-            const owner = session.owner orelse return;
-            if (owner.active == session) owner.active = null;
-            if (owner.editor.getModel() != session.model) return;
+            const self: *Session = @ptrCast(@alignCast(context));
+            defer self.destroy();
+            const document = self.document orelse return;
             const pick = item orelse return;
             const size = std.fmt.parseUnsigned(usize, pick.id, 10) catch return;
-            changeIndentationInEditor(owner.editor.interface(), size, session.insert_spaces, session.display_size_only);
+            changeIndentation(document.model, size, self.insert_spaces, self.display_size_only);
+            if (self.editor) |editor| if (editor.getDocument() == document) {
+                editor.refreshCursorOptions();
+                editor.ensureCursorVisible();
+            };
         }
     };
 
-    pub fn create(editor: *ActionEditor) !*ChangeIndentationSizeAction {
-        const owner = try editor.allocator.create(ChangeIndentationSizeAction);
-        owner.* = .{ .editor = editor };
-        return owner;
-    }
-
-    pub fn dispose(self: *ChangeIndentationSizeAction) void {
-        if (self.active) |session| session.owner = null;
-        self.editor.allocator.destroy(self);
-    }
-
-    fn show(self: *ChangeIndentationSizeAction, service: quick_input.IQuickInputService, configured: usize, insert_spaces: bool, display_size_only: bool) !void {
-        const model = self.editor.getModel() orelse return;
-        const current = model.getOptions().tabSize;
-        const allocator = self.editor.allocator;
-        const session = try allocator.create(Session);
-        errdefer allocator.destroy(session);
-        session.* = .{ .owner = self, .allocator = allocator, .model = model, .items = undefined, .insert_spaces = insert_spaces, .display_size_only = display_size_only };
-        const labels = [_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8" };
+    fn run(editor: ICodeEditor, service: quick_input.IQuickInputService, configured: usize, insert_spaces: bool, display_size_only: bool) !void {
+        const document = editor.getDocument() orelse return;
+        const queue = editor.windowQueue() orelse return;
+        const current = document.model.getOptions().tabSize;
+        const session = try editor.allocator.create(Session);
+        session.* = .{
+            .allocator = editor.allocator,
+            .editor = editor,
+            .document = document,
+            .service = service,
+            .task = .{ .queue = queue, .context = session, .run = Session.show },
+            .active_id = labels[@min(@max(current, 1), 8) - 1],
+            .insert_spaces = insert_spaces,
+            .display_size_only = display_size_only,
+        };
+        errdefer session.destroy();
+        session.editor_listener = try editor.onWillDispose().listen(session, Session.editorDisposed);
+        session.document_listener = try document.on_will_dispose.listen(session, Session.documentDisposed);
         for (&session.items, labels, 1..) |*item, label, size| {
             item.* = .{ .item = .{ .id = label, .label = label, .description = if (size == configured and size == current) "Configured Tab Size" else if (size == configured) "Default Tab Size" else if (size == current) "Current Tab Size" else "" } };
         }
-        if (self.active) |old| old.owner = null;
-        self.active = session;
-        errdefer if (self.active == session) {
-            self.active = null;
-        };
-        try service.pick(&session.items, .{ .placeholder = "Select Tab Size for Current File", .active_id = labels[@min(@max(current, 1), 8) - 1] }, Session.selected, session);
+        session.task.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(queue.io) + 50);
     }
 };
 

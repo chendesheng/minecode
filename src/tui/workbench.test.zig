@@ -20375,7 +20375,18 @@ test "Remaining commands: indentation pick changes model settings" {
     defer window.deinit();
     const wb = window.workbench;
     const editor = wb.activeTab().?.editor;
+    const waitForPicker = struct {
+        fn run(workbench: *Workbench) !void {
+            try std.testing.expect(!workbench.quick_access.isPickOpen());
+            for (0..24) |_| {
+                if (workbench.quick_access.isPickOpen()) return;
+                _ = workbench.window_events.dispatch(std.math.maxInt(i64));
+            }
+            return error.MissingTabSizePicker;
+        }
+    }.run;
     try wb.commands.execute("editor.action.indentUsingTabs");
+    try waitForPicker(wb);
     const picker = wb.quick_access.inputService().pickerRef();
     try std.testing.expectEqualStrings("4", picker.activeItem().?.id);
     picker.setActiveIndex(1);
@@ -20384,12 +20395,14 @@ test "Remaining commands: indentation pick changes model settings" {
     try std.testing.expect(!editor.model.getOptions().insertSpaces);
     try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
     try wb.commands.execute("editor.action.changeTabDisplaySize");
+    try waitForPicker(wb);
     picker.setActiveIndex(5);
     _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
     try std.testing.expectEqual(@as(usize, 6), editor.model.getOptions().tabSize);
     try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
     try std.testing.expect(!editor.model.getOptions().insertSpaces);
     try wb.commands.execute("editor.action.indentUsingSpaces");
+    try waitForPicker(wb);
     picker.setActiveIndex(2);
     _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
     try std.testing.expect(editor.model.getOptions().insertSpaces);

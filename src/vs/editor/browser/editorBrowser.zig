@@ -78,6 +78,7 @@ pub const ICodeEditor = struct {
         get_context_key: *const fn (*anyopaque, []const u8) ?@import("../../platform/contextkey/common/contextkey.zig").ContextKeyValue,
         is_read_only: *const fn (*anyopaque) bool,
         model_cursor_position: *const fn (*anyopaque) Position,
+        window_queue: *const fn (*anyopaque) ?*@import("../../base/common/windowDispatch.zig").Queue,
         get_document: *const fn (*anyopaque) ?*@import("../common/services/editorDocument.zig").EditorDocument,
         get_wrapping_info: *const fn (*anyopaque) @import("../common/config/editorOptions.zig").EditorWrappingInfo,
         get_tab_focus_mode: *const fn (*anyopaque) bool,
@@ -152,6 +153,10 @@ pub const ICodeEditor = struct {
     }
     pub fn modelCursorPosition(self: ICodeEditor) Position {
         return self.vtable.model_cursor_position(self.context);
+    }
+    /// Terminal equivalent of the window that owns an editor's timers.
+    pub fn windowQueue(self: ICodeEditor) ?*@import("../../base/common/windowDispatch.zig").Queue {
+        return self.vtable.window_queue(self.context);
     }
     pub fn getDocument(self: ICodeEditor) ?*@import("../common/services/editorDocument.zig").EditorDocument {
         return self.vtable.get_document(self.context);
