@@ -203,7 +203,7 @@ const MarkerService = @import("../vs/platform/markers/common/markerService.zig")
 const MarkerChangeEvent = @import("../vs/platform/markers/common/markerService.zig").MarkerChangeEvent;
 const MarkerDecorationsService = @import("../vs/editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../vs/platform/markers/common/markers.zig");
-const SnippetCompletionProvider = @import("../vs/workbench/contrib/snippets/browser/snippetCompletionProvider.zig").SnippetCompletionProvider;
+const SnippetsService = @import("../vs/workbench/contrib/snippets/browser/snippetsService.zig").SnippetsService;
 const WordBasedCompletionProvider = @import("../vs/editor/contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
 const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
@@ -587,8 +587,7 @@ pub const TerminalWorkbench = struct {
     marker_decorations: ?*MarkerDecorationsService = null,
     marker_navigation: ?@import("../vs/editor/contrib/gotoError/browser/markerNavigationService.zig").MarkerNavigationService = null,
     marker_navigation_api: ?@import("../vs/editor/contrib/gotoError/browser/markerNavigationService.zig").IMarkerNavigationService = null,
-    snippet_provider: SnippetCompletionProvider,
-    snippet_registration: ?IDisposable = null,
+    snippets: SnippetsService,
     word_completion_provider: ?*WordBasedCompletionProvider = null,
     word_completion_registration: ?IDisposable = null,
     textual_highlight_feature: ?*@import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature = null,
@@ -852,11 +851,6 @@ pub const TerminalWorkbench = struct {
         self.marker_decorations = null;
         self.marker_navigation = null;
         self.marker_navigation_api = null;
-        self.snippet_provider = SnippetCompletionProvider.init(allocator, io);
-        errdefer self.snippet_provider.deinit();
-        try self.snippet_provider.registerExtensionPoint(&self.extension_points);
-        if (self.declarative) |catalog| self.snippet_provider.setCatalog(catalog);
-        self.snippet_registration = null;
         self.word_completion_provider = null;
         self.word_completion_registration = null;
         self.textual_highlight_feature = null;
@@ -906,6 +900,10 @@ pub const TerminalWorkbench = struct {
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
+        self.snippets = SnippetsService.init(allocator, io);
+        errdefer self.snippets.deinit();
+        try self.snippets.registerExtensionPoint(&self.extension_points, self.lifecycle.interface());
+        if (self.declarative) |catalog| self.snippets.setCatalog(catalog);
         self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
@@ -2612,6 +2610,7 @@ pub const TerminalWorkbench = struct {
         if (self.settings_watcher) |watcher| watcher.deinit();
         self.trust_requests.deinit();
         self.contributions.deinit();
+        self.snippets.deinit();
         self.lifecycle.deinit();
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
@@ -2680,8 +2679,6 @@ pub const TerminalWorkbench = struct {
             self.textmate_background = null;
         }
         self.images.deinit();
-        if (self.snippet_registration) |registration| registration.dispose();
-        self.snippet_provider.deinit();
         self.extension_points.deinit();
         if (self.word_completion_registration) |registration| registration.dispose();
         if (self.textual_highlight_feature) |feature| feature.dispose();
@@ -4079,8 +4076,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.allocator.destroy(word_provider);
         word_provider.* = WordBasedCompletionProvider.init();
 
-        const snippets = try features.completion_provider.register(.{ .language = "*" }, self.snippet_provider.interface());
-        errdefer snippets.dispose();
+        try self.snippets.setSnippetSuggestSupport(features.interface());
+        errdefer self.snippets.clearSnippetSuggestSupport();
         const words = try features.completion_provider.register(.{ .language = "*" }, word_provider.interface());
         errdefer words.dispose();
         const listener = try marker_service.on_marker_changed.listen(self, onMarkersChanged);
@@ -4151,7 +4148,6 @@ pub const TerminalWorkbench = struct {
         self.marker_navigation_api = self.marker_navigation.?.interface();
         _ = try self.services.set(@import("../vs/editor/contrib/gotoError/browser/markerNavigationService.zig").marker_navigation_service_id, &self.marker_navigation_api.?);
         self.word_completion_provider = word_provider;
-        self.snippet_registration = snippets;
         self.word_completion_registration = words;
         self.textual_highlight_feature = textual_highlights;
         self.marker_listener = listener;
@@ -4491,7 +4487,7 @@ pub const TerminalWorkbench = struct {
     /// to tabs opened later.
     pub fn setDeclarativeExtensions(self: *TerminalWorkbench, registry: *const extensions_registry.Registry) void {
         if (self.declarative == registry) return;
-        self.snippet_provider.setCatalog(registry);
+        self.snippets.setCatalog(registry);
         self.declarative = registry;
         if (self.language_catalog) |catalog| catalog.setDeclarative(registry) catch {};
         if (self.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}

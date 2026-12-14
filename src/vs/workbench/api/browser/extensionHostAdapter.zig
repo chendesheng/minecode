@@ -6256,6 +6256,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(allocator, io, &.{sample_path}, 80, 24);
             defer window.deinit();
             const workbench = window.workbench;
+            try workbench.lifecycle.setPhase(.Restored);
             workbench.enableAsyncTokenization();
             try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
             const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = old_path }}, root, "host/dist");
@@ -6323,7 +6324,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             {
                 var scratch = std.heap.ArenaAllocator.init(allocator);
                 defer scratch.deinit();
-                const provider = workbench.snippet_provider.interface();
+                const provider = workbench.snippets.provider.interface();
                 const snippets = try provider.provide_completion_items(provider.context, scratch.allocator(), model.interface(), .{ .lineNumber = 1, .column = 1 }, .{}, @import("../../../base/common/cancellation.zig").CancellationToken.None);
                 try std.testing.expectEqualStrings("fixture-prefix", snippets.items[0].label);
             }
