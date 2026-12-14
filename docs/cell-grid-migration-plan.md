@@ -325,7 +325,7 @@ directory. Each row requires its own upstream comparison and regression.
 - [x] With Explorer and Outline, remove `skipCellRow`, local row loops and
   grid fills. Once the last caller moves, delete `list.Row.grid`, the
   cell renderer, grid-taking tree methods and the cell sticky-scroll painter.
-- [ ] Check the whole window after hiding or replacing a view. Verify that
+- [x] Check the whole window after hiding or replacing a view. Verify that
   old rows, input cursors and hit targets disappear when the owner detaches.
 - [ ] Dispatch through mounted nodes for Problems, Output, REPL and Bulk
   Edit. For Apply and Discard, press one button and release over the other

@@ -146,11 +146,23 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     press.y = container.sashes.items[0].rect.y.snap();
     _ = try window.dispatchMouseAt(&press);
     try testing.expect(container.sash_dragging != null);
+    const graph_rect_before = container.bodyRect("graph").?;
+    const focused_graph = (try window.elementFromPoint(graph_rect_before.x.snap(), graph_rect_before.y.snap())).?;
+    _ = focused_graph.focus();
+    try testing.expectEqual(@as(?*ui.Node, focused_graph), doc.focusedElement());
     model.removeView("graph");
     container.removePane("graph");
     try testing.expectEqual(captures, doc.active_capture_listeners);
     try testing.expect(container.sash_dragging == null);
     try container.render(rect, true, null);
+    try testing.expect(doc.focusedElement() == null);
+    if (try window.elementFromPoint(graph_rect_before.x.snap(), graph_rect_before.y.snap())) |hit| {
+        try testing.expect(hit != focused_graph);
+    }
+    try window.paintFrame();
+    const removed_row = try window.grid().rowText(allocator, graph_rect_before.y.snap());
+    defer allocator.free(removed_row);
+    try testing.expect(std.mem.trim(u8, removed_row, " ").len == 0);
     _ = try window.dispatchMouseAt(&wheel);
     try testing.expectEqual(@as(usize, 1), second.wheels);
     try testing.expectEqual(@as(usize, 1), first.wheels);
