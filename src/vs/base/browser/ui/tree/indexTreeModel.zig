@@ -727,12 +727,17 @@ pub fn IndexTreeModel(comptime T: type) type {
             return node.render_node_count;
         }
 
-        /// The zero-based rendered-row index of `node`, or null when filtered.
+        /// The zero-based rendered-row index of `node`, or null when filtered
+        /// or hidden by a collapsed or filtered ancestor. Matches upstream
+        /// `getListIndex`: visibility and reveal state are inherited from the
+        /// entire parent chain, and preceding visible siblings contribute
+        /// their rendered row counts.
         pub fn getListIndex(self: *Self, node: *Node) ?usize {
-            if (!node.visible) return null;
+            if (node == self.root or !node.visible) return null;
             var index: usize = 0;
             var current = node;
             while (current.parent) |parent| {
+                if (!parent.visible or parent.collapsed) return null;
                 for (parent.children.items) |sibling| {
                     if (sibling == current) break;
                     index += sibling.render_node_count;

@@ -25,6 +25,43 @@ pub fn AbstractTree(comptime T: type) type {
     return AbstractTreeForModel(T, object_tree.ObjectTreeModel(T));
 }
 
+/// Port of `TreeNavigator` from `abstractTree.ts`. Navigation works over the
+/// rendered-row projection, so collapsed and filtered nodes are skipped just
+/// like the list view's `element(index)` accessor upstream.
+pub fn TreeNavigatorFor(comptime Tree: type) type {
+    return struct {
+        tree: *Tree,
+        index: isize,
+
+        pub fn current(self: *const @This()) ?Tree.ElementType {
+            const count: isize = @intCast(self.tree.count());
+            if (self.index < 0 or self.index >= count) return null;
+            return self.tree.renderedItem(@intCast(self.index));
+        }
+
+        pub fn previous(self: *@This()) ?Tree.ElementType {
+            self.index -= 1;
+            return self.current();
+        }
+
+        pub fn next(self: *@This()) ?Tree.ElementType {
+            self.index += 1;
+            return self.current();
+        }
+
+        pub fn first(self: *@This()) ?Tree.ElementType {
+            self.index = 0;
+            return self.current();
+        }
+
+        pub fn last(self: *@This()) ?Tree.ElementType {
+            const count: isize = @intCast(self.tree.count());
+            self.index = count - 1;
+            return self.current();
+        }
+    };
+}
+
 /// Port of IAbstractTreeViewState. The terminal ListWidget currently uses
 /// single selection/navigation, so its selected row also identifies focus.
 pub const AbstractTreeViewState = struct {

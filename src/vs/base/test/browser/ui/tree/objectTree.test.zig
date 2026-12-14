@@ -6,6 +6,7 @@ const testing = std.testing;
 const ui = @import("ui");
 const list = @import("../../../../browser/ui/list/list.zig");
 const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
+const tree_contract = @import("../../../../browser/ui/tree/tree.zig");
 
 const Tree = object_tree.ObjectTree(i32);
 const Element = object_tree.ObjectTreeElement(i32);
@@ -41,6 +42,12 @@ fn objectDomRenderer() list.DomRenderer {
         .render_template = textTemplate,
         .render_element = objectElement,
     };
+}
+
+var navigator_filter_context: u8 = 0;
+
+fn evenElementFilter(_: *anyopaque, element: i32, _: tree_contract.TreeVisibility) tree_contract.TreeVisibility {
+    return if (@mod(element, 2) == 0) .visible else .hidden;
 }
 
 const WindowFixture = struct {
@@ -165,6 +172,160 @@ test "ObjectTree: reports the flattened visible render count" {
     try testing.expectEqual(@as(usize, 3), expanded_subtree);
     try testing.expectEqual(@as(usize, 3), try tree.getListRenderCount(null));
     try testing.expectEqual(@as(usize, 1), try tree.getListRenderCount(0));
+}
+
+test "ObjectTree: TreeNavigator should be able to navigate" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .children = &.{
+            .{ .element = 10 },
+            .{ .element = 11 },
+            .{ .element = 12 },
+        } },
+        .{ .element = 1 },
+        .{ .element = 2 },
+    });
+
+    var navigator = tree.navigate(null);
+
+    try testing.expectEqual(@as(?i32, null), navigator.current());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 0), navigator.current());
+    try testing.expectEqual(@as(?i32, 10), navigator.next());
+    try testing.expectEqual(@as(?i32, 10), navigator.current());
+    try testing.expectEqual(@as(?i32, 11), navigator.next());
+    try testing.expectEqual(@as(?i32, 11), navigator.current());
+    try testing.expectEqual(@as(?i32, 12), navigator.next());
+    try testing.expectEqual(@as(?i32, 12), navigator.current());
+    try testing.expectEqual(@as(?i32, 1), navigator.next());
+    try testing.expectEqual(@as(?i32, 1), navigator.current());
+    try testing.expectEqual(@as(?i32, 2), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.current());
+    try testing.expectEqual(@as(?i32, 1), navigator.previous());
+    try testing.expectEqual(@as(?i32, 1), navigator.current());
+    try testing.expectEqual(@as(?i32, 12), navigator.previous());
+    try testing.expectEqual(@as(?i32, 11), navigator.previous());
+    try testing.expectEqual(@as(?i32, 10), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.previous());
+    try testing.expectEqual(@as(?i32, null), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 10), navigator.next());
+    try testing.expectEqual(@as(?i32, 0), navigator.first());
+    try testing.expectEqual(@as(?i32, 2), navigator.last());
+}
+
+test "ObjectTree: TreeNavigator should skip collapsed nodes" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .collapsed = true, .children = &.{
+            .{ .element = 10 },
+            .{ .element = 11 },
+            .{ .element = 12 },
+        } },
+        .{ .element = 1 },
+        .{ .element = 2 },
+    });
+
+    var navigator = tree.navigate(null);
+
+    try testing.expectEqual(@as(?i32, null), navigator.current());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 1), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.next());
+    try testing.expectEqual(@as(?i32, null), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.previous());
+    try testing.expectEqual(@as(?i32, 1), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.previous());
+    try testing.expectEqual(@as(?i32, null), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 0), navigator.first());
+    try testing.expectEqual(@as(?i32, 2), navigator.last());
+
+    // A start node that is hidden by a collapsed ancestor has no list index,
+    // matching upstream `getListIndex`'s revealed check.
+    var hidden = tree.navigate(10);
+    try testing.expectEqual(@as(?i32, null), hidden.current());
+}
+
+test "ObjectTree: TreeNavigator should skip filtered elements" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+
+    try tree.setFilter(.{
+        .context = @ptrCast(&navigator_filter_context),
+        .filter = evenElementFilter,
+    });
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .children = &.{
+            .{ .element = 10 },
+            .{ .element = 11 },
+            .{ .element = 12 },
+        } },
+        .{ .element = 1 },
+        .{ .element = 2 },
+    });
+
+    var navigator = tree.navigate(null);
+
+    try testing.expectEqual(@as(?i32, null), navigator.current());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 10), navigator.next());
+    try testing.expectEqual(@as(?i32, 12), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.next());
+    try testing.expectEqual(@as(?i32, null), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.previous());
+    try testing.expectEqual(@as(?i32, 12), navigator.previous());
+    try testing.expectEqual(@as(?i32, 10), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.previous());
+    try testing.expectEqual(@as(?i32, null), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 10), navigator.next());
+    try testing.expectEqual(@as(?i32, 0), navigator.first());
+    try testing.expectEqual(@as(?i32, 2), navigator.last());
+
+    // A filtered-out start node has no list index.
+    var filtered = tree.navigate(11);
+    try testing.expectEqual(@as(?i32, null), filtered.current());
+}
+
+test "ObjectTree: TreeNavigator should be able to start from node" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .children = &.{
+            .{ .element = 10 },
+            .{ .element = 11 },
+            .{ .element = 12 },
+        } },
+        .{ .element = 1 },
+        .{ .element = 2 },
+    });
+
+    var navigator = tree.navigate(1);
+
+    try testing.expectEqual(@as(?i32, 1), navigator.current());
+    try testing.expectEqual(@as(?i32, 2), navigator.next());
+    try testing.expectEqual(@as(?i32, 2), navigator.current());
+    try testing.expectEqual(@as(?i32, 1), navigator.previous());
+    try testing.expectEqual(@as(?i32, 1), navigator.current());
+    try testing.expectEqual(@as(?i32, 12), navigator.previous());
+    try testing.expectEqual(@as(?i32, 11), navigator.previous());
+    try testing.expectEqual(@as(?i32, 10), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.previous());
+    try testing.expectEqual(@as(?i32, null), navigator.previous());
+    try testing.expectEqual(@as(?i32, 0), navigator.next());
+    try testing.expectEqual(@as(?i32, 10), navigator.next());
+    try testing.expectEqual(@as(?i32, 0), navigator.first());
+    try testing.expectEqual(@as(?i32, 2), navigator.last());
 }
 
 test "ObjectTree: DOM templates reuse rows and keep sticky rows in the row host" {

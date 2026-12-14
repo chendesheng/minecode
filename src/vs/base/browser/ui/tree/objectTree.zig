@@ -7,18 +7,34 @@
 const std = @import("std");
 const ui = @import("ui");
 const list = @import("../list/list.zig");
+const tree = @import("./tree.zig");
 const object_model = @import("./objectTreeModel.zig");
 const abstract_tree = @import("./abstractTree.zig");
 
 pub fn ObjectTree(comptime T: type) type {
     return struct {
+        const Self = @This();
+
         pub const Model = object_model.ObjectTreeModel(T);
         pub const View = abstract_tree.AbstractTree(T);
         pub const Element = object_model.ObjectTreeElement(T);
+        pub const ElementType = T;
+        pub const Navigator = abstract_tree.TreeNavigatorFor(Self);
+
+        const FilterAdapter = struct {
+            tree_filter: tree.TreeFilter(T),
+
+            fn filter(context: *anyopaque, element: ?T, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
+                const self: *FilterAdapter = @ptrCast(@alignCast(context));
+                const value = element orelse return parent_visibility;
+                return self.tree_filter.filter(self.tree_filter.context, value, parent_visibility);
+            }
+        };
 
         allocator: std.mem.Allocator,
         model: *Model,
         view: *View,
+        filter_adapter: FilterAdapter = undefined,
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -57,6 +73,23 @@ pub fn ObjectTree(comptime T: type) type {
             return self.view.count();
         }
 
+        /// Port of the model's `getListIndex(start)` support used by
+        /// `TreeNavigator`: only rendered (visible and revealed) nodes have a
+        /// list index.
+        pub fn renderedItem(self: *ObjectTree(T), index: usize) ?T {
+            if (index >= self.view.rendered.items.len) return null;
+            return self.view.rendered.items[index].element;
+        }
+
+        /// Port of `AbstractTree.navigate(start)` from `abstractTree.ts`.
+        pub fn navigate(self: *ObjectTree(T), start: ?T) Navigator {
+            var index: isize = -1;
+            if (start) |element| {
+                index = if (self.model.getListIndex(element) catch null) |value| @intCast(value) else -1;
+            }
+            return .{ .tree = self, .index = index };
+        }
+
         pub fn hasElement(self: *ObjectTree(T), element: T) bool {
             return self.model.has(element);
         }
@@ -80,8 +113,16 @@ pub fn ObjectTree(comptime T: type) type {
             try self.view.refresh();
         }
 
-        pub fn setFilter(self: *ObjectTree(T), filter: ?@import("./tree.zig").TreeFilter(T)) !void {
-            try self.model.setFilter(filter);
+        pub fn setFilter(self: *ObjectTree(T), filter: ?tree.TreeFilter(T)) !void {
+            if (filter) |value| {
+                self.filter_adapter = .{ .tree_filter = value };
+                try self.model.setFilter(.{
+                    .context = &self.filter_adapter,
+                    .filter = FilterAdapter.filter,
+                });
+            } else {
+                try self.model.setFilter(null);
+            }
             try self.view.refresh();
         }
 
