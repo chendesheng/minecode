@@ -91,6 +91,33 @@ const FakeDelegate = struct {
     }
 };
 
+test "gitService: workbench creates one delayed service per window" {
+    const allocator = std.testing.allocator;
+    const InstantiationService = @import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService;
+    const Accessor = @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+    const lookup = struct {
+        fn get(accessor: Accessor) !*common.IGitService {
+            return accessor.get(common.git_service_id);
+        }
+    }.get;
+
+    var collection = try @import("../../../../workbench.common.main.zig").createServices(allocator);
+    defer collection.deinit();
+    var instantiation: InstantiationService = undefined;
+    try instantiation.init(allocator, &collection);
+    defer instantiation.deinit();
+    try std.testing.expect(collection.get(common.git_service_id).?.value == .descriptor);
+    const first = try instantiation.invokeFunction(lookup, .{});
+    try std.testing.expect(collection.get(common.git_service_id).?.value == .instance);
+    const second = try instantiation.invokeFunction(lookup, .{});
+    try std.testing.expect(first == second);
+    var fake = FakeDelegate{};
+    fake.init();
+    const registration = try first.setDelegate(&fake.base);
+    defer registration.dispose();
+    try std.testing.expectError(GitError.DelegateAlreadySet, second.setDelegate(&fake.base));
+}
+
 test "gitService: delegate is set once and can be cleared" {
     const allocator = std.testing.allocator;
     var service = browser.GitService.init(allocator);

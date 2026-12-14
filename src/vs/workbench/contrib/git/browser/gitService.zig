@@ -32,7 +32,7 @@ pub const IGitExtensionDelegate = git_common.IGitExtensionDelegate;
 pub const IGitService = git_common.IGitService;
 pub const GitError = git_common.GitError;
 
-/// Port of `GitService`. One delegate per process, matching the upstream
+/// Port of `GitService`. One delegate per workbench, matching the upstream
 /// single extension-host rule.
 pub const GitService = struct {
     allocator: Allocator,

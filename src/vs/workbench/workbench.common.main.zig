@@ -13,6 +13,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     errdefer services.deinit();
     @import("../editor/browser/editorExtensions.zig").EditorExtensionsRegistry(Editor).registerContributions(installEditorContributions);
     try editor_all.registerServices(&services);
+    try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&services);
     return services;
 }
 

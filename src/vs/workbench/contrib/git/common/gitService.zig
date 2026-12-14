@@ -857,6 +857,8 @@ pub const IGitExtensionDelegate = struct {
     }
 };
 
+pub const git_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(IGitService, "gitService");
+
 /// Terminal port of `IGitService`.
 pub const IGitService = struct {
     context: *anyopaque,
