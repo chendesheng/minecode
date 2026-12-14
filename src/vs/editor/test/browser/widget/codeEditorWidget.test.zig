@@ -2141,3 +2141,24 @@ test "CodeEditorWidget: placeholder, long line click, middle button and read-onl
     defer line.deinit();
     try std.testing.expectEqualStrings("abcdef", line.items);
 }
+test "CodeEditorWidget: drag and drop moves and copies a UTF-8 selection as one undo step" {
+    const a = std.testing.allocator;
+    for ([_]bool{ false, true }) |copy| {
+        const editor = try editor_all.createFromText(a, std.testing.io, "abéde", "drag.txt", 80, 20);
+        defer {
+            editor.deinit();
+            a.destroy(editor);
+        }
+        try editor.setSelection(.init(1, 2, 1, 5));
+        var command = @import("../../../contrib/dnd/browser/dragAndDropCommand.zig").DragAndDropCommand{ .selection = editor.getSelection(), .target_position = .init(1, 7), .copy = copy };
+        try editor.executeCommand(command.interface());
+        const moved = try editor.model.getValue(null, false);
+        defer moved.deinit();
+        try std.testing.expectEqualStrings(if (copy) "abédebé" else "adebé", moved.items);
+        try std.testing.expectEqual(if (copy) @as(usize, 7) else 4, editor.getSelection().startColumn);
+        try editor.undo();
+        const restored = try editor.model.getValue(null, false);
+        defer restored.deinit();
+        try std.testing.expectEqualStrings("abéde", restored.items);
+    }
+}

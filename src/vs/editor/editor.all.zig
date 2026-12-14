@@ -81,6 +81,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/readOnlyMessage/browser/contribution.zig").ReadOnlyMessageController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/placeholderText/browser/placeholderTextContribution.zig").PlaceholderTextContribution, .eager);
     try editor.registerEditorContribution(@import("contrib/middleScroll/browser/middleScrollController.zig").MiddleScrollController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/dnd/browser/dnd.zig").DragAndDropController, .before_first_interaction);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
