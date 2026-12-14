@@ -126,9 +126,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 ### C. Completely Unported `editor/contrib/` Contributions with User Commands
 
-- **Linked Editing**: `editor.action.linkedEditing` (*Start Linked Editing*), `cancelLinkedEditingInput` — `linkedEditing/browser/linkedEditing.ts`
 - **Links**: `editor.action.openLink` (*Open Link*) — `links/browser/links.ts`
-- **Unicode Highlighter**: `editor.action.unicodeHighlight.disableHighlightingOfAmbiguousCharacters` / `InvisibleCharacters` / `NonBasicAsciiCharacters` / `disableHighlightingInComments` / `disableHighlightingInStrings` / `showExcludeOptions` — `unicodeHighlighter/browser/unicodeHighlighter.ts`
 - **Paste As**: `editor.action.pasteAs` (*Paste As...*), `editor.action.pasteAsText` (*Paste as Text*) — `dropOrPasteInto/browser/copyPasteContribution.ts`
 
 ---

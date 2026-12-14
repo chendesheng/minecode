@@ -1504,6 +1504,22 @@ Library constraints:
 
 ## 8. Editor integration (POC)
 
+### Editor contribution widgets and decorations
+
+A nonbreaking space in the injected text stream carries the color swatch.
+The terminal composites RGBA into one background cell. The color picker
+uses a 32 by 8 saturation and value grid with two vertical strips for alpha
+and hue. Its content widget uses the editor's above and below positioning
+preferences. The hover controller hosts this interactive widget separately
+from Markdown. A Unicode outline maps to an underline and background.
+The **Adjust settings** action lives in the hover status bar because the
+terminal Markdown renderer restricts command links.
+
+The middle-scroll origin and drag target occupy one cell. A window deadline
+replaces animation frames. The terminal can only recognize modifiers present
+in the mouse packet. The section header detector publishes minimap metadata.
+The terminal view currently has no minimap surface that can display it.
+
 - Root `build.zig.zon` adds the library as a path dependency
   (`.ui = .{ .path = "ui" }`); the TUI executable and tests import the `ui`
   module. `ui/build.zig` exposes the `ui` module and its tests.

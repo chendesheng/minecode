@@ -109,6 +109,11 @@ Right-click or press **Shift+F10** for the editor context menu. See
 [editor settings](docs/usage.md#settings-themes-and-keybindings) for definition
 links, selection highlighting, formatting and indentation on paste.
 
+The [editor](docs/usage.md#editor-and-appearance-commands) supports color
+swatches and a standalone color picker, provider-backed linked editing,
+Unicode warnings and drag-and-drop editing. Enable middle-button scrolling
+with `editor.scrollOnMiddleClick`.
+
 ## Architecture
 
 | Path | Role |

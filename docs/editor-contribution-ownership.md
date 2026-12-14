@@ -7,11 +7,10 @@ the 48 calls to `registerEditorContribution` in
 `vscode/src/vs/editor/contrib`. Editor actions, editor features, services and
 registrations made outside that subtree have separate lifetimes.
 
-Minecode registers **35 of 48** contributions with the pinned ID and phase
-before a native view mounts. The **13** missing registrations belong to
-directories absent from the port. The tables cover all 46 local contribution
-directories. Registration counts measure ownership. The behavior and UI gaps
-are listed separately below.
+Minecode registers **48 of 48** contributions with the pinned ID and phase
+before a native view mounts. The tables cover all 57 local contribution
+directories. The count measures registration and ownership. Behavior and
+UI differences are listed separately below.
 
 ## Changes from the audit
 
@@ -65,11 +64,16 @@ The phase column uses the names in the pinned TypeScript.
 | codeAction | `editor.contrib.codeActionController` | Eventually | CodeActionController binds its model when the editor has the view and services. It releases its click subscription on unbind. |
 | codeAction | `editor.contrib.lightbulbWidget` | Lazy | LightBulbWidget owns its observable and view registration. The content widget ID is separately `LightBulbWidget`. |
 | codelens | `css.editor.codeLens` | AfterFirstRender | CodeLensContribution attaches zones, a provider listener and pending requests to its view. CodeLensCache is a shared service. |
+| colorPicker | `editor.contrib.colorContribution` | BeforeFirstInteraction | HoverColorPickerContribution routes swatch clicks to the content hover and its color participant. |
+| colorPicker | `editor.contrib.colorDetector` | AfterFirstRender | ColorDetector tracks provider ranges, swatches, the decorator limit and pending requests. |
+| colorPicker | `editor.contrib.standaloneColorPickerController` | AfterFirstRender | StandaloneColorPickerController opens, focuses and closes a content widget and owns its visibility and focus keys. |
 | contextmenu | `editor.contrib.contextmenu` | BeforeFirstInteraction | ContextMenuController handles content clicks, menu dismissal and the keyboard action for ordinary and diff editors. |
 | cursorUndo | `editor.contrib.cursorUndoRedoController` | Eager | CursorUndoRedoController subscribes to selection and content changes and clears history on model replacement. |
+| dnd | `editor.contrib.dragAndDrop` | BeforeFirstInteraction | DragAndDropController tracks the selection and drop target and executes DragAndDropCommand. |
 | dropOrPasteInto | `editor.contrib.copyPasteActionController` | Eager | CopyPasteController subscribes to copy, cut and paste. It owns the paste operation and post-edit widget. |
 | dropOrPasteInto | `editor.contrib.dropIntoEditorController` | BeforeFirstInteraction | DropIntoEditorController handles transfers and releases pending operations on model or host detach. |
 | find | `editor.contrib.findController` | Eager | FindController retains the widget and query, replaces the search model and saves its own state. |
+| floatingMenu | `editor.contrib.floatingToolbar` | AfterFirstRender | FloatingEditorToolbar binds the editor-scoped `EditorContent` menu and releases its widget on detach. |
 | folding | `editor.contrib.folding` | Eager | FoldingController owns model attachment and the folding memento. |
 | format | `editor.contrib.autoFormat` | BeforeFirstInteraction | FormatOnType owns provider and typing subscriptions. |
 | format | `editor.contrib.formatOnPaste` | BeforeFirstInteraction | FormatOnPaste binds the pasted range to the available range formatter. |
@@ -82,27 +86,27 @@ The phase column uses the names in the pinned TypeScript.
 | inlayHints | `editor.contrib.InlayHints` | AfterFirstRender | InlayHintsController owns provider listeners, fragments and decorations. The capital I is significant. |
 | inlineCompletions | `editor.contrib.inlineCompletionsController` | Eventually | InlineCompletionsController owns triggering, cancellation, ghost text, jump and acceptance. The active editor borrows the extension-host transport. |
 | inPlaceReplace | `editor.contrib.inPlaceReplaceController` | Lazy | InPlaceReplaceController owns requests and replacement highlighting. |
+| linkedEditing | `editor.contrib.linkedEditing` | AfterFirstRender | LinkedEditingContribution requests ranges, tracks edits and cancels pending synchronization on detach. |
 | links | `editor.linkDetector` | AfterFirstRender | LinkDetector owns pending work per editor and cancels it on model, language or provider changes and disposal. Open Link uses the focused or active editor. |
+| longLinesHelper | `editor.contrib.longLinesHelper` | BeforeFirstInteraction | LongLinesHelper removes the rendering limit on a click at the cutoff. |
 | message | `editor.contrib.messageController` | Lazy | MessageController owns its widget, blur callback and listeners for the visible message. |
+| middleScroll | `editor.contrib.middleScroll` | BeforeFirstInteraction | MiddleScrollController owns the origin marker and frame scheduling during middle-button scrolling. |
 | multicursor | `editor.contrib.multiCursorController` | Lazy | MultiCursorSelectionController owns the selection session. |
 | multicursor | `editor.contrib.selectionHighlighter` | AfterFirstRender | SelectionHighlighter observes selections, model edits, configuration and Find. It owns the match cache, scheduler and decorations. |
 | parameterHints | `editor.controller.parameterHints` | BeforeFirstInteraction | ParameterHintsController owns the model and widget and reacts to registry and view attachment. |
 | peekView | `editor.contrib.referenceController` | Eager | PeekContextController scopes `inReferenceSearchEditor` to embedded editors. |
+| placeholderText | `editor.contrib.placeholderText` | Eager | PlaceholderTextContribution tracks empty models and the placeholder option in an overlay. |
+| readOnlyMessage | `editor.contrib.readOnlyMessageController` | BeforeFirstInteraction | ReadOnlyMessageController routes attempted edits to MessageController. |
 | rename | `editor.contrib.renameController` | Lazy | RenameController manages the input, model changes and provider requests. |
+| sectionHeaders | `editor.sectionHeaderDetector` | AfterFirstRender | SectionHeaderDetector listens to token and language changes and publishes minimap decorations. |
 | semanticTokens | `editor.contrib.viewportSemanticTokens` | AfterFirstRender | ViewportSemanticTokensContribution handles visible ranges. Full-document requests belong to a separate feature. |
 | smartSelect | `editor.contrib.smartSelectController` | Lazy | SmartSelectContribution owns the selection chain and provider work. |
 | snippet | `snippetController2` | Lazy | SnippetController2 owns the session. Suggest and bulk edits request it through the editor. |
 | stickyScroll | `store.contrib.stickyScrollController` | AfterFirstRender | StickyScrollController owns the provider and widget. It attaches the overlay when the native host arrives. |
 | suggest | `editor.contrib.suggestController` | BeforeFirstInteraction | SuggestController retains the model and widgets across view reattachment. It leaves the snippet controller lazy. |
+| unicodeHighlighter | `editor.contrib.unicodeHighlighter` | AfterFirstRender | UnicodeHighlighter owns document or viewport highlights and the warning banner. |
+| unusualLineTerminators | `editor.contrib.unusualLineTerminatorsDetector` | AfterFirstRender | UnusualLineTerminatorsDetector checks model edits and owns the pending dialog. The editor service stores per-resource decisions. |
 | wordHighlighter | `editor.contrib.wordHighlighter` | Eager | WordHighlighterContribution owns per-model highlighting and its view-state entry. |
-
-## Missing registrations
-
-The 13 registrations without a local directory are HoverColorPickerContribution,
-StandaloneColorPickerController, ColorDetector, DragAndDropController,
-FloatingEditorToolbar, LinkedEditingContribution, LongLinesHelper,
-MiddleScrollController, PlaceholderTextContribution, ReadOnlyMessageController,
-SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
 
 ## Other lifetimes and remaining differences
 
@@ -115,11 +119,11 @@ SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
   widget base. Clipboard execution still uses native command overrides.
   `helix`, `hints`, `modal` and `vim` are local additions.
 * The pin separately calls `registerEditorFeature` six times. The native
-  window directly creates DocumentSemanticTokensFeature and
-  TextualMultiDocumentHighlightFeature. DefaultDropProvidersFeature,
-  DefaultPasteProvidersFeature, SuggestInlineCompletions and
-  DefaultDocumentColorProviderFeature lack corresponding feature registrations.
-* The editor registers all 35 descriptors before eager construction. The
+  window creates DocumentSemanticTokensFeature, TextualMultiDocumentHighlightFeature
+  and DefaultDocumentColorProviderFeature. DefaultDropProvidersFeature,
+  DefaultPasteProvidersFeature and SuggestInlineCompletions still lack
+  corresponding feature registrations.
+* The editor registers all 48 descriptors before eager construction. The
   terminal still supplies views and services later than the browser. A
   controller can exist before its native widget can display anything.
   Content hover creates its wrapper on first view and model attachment.
@@ -144,7 +148,31 @@ SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
   still comes from configuration because the ported model service lacks
   `getCreationOptions`.
 
+* The terminal renders the color picker in its own content widget. The
+  hover controller coordinates its visibility with other hover content.
+  It uses a cell grid in place of the canvas. Unicode hover actions appear
+  on the hover status bar. The section header detector supplies minimap
+  metadata, but the terminal has no raster minimap to paint it.
+* The window queue supplies the timing for color detection and linked
+  editing. Both use the shared language feature debounce service, keyed by
+  model and matching providers. The native execute-provider commands take a resolved
+  model and an arena for their results.
+
 ## Regression coverage
+
+* The [installed editor workflow](../scripts/e2e/cases/editor.e2e)
+  confirms the unusual terminator prompt and verifies that saving removes
+  line separators and paragraph separators.
+* [Color picker tests](../src/vs/editor/contrib/colorPicker/test/browser)
+  exercise provider fallback, tracked ranges, the swatch limit, color
+  formats, focus, pointer release, undo and activation modes.
+  The [installed picker workflow](../scripts/e2e/cases/color-picker.e2e)
+  opens the picker from the palette, clicks a different color presentation,
+  applies it and checks the saved file.
+* [Linked editing tests](../src/vs/editor/contrib/linkedEditing/test/browser/linkedEditing.test.zig)
+  cover all 42 active upstream cases for insertion, quick edits, selections,
+  word patterns, paste, deletion, undo, redo and multiline ranges. A separate
+  case checks paired edits, undo and model detachment.
 
 * [codeEditorWidget.test.zig](../src/vs/editor/test/browser/widget/codeEditorWidget.test.zig)
   exercises eager lookup of a later registration, phase selection before a

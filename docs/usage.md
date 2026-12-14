@@ -259,6 +259,22 @@ For example, from this checkout run
 
 ## Editor and appearance commands
 
+Hover over or click a color swatch, or run **Show or Focus Standalone
+Color Picker**. Run it again to focus the picker. Click the color label
+to cycle RGB, HSL and hex when using the default provider. Click the
+original swatch to reset. Choose **Insert** or **Replace**, or press Enter
+while focused. Escape closes the standalone picker.
+`editor.colorDecorators`, `editor.colorDecoratorsLimit`,
+`editor.colorDecoratorsActivatedOn` and `editor.defaultColorDecorators`
+control swatches and provider fallback.
+
+Enable `editor.linkedEditing` to edit matching ranges in languages with a
+linked editing provider. Use **Start Linked Editing** for a single request.
+Escape cancels the current linked ranges. Hover over highlighted Unicode
+characters for explanations and exclusions. Set `editor.unusualLineTerminators`
+to `prompt` (default), `auto` or `off` to control how the editor handles
+Unicode line and paragraph separators.
+
 In JavaScript and TypeScript, typing `{` after `function test() ` inserts
 `}` and leaves the cursor inside the braces. In a template string, typing
 `{` after `$` completes `${}`. Undo immediately after that completion removes
@@ -335,6 +351,12 @@ Terminal: Scroll to Top/Bottom and Select Default Profile are also available;
 the profile choice applies to subsequently created terminals.
 
 ## Editor mouse navigation
+
+Drag a selection to move it. Set `editor.dragAndDrop` to `false` to
+disable moving text. Enable `editor.scrollOnMiddleClick` to start scrolling
+from a middle click. Move away from the origin to increase speed. Click or
+press a key to stop. Clicking the cutoff of a truncated line removes the
+rendering limit for that editor.
 
 Right-click text or press **Shift+F10** to open the editor context menu.
 Clicking inside an existing selection preserves it. Set `editor.contextmenu`

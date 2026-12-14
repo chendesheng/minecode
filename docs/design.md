@@ -3442,6 +3442,33 @@ independently through lazy editor registrations. Each editor owns its pending
 link requests. The tab-size action owns its picker and updates the captured
 model if it is still live when the user chooses a size.
 
+All 48 per-editor contribution IDs from the pinned subtree now have owners.
+The language feature service exposes document colors and linked editing
+ranges. MainThreadLanguageFeatures converts provider ranges at the UTF-16
+boundary. A window-scoped default color provider handles documents for
+which no extension returned an array. ColorDetector tracks every range and
+limits injected color swatches separately. The standalone and hover widgets
+share ColorPickerModel, presentation selection and the edit path. Linked
+editing tracks the range under the cursor first, updates the remaining
+ranges and keeps those edits in the original undo group. Both contributions
+use the shared language feature debounce service. When executeEdits has no
+explicit cursor result, a single terminal view tracks its selection for
+the duration of the edits. Shared views already track their selections.
+This preserves cursor positions as edits in earlier ranges shift the text.
+
+The Unicode detector switches to visible lines for large models and uses
+the language token types to honor comment and string settings. The section
+header detector checks tokens before publishing minimap header decorations.
+Unicode defaults currently use the workbench's trusted workspace and
+English UI defaults. The native configuration maps both locale placeholders
+to English. Explicit allowed locales and character exclusions are honored.
+The native view has no raster minimap yet. The unusual terminator prompt
+keeps the ignore decision for the URI in the window's editor service.
+Model changes cancel pending requests and release old model decorations.
+The terminal supplies a frame deadline for middle scrolling, fixed cells
+for drag targets and picker controls, and overlays for placeholder text,
+the EditorContent toolbar and the Unicode warning banner.
+
 The clipboard adapter forwards copy, cut, paste and drop events to the editor.
 The editor emits `onDidPaste` after insertion with the pasted range and language.
 FormatOnPaste and AutoIndentOnPaste subscribe independently. Their options

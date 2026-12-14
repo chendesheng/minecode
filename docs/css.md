@@ -190,6 +190,21 @@ Rules:
   | Diff editor `components/accessibleDiffViewer.css` | `0x0210` | Review rows, summary, line numbers, change markers and close action. Positioned cell rows replace the CSS table. The terminal omits browser text selection, shadows, icon font metrics and selectors. |
   | Suggest `contrib/suggest/browser/media/suggest.css` | `0x0220`–`0x024a` | List rows, label matches, inline details, hover chevron, status actions and details overlay. Explicit classes replace selectors and pseudo-elements. Pixel padding maps to cells. Sub-cell borders, opacity, shadows and radii are omitted. |
 
+  | `placeholderText.css` | `0x0250` | Empty editor overlay with one line of text. |
+  | `middleScroll.css` | `0x0251` | One-cell scroll origin. |
+  | `dnd.css` | `0x0252` | Dotted insertion indicator in one cell. |
+  | `floatingMenu.css` | `0x0253`–`0x0256` | EditorContent actions in a single row, with a primary action and optional shortcut labels. |
+  | `bannerController.css` | `0x0257`–`0x0258` | Unicode warning, disable action and close control. |
+  | `colorPicker.css` | `0x0260`–`0x0268` | Header, swatches, close action, grid, strips and insert button. Cell backgrounds replace canvas gradients. |
+
+  The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
+  model decoration classes during line painting. They keep their upstream
+  class names and use no DOM class IDs. Alpha blends with the existing
+  cell background. An underline represents the Unicode outline.
+
+  These sheets use explicit classes and cell dimensions. The terminal
+  omits descendant selectors, radii, transitions and subpixel spacing.
+
   The multi-diff changed-files list's
   `media/multiDiffEditorWithFileList.css` is projected by the converted DOM
   row builder: clipped file/folder labels, one-cell spacing, twisties and the
@@ -198,7 +213,8 @@ Rules:
   and its geometry uses the shared SplitView.
 
 - The editor registers every sheet once in `View.init` through
-  `editorCss.register(document)`; the workbench registers its own sheets in
+  `editorCss.register(document)` and `editorContribCss.register(document)`.
+  The workbench registers its own sheets in
   `src/vs/workbench/browser/workbenchCss.zig` from `renderWorkbench`.
   `Document.clear()` preserves them.
 - Theme variables (`var(--vscode-...)`) are an editor-boundary problem. A themed
