@@ -580,6 +580,7 @@ pub const TerminalWorkbench = struct {
     focus: Focus = .editor,
     focus_hints: ?hint_overlay.Overlay = null,
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
+    list_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
@@ -714,6 +715,7 @@ pub const TerminalWorkbench = struct {
         self.terminal_tabbed_view = .{ .on_list_focus = .{ .context = self, .changed = onTerminalListFocus } };
         self.terminal_focus_subscription = null;
         self.focus_subscriptions = .{ null, null, null, null, null };
+        self.list_focus_subscription = null;
         self.activity_bar_subscription = null;
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
@@ -1877,6 +1879,7 @@ pub const TerminalWorkbench = struct {
     fn initShellModels(self: *TerminalWorkbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
+        self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
         try self.terminal_tabbed_view.attachList(&self.lists);
         self.list_search = .{};
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
@@ -2131,6 +2134,8 @@ pub const TerminalWorkbench = struct {
         workbench_services.detachExtensionsView(self);
         self.testing_contribution.deinit();
         self.deinitBulkEditPreview();
+        if (self.list_focus_subscription) |subscription| subscription.dispose();
+        self.list_focus_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
         // Unregister before the panel and Problems views are disposed: later
