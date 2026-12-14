@@ -7,11 +7,11 @@ the 48 calls to `registerEditorContribution` in
 `vscode/src/vs/editor/contrib`. Editor actions, editor features, services and
 registrations made outside that subtree have separate lifetimes.
 
-Of the 48 registrations, **25** have an editor descriptor with the upstream
-ID and phase before any native view mounts. **23** remain missing. Ten are
-in directories that have other ported code and 13 are in directories absent
-from the port. The tables cover all 46 local contribution directories.
-Registration parity alone does not imply feature parity.
+Minecode registers **35 of 48** contributions with the pinned ID and phase
+before a native view mounts. The **13** missing registrations belong to
+directories absent from the port. The tables cover all 46 local contribution
+directories. Registration counts measure ownership. The behavior and UI gaps
+are listed separately below.
 
 ## Changes from the audit
 
@@ -65,19 +65,29 @@ The phase column uses the names in the pinned TypeScript.
 | codeAction | `editor.contrib.codeActionController` | Eventually | CodeActionController binds its model when the editor has the view and services. It releases its click subscription on unbind. |
 | codeAction | `editor.contrib.lightbulbWidget` | Lazy | LightBulbWidget owns its observable and view registration. The content widget ID is separately `LightBulbWidget`. |
 | codelens | `css.editor.codeLens` | AfterFirstRender | CodeLensContribution attaches zones, a provider listener and pending requests to its view. CodeLensCache is a shared service. |
+| contextmenu | `editor.contrib.contextmenu` | BeforeFirstInteraction | ContextMenuController handles content clicks, menu dismissal and the keyboard action for ordinary and diff editors. |
 | cursorUndo | `editor.contrib.cursorUndoRedoController` | Eager | CursorUndoRedoController subscribes to selection and content changes and clears history on model replacement. |
+| dropOrPasteInto | `editor.contrib.copyPasteActionController` | Eager | CopyPasteController subscribes to copy, cut and paste. It owns the paste operation and post-edit widget. |
+| dropOrPasteInto | `editor.contrib.dropIntoEditorController` | BeforeFirstInteraction | DropIntoEditorController handles transfers and releases pending operations on model or host detach. |
 | find | `editor.contrib.findController` | Eager | FindController retains the widget and query, replaces the search model and saves its own state. |
 | folding | `editor.contrib.folding` | Eager | FoldingController owns model attachment and the folding memento. |
 | format | `editor.contrib.autoFormat` | BeforeFirstInteraction | FormatOnType owns provider and typing subscriptions. |
+| format | `editor.contrib.formatOnPaste` | BeforeFirstInteraction | FormatOnPaste binds the pasted range to the available range formatter. |
 | gotoError | `editor.contrib.markerController` | Lazy | MarkerController owns marker navigation, list and widget subscriptions. |
+| gotoError | `editor.contrib.markerSelectionStatus` | AfterFirstRender | MarkerSelectionStatus updates `editorSelectionHasDiagnostics` from the selection and marker service. |
+| gotoSymbol | `editor.contrib.gotodefinitionatposition` | BeforeFirstInteraction | GotoDefinitionAtPositionEditorContribution owns the click gesture, definition lookup and link decorations. |
 | hover | `editor.contrib.contentHover` | BeforeFirstInteraction | ContentHoverController owns the retained wrapper. MountedHover attaches participants for each view and model. |
 | hover | `editor.contrib.marginHover` | BeforeFirstInteraction | GlyphHoverController listens for view changes, keeps its editor identity and releases model listeners on detach. |
-| inPlaceReplace | `editor.contrib.inPlaceReplaceController` | Lazy | InPlaceReplaceController owns requests and replacement highlighting. |
+| indentation | `editor.contrib.autoIndentOnPaste` | BeforeFirstInteraction | AutoIndentOnPaste listens for single-cursor paste and runs a tracked indentation command. |
 | inlayHints | `editor.contrib.InlayHints` | AfterFirstRender | InlayHintsController owns provider listeners, fragments and decorations. The capital I is significant. |
+| inlineCompletions | `editor.contrib.inlineCompletionsController` | Eventually | InlineCompletionsController owns triggering, cancellation, ghost text, jump and acceptance. The active editor borrows the extension-host transport. |
+| inPlaceReplace | `editor.contrib.inPlaceReplaceController` | Lazy | InPlaceReplaceController owns requests and replacement highlighting. |
 | links | `editor.linkDetector` | AfterFirstRender | LinkDetector owns pending work per editor and cancels it on model, language or provider changes and disposal. Open Link uses the focused or active editor. |
 | message | `editor.contrib.messageController` | Lazy | MessageController owns its widget, blur callback and listeners for the visible message. |
 | multicursor | `editor.contrib.multiCursorController` | Lazy | MultiCursorSelectionController owns the selection session. |
+| multicursor | `editor.contrib.selectionHighlighter` | AfterFirstRender | SelectionHighlighter observes selections, model edits, configuration and Find. It owns the match cache, scheduler and decorations. |
 | parameterHints | `editor.controller.parameterHints` | BeforeFirstInteraction | ParameterHintsController owns the model and widget and reacts to registry and view attachment. |
+| peekView | `editor.contrib.referenceController` | Eager | PeekContextController scopes `inReferenceSearchEditor` to embedded editors. |
 | rename | `editor.contrib.renameController` | Lazy | RenameController manages the input, model changes and provider requests. |
 | semanticTokens | `editor.contrib.viewportSemanticTokens` | AfterFirstRender | ViewportSemanticTokensContribution handles visible ranges. Full-document requests belong to a separate feature. |
 | smartSelect | `editor.contrib.smartSelectController` | Lazy | SmartSelectContribution owns the selection chain and provider work. |
@@ -86,19 +96,7 @@ The phase column uses the names in the pinned TypeScript.
 | suggest | `editor.contrib.suggestController` | BeforeFirstInteraction | SuggestController retains the model and widgets across view reattachment. It leaves the snippet controller lazy. |
 | wordHighlighter | `editor.contrib.wordHighlighter` | Eager | WordHighlighterContribution owns per-model highlighting and its view-state entry. |
 
-## Missing owners in partially ported directories
-
-| Directory | Missing upstream registration and phase | Current path and consequence |
-| --- | --- | --- |
-| dropOrPasteInto | [CopyPasteController](../vscode/src/vs/editor/contrib/dropOrPasteInto/browser/copyPasteContribution.ts), Eager. [DropIntoEditorController](../vscode/src/vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorContribution.ts), BeforeFirstInteraction. | [PasteDropHost.Binding](../src/vs/editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig) constructs both controllers together. Their lifetime follows the host binding and the editor cannot resolve either by ID. Move construction and cancellation to editor registrations, retaining clipboard transport and transfer conversion at the boundary. |
-| inlineCompletions | [InlineCompletionsController](../vscode/src/vs/editor/contrib/inlineCompletions/browser/inlineCompletions.contribution.ts), Eventually | [ExtensionHostAdapter](../src/vs/workbench/api/browser/extensionHostAdapter.zig) owns an [active-editor session](../src/vs/workbench/api/browser/inlineCompletionSession.zig). The editor has ghost text and model helpers. Split editors still lack independent controller lifetimes. |
-| contextmenu | [ContextMenuController](../vscode/src/vs/editor/contrib/contextmenu/browser/contextmenu.ts), BeforeFirstInteraction | [editorInputActions](../src/vs/editor/contrib/editorInputActions.zig) dispatches a diff-specific right click to `contextmenu/browser/contextmenu.zig`. It bypasses the normal editor controller and event subscriptions. |
-| format | [FormatOnPaste](../vscode/src/vs/editor/contrib/format/browser/formatActions.ts), BeforeFirstInteraction | Formatting actions and FormatOnType exist. The paste-range listener in `formatActions.ts` is missing. |
-| indentation | [AutoIndentOnPaste](../vscode/src/vs/editor/contrib/indentation/browser/indentation.ts), BeforeFirstInteraction | The conversion and size actions exist. The upstream paste listener is missing. FormatOnPaste and AutoIndentOnPaste need the editor's `onDidPaste` event. |
-| gotoError | [MarkerSelectionStatus](../vscode/src/vs/editor/contrib/gotoError/browser/markerSelectionStatus.ts), AfterFirstRender | Marker navigation exists. The selection and marker subscriptions that own `selectionHasDiagnostics` are separate upstream. |
-| gotoSymbol | [GotoDefinitionAtPositionEditorContribution](../vscode/src/vs/editor/contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.ts), BeforeFirstInteraction | Navigation actions and provider calls exist. The editor contribution for definition gestures is missing. |
-| multicursor | [SelectionHighlighter](../vscode/src/vs/editor/contrib/multicursor/browser/multicursor.ts), AfterFirstRender | The selection controller exists. Selection highlighting and its listener lifetime have a separate owner upstream. |
-| peekView | [PeekContextController](../vscode/src/vs/editor/contrib/peekView/browser/peekView.ts), Eager | PeekViewWidget renders the UI. The embedded-editor context key owner is missing. |
+## Missing registrations
 
 The 13 registrations without a local directory are HoverColorPickerContribution,
 StandaloneColorPickerController, ColorDetector, DragAndDropController,
@@ -121,7 +119,7 @@ SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
   TextualMultiDocumentHighlightFeature. DefaultDropProvidersFeature,
   DefaultPasteProvidersFeature, SuggestInlineCompletions and
   DefaultDocumentColorProviderFeature lack corresponding feature registrations.
-* The editor registers all 25 descriptors before eager construction. The
+* The editor registers all 35 descriptors before eager construction. The
   terminal still supplies views and services later than the browser. A
   controller can exist before its native widget can display anything.
   Content hover creates its wrapper on first view and model attachment.
@@ -132,7 +130,15 @@ SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
   on the window queue. SuggestModel consumes the options directly. The
   upstream choice completion provider, idle widget creation and some command
   preconditions remain missing. Link queries still run on demand.
-  Continuous link detection, decorations and ClickLinkGesture are missing.
+  LinkDetector still lacks continuous URL detection and link decorations.
+  The definition contribution uses ClickLinkGesture for editor mouse events.
+* Clipboard transport and transfer conversion live in PasteDropHost. The
+  service can detach and reattach without replacing the editor controllers.
+  The terminal extension host exposes one active inline provider connection.
+  Provider ordering, timeout and protocol list disposal remain in the adapter.
+  Context menus use the ported action registrations. The scrollbar submenu,
+  rich definition hover previews and editable multi-file peek previews remain
+  incomplete. See [terminal boundaries](terminal-ui.md#native-context-menus).
 * ChangeIndentationSizeAction owns each pending pick and targets the original
   live model. The window queue provides the 50 ms delay. The default tab size
   still comes from configuration because the ported model service lacks
@@ -144,6 +150,8 @@ SectionHeaderDetector, UnicodeHighlighter and UnusualLineTerminatorsDetector.
   exercises eager lookup of a later registration, phase selection before a
   view exists, lazy widget identity, model swaps, independent link requests,
   synchronous and deferred completion, multiple selections and cancellation.
+  It checks paste range and indentation edits, marker severity, matching text
+  and Find suppression, definition link ranges and inline request cancellation.
   It also constructs Suggest before a pooled editor has a model. The initial
   selection matches [SuggestModel](../vscode/src/vs/editor/contrib/suggest/browser/suggestModel.ts)
   at line 1, column 1 until the model supplies a cursor.

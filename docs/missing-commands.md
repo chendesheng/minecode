@@ -126,7 +126,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 ### C. Completely Unported `editor/contrib/` Contributions with User Commands
 
-- **Context Menu**: `editor.action.showContextMenu` (*Show Editor Context Menu*) — `contextmenu/browser/contextmenu.ts`
 - **Linked Editing**: `editor.action.linkedEditing` (*Start Linked Editing*), `cancelLinkedEditingInput` — `linkedEditing/browser/linkedEditing.ts`
 - **Links**: `editor.action.openLink` (*Open Link*) — `links/browser/links.ts`
 - **Unicode Highlighter**: `editor.action.unicodeHighlight.disableHighlightingOfAmbiguousCharacters` / `InvisibleCharacters` / `NonBasicAsciiCharacters` / `disableHighlightingInComments` / `disableHighlightingInStrings` / `showExcludeOptions` — `unicodeHighlighter/browser/unicodeHighlighter.ts`

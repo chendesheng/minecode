@@ -104,6 +104,11 @@ disclosure triangle or its summary to open or close a section. Terminals
 with kitty graphics support show images inline with text and links, with
 HTML dimensions rounded to terminal cells. Other terminals show the alt text.
 
+Right-click or press **Shift+F10** for the editor context menu. See
+[editor navigation](docs/usage.md#editor-mouse-navigation) and
+[editor settings](docs/usage.md#settings-themes-and-keybindings) for definition
+links, selection highlighting, formatting and indentation on paste.
+
 ## Architecture
 
 | Path | Role |

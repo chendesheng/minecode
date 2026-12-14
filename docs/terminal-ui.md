@@ -961,6 +961,18 @@ The side bar, activity bar, panel and status bar still paint separately. Changin
 
 ### Native context menus
 
+Editor content menus use the same menu service for regular and diff editors.
+Right-click uses a hit-tested position and a surface-relative cell anchor.
+Shift+F10 places the menu below the caret. The terminal reports mouse
+modifiers with each packet. Ctrl stands in for Ctrl/Cmd and moving without
+the modifier removes the definition underline. Standalone modifier releases
+are unavailable. The scrollbar menu and rich definition preview remain
+unported. Selection matches use the theme's selection highlight background.
+The editor filters selection matches and definition underlines by owner so
+split panes sharing a model can display different ranges.
+The references widget uses an embedded editor for local source lines and
+shows a compact result list. It lacks an editable cross-file preview.
+
 `ui/src/widgets/contextmenu.zig` is the reusable native context menu. It mirrors the item
 and popup model from `src/vs/base/parts/contextmenu/common/contextmenu.ts` and
 the `NativeContextMenuService` path, not the browser `Menu` widget:

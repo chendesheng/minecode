@@ -336,6 +336,12 @@ the profile choice applies to subsequently created terminals.
 
 ## Editor mouse navigation
 
+Right-click text or press **Shift+F10** to open the editor context menu.
+Clicking inside an existing selection preserves it. Set `editor.contextmenu`
+to `false` to disable the menu. With a definition provider active, Ctrl-click
+a symbol to go to its definition. Use Alt-click when `editor.multiCursorModifier`
+is `ctrlCmd`. Set `editor.definitionLinkOpensInPeek` to open definitions in peek.
+
 Click text to place the caret; Shift-click or drag extends the selection.
 Double-click selects a word, triple-click selects a line, and four clicks
 select the document. Click a line number to select the line (controlled by
@@ -691,6 +697,18 @@ a matching font or a suitable fallback. External images, filters, scripts and
 animation in SVG are unsupported.
 
 ## Settings, themes, and keybindings
+
+Enable `editor.formatOnPaste` for languages with a range formatter or
+`editor.autoIndentOnPaste` for languages with indentation rules and
+`editor.autoIndent` set to `full`. Both paste options default to off and
+apply to single-cursor pastes. Set `editor.autoIndentOnPasteWithinString`
+to `false` to skip pastes starting or ending inside a string.
+
+`editor.selectionHighlight` highlights other matches of selected text.
+The default limit is 200 characters. Set `editor.selectionHighlightMaxLength`
+to zero for unlimited length or enable `editor.selectionHighlightMultiline`
+for multiline selections. `editor.selectedTextMatchMode` accepts
+`findOptions`, `caseSensitive` or `caseInsensitive`.
 
 The configuration service resolves defaults, the VS Code stable profile user
 settings, the TUI profile user settings, the workspace-file settings and each

@@ -3442,6 +3442,35 @@ independently through lazy editor registrations. Each editor owns its pending
 link requests. The tab-size action owns its picker and updates the captured
 model if it is still live when the user chooses a size.
 
+The clipboard adapter forwards copy, cut, paste and drop events to the editor.
+The editor emits `onDidPaste` after insertion with the pasted range and language.
+FormatOnPaste and AutoIndentOnPaste subscribe independently. Their options
+default to off. The terminal can finish attaching the model and applying
+settings before the first interaction. Both contributions check the current
+model and settings when created so the first paste uses those settings.
+Range formatting uses the editor's cancellable formatter path.
+Indentation uses the language rules and a virtual first line to compute the
+offset for subsequent lines. A single command groups the indentation edits.
+
+SelectionHighlighter and MarkerSelectionStatus track the current model and
+selection independently. EditorDecorationsCollection replaces only its own
+model decoration IDs. Shared models also contain native model-wide decoration
+groups, so the terminal adapter distinguishes editor-scoped options when
+filtering by owner for view lines and the overview ruler.
+Only embedded editors bind `inReferenceSearchEditor`.
+The references widget uses an embedded editor for the local document and
+renders source lines in the results list. Full cross-file preview editing is
+still missing. The link gesture uses the definition action and highlights
+provider origin ranges. A rich definition hover and scrollbar context menu
+remain unported. The editor context menu and Shift+F10 use the menu registry.
+
+InlineCompletionsController owns the editor event listeners, request deadlines,
+version and position checks and ghost-text actions. The extension-host adapter
+connects the active editor to RPC and releases provider lists. Background
+editors retain their controllers, with pending edits canceled on focus loss.
+Full inline suggestion cycling, partial acceptance and the upstream observable
+model graph remain separate porting work.
+
 The missing-command audit is tracked in [missing-commands.md](missing-commands.md).
 The registered core commands share the editor service target resolution with
 contributions. Argument-bearing cursor/scroll/reveal handlers are owned by
@@ -3509,21 +3538,20 @@ a palette item.
   The providers are registered in the portable
   `LanguageFeaturesService.inline_completions_provider` (contract in
   `src/vs/editor/common/languages/inlineCompletions.zig`).
-  `src/vs/workbench/api/browser/inlineCompletionSession.zig` debounces provider
-  requests (200 ms), applies the ported inline-completion visibility rule,
-  walks providers in registry order, requests completions
-  after content changes and next edits after a cursor move, and forwards
+  The editor-owned InlineCompletionsController schedules suggestions after
+  typing and paste, debounces requests for 200 ms and checks visibility.
+  It requests next edits after a cursor move. The workbench transport
+  walks providers in registry order, exchanges RPC messages and forwards
   shown/rejection feedback. Tab accepts a suggestion under the cursor, jumps
   to an inline edit elsewhere (a second Tab accepts it), and Escape rejects
   it; acceptance runs the provider command and the normal undo stack.
   `host/copilot-inline/extension.cjs` requests
   `textDocument/copilotInlineEdit` for next edits and forwards
-  `didShowInlineEdit` / rejection telemetry. Remaining gaps: the upstream
-  `inlineCompletions` controller/model/view tree is not ported, so multi-item
-  cycling, partial word/line accept, collapsed and side-by-side inline-edit
-  views, long-distance hints, provider option/model UI, settings metadata and
-  full end-of-life telemetry are absent; only the first item of the first
-  matching provider is displayed, and multi-line previews show their first
+  `didShowInlineEdit` / rejection telemetry. The controller uses the
+  existing ghost-text view. Multi-item cycling, partial word or line acceptance,
+  collapsed and side-by-side inline-edit views, long-distance hints, provider
+  configuration UI and full end-of-life telemetry remain unported. The first
+  matching provider supplies one visible item. Multi-line previews show their first
   line with a return marker.
 - `src/vs/editor/contrib/hover` ports the content-hover contribution end to
   end: anchors and result filtering, the delayed hover operation
