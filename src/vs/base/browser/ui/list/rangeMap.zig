@@ -210,4 +210,16 @@ pub const RangeMap = struct {
         }
         return -1;
     }
+
+    /// The size of the item at `index`, or 0 when `index` is out of range.
+    pub fn sizeAt(self: *const RangeMap, index: i64) f64 {
+        if (index < 0) return 0;
+        var cursor: i64 = 0;
+        for (self.groups.items) |group| {
+            const group_count = group.range.end - group.range.start;
+            if (index < cursor + group_count) return group.size;
+            cursor += group_count;
+        }
+        return 0;
+    }
 };

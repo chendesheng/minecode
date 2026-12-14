@@ -24,6 +24,33 @@ fn getTemplateId(_: *anyopaque, element: list.Element) usize {
     return item.template_id;
 }
 
+fn estimateDynamicHeight(_: *anyopaque, _: list.Element) f64 {
+    return 100;
+}
+
+fn fixedHundredHeight(_: *anyopaque, _: list.Element) f64 {
+    return 100;
+}
+
+fn alwaysDynamicHeight(_: *anyopaque, _: list.Element) bool {
+    return true;
+}
+
+fn itemDynamicHeight(_: *anyopaque, element: list.Element) ?f64 {
+    const item: *const Item = @ptrCast(@alignCast(element));
+    return item.height;
+}
+
+const DynamicHeightPublishContext = struct {
+    heights: [4]?f64 = .{ null, null, null, null },
+};
+
+fn publishItemDynamicHeight(context: *anyopaque, element: list.Element, height: f64) void {
+    const published: *DynamicHeightPublishContext = @ptrCast(@alignCast(context));
+    const item: *const Item = @ptrCast(@alignCast(element));
+    published.heights[item.label - 'a'] = height;
+}
+
 var renderer_context: u8 = 0;
 
 fn domTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
@@ -50,6 +77,26 @@ fn itemRenderer() list.DomRenderer {
         .render_template = domTemplate,
         .render_element = domItemElement,
     };
+}
+
+fn measuredTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const content = try container.ownerDocument().createElement(.div);
+    _ = try container.appendChild(content);
+    return @ptrCast(content);
+}
+
+fn measuredElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const item: *const Item = @ptrCast(@alignCast(element));
+    const content: *ui.Node = @ptrCast(@alignCast(template));
+    var style = content.style();
+    style.height = .{ .cells = @floatCast(item.height) };
+    try content.setStyle(style);
 }
 
 fn makeView(allocator: std.mem.Allocator) ListView {
@@ -208,6 +255,93 @@ test "ListView: dynamic row heights participate in geometry" {
     const grid2 = fixture.window.grid();
     try testing.expectEqual(@as(u32, 'b'), grid2.cluster[grid2.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'c'), grid2.cluster[grid2.index(0, 3)]);
+}
+
+test "ListView: publishes freshly measured dynamic heights" {
+    const allocator = testing.allocator;
+    var delegate = list.CachedListVirtualDelegate.init(
+        allocator,
+        @ptrCast(&renderer_context),
+        estimateDynamicHeight,
+        getTemplateId,
+    );
+    defer delegate.deinit();
+    var interface = delegate.interface();
+    interface.has_dynamic_height = alwaysDynamicHeight;
+    var view = ListView.init(allocator, interface);
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(.{
+        .context = @ptrCast(&renderer_context),
+        .render_template = measuredTemplate,
+        .render_element = measuredElement,
+    });
+
+    var items = [_]Item{
+        .{ .label = 'a', .height = 40 },
+        .{ .label = 'b', .height = 100 },
+        .{ .label = 'c', .height = 160 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 200);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+
+    try testing.expectEqual(@as(?f64, 40), delegate.getCachedHeight(refs[0]));
+    try testing.expectEqual(@as(?f64, 100), delegate.getCachedHeight(refs[1]));
+    try testing.expectEqual(@as(?f64, 160), delegate.getCachedHeight(refs[2]));
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 100), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 160), view.elementHeight(2));
+    try testing.expectEqual(@as(f64, 300), view.range_map.size());
+}
+
+test "ListView: publishes positive delegate-provided dynamic heights" {
+    const allocator = testing.allocator;
+    var published = DynamicHeightPublishContext{};
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&published),
+        .get_height = fixedHundredHeight,
+        .get_template_id = getTemplateId,
+        .get_dynamic_height = itemDynamicHeight,
+        .set_dynamic_height = publishItemDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(itemRenderer());
+
+    var elements = [_]Item{
+        .{ .label = 'a', .height = 0 },
+        .{ .label = 'b', .height = 40 },
+        .{ .label = 'c', .height = 100 },
+        .{ .label = 'd', .height = 160 },
+    };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 400);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 400));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 400));
+
+    try testing.expectEqual(
+        @as([4]?f64, .{ null, 40, 100, 160 }),
+        published.heights,
+    );
+    try testing.expectEqual(@as(f64, 0), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 100), view.elementHeight(2));
+    try testing.expectEqual(@as(f64, 160), view.elementHeight(3));
+    try testing.expectEqual(@as(f64, 300), view.range_map.size());
 }
 
 test "ListView: splice replaces and deletes rows" {

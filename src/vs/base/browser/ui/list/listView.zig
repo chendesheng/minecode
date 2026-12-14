@@ -7,6 +7,12 @@
 // template id changes. `RangeMap` unit-row fast paths serve trees; other lists
 // keep the general range-map splice. Mouse/keyboard selection lives in
 // `listWidget.zig`.
+//
+// Dynamic heights follow upstream `supportDynamicHeights`: delegate-provided
+// `getDynamicHeight` values probe the render range, and rendered rows with
+// `hasDynamicHeight` have their row height cleared, measured through the
+// terminal box tree, and published via `setDynamicHeight`. Offscreen
+// measurement rows and bottom-anchored rerenders are not part of this slice.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -42,13 +48,25 @@ pub const VirtualDelegate = list.VirtualDelegate;
 pub const RangeMap = range_map_mod.RangeMap;
 pub const Item = range_map_mod.Item;
 
+const ItemState = struct {
+    element: Element,
+    has_dynamic_height: bool = false,
+    last_dynamic_height_width: ?usize = null,
+};
+
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
-    items: std.array_list.Managed(Element),
+    items: std.array_list.Managed(ItemState),
     range_map: RangeMap,
     scroll_top: f64 = 0,
     viewport_height: f64 = 0,
+    /// Mirrors upstream `supportDynamicHeights`. When enabled, rendered rows
+    /// are measured and `get_dynamic_height` results update row geometry.
+    support_dynamic_heights: bool = false,
+    /// Upstream `renderWidth`; dynamic measurements are invalidated when the
+    /// list width changes.
+    render_width: usize = 0,
     selected: ?usize = null,
     focused: bool = false,
     hovered: ?usize = null,
@@ -70,7 +88,7 @@ pub const ListView = struct {
         return .{
             .allocator = allocator,
             .delegate = delegate,
-            .items = std.array_list.Managed(Element).init(allocator),
+            .items = std.array_list.Managed(ItemState).init(allocator),
             .range_map = RangeMap.init(allocator, 0),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
         };
@@ -114,7 +132,7 @@ pub const ListView = struct {
             return;
         }
         try self.items.ensureTotalCapacity(elements.len);
-        for (elements, 0..) |element, index| self.items.items[index] = element;
+        for (elements, 0..) |element, index| self.items.items[index] = self.entryFor(element);
         self.items.items.len = elements.len;
         if (self.range_map.count() != elements.len or self.range_map.size() != @as(f64, @floatFromInt(elements.len))) {
             var sizes = try self.allocator.alloc(Item, elements.len);
@@ -144,7 +162,8 @@ pub const ListView = struct {
         }
         // The terminal tree delegate reports unit rows. Keep the item array and
         // a single range group in place instead of rebuilding both structures.
-        if (self.range_map.paddingTop() == 0 and
+        if (!self.support_dynamic_heights and
+            self.range_map.paddingTop() == 0 and
             self.range_map.count() == self.items.items.len and
             self.range_map.size() == @as(f64, @floatFromInt(self.items.items.len)))
         {
@@ -156,7 +175,7 @@ pub const ListView = struct {
                 }
             }
             if (unit) {
-                try self.items.replaceRange(index, delete_count, elements);
+                try self.replaceEntries(index, delete_count, elements);
                 self.range_map.setUniformCount(self.items.items.len);
                 self.clampScroll();
                 return;
@@ -169,10 +188,10 @@ pub const ListView = struct {
             sizes[i] = .{ .size = self.delegate.height(element) };
         }
 
-        var next: std.array_list.Managed(Element) = .init(self.allocator);
+        var next: std.array_list.Managed(ItemState) = .init(self.allocator);
         errdefer next.deinit();
         try next.appendSlice(self.items.items[0..@min(index, self.items.items.len)]);
-        try next.appendSlice(elements);
+        for (elements) |element| try next.append(self.entryFor(element));
         const after = @min(index + delete_count, self.items.items.len);
         try next.appendSlice(self.items.items[after..]);
 
@@ -180,6 +199,39 @@ pub const ListView = struct {
         self.items.deinit();
         self.items = next;
         self.clampScroll();
+    }
+
+    fn entryFor(self: *const ListView, element: Element) ItemState {
+        return .{
+            .element = element,
+            .has_dynamic_height = self.delegate.hasDynamicHeight(element),
+        };
+    }
+
+    fn replaceEntries(
+        self: *ListView,
+        index: usize,
+        delete_count: usize,
+        elements: []const Element,
+    ) !void {
+        const old_len = self.items.items.len;
+        const start = @min(index, old_len);
+        const deleted = @min(delete_count, old_len - start);
+        const new_len = old_len - deleted + elements.len;
+        try self.items.ensureTotalCapacity(new_len);
+        self.items.items.len = new_len;
+        const after = start + deleted;
+        const tail_len = old_len - after;
+        if (tail_len > 0) {
+            const tail_dst = self.items.items[start + elements.len ..][0..tail_len];
+            const tail_src = self.items.items[after..][0..tail_len];
+            if (elements.len >= deleted) {
+                std.mem.copyBackwards(ItemState, tail_dst, tail_src);
+            } else {
+                std.mem.copyForwards(ItemState, tail_dst, tail_src);
+            }
+        }
+        for (elements, 0..) |element, i| self.items.items[start + i] = self.entryFor(element);
     }
 
     pub fn setViewportHeight(self: *ListView, height: f64) void {
@@ -210,7 +262,14 @@ pub const ListView = struct {
 
     pub fn elementAt(self: *const ListView, index: usize) ?Element {
         if (index >= self.items.items.len) return null;
-        return self.items.items[index];
+        return self.items.items[index].element;
+    }
+
+    /// Port of `ListView.elementHeight`: the current range-map size, which may
+    /// differ from the delegate's estimated height after measurement.
+    pub fn elementHeight(self: *const ListView, index: usize) f64 {
+        if (index >= self.items.items.len) return 0;
+        return self.range_map.sizeAt(@intCast(index));
     }
 
     pub fn setSelection(self: *ListView, index: ?usize) void {
@@ -240,7 +299,7 @@ pub const ListView = struct {
     pub fn revealAt(self: *ListView, index: usize, padding_top: f64) void {
         if (index >= self.items.items.len) return;
         const element_top = self.range_map.positionAt(@intCast(index));
-        const element_height = self.delegate.height(self.items.items[index]);
+        const element_height = self.elementHeight(index);
         const view_item_bottom = element_top + element_height;
         const scroll_bottom = self.scroll_top + self.viewport_height;
 
@@ -310,6 +369,7 @@ pub const ListView = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0) return;
+        self.render_width = width;
         if (height == 0) {
             self.setViewportHeight(0);
             if (self.dom_host) |*host| {
@@ -387,12 +447,16 @@ pub const ListView = struct {
                 .render_indent_guides = self.render_indent_guides,
             });
             for (host.rows.items) |row| try setRowIndex(row.node, row.index);
+            var geometry_changed = false;
+            if (self.support_dynamic_heights) {
+                geometry_changed = try self.probeDynamicHeights(doc);
+            }
             // A renderer can splice, scroll or collapse the viewport
             // synchronously. Like the model-change retry in ListView._rerender,
             // reconcile against the current state instead of leaving stale
             // insertion ranges in DOM.
             try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
-            if (self.domRowsMatchPlacements(host)) break;
+            if (!geometry_changed and self.domRowsMatchPlacements(host)) break;
         }
     }
 
@@ -401,8 +465,8 @@ pub const ListView = struct {
         self.dom_placements.clearRetainingCapacity();
         var index = start;
         while (index < self.items.items.len) : (index += 1) {
-            const element = self.items.items[index];
-            const row_height = self.delegate.height(element);
+            const element = self.items.items[index].element;
+            const row_height = self.elementHeight(index);
             const content_top = self.range_map.positionAt(@intCast(index));
             if (content_top - self.scroll_top >= @as(f64, @floatFromInt(height))) break;
             if (content_top + row_height <= self.scroll_top) continue;
@@ -414,6 +478,115 @@ pub const ListView = struct {
                 .template_id = self.delegate.templateId(element),
             });
         }
+    }
+
+    const RenderRange = struct {
+        start: usize,
+        end: usize,
+    };
+
+    fn renderRange(self: *const ListView, render_top: f64, render_height: f64) RenderRange {
+        const row_count = self.items.items.len;
+        const start_raw = self.range_map.indexAt(render_top);
+        const start: usize = if (start_raw <= 0) 0 else @min(@as(usize, @intCast(start_raw)), row_count);
+        const end_raw = self.range_map.indexAfter(render_top + render_height - 1);
+        const end: usize = @max(start, if (end_raw <= 0) 0 else @min(@as(usize, @intCast(end_raw)), row_count));
+        return .{ .start = start, .end = end };
+    }
+
+    fn renderedRow(self: *const ListView, index: usize, element: Element) ?*ui.Node {
+        const host = if (self.dom_host) |*mounted| mounted else return null;
+        for (host.rows.items) |row| {
+            if (row.index == index and row.element == element) return row.node;
+        }
+        return null;
+    }
+
+    fn shouldProbeDynamicHeight(self: *const ListView, index: usize) bool {
+        const entry = self.items.items[index];
+        if (!entry.has_dynamic_height) return false;
+        if (entry.last_dynamic_height_width == self.render_width) return false;
+        if (self.delegate.has_dynamic_height != null) return self.delegate.hasDynamicHeight(entry.element);
+        return true;
+    }
+
+    const DynamicHeightMeasurement = struct {
+        index: usize,
+        element: Element,
+        previous_size: f64,
+        node: *ui.Node,
+    };
+
+    /// Port of the rendered-row part of `ListView.probeDynamicHeights` and
+    /// `_rerender`: delegate-provided heights, then a batched natural-height
+    /// read of rendered dynamic rows, update the range map.
+    fn probeDynamicHeights(self: *ListView, doc: *ui.Document) !bool {
+        const window = doc.defaultView() orelse return false;
+        const range = self.renderRange(self.scroll_top, self.viewport_height);
+        if (range.start >= range.end) return false;
+
+        var measurements: std.array_list.Managed(DynamicHeightMeasurement) = .init(self.allocator);
+        defer measurements.deinit();
+        var changed = false;
+
+        var index = range.start;
+        while (index < range.end and index < self.items.items.len) : (index += 1) {
+            const element = self.items.items[index].element;
+
+            if (self.delegate.dynamicHeight(element)) |new_size| {
+                const previous_size = self.range_map.sizeAt(@intCast(index));
+                if (index < self.items.items.len and self.items.items[index].element == element) {
+                    self.items.items[index].last_dynamic_height_width = self.render_width;
+                }
+                if (new_size > 0) self.delegate.setDynamicHeight(element, new_size);
+                if (index >= self.items.items.len or self.items.items[index].element != element) continue;
+                if (new_size != previous_size) {
+                    try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (!self.shouldProbeDynamicHeight(index)) continue;
+            const node = self.renderedRow(index, element) orelse continue;
+            const previous_size = self.range_map.sizeAt(@intCast(index));
+            var style = node.style();
+            style.height = null;
+            try node.setStyle(style);
+            try measurements.append(.{
+                .index = index,
+                .element = element,
+                .previous_size = previous_size,
+                .node = node,
+            });
+        }
+
+        if (measurements.items.len > 0) {
+            try window.ensureLayout();
+            var heights: std.array_list.Managed(f64) = .init(self.allocator);
+            defer heights.deinit();
+            try heights.ensureTotalCapacity(measurements.items.len);
+            for (measurements.items) |measurement| {
+                heights.appendAssumeCapacity(measurement.node.boundingRect().h.toFloat());
+            }
+            for (measurements.items, heights.items) |measurement, measured| {
+                var style = measurement.node.style();
+                style.height = .{ .cells = @floatCast(measured) };
+                try measurement.node.setStyle(style);
+                if (measurement.index >= self.items.items.len or
+                    self.items.items[measurement.index].element != measurement.element) continue;
+                self.items.items[measurement.index].last_dynamic_height_width = self.render_width;
+                if (measured > 0) self.delegate.setDynamicHeight(measurement.element, measured);
+                if (measurement.index >= self.items.items.len or
+                    self.items.items[measurement.index].element != measurement.element) continue;
+                if (measured != measurement.previous_size) {
+                    try self.range_map.splice(measurement.index, 1, &.{.{ .size = measured }});
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
     }
 
     fn domRowsMatchPlacements(self: *const ListView, host: *const ui.RowHost) bool {
