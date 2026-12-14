@@ -160,6 +160,8 @@ pub const ViewPaneContainer = struct {
     native_outline: bool = false,
     sashes: std.ArrayList(Sash) = .empty,
     sash_body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
+    sash_nodes: std.ArrayList(*ui.Node) = .empty,
+    drop_overlay: ?*ui.Node = null,
     sash_hovered: ?usize = null,
     sash_dragging: ?SashDrag = null,
     sash_events: ?MouseEventFactory = null,
@@ -246,6 +248,7 @@ pub const ViewPaneContainer = struct {
         self.headers.deinit(self.allocator);
         self.sections.deinit(self.allocator);
         self.sashes.deinit(self.allocator);
+        self.sash_nodes.deinit(self.allocator);
         self.body_rows.deinit(self.allocator);
         self.sash_body.deinit();
         self.* = undefined;
@@ -777,23 +780,68 @@ pub const ViewPaneContainer = struct {
         }
         if (self.element) |parent| {
             try self.sash_body.mount(parent);
-            const layer = try self.sash_body.update(content.x.snap(), content.y.snap(), content.w.snap(), content.h.snap(), null);
+            const layer = try self.sash_body.layout(content.x.snap(), content.y.snap(), content.w.snap(), content.h.snap(), null);
             layer.setPointerEvents(false);
+            try self.renderSashes(layer, palette, background);
+            try self.renderDropOverlay(layer, content, palette);
+        }
+    }
+
+    /// Reconciles the retained sash nodes with the current inter-pane dividers.
+    fn renderSashes(
+        self: *ViewPaneContainer,
+        layer: *ui.Node,
+        palette: ?*const theme_colors_mod.ThemeColors,
+        background: ui.Color,
+    ) !void {
+        while (self.sash_nodes.items.len > self.sashes.items.len) {
+            const node = self.sash_nodes.pop().?;
+            node.remove();
+        }
+        while (self.sash_nodes.items.len < self.sashes.items.len) {
+            const doc = layer.ownerDocument();
+            const node = try doc.createElement(.div);
+            try node.setAttribute("role", "separator");
+            try node.addClass(sash_css.Class.sash);
+            try node.addClass(sash_css.Class.horizontal);
+            try node.addEventListener(.{
+                .context = self,
+                .mouse_down = onSashTarget,
+                .mouse_move = onSashTarget,
+                .mouse_up = onSashTarget,
+            });
+            _ = try layer.appendChild(node);
+            try self.sash_nodes.append(self.allocator, node);
         }
         for (self.sashes.items, 0..) |divider, index| {
             const sash = divider.rect;
             const active = self.sash_hovered == index or if (self.sash_dragging) |drag| drag.index == index else false;
             const fallback = if (active) ui.Color{ .r = 0, .g = 127, .b = 212 } else ui.Color{ .r = 62, .g = 62, .b = 66 };
             const color = if (palette) |colors| colors.colorOr(if (active) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
-            try self.renderSash(index, sash, color, background);
+            try self.renderSash(index, self.sash_nodes.items[index], sash, color, background);
         }
+    }
+
+    /// Appends a drop preview node once and reuses it while a header drag is
+    /// active; the node is hidden rather than removed after leaving a target.
+    fn renderDropOverlay(
+        self: *ViewPaneContainer,
+        layer: *ui.Node,
+        content: ui.Rect,
+        palette: ?*const theme_colors_mod.ThemeColors,
+    ) !void {
+        var visible = false;
         if (self.drop_target) |target| {
             for (self.sections.items) |section| {
                 if (!std.mem.eql(u8, section.id, target.id)) continue;
                 const rect = target.previewRect(section);
                 const decoration = dropDecoration(palette);
-                const layer = self.sash_body.element.?;
-                const overlay = try layer.appendChild(try layer.ownerDocument().createElement(.div));
+                const overlay = self.drop_overlay orelse blk: {
+                    const node = try layer.ownerDocument().createElement(.div);
+                    self.drop_overlay = node;
+                    break :blk node;
+                };
+                _ = try layer.appendChild(overlay);
                 overlay.setPointerEvents(false);
                 try overlay.setStyle(.{
                     .position = .absolute,
@@ -803,28 +851,22 @@ pub const ViewPaneContainer = struct {
                     .height = .{ .cells = @floatCast(rect.floatH()) },
                 });
                 try overlay.setDecoration(decoration);
+                visible = true;
                 break;
             }
         }
+        if (!visible) {
+            if (self.drop_overlay) |overlay| try overlay.setStyle(.{ .display = .none });
+        }
     }
 
-    /// Appends a one-row divider between adjacent panes.
-    fn renderSash(self: *ViewPaneContainer, sash_index: usize, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
+    /// Updates a retained one-row divider between adjacent panes.
+    fn renderSash(self: *ViewPaneContainer, sash_index: usize, root: *ui.Node, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
         const parent = self.sash_body.element orelse return error.ViewNotMounted;
         const doc = parent.ownerDocument();
         const origin = parent.boundingRect();
-        const root = try parent.appendChild(try doc.createElement(.div));
         var buf: [32]u8 = undefined;
         try root.setAttribute("data-sash", try std.fmt.bufPrint(&buf, "{d}", .{sash_index}));
-        try root.setAttribute("role", "separator");
-        try root.addClass(sash_css.Class.sash);
-        try root.addClass(sash_css.Class.horizontal);
-        try root.addEventListener(.{
-            .context = self,
-            .mouse_down = onSashTarget,
-            .mouse_move = onSashTarget,
-            .mouse_up = onSashTarget,
-        });
         try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(sash.x.snap() -| origin.x.snap()) },
@@ -834,8 +876,15 @@ pub const ViewPaneContainer = struct {
         });
         // Only the visible stroke is inset. The hit area spans the split.
         const width = sash.w.snap() -| 2;
-        if (width == 0) return;
-        const span = try doc.createElement(.span);
+        if (width == 0) {
+            if (root.firstChild()) |span| try span.setStyle(.{ .display = .none });
+            return;
+        }
+        const span = root.firstChild() orelse blk: {
+            const created = try doc.createElement(.span);
+            _ = try root.appendChild(created);
+            break :blk created;
+        };
         try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
@@ -850,10 +899,13 @@ pub const ViewPaneContainer = struct {
         const line = try self.allocator.alloc(u8, width * glyph.len);
         defer self.allocator.free(line);
         for (0..width) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
-        const text = try doc.createText(line);
+        const text = span.firstChild() orelse blk: {
+            const created = try doc.createText("");
+            _ = try span.appendChild(created);
+            break :blk created;
+        };
+        try text.setTextContent(line);
         try text.setStyle(.{ .color = color });
-        _ = try span.appendChild(text);
-        _ = try root.appendChild(span);
     }
 
     pub fn dropDecoration(palette: ?*const theme_colors_mod.ThemeColors) ui.dom.Decoration {

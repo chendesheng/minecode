@@ -91,6 +91,21 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     try container.create(root);
     container.setVisible(true);
     try container.render(rect, true, null);
+    const retained_sash_layer = container.sash_body.element.?;
+    const retained_sash = if (container.sash_nodes.items.len > 0) container.sash_nodes.items[0] else null;
+    const retained_sash_span = if (retained_sash) |node| node.firstChild() else null;
+    // A same-size repaint and a width/height resize keep the sash layer and
+    // the first separator's node, span and text node alive.
+    const resized_rect = ui.Rect.fromFloats(0, 0, 24, 11);
+    try container.render(resized_rect, true, null);
+    try testing.expectEqual(retained_sash_layer, container.sash_body.element.?);
+    if (retained_sash) |node| {
+        try testing.expectEqual(node, container.sash_nodes.items[0]);
+        try testing.expectEqual(retained_sash_span, node.firstChild());
+    }
+    try container.render(rect, true, null);
+    try testing.expectEqual(retained_sash_layer, container.sash_body.element.?);
+    if (retained_sash) |node| try testing.expectEqual(node, container.sash_nodes.items[0]);
     const graph_y = container.bodyRect("graph").?.y.snap();
     const child = (try window.elementFromPoint(1, graph_y)).?;
     _ = child.focus();

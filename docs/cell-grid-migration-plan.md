@@ -16,9 +16,9 @@ The per-view fidelity comparisons remain the long-lived specification: open
 portable gaps listed in [the view audit](view-audit.md) and the component
 notes keep their entries open, so this status does not claim the final
 criterion "no open portable gaps". The retention re-audit has removed
-`ViewBody.update` from the view bodies and row lists; the shared
-`ViewPaneContainer` sash overlay is the last remaining call site and is still
-open.
+`ViewBody.update` from the view bodies, row lists and sash overlay; the
+terminal tabbed view's terminal-output container is the only remaining call
+site and is still open.
 
 ```text
 View / ViewPart / list renderer → ui.Node and styles
