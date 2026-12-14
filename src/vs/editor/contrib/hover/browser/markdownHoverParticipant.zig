@@ -309,7 +309,7 @@ pub const MarkdownHoverParticipant = struct {
         return try result.toOwnedSlice(self.parts_arena.allocator());
     }
 
-    fn createMarkdownHover(
+    pub fn createMarkdownHover(
         self: *MarkdownHoverParticipant,
         allocator: Allocator,
         range: Range,

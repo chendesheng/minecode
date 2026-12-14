@@ -30,7 +30,8 @@ pub const MountedHover = struct {
     hover_participant: MarkdownHoverParticipant,
     marker_hover_participant: MarkerHoverParticipant,
     inlay_hover_participant: InlayHintsHover,
-    participants: [3]hoverTypes.IEditorHoverParticipant,
+    unicode_hover_participant: @import("../../unicodeHighlighter/browser/unicodeHighlighter.zig").UnicodeHighlighterHoverParticipant = undefined,
+    participants: [4]hoverTypes.IEditorHoverParticipant,
     hover: *ContentHoverController,
     theme_listener: ?usize = null,
 
@@ -56,10 +57,13 @@ pub const MountedHover = struct {
         errdefer self.marker_hover_participant.deinit();
         self.inlay_hover_participant = InlayHintsHover.init(editor);
         errdefer self.inlay_hover_participant.deinit();
+        self.unicode_hover_participant = .{ .editor = editor, .markdown = MarkdownHoverParticipant.init(allocator, editor.model, &.{}) };
+        errdefer self.unicode_hover_participant.markdown.deinit();
         self.participants = .{
             self.marker_hover_participant.interface(),
             self.hover_participant.interface(),
             self.inlay_hover_participant.interface(),
+            self.unicode_hover_participant.interface(),
         };
 
         const settings = hoverSettings(view);
@@ -122,6 +126,8 @@ pub const MountedHover = struct {
         self.hover_participant.setTheme(theme);
         self.inlay_hover_participant.setCodeBackground(bg);
         self.inlay_hover_participant.setTheme(theme);
+        self.unicode_hover_participant.markdown.setTheme(theme);
+        self.unicode_hover_participant.markdown.setCodeBackground(bg);
     }
 
     fn onConfigurationChanged(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
@@ -141,6 +147,7 @@ pub const MountedHover = struct {
         self.view.removeContentWidget(widget.get_id(widget.context)) catch {};
         self.hover.unbindModel();
         self.marker_hover_participant.deinit();
+        self.unicode_hover_participant.markdown.deinit();
         self.inlay_hover_participant.deinit();
         self.hover_participant.deinit();
         self.editor.allocator.destroy(self);

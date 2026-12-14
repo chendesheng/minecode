@@ -258,6 +258,7 @@ pub const CellFlag = struct {
     pub const symbol_highlight: u32 = 1 << 26;
     pub const quickfix_highlight: u32 = 1 << 27;
     pub const selection_highlight: u32 = 1 << 29;
+    pub const unicode_highlight: u32 = 1 << 31;
     pub const definition_link: u32 = 1 << 30;
     pub const selection_flash: u32 = 1 << 28;
 };
@@ -3178,6 +3179,11 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTh
     if (flag & CellFlag.symbol_highlight != 0) {
         _ = setDecorationBackground(style, palette, "editor.symbolHighlightBackground", find_match_background, selection_under);
     }
+    if (flag & CellFlag.unicode_highlight != 0) {
+        const unicode_css = @import("../../contrib/unicodeHighlighter/browser/unicodeHighlighter_css.zig");
+        unicode_css.applyBorder(style);
+        _ = setDecorationBackground(style, palette, unicode_css.background, unicode_css.fallback, selection_under);
+    }
     if (flag & CellFlag.definition_link != 0) style.underline = true;
     if (flag & CellFlag.selection_highlight != 0) {
         _ = setDecorationBackground(style, palette, "editor.selectionHighlightBackground", word_highlight_background, selection_under);
@@ -3415,6 +3421,7 @@ pub fn decorationBit(class_name: []const u8) ?u32 {
     if (std.mem.eql(u8, class_name, "searchEditorFindMatch")) return CellFlag.search_editor_match;
     if (std.mem.eql(u8, class_name, "bracket-match") or std.mem.eql(u8, class_name, "bracket-match-inline")) return CellFlag.bracket_match;
     if (std.mem.eql(u8, class_name, "hoverHighlight")) return CellFlag.hover_highlight;
+    if (std.mem.eql(u8, class_name, @import("../../contrib/unicodeHighlighter/browser/unicodeHighlighter_css.zig").class_name)) return CellFlag.unicode_highlight;
     if (std.mem.eql(u8, class_name, "goto-definition-link")) return CellFlag.definition_link;
     if (std.mem.eql(u8, class_name, "selectionHighlight")) return CellFlag.selection_highlight;
     if (std.mem.eql(u8, class_name, "wordHighlightText")) return CellFlag.word_highlight_text;

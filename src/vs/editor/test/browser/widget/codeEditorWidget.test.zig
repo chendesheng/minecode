@@ -2165,6 +2165,25 @@ test "CodeEditorWidget: unusual line terminators respect off, auto, read-only an
     defer restored.deinit();
     try std.testing.expectEqualStrings(original, restored.items);
 }
+test "CodeEditorWidget: unicode and minimap decorators are scoped to the attached model" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "a\u{200B}b", "unicode.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const unicode = editor.getContribution(@import("../../../contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").UnicodeHighlighter).?;
+    try std.testing.expectEqual(1, unicode.ids.len);
+    try std.testing.expectEqual(2, editor.model.getDecorationRange(unicode.ids[0]).?.startColumn);
+    const section = editor.getContribution(@import("../../../contrib/sectionHeaders/browser/sectionHeaders.zig").SectionHeaderDetector).?;
+    try section.updateDecorations(&.{.{ .range = .init(1, 1, 1, 2), .text = "Header", .hasSeparatorLine = true, .shouldBeInComments = false }});
+    const opts = editor.model.getDecorationOptions(section.ids[0]).?.minimap.?;
+    try std.testing.expectEqual(.Underlined, opts.sectionHeaderStyle);
+    try std.testing.expectEqualStrings("Header", opts.sectionHeaderText.?);
+    try editor.setModel(null);
+    try std.testing.expectEqual(0, section.ids.len);
+    try std.testing.expectEqual(0, unicode.ids.len);
+}
 test "CodeEditorWidget: drag and drop moves and copies a UTF-8 selection as one undo step" {
     const a = std.testing.allocator;
     for ([_]bool{ false, true }) |copy| {
