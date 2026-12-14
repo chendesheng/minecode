@@ -309,7 +309,21 @@ pub const ListView = struct {
         const y = rect.y.snap();
         const width = rect.w.snap();
         const height = rect.h.snap();
-        if (width == 0 or height == 0) return;
+        if (width == 0) return;
+        if (height == 0) {
+            self.setViewportHeight(0);
+            if (self.dom_host) |*host| {
+                host.options.height = 0;
+                try host.render(self.range_map.size(), ui.cell.snap(self.scroll_top), &.{}, .{
+                    .selected = self.selected,
+                    .focused = self.focused,
+                    .hovered = self.hovered,
+                    .list_hovered = self.mouse_inside,
+                    .render_indent_guides = self.render_indent_guides,
+                });
+            }
+            return;
+        }
         self.setViewportHeight(@floatFromInt(height));
         // `rect` is in viewport coordinates for input and virtualization, while
         // the row host's root is positioned inside `parent`. Resolve the
@@ -363,6 +377,26 @@ pub const ListView = struct {
         host.options.height = height;
         host.options.background = background;
 
+        try self.updateDomPlacements(height);
+        while (true) {
+            try host.render(self.range_map.size(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
+                .selected = self.selected,
+                .focused = self.focused,
+                .hovered = self.hovered,
+                .list_hovered = self.mouse_inside,
+                .render_indent_guides = self.render_indent_guides,
+            });
+            for (host.rows.items) |row| try setRowIndex(row.node, row.index);
+            // A renderer can splice, scroll or collapse the viewport
+            // synchronously. Like the model-change retry in ListView._rerender,
+            // reconcile against the current state instead of leaving stale
+            // insertion ranges in DOM.
+            try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
+            if (self.domRowsMatchPlacements(host)) break;
+        }
+    }
+
+    fn updateDomPlacements(self: *ListView, height: usize) !void {
         const start: usize = @intCast(@max(0, self.range_map.indexAt(self.scroll_top)));
         self.dom_placements.clearRetainingCapacity();
         var index = start;
@@ -380,14 +414,24 @@ pub const ListView = struct {
                 .template_id = self.delegate.templateId(element),
             });
         }
+    }
 
-        try host.render(self.range_map.size(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
-            .selected = self.selected,
-            .focused = self.focused,
-            .hovered = self.hovered,
-            .list_hovered = self.mouse_inside,
-            .render_indent_guides = self.render_indent_guides,
-        });
-        for (host.rows.items) |row| try setRowIndex(row.node, row.index);
+    fn domRowsMatchPlacements(self: *const ListView, host: *const ui.RowHost) bool {
+        if (host.content_height != self.range_map.size()) return false;
+        if (host.rows.items.len != self.dom_placements.items.len) return false;
+        for (self.dom_placements.items) |placement| {
+            var found = false;
+            for (host.rows.items) |row| {
+                if (row.index != placement.index) continue;
+                if (row.element != placement.element or
+                    row.template_id != placement.template_id or
+                    row.top != placement.top or
+                    row.height != placement.height) return false;
+                found = true;
+                break;
+            }
+            if (!found) return false;
+        }
+        return true;
     }
 };

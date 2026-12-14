@@ -539,3 +539,351 @@ test "ListView: all rows get disposed" {
     try testing.expectEqual(counter.templates, counter.disposed);
     try testing.expect(container.firstChild() == null);
 }
+
+const ReentrantContext = struct {
+    view: *ListView,
+    remove_all_on: ?*const Item = null,
+    splice_on: ?*const Item = null,
+    splice_index: usize = 0,
+    splice_delete: usize = 0,
+    splice_items: []const list.Element = &.{},
+};
+
+fn reentrantElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *ReentrantContext = @ptrCast(@alignCast(context));
+    const item: *const Item = @ptrCast(@alignCast(element));
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(item.label, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
+    if (self.remove_all_on == item) {
+        self.remove_all_on = null;
+        try self.view.splice(0, self.view.count(), &.{});
+    }
+    if (self.splice_on == item) {
+        self.splice_on = null;
+        try self.view.splice(self.splice_index, self.splice_delete, self.splice_items);
+    }
+}
+
+const CollapseContext = struct {
+    view: *ListView,
+    fixture: ?*WindowFixture = null,
+    collapse_on_render: bool = false,
+};
+
+fn collapseElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *CollapseContext = @ptrCast(@alignCast(context));
+    const item: *const Item = @ptrCast(@alignCast(element));
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(item.label, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
+    if (self.collapse_on_render) {
+        self.collapse_on_render = false;
+        try self.fixture.?.paint(self.view, ui.Rect.fromFloats(0, 0, 20, 0));
+    }
+}
+
+fn expectDomRowText(view: *const ListView, allocator: std.mem.Allocator, index: usize, expected: []const u8) !void {
+    const host = &view.dom_host.?;
+    for (host.rows.items) |row| {
+        if (row.index != index) continue;
+        const text = try row.node.textContentAlloc(allocator);
+        defer allocator.free(text);
+        try testing.expectEqualStrings(expected, text);
+        return;
+    }
+    return error.RowNotFound;
+}
+
+fn itemLabel(element: list.Element) u21 {
+    const item: *const Item = @ptrCast(@alignCast(element));
+    return item.label;
+}
+
+fn elementHeight(view: *const ListView, index: usize) f64 {
+    const top = view.range_map.positionAt(@intCast(index));
+    const next = if (index + 1 < view.count()) view.range_map.positionAt(@intCast(index + 1)) else view.range_map.size();
+    return next - top;
+}
+
+test "ListView: does not render stale insertion ranges after a reentrant viewport collapse" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    var context = CollapseContext{ .view = &view };
+    view.setDomRenderer(.{
+        .context = @ptrCast(&context),
+        .render_template = domTemplate,
+        .render_element = collapseElement,
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 200);
+    defer fixture.deinit();
+    defer view.deinit();
+    context.fixture = &fixture;
+
+    var initial = [_]Item{ .{ .label = '1', .height = 20 }, .{ .label = '2', .height = 20 }, .{ .label = '3', .height = 20 } };
+    var initial_refs: [initial.len]list.Element = undefined;
+    for (&initial, 0..) |*item, i| initial_refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &initial_refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
+
+    var replacement = [_]Item{ .{ .label = '4', .height = 20 }, .{ .label = '5', .height = 20 }, .{ .label = '6', .height = 20 } };
+    var replacement_refs: [replacement.len]list.Element = undefined;
+    for (&replacement, 0..) |*item, i| replacement_refs[i] = @ptrCast(item);
+    context.collapse_on_render = true;
+    try view.splice(0, 3, &replacement_refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    const collapsed_rows = view.domRowCount();
+    try testing.expectEqual(@as(usize, 0), collapsed_rows);
+
+    var last = Item{ .label = '7', .height = 20 };
+    try view.splice(0, 3, &.{@ptrCast(&last)});
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqual(@as(usize, 1), view.count());
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try expectDomRowText(&view, allocator, 0, "7");
+    const grid = fixture.window.grid();
+    const rendered = try grid.rowText(allocator, 0);
+    defer allocator.free(rendered);
+    try testing.expect(std.mem.startsWith(u8, rendered, "7"));
+}
+
+test "ListView: preserves existing rows while measuring overestimated appended rows" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    view.setDomRenderer(itemRenderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 300);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    var first = Item{ .label = '0', .height = 400 };
+    try view.splice(0, 0, &.{@ptrCast(&first)});
+    view.setScrollTop(view.range_map.size());
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 300));
+    const original_content = blk: {
+        for (view.dom_host.?.rows.items) |row| {
+            if (row.index == 0) break :blk row.node.firstChild().?;
+        }
+        return error.RowNotFound;
+    };
+    try testing.expect(view.domRoot().?.contains(original_content));
+
+    var appended = [_]Item{ .{ .label = '1', .height = 30 }, .{ .label = '2', .height = 20 } };
+    var appended_refs: [appended.len]list.Element = undefined;
+    for (&appended, 0..) |*item, i| appended_refs[i] = @ptrCast(item);
+    try view.splice(1, 0, &appended_refs);
+    view.setScrollTop(view.range_map.size());
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 300));
+
+    var same_content = false;
+    for (view.dom_host.?.rows.items) |row| {
+        if (row.index == 0) same_content = row.node.firstChild() == original_content;
+    }
+    try testing.expect(same_content);
+    try testing.expect(view.domRoot().?.contains(original_content));
+    try testing.expectEqual(@as(f64, 450), view.range_map.size());
+    try testing.expectEqual(@as(f64, 150), view.scroll_top);
+}
+
+test "ListView: does not promote a retained row after a reentrant splice" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    var context = ReentrantContext{ .view = &view };
+    view.setDomRenderer(.{
+        .context = @ptrCast(&context),
+        .render_template = domTemplate,
+        .render_element = reentrantElement,
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    var elements: [10]Item = undefined;
+    for (&elements, 0..) |*item, i| item.* = .{ .label = @intCast('0' + i), .height = 100 };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    elements[0].height = 20;
+    elements[1].height = 20;
+    try view.splice(0, 2, refs[0..2]);
+    context.splice_on = &elements[1];
+    context.splice_index = 0;
+    context.splice_delete = 1;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    try testing.expectEqual(@as(usize, elements.len - 1), view.count());
+    try testing.expectEqual(@as(usize, 2), view.domRowCount());
+    try testing.expectEqual(@as(u21, '1'), itemLabel(view.elementAt(0).?));
+    try testing.expectEqual(@as(u21, '2'), itemLabel(view.elementAt(1).?));
+    try expectDomRowText(&view, allocator, 0, "1");
+    try expectDomRowText(&view, allocator, 1, "2");
+    const grid = fixture.window.grid();
+    const first_line = try grid.rowText(allocator, 0);
+    defer allocator.free(first_line);
+    try testing.expect(std.mem.startsWith(u8, first_line, "1"));
+    const second_line = try grid.rowText(allocator, 20);
+    defer allocator.free(second_line);
+    try testing.expect(std.mem.startsWith(u8, second_line, "2"));
+}
+
+test "ListView: preserves delegated height measurements after a reentrant replacement" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    var context = ReentrantContext{ .view = &view };
+    view.setDomRenderer(.{
+        .context = @ptrCast(&context),
+        .render_template = domTemplate,
+        .render_element = reentrantElement,
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    var elements = [_]Item{
+        .{ .label = 'd', .height = 100 },
+        .{ .label = 'o', .height = 100 },
+        .{ .label = 'l', .height = 100 },
+    };
+    var replacement = Item{ .label = 'r', .height = 100 };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    elements[0].height = 20;
+    try view.splice(0, 1, refs[0..1]);
+    context.splice_on = &elements[1];
+    context.splice_index = 1;
+    context.splice_delete = 1;
+    context.splice_items = &.{@ptrCast(&replacement)};
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    try testing.expectEqual(@as(f64, 220), view.range_map.size());
+    try testing.expectEqual(@as(usize, 3), view.count());
+    try testing.expectEqual(@as(u21, 'd'), itemLabel(view.elementAt(0).?));
+    try testing.expectEqual(@as(u21, 'r'), itemLabel(view.elementAt(1).?));
+    try testing.expectEqual(@as(u21, 'l'), itemLabel(view.elementAt(2).?));
+    try testing.expectEqual(@as(f64, 20), elementHeight(&view, 0));
+    try testing.expectEqual(@as(f64, 100), elementHeight(&view, 1));
+    try testing.expectEqual(@as(f64, 100), elementHeight(&view, 2));
+    try expectDomRowText(&view, allocator, 0, "d");
+    try expectDomRowText(&view, allocator, 1, "r");
+    const grid = fixture.window.grid();
+    const first_line = try grid.rowText(allocator, 0);
+    defer allocator.free(first_line);
+    try testing.expect(std.mem.startsWith(u8, first_line, "d"));
+    const replaced_line = try grid.rowText(allocator, 20);
+    defer allocator.free(replaced_line);
+    try testing.expect(std.mem.startsWith(u8, replaced_line, "r"));
+}
+
+test "ListView: handles removing all items during dynamic height measurement" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    var context = ReentrantContext{ .view = &view };
+    view.setDomRenderer(.{
+        .context = @ptrCast(&context),
+        .render_template = domTemplate,
+        .render_element = reentrantElement,
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    var elements = [_]Item{
+        .{ .label = '0', .height = 100 },
+        .{ .label = '1', .height = 100 },
+        .{ .label = '2', .height = 100 },
+    };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    elements[0].height = 20;
+    try view.splice(0, 1, refs[0..1]);
+    context.remove_all_on = &elements[1];
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    try testing.expectEqual(@as(usize, 0), view.count());
+    try testing.expectEqual(@as(usize, 0), view.domRowCount());
+}
+
+test "ListView: handles a reentrant shrink that leaves later probed indices out of bounds" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    var context = ReentrantContext{ .view = &view };
+    view.setDomRenderer(.{
+        .context = @ptrCast(&context),
+        .render_template = domTemplate,
+        .render_element = reentrantElement,
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 4);
+    defer fixture.deinit();
+    defer view.deinit();
+    var elements: [4]Item = undefined;
+    for (&elements, 0..) |*item, i| item.* = .{ .label = @intCast('0' + i) };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 4));
+
+    context.splice_on = &elements[1];
+    context.splice_index = 1;
+    context.splice_delete = 3;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 4));
+
+    try testing.expectEqual(@as(usize, 1), view.count());
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try expectDomRowText(&view, allocator, 0, "0");
+}
+
+test "ListView: does not throw when laid out with a collapsed viewport and zero-height dynamic items" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    view.setDomRenderer(itemRenderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 2);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    var elements = [_]Item{
+        .{ .label = '0', .height = 0 },
+        .{ .label = '1', .height = 0 },
+        .{ .label = '2', .height = 0 },
+    };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 0));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 0));
+    try testing.expectEqual(@as(usize, 3), view.count());
+    try testing.expectEqual(@as(f64, 0), view.maxScroll());
+    try testing.expectEqual(@as(usize, 0), view.domRowCount());
+}
