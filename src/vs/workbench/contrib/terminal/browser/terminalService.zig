@@ -3,7 +3,10 @@
 // `terminalGroupService.ts`.
 //
 // The service resolves profiles and owns the panel and editor instance hosts.
-// Remote terminals are outside the local PTY host.
+// Like TerminalProcessManager.relaunch -> createProcess, fresh and reused
+// terminals resolve the same launch options. At the local PTY boundary,
+// resolveExecutable performs TerminalProcess._validateExecutable's PATH
+// lookup before execve. Remote terminals are outside the local PTY host.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -284,16 +287,10 @@ pub const TerminalService = struct {
     pub fn reuseTaskTerminal(self: *TerminalService, id: usize, config: LaunchConfig) !?*TerminalInstance {
         const instance = self.getInstanceFromId(id) orelse return null;
         if (config.extension_pty != null or !instance.canReuseProcess()) return null;
-        const shell = config.shell orelse if (self.profiles.defaultProfile()) |profile| profile.path else if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
-        try instance.reuseProcess(.{
-            .shell = shell,
-            .args = config.args orelse &.{},
-            .raw_args = config.raw_args,
-            .cwd = config.cwd,
-            .env = config.env,
-            .name = config.name,
-            .initial_text = config.initial_text,
-        });
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const options = try self.resolveLaunchOptions(arena.allocator(), null, self.defaultProfile(), config.cwd, config);
+        try instance.reuseProcess(options);
         return instance;
     }
 
@@ -344,8 +341,14 @@ pub const TerminalService = struct {
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const scratch = arena.allocator();
+        const options = try self.resolveLaunchOptions(arena.allocator(), parent, profile, requested_cwd, extension);
+        const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, options);
+        self.next_id += 1;
+        self.on_did_create_instance.fire(instance) catch {};
+        return instance;
+    }
 
+    fn resolveLaunchOptions(self: *TerminalService, scratch: Allocator, parent: ?*TerminalInstance, profile: ?*const terminal.ITerminalProfile, requested_cwd: ?[]const u8, extension: ?LaunchConfig) !instance_mod.Options {
         const custom_shell = if (extension) |config| config.shell else null;
         const custom_pty = if (extension) |config| config.extension_pty else null;
         const shell = if (custom_pty != null) "" else if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse (if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh");
@@ -365,7 +368,7 @@ pub const TerminalService = struct {
         if (extension) |config| try env.appendSlice(scratch, config.env);
         if (!strict_env) try self.environment_collections.apply(scratch, &env, if (self.config.inherit_env) lookupEnvironment else null, if (self.options.workspace_root != null) 0 else null);
 
-        const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, .{
+        return .{
             .contributions = &self.contributions,
             .shell = shell,
             .args = args,
@@ -390,10 +393,7 @@ pub const TerminalService = struct {
             .description_template = self.config.description,
             .separator = self.config.separator,
             .multi_root = self.options.multi_root,
-        });
-        self.next_id += 1;
-        self.on_did_create_instance.fire(instance) catch {};
-        return instance;
+        };
     }
 
     pub fn killActive(self: *TerminalService) void {
@@ -556,4 +556,37 @@ test "TerminalService: configured cwd resolution" {
     const fallback = try resolveCwd(allocator, "/workspace", null);
     defer allocator.free(fallback.?);
     try std.testing.expectEqualStrings("/workspace", fallback.?);
+}
+
+test "TerminalService: a reused task resolves its executable and workspace cwd again" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "sub");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const cwd = try tmp.dir.realPathFileAlloc(io, "sub", allocator);
+    defer allocator.free(cwd);
+    const service = try TerminalService.init(allocator, io, .{ .workspace_root = root });
+    defer service.deinit();
+    const config: LaunchConfig = .{
+        .shell = if (terminal.is_windows) "cmd.exe" else "sh",
+        .args = if (terminal.is_windows) &.{ "/c", "exit 0" } else &.{ "-c", "exit 0" },
+    };
+    const instance = try service.createExtensionTerminal(config);
+    try std.testing.expect(instance.waitForExit(5000));
+    instance.onProcessExit();
+    try std.testing.expectEqual(@as(?i32, 0), instance.exit.?.code);
+    for ([_]?[]const u8{ null, "sub" }) |dir| {
+        var next = config;
+        next.cwd = dir;
+        const reused = (try service.reuseTaskTerminal(instance.id, next)).?;
+        try std.testing.expect(reused == instance);
+        try std.testing.expect(reused.waitForExit(5000));
+        reused.onProcessExit();
+        try std.testing.expectEqual(@as(?i32, 0), reused.exit.?.code);
+        try std.testing.expect(std.fs.path.isAbsolute(reused.shell_path));
+        try std.testing.expectEqualStrings(if (dir == null) root else cwd, reused.initial_cwd.?);
+    }
 }

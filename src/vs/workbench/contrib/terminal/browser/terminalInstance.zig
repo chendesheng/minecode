@@ -272,17 +272,6 @@ pub const TerminalInstance = struct {
         return self;
     }
 
-    pub const ReuseOptions = struct {
-        shell: []const u8,
-        args: []const []const u8 = &.{},
-        raw_args: ?[]const u8 = null,
-        cwd: ?[]const u8 = null,
-        env: []const pty.EnvVar = &.{},
-        inherit_env: bool = true,
-        name: ?[]const u8 = null,
-        initial_text: ?[]const u8 = null,
-    };
-
     pub fn setTaskGroup(self: *TerminalInstance, group: ?[]const u8) void {
         if (self.task_group) |value| self.allocator.free(value);
         self.task_group = if (group) |value| self.allocator.dupe(u8, value) catch null else null;
@@ -295,7 +284,7 @@ pub const TerminalInstance = struct {
     /// Port of `TerminalInstance.reuseTerminal`'s process-relaunch subset.
     /// Existing output and emulator state are retained; only the exited native
     /// process is replaced with a new launch configuration.
-    pub fn reuseProcess(self: *TerminalInstance, options: ReuseOptions) !void {
+    pub fn reuseProcess(self: *TerminalInstance, options: Options) !void {
         if (!self.canReuseProcess()) return error.TerminalNotExited;
         const storage = &(self.launch_storage orelse return error.TerminalNotInitialized);
         _ = storage.reset(.retain_capacity);
@@ -305,8 +294,8 @@ pub const TerminalInstance = struct {
         for (options.args, args) |arg, *target| target.* = try scratch.dupe(u8, arg);
         const raw = if (options.raw_args) |value| try scratch.dupe(u8, value) else null;
         const cwd = if (options.cwd) |value| try scratch.dupe(u8, value) else null;
-        const env = try scratch.alloc(pty.EnvVar, options.env.len);
-        for (options.env, env) |entry, *target| target.* = .{
+        const env = try scratch.alloc(pty.EnvVar, options.creation_env.len);
+        for (options.creation_env, env) |entry, *target| target.* = .{
             .key = try scratch.dupe(u8, entry.key),
             .value = if (entry.value) |value| try scratch.dupe(u8, value) else null,
         };
@@ -322,7 +311,7 @@ pub const TerminalInstance = struct {
                 .args = args,
                 .raw_args = raw,
                 .cwd = cwd,
-                .env = env,
+                .env = options.env,
                 .inherit_env = options.inherit_env,
                 .cols = self.cols,
                 .rows = self.rows,
@@ -333,7 +322,7 @@ pub const TerminalInstance = struct {
                 .args = args,
                 .raw_args = raw,
                 .cwd = cwd,
-                .env = env,
+                .env = options.env,
                 .inherit_env = options.inherit_env,
                 .cols = self.cols,
                 .rows = self.rows,

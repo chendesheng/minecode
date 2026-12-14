@@ -69,3 +69,11 @@ expect screen(.picker) "build" --timeout 90
 click .picker, text="build"
 expect file("App/bin/Debug/net10.0/Probe.dll") exists --timeout 120
 sh "dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe"
+# Rerun in the same terminal. The new process must resolve dotnet again.
+expect screen() "Terminal will be reused by tasks" --timeout 45
+sh "dotnet clean Probe.sln --nologo"
+expect-not file("App/bin/Debug/net10.0/Probe.dll") exists
+type Ctrl+P ">workbench.action.tasks.reRunTask"
+click .picker, text="Tasks: Rerun Last Task"
+expect file("App/bin/Debug/net10.0/Probe.dll") exists --timeout 120
+sh "dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe"

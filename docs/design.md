@@ -628,11 +628,14 @@ active/inactive lifecycle, and `${input:}`/`${config:}` values are resolved by
 the task service. Recently run tasks are persisted in profile storage and
 offered from the picker, and `applyTo` filters consult open editors. The
 workspace/profile task files are associated with a built-in JSON schema for
-validation and completion. Native task terminals are kept mounted after exit and relaunched with
-`reuseProcess` on the next run (subject to `presentation`; shared panels reuse
-across tasks), preserving output,
-showing the reuse message, honoring `presentation.clear` and echoing the
-command line for `presentation.echo`.
+validation and completion. Native task terminals stay mounted after exit.
+As in VS Code's `TerminalProcessManager.relaunch`, each run resolves the
+executable, working directory, arguments and environment through the same
+path as the initial launch. Minecode does this in
+`TerminalService.resolveLaunchOptions` before handing the process to the
+local PTY. Shared panels can reuse a terminal across tasks. The terminal
+preserves output, shows the reuse message and honors `presentation.clear`
+and `presentation.echo`.
 A typed `Task` model now parses execution, source, group, presentation and run
 options and is consumed by lifecycle/dependency checks, selection/recent
 pickers, task identity, matcher/collector selection and
