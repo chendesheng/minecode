@@ -8,6 +8,7 @@
 const std = @import("std");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
 const tree_css = @import("../../../../base/browser/ui/tree/media/tree_css.zig");
@@ -498,6 +499,7 @@ pub const CustomTreeView = struct {
                 .width = width,
                 .height = rows,
                 .content_height = total,
+                .handle_mouse_wheel = false,
                 .initial_scroll = scroll_top,
                 .scrollbar = false,
                 .background = null,
@@ -526,6 +528,7 @@ pub const CustomTreeView = struct {
                 else
                     tree_row_background;
                 const row_node = try doc.createElement(.div);
+                try dom_list.setRowIndex(row_node, index);
                 try row_node.addClass(tree_css.Class.monaco_tl_row);
                 try row_node.setStyle(.{
                     .position = .absolute,

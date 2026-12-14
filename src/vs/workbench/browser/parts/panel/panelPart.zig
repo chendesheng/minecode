@@ -92,7 +92,8 @@ pub const PanelPart = struct {
     /// row is the smallest useful panel.
     minimum_height: usize = 2,
     maximum_height: usize = std.math.maxInt(usize),
-    /// Composite-bar hover, driven by the workbench mouse routing.
+    panes: ?@import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService = null,
+    /// Composite-bar hover, including nested label and badge elements.
     hovered_id: ?[]const u8 = null,
     /// Title elements used for hit testing in the window document.
     title_nodes: std.array_list.Managed(TitleNode),
@@ -150,9 +151,108 @@ pub const PanelPart = struct {
         return part;
     }
 
-    fn createTitleArea(_: *Part, parent: *ui.Node) !*ui.Node {
+    fn createTitleArea(base: *Part, parent: *ui.Node) !*ui.Node {
+        const self: *PanelPart = @fieldParentPtr("base", base);
         const node = try parent.appendChild(try parent.ownerDocument().createElement(.div));
+        try node.addEventListener(.{
+            .context = self,
+            .mouse_down = onTitleMouse,
+            .mouse_up = onTitleMouse,
+            .mouse_move = onTitleMouse,
+            .key_down = onTitleKey,
+        });
         return node.retain();
+    }
+
+    const TitleTarget = struct {
+        items: []const TitleNode,
+        index: usize,
+        action: bool,
+
+        fn id(self: TitleTarget) []const u8 {
+            return self.items[self.index].id;
+        }
+    };
+
+    fn titleTarget(self: *const PanelPart, target: ?*ui.Node) ?TitleTarget {
+        const node = target orelse return null;
+        for ([_][]const TitleNode{ self.title_nodes.items, self.title_action_nodes.items }, 0..) |items, bar| {
+            for (items, 0..) |item, index| {
+                if (item.node.contains(node)) return .{ .items = items, .index = index, .action = bar == 1 };
+            }
+        }
+        return null;
+    }
+
+    fn titleTargetAt(self: *const PanelPart, x: usize, y: usize) ?TitleTarget {
+        if (!self.visible) return null;
+        const title = self.base.title_area orelse return null;
+        const window = title.ownerDocument().defaultView() orelse return null;
+        return self.titleTarget(window.elementFromPoint(x, y) catch return null);
+    }
+
+    pub fn hasTitleControlAt(self: *const PanelPart, x: usize, y: usize) bool {
+        return self.titleTargetAt(x, y) != null;
+    }
+
+    fn activateTitle(self: *PanelPart, target: TitleTarget) void {
+        if (target.action) {
+            self.runTitleAction(target.id()) catch {};
+        } else if (self.panes) |panes| {
+            _ = panes.openPaneComposite(target.id(), .panel, true) catch false;
+        }
+    }
+
+    fn onTitleMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *PanelPart = @ptrCast(@alignCast(context.?));
+        const target = self.titleTarget(event.target);
+        if (event.kind == .move) {
+            self.setHovered(if (target) |item| item.id() else null);
+            return;
+        }
+        if (event.button != .left) return;
+        if (event.kind == .up and (target == null or target.?.action)) self.cancelPressedTab();
+        const item = target orelse return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.kind == .down) {
+            if (item.action) {
+                self.activateTitle(item);
+            } else {
+                // The drag session can outlive the label that received the press.
+                var sample = event.*;
+                sample.target = null;
+                sample.current_target = null;
+                self.pressTitleTab(item.id(), &sample);
+            }
+        } else if (!item.action and self.releaseTitleTab(item.id())) {
+            self.activateTitle(item);
+        }
+    }
+
+    // Horizontal ActionBar navigation. Terminal key-down also supplies the
+    // Enter/Space activation normally delivered by the browser on key-up.
+    fn onTitleKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.mods.ctrl or event.mods.alt or event.mods.shift) return;
+        const self: *PanelPart = @ptrCast(@alignCast(context.?));
+        const item = self.titleTarget(event.target) orelse return;
+        const index: ?usize = switch (event.key) {
+            .left => if (item.index == 0) item.items.len - 1 else item.index - 1,
+            .right => (item.index + 1) % item.items.len,
+            .home => 0,
+            .end => item.items.len - 1,
+            .enter => null,
+            .char => |ch| if (ch == ' ') null else return,
+            else => return,
+        };
+        event.preventDefault();
+        event.stopPropagation();
+        if (index) |next| {
+            _ = item.items[next].node.focus();
+        } else {
+            item.items[item.index].node.blur();
+            self.activateTitle(item);
+        }
     }
 
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
@@ -814,6 +914,8 @@ pub fn renderTitle(
         return;
     }
 
+    const focused_control = part.titleTarget(doc.focusedElement());
+    const focused_id = if (focused_control) |target| target.id() else null;
     part.title_signature = null;
     part.title_nodes.clearRetainingCapacity();
     part.title_action_nodes.clearRetainingCapacity();
@@ -873,6 +975,7 @@ pub fn renderTitle(
     });
 
     const composite_row = try doc.createElement(.div);
+    try composite_row.setAttribute("role", "tablist");
     const available = titleActionsStart(part, rect) -| x;
     // AbstractPaneCompositePart.layoutCompositeBar keeps at least 50px for
     // the composite bar after measuring both toolbars.
@@ -897,7 +1000,13 @@ pub fn renderTitle(
         else
             "?";
         const tab = try doc.createElement(.div);
+        try tab.setAttribute("role", "tab");
+        try tab.setAttribute("aria-selected", if (active) "true" else "false");
+        try tab.setAttribute("aria-label", descriptor.name);
+        tab.setFocusable(true);
+        try tab.setTabIndex(if (active) 0 else -1);
         try tab.setStyle(.{
+            .pointer = .pointer,
             .position = .relative,
             .display = .flex,
             .flex_direction = .row,
@@ -973,6 +1082,11 @@ pub fn renderTitle(
 
     for (groups) |group| for (group) |action| {
         const button = try doc.createElement(.div);
+        try button.setAttribute("role", "button");
+        try button.setAttribute("aria-label", action.label());
+        try button.setAttribute("aria-disabled", if (action.enabled()) "false" else "true");
+        button.setFocusable(true);
+        try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
         try button.setStyle(.{
             .display = .flex,
@@ -996,6 +1110,13 @@ pub fn renderTitle(
         try part.title_action_nodes.append(.{ .id = action.id(), .node = button });
     };
 
+    if (focused_id) |id| {
+        const items = if (focused_control.?.action) part.title_action_nodes.items else part.title_nodes.items;
+        for (items) |item| if (std.mem.eql(u8, id, item.id)) {
+            _ = item.node.focus();
+            break;
+        };
+    }
     try window.ensureLayout();
     part.title_signature = signature;
 }
@@ -1038,32 +1159,15 @@ pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
 }
 
 pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
-    if (!part.visible or y != rect.y.snap() or x < titleActionsStart(part, rect) or x >= rect.right().snap()) return null;
-    if (part.base.title_area == null) return null;
-    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
-    for (part.title_action_nodes.items) |button| {
-        const bounds = button.node.boundingRect();
-        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return button.id;
-    }
-    return null;
+    if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.right().snap()) return null;
+    const target = part.titleTargetAt(x, y) orelse return null;
+    return if (target.action) target.id() else null;
 }
 
-/// Returns the composite id under the mouse position. The boxes come from the
-/// DOM layout pass that produced the currently painted title.
 pub fn hitTest(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
-    if (!part.visible) return null;
-    if (part.base.title_area == null) return null;
-    const rect_x = rect.x.snap();
-    const rect_y = rect.y.snap();
-    const width = rect.w.snap();
-    if (width == 0 or y != rect_y or x < rect_x or x >= titleContentEnd(part, rect)) return null;
-
-    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
-    for (part.title_nodes.items) |tab| {
-        const bounds = tab.node.boundingRect();
-        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return tab.id;
-    }
-    return null;
+    if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.right().snap()) return null;
+    const target = part.titleTargetAt(x, y) orelse return null;
+    return if (!target.action) target.id() else null;
 }
 
 test "panelPart: opening a composite reveals the panel" {

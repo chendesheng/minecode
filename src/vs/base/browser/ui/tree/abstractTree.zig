@@ -1060,8 +1060,22 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
         }
 
+        pub fn stickyRowForEvent(self: *const AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) ?usize {
+            if (event.target == null) return self.stickyRowAt(event.x, event.y);
+            if (self.sticky_nodes.items.len == 0) return null;
+            var current = event.target;
+            while (current) |node| : (current = node.parent) {
+                if (node == event.current_target) break;
+                if (!node.isElement()) continue;
+                const value = node.getAttribute("data-sticky-index") orelse continue;
+                const index = std.fmt.parseUnsigned(usize, value, 10) catch return null;
+                return if (index < self.sticky_nodes.items.len) index else null;
+            }
+            return null;
+        }
+
         pub fn handleMouse(self: *AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) bool {
-            if (self.stickyRowAt(event.x, event.y)) |index| {
+            if (self.stickyRowForEvent(event)) |index| {
                 switch (event.kind) {
                     .move => {
                         self.sticky_hovered_index = index;
@@ -1093,12 +1107,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         /// Context menu selection uses the list's hit-test contract, as
         /// upstream AbstractTree translates the list context-menu event.
-        pub fn selectElementAt(self: *AbstractTreeForModel(T, Model), x: usize, y: usize) ?T {
-            if (self.stickyRowAt(x, y)) |index| {
+        pub fn selectElementAt(self: *AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) ?T {
+            if (self.stickyRowForEvent(event)) |index| {
                 self.activateStickyNode(index);
                 return self.selectedElement();
             }
-            const index = self.widget.indexAt(x, y) orelse return null;
+            const index = self.widget.eventIndex(event) orelse return null;
             self.widget.selectOnly(index);
             return self.selectedElement();
         }

@@ -1,8 +1,8 @@
 // Port of BaseNavigationAction from src/vs/workbench/browser/actions/navigationActions.ts.
 // The single-window terminal has no auxiliary windows/bar. The existing
 // native palette labels are retained; contributed view-navigation overrides
-// are not yet ported. The terminal activity rail is not keyboard-focusable;
-// next/previous-part navigation skips it and the absent auxiliary bar.
+// are not yet ported. The terminal uses the main window traversal order
+// for focus commands and at the end of a Tab navigation scope.
 const actions = @import("../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const layout = @import("../../services/layout/browser/layoutService.zig");
@@ -97,10 +97,10 @@ pub const navigation_actions = [_]actions.Action2{
 const key_codes = @import("../../../base/common/keyCodes.zig");
 const bindings = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
 
-/// BaseFocusAction's cyclic traversal through the focusable native parts,
-/// excluding absent/hidden parts and the non-focusable activity rail.
+/// BaseFocusAction.findVisibleNeighbour in the main workbench window.
+/// This build has no auxiliary bar between the panel and status bar.
 pub fn focusNextOrPreviousPart(service: layout.IWorkbenchLayoutService, next: bool) void {
-    const parts = [_]layout.Parts{ .editor, .panel, .statusbar, .sidebar };
+    const parts = [_]layout.Parts{ .editor, .panel, .statusbar, .activitybar, .sidebar };
     const current = for (parts, 0..) |part, index| {
         if (service.hasFocus(part)) break index;
     } else {

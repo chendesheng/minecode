@@ -231,6 +231,8 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     defer workspace.deinit();
 
     var state = State{};
+    var surface = try ui.Window.init(allocator, .{ .cols = 60, .rows = 4 });
+    defer surface.deinit();
     const control = try BreadcrumbsControl.init(allocator, .{
         .context = &state,
         .active_resource = State.activeResource,
@@ -251,8 +253,6 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     try control.updateEditorTypeControl();
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
 
-    var surface = try ui.Window.init(allocator, .{ .cols = 60, .rows = 4 });
-    defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
     doc.setRoot(root);
@@ -264,13 +264,16 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     // Breadcrumbs item hit stops before the editor-type button.
     try std.testing.expect(control.widget.hitEnd(0).? <= hit.start);
 
-    control.hover(hit.start);
+    var motion = ui.MouseEvent{ .kind = .move, .x = hit.start, .y = 0 };
+    _ = try surface.dispatchMouseAt(&motion);
     try std.testing.expect(control.editor_type_hovered);
     try std.testing.expect(control.isHoveredItem(hit.start));
     control.clearHover();
     try std.testing.expect(!control.editor_type_hovered);
 
-    try std.testing.expect(try control.clickEditorType(hit.start, true));
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = hit.start, .y = 0 };
+    _ = try surface.dispatchMouseAt(&press);
+    try std.testing.expect(press.default_prevented);
     try std.testing.expectEqual(@as(?usize, hit.start), state.opened_anchor_x);
 
     // A narrow header clips only the editor-type label; the chevron stays.

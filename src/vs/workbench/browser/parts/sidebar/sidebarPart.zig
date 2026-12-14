@@ -154,19 +154,73 @@ pub const SidebarPart = struct {
 
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
         const self: *SidebarPart = @fieldParentPtr("base", base);
-        return self.pane.createContentArea(parent);
+        const content = try self.pane.createContentArea(parent);
+        try content.addEventListener(.{ .context = self, .capture = true, .key_down = onContentKey });
+        return content;
+    }
+
+    // Terminal aliases for opening the numbered activities. Capture before
+    // an input in the active view can interpret the digit as text.
+    fn onContentKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(ctx.?));
+        // A fixed search input consumes Escape itself. Give the view a
+        // chance to clear it or return from the list before leaving the part.
+        if (event.key == .escape) {
+            const container = self.getViewPaneContainer(self.pane.active_id orelse return) orelse return;
+            if (container.fixed_header == null and container.header_press == null) return;
+            if (!(container.handleKey(event) catch false)) {
+                const service = self.layout_service_api orelse return;
+                service.focusPart(.editor);
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+        const bar = self.activity_bar orelse return;
+        const panes = bar.panes orelse return;
+        const index = if (event.mods.alt and !event.mods.ctrl and !event.mods.shift and
+            event.key == .char and event.key.char >= '1' and event.key.char <= '9')
+            event.key.char - '1'
+        else if (self.pane.activeContainer()) |active| blk: {
+            if (active.firstChild() != null or (event.key != .up and event.key != .down)) return;
+            break :blk bar.next(bar.activeIndex() orelse 0, if (event.key == .up) -1 else 1);
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+        const activity = bar.activityAtVisibleIndex(index) orelse return;
+        _ = panes.openPaneComposite(activity.id, .sidebar, true) catch {};
+    }
+
+    fn onHeaderAction(context: *anyopaque, container: *ViewPaneContainer, result: @import("../views/viewPaneContainer.zig").HeaderEvent, event: *ui.MouseEvent) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(context));
+        if (event.kind == .down) if (self.layout_service_api) |service| service.focusPart(.sidebar);
+        const menus = self.view_menus orelse return;
+        switch (result) {
+            .handled => {},
+            .action => |id| menus.runTitleAction(id, .mouse(event)),
+            .context_menu => |id| menus.show(container, .header, id, .mouse(event)) catch {},
+        }
+    }
+
+    fn onHeaderDrop(context: *anyopaque, container: *ViewPaneContainer, event: *ui.MouseEvent) bool {
+        const self: *SidebarPart = @ptrCast(@alignCast(context));
+        const menus = self.view_menus orelse return false;
+        const destination = self.dropDestination(self.base.bounds orelse return false, event.x, event.y);
+        return container.handleHeaderDrop(event, destination, menus.descriptors);
     }
 
     pub fn registerViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) !void {
         const listener = try container.on_title_area_update.listenSignal(self, onTitleAreaUpdate);
         errdefer listener.dispose();
         try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
+        container.header_host = .{ .context = self, .action = onHeaderAction, .drop = onHeaderDrop };
         container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
         self.updateTitleArea();
     }
 
     pub fn unregisterViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) void {
         container.setVisible(false);
+        container.header_host = null;
         if (self.view_pane_containers.fetchRemove(container.model.container.id)) |registration| registration.value.title_listener.dispose();
     }
 

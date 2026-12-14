@@ -164,7 +164,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     const end = title_right - 1;
     for ([_]usize{ end - 10, end - 7, end - 5, end - 2 }, [_]u32{ '+', try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), try std.unicode.utf8Decode(tabs_mod.split_icon), try std.unicode.utf8Decode(tabs_mod.kill_icon) }, 0..) |x, glyph, index| {
         try std.testing.expectEqual(glyph, grid.cluster[grid.index(x, rect.y.snap())]);
-        const hit = view.hitTest(service, rect, title_end, title_right, x, rect.y.snap());
+        const hit = view.hitTest(service, x, rect.y.snap());
         try std.testing.expect(switch (index) {
             0 => hit == .new_terminal,
             1 => hit == .profiles,
@@ -212,7 +212,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
             var cells: usize = 0;
             var painted = false;
             for (left..right) |col| {
-                if (std.meta.activeTag(view.hitTest(service, rect, left, right, col, 0)) != action.hit) continue;
+                if (std.meta.activeTag(view.hitTest(service, col, 0)) != action.hit) continue;
                 try std.testing.expect(panel.hitTest(&part, rect, col, 0) == null);
                 painted = painted or grid.cluster[col] == action.glyph;
                 cells += 1;

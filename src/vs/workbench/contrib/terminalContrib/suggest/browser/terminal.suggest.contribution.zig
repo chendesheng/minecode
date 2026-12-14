@@ -11,6 +11,13 @@ const CommandRegistry = @import("../../../../browser/commands.zig").CommandRegis
 const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
 const Subscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 
+const keys = @import("../../../../../base/common/keyCodes.zig");
+const Expr = @import("../../../../../platform/contextkey/common/contextkey.zig").Expr;
+const trigger_when = Expr{ .And = @constCast(&[_]*const Expr{
+    &.{ .Defined = "terminalFocus" },
+    &.{ .Not = "terminalSuggestWidgetVisible" },
+}) };
+
 pub const Registration = struct {
     host: addon.TerminalHost,
     quick_access: *QuickAccessService,
@@ -20,13 +27,29 @@ pub const Registration = struct {
         try registry.registerTerminalContribution(allocator, .{ .id = TerminalSuggestContribution.ID, .context = self, .create = TerminalSuggestContribution.create });
     }
 
-    pub fn registerCommand(self: *Registration, commands: *CommandRegistry) !void {
-        try commands.registerCommand(.{ .id = addon.command, .context = self, .run = request }, .{ .id = addon.command, .title = "Trigger Suggest", .category = "Terminal" }, .{ .show_in_palette = false });
+    pub fn registerCommand(self: *Registration, commands: *CommandRegistry, instantiation: *@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService) !void {
+        // Ctrl-Space is NUL on all supported terminal platforms.
+        try commands.registerAction(instantiation, .{
+            .command = .{ .id = addon.command, .title = "Trigger Suggest", .category = "Terminal" },
+            .f1 = false,
+            .keybindings = &.{.{ .id = addon.command, .weight = 201, .when = &trigger_when, .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.Space) } }},
+            .context = self,
+            .run_fn = request,
+        });
         // Preserve the previous native command ID for existing keybindings.
         try commands.platform.registerCommandAlias("workbench.action.terminal.requestCompletions", addon.command);
     }
 
-    fn request(context: *anyopaque) !void {
+    /// A shell without a known prompt still owns Ctrl-Space. Check the
+    /// focused instance at dispatch, including terminals in editor groups.
+    pub fn skipsShell(self: *Registration, command_id: []const u8, configuration: ?*@import("../../../../services/configuration/browser/configurationService.zig").ConfigurationService) bool {
+        if (!std.mem.eql(u8, command_id, addon.command)) return false;
+        if (configuration) |config| if (!config.getBool("terminal.integrated.suggest.enabled", true)) return false;
+        const instance = self.host.focused(self.host.context) orelse return false;
+        return instance.shell_type != null and instance.emulator.isAtShellInput();
+    }
+
+    fn request(context: *anyopaque, _: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
         const self: *Registration = @ptrCast(@alignCast(context));
         const instance = self.host.focused(self.host.context) orelse return;
         const contribution = instance.getContribution(TerminalSuggestContribution) orelse return;

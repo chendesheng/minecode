@@ -12,13 +12,10 @@ const time_compat = @import("../vs/base/common/timeCompat.zig");
 const shell = @import("workbenchWindow.zig");
 pub const TerminalWorkbench = shell.TerminalWorkbench;
 pub const Workbench = TerminalWorkbench;
-const TabKeyResult = shell.TabKeyResult;
 const GroupPane = shell.GroupPane;
 const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_panel = @import("../vs/workbench/contrib/terminal/browser/terminalTabbedView.zig");
-const view_pane_container_mod = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig");
-const MenuAnchor = @import("../vs/platform/contextview/browser/contextMenuService.zig").Anchor;
 const layout_service_mod = @import("../vs/workbench/services/layout/browser/layoutService.zig");
 const WorkbenchGrid = @import("../vs/workbench/browser/layout.zig").WorkbenchGrid;
 const activity_bar_mod = @import("../vs/workbench/browser/parts/activitybar/activitybarPart.zig");
@@ -566,6 +563,7 @@ fn renderPanel(self: *Workbench) !void {
         badge_slice,
         toolbar_width,
     );
+    try self.layout.layoutSashes(toolbar_width);
 
     const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
     const content = panel_part_mod.contentRect(rect);
@@ -577,22 +575,22 @@ fn renderPanel(self: *Workbench) !void {
         }
     } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| {
-            try view.body.mount(panel_container);
+            try view.mount(panel_container);
             view.render(null, content, self.focus == .output, self.theme_palette);
         }
     } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
         if (self.repl_view) |*view| {
-            try view.body.mount(panel_container);
+            try view.mount(panel_container);
             view.render(null, content, self.focus == .repl, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
-            try view.body.mount(panel_container);
+            try view.mount(panel_container);
             view.render(null, content, self.focus == .bulk_edit, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
-            try view.body.mount(panel_container);
+            try view.mount(panel_container);
             try view.render(null, content, self.focus == .problems, .{ .show_header = false });
         } else {
             try renderPlaceholder(self, .panel, content);
@@ -623,7 +621,7 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         query.form.setFocused(self.focus == .editor and pane == self.activePane() and query.query_focused);
         const parent = tab.element orelse continue;
         const origin = parent.boundingRect();
-        try query.form.render(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
+        try query.renderForm(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
     }
 }
 
@@ -639,15 +637,17 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     }
 
     const active_group = pane.group == self.service.activeGroup();
+    const hover = &self.tabs_input;
     try tab_bar.redraw(pane.tabStrip(), self.ui_window.document(), .{
+        .input = &self.tabs_input,
         .configuration = self.configuration,
         .workspace = self.workspace.getWorkspace(),
         .theme_service = self.theme_service,
         .palette = self.theme_palette,
         .group_active = active_group,
-        .hovered_tab = if (self.hovered_pane == pane) self.hovered_tab else null,
-        .title_hovered = self.hovered_title_action_pane == pane,
-        .toolbar_hovered = if (self.hovered_title_action_pane == pane) self.hovered_title_toolbar_id else null,
+        .hovered_tab = if (hover.hovered_pane == pane) hover.hovered_tab else null,
+        .title_hovered = hover.hovered_pane == pane and hover.hovered_title,
+        .toolbar_hovered = if (hover.hovered_pane == pane) hover.hovered_toolbar else null,
         .drop_index = if (self.editor_drop_target.drag_tab_drop) |drop| (if (drop.pane == pane) drop.index else null) else null,
         .cell_borders = self.part.cell_borders,
     });
@@ -734,7 +734,7 @@ fn renderPartDecorations(w: *Workbench) !void {
     style.display = if (w.layout.isVisible(.editor)) null else .none;
     style.background = if (w.layout.isMainEditorCenteredEffective()) w.themeColor("editorPane.background", .{ editor_bg.r, editor_bg.g, editor_bg.b }) else null;
     if (!std.meta.eql(style, element.style())) try element.setStyle(style);
-    const hovered = if (w.hovered_sash) |sash| (if (sash == .editor) sash.editor else null) else null;
+    const hovered = w.part.sashes.hovered;
     // A collapsed sidebar leaves its resize target on the editor edge.
     const highlighted = workbenchSashHighlighted(w, .sidebar);
     try w.part.renderOutline(hovered, .{
@@ -800,81 +800,43 @@ pub fn handleQuickAccessMouse(self: *Workbench, event: *ui.MouseEvent) bool {
     return handled;
 }
 
-/// Starts, updates and ends a sash drag. Called before tab and editor mouse
-/// handling; a drag consumes every event until the button is released.
+/// Deliver window-level listeners before hit testing an unrelated part.
+/// Mouse reporting can continue outside the terminal viewport.
+pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
+    if (event.kind != .move and event.kind != .up and event.kind != .click and event.kind != .dblclick) return false;
+    const window = self.ui_window;
+    if (window.document().pointer_capture == null) return false;
+    var mouse = event.*;
+    if (mouse.kind != .move) mouse.kind = .up;
+    _ = window.dispatchMouseAt(&mouse) catch return false;
+    if (self.activeSidebarViewContainer()) |view| {
+        if (view.dragging_header) self.pointer = .grabbing;
+        if (view.sash_dragging != null or view.sash_hovered != null) self.pointer = sash_css.pointer(.horizontal);
+    }
+    self.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse self.pointer;
+    return true;
+}
+
 pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (self.editor_drop_target.editor_drag.source != null) return false;
-    if (!self.quick_access.isOpen() and self.geometry().sidebarShown()) {
-        if (self.activeSidebarViewContainer()) |container| {
-            if (container.header_press != null and (event.kind == .move or event.kind == .up)) {
-                return handleSidebarPaneHeader(self, container, event, .{});
-            }
-            if (container.sash_dragging != null and container.handleSashMouse(event)) {
-                self.pointer = sash_css.pointer(.horizontal);
-                return true;
-            }
-        }
+    if (self.editor_drop_target.editor_drag.source != null or self.quick_access.isOpen() or event.kind == .wheel) return false;
+    if (handleCapturedMouse(self, event)) return true;
+    const pane = self.activeSidebarViewContainer();
+    if (pane) |view| view.sash_hovered = null;
+    const node = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
+    var current: ?*ui.Node = node;
+    while (current) |element| : (current = element.parent) {
+        if (element.isElement() and element.hasClass(sash_css.Class.sash) and
+            std.mem.eql(u8, element.getAttribute("role") orelse "", "separator")) break;
+    } else return false;
+    var mouse = event.*;
+    _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
+    if (!mouse.default_prevented) return false;
+    if (event.kind == .move) {
+        if (self.layout.workbench_grid.sashes.hovered == .panel) self.panel_part.setHovered(null);
+        if (pane) |view| if (view.sash_hovered != null) self.clearSidebarViewHover();
     }
-    if (self.layout.workbench_grid.activeSash() != null) return handleWorkbenchSashMouse(self, event);
-    if (if (self.part.maximized_group == null) self.part.active_sash else null) |split| {
-        switch (event.kind) {
-            .move => {
-                // Upstream's sash owns pointer capture, so motion while
-                // the boundary is grabbed resizes it. Some terminals and
-                // multiplexers report that motion without the held button
-                // bits; relying on them here would drop the drag. A lost
-                // release is healed by the next down or up event.
-                self.part.resizeSash(split, event.x, event.y);
-                self.pointer = self.part.sashPointer(split);
-                return true;
-            },
-            .up, .click, .dblclick => {
-                self.part.resizeSash(split, event.x, event.y);
-                self.part.active_sash = null;
-                if (self.part.dividerAt(event.x, event.y)) |still_over| {
-                    self.hovered_sash = .{ .editor = still_over };
-                    self.pointer = self.part.sashPointer(still_over);
-                } else {
-                    self.hovered_sash = null;
-                    self.pointer = .default;
-                }
-                return true;
-            },
-            .down => {
-                self.pointer = self.part.sashPointer(split);
-                return true;
-            },
-            .wheel => return false,
-        }
-    }
-
-    if (handleWorkbenchSashMouse(self, event)) return true;
-    if (!self.quick_access.isOpen() and self.geometry().sidebarShown()) {
-        if (self.activeSidebarViewContainer()) |container| {
-            if (container.handleSashMouse(event)) {
-                if (event.kind == .move) self.clearSidebarViewHover();
-                self.pointer = if (container.sash_hovered != null or container.sash_dragging != null) sash_css.pointer(.horizontal) else .default;
-                return true;
-            }
-        }
-    }
-    if (self.part.maximized_group != null or self.quick_access.isOpen()) return false;
-    if (event.kind != .down or event.button != .left) {
-        // Keep the editor from treating a click on the sash as a caret
-        // placement; hover motion over the line is also consumed.
-        if (event.kind != .wheel) {
-            if (self.part.dividerAt(event.x, event.y)) |split| {
-                if (event.kind == .move) self.hovered_sash = .{ .editor = split };
-                self.pointer = self.part.sashPointer(split);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    const split = self.part.dividerAt(event.x, event.y) orelse return false;
-    self.pointer = self.part.sashPointer(split);
-    self.part.active_sash = split;
+    self.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
+        (self.ui_window.pointerAt(event.x, event.y) catch null) orelse .default;
     return true;
 }
 
@@ -913,239 +875,26 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const pane_y = pane.rect.y.snap();
     const breadcrumb_y = pane_y + pane.titleHeight();
 
-    // Hover tracking on the tab row and the breadcrumb row.
-    if (event.kind == .move) {
-        if (pane.tabs_visible and event.y == pane_y) {
-            self.hovered_pane = pane;
-            self.hovered_title_toolbar_id = null;
-            if (@import("../vs/workbench/browser/parts/editor/editorTitleControl.zig").EditorTitleControl.hitAt(pane.toolbar_hits.items, event.x)) |hit| {
-                self.hovered_title_action_pane = pane;
-                self.hovered_title_toolbar_id = hit.id;
-                self.hovered_tab = null;
-                self.pointer = if (hit.enabled) .pointer else .default;
-                return true;
-            }
-            if (pane.title_action_hit) |hit| {
-                if (event.x >= hit.start and event.x < hit.end) {
-                    self.hovered_title_action_pane = pane;
-                    self.hovered_tab = null;
-                    self.pointer = .pointer;
-                    return true;
-                }
-            }
-            self.hovered_title_action_pane = null;
-            if (tab_bar.hitAt(pane.hits.items, event.x)) |index| {
-                self.hovered_tab = pane.tabAtIndex(self.allocator, index);
-                self.pointer = .pointer;
-            } else {
-                self.hovered_tab = null;
-                self.pointer = .default;
-            }
-            return true;
+    if (pane.tabs_visible and dispatchPartMouse(self, pane.tab_dom_root, event)) return true;
+    if (event.kind == .move) self.clearTabHover();
+    if (pane.breadcrumbsVisible() and event.y == breadcrumb_y) {
+        if (event.kind == .down) self.service.activateGroup(pane.group);
+        const control = self.breadcrumbs.getControl(pane) orelse return false;
+        if (event.kind == .down and !(event.button == .left and control.hitEditorTypeAt(event.x))) {
+            self.setFocus(.breadcrumbs);
+            self.statusbar.main_part.clearFocus();
+            if (self.search_window.view) |view| view.blur();
         }
-        self.clearTabHover();
-        if (pane.breadcrumbsVisible() and event.y == breadcrumb_y and self.activePane() == pane) {
-            if (self.ensureBreadcrumbsControl(pane)) |control| {
-                control.hover(event.x);
-                self.pointer = if (control.isHoveredItem(event.x)) .pointer else .default;
-                return true;
-            } else |_| {}
-        }
-        return false;
-    }
-
-    if (event.kind == .down) {
-        if (pane.tabs_visible and event.y == pane_y) {
-            self.focusEditor();
-        }
-    }
-
-    if (event.y == breadcrumb_y and pane.breadcrumbsVisible()) {
-        if (event.kind == .wheel) {
-            if (self.breadcrumbs.getControl(pane)) |control| _ = control.handleWheel(event);
-            return true;
-        }
-        if (event.kind == .down and pane.tabs.items.len > 0) {
-            self.service.activateGroup(pane.group);
-            if (self.ensureBreadcrumbsControl(pane)) |control| {
-                // Populate the hit rectangles before handling the click;
-                // the inactive pane's row was painted by a short-lived
-                // control whose hits are gone.
-                self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(pane.rect.floatX(), @floatFromInt(breadcrumb_y), pane.rect.floatW(), 1), true) catch {};
-                if (event.button == .left and control.hitEditorTypeAt(event.x)) {
-                    _ = control.clickEditorType(event.x, true) catch {};
-                    self.requestFrame();
-                    return true;
-                }
-                self.setFocus(.breadcrumbs);
-                self.statusbar.main_part.clearFocus();
-                if (self.search_window.view) |view| view.blur();
-                control.setFocused(true);
-                _ = control.click(event.x) catch {};
-                self.requestFrame();
-            } else |_| {}
-        }
+        if (!dispatchPartMouse(self, control.dom_row, event)) return false;
+        if (event.kind == .move and control.isHoveredItem(event.x)) self.pointer = .pointer;
+        if (event.kind == .down) self.requestFrame();
         return true;
     }
 
-    if (!pane.tabs_visible or event.y != pane_y) {
-        // Upstream: the browser focuses the editor pane on a body press,
-        // and `EditorGroupView.onDidFocus` makes the group active
-        // (`EditorPart.doSetGroupActive`). The terminal view has no DOM
-        // focus-on-mousedown, so a press that brings focus into the group
-        // calls the ported `focus()`; a press inside the already-active
-        // group stays with the UI focus handling so clicks on its widgets
-        // are not blurred first. This does not depend on the title row.
-        if (event.kind == .down and pane.group != self.service.activeGroup()) pane.focus();
-        return false;
-    }
-
-    // Every non-move event on the tab row resolves the shape here, before
-    // the click paths below return early.
-    {
-        const over_toolbar = @import("../vs/workbench/browser/parts/editor/editorTitleControl.zig").EditorTitleControl.hitAt(pane.toolbar_hits.items, event.x);
-        const over_legacy = if (pane.title_action_hit) |action_hit|
-            event.x >= action_hit.start and event.x < action_hit.end
-        else
-            false;
-        const over_action = over_legacy or (over_toolbar != null and over_toolbar.?.enabled);
-        self.pointer = if (over_action or tab_bar.hitAt(pane.hits.items, event.x) != null)
-            .pointer
-        else
-            .default;
-    }
-
-    if (event.kind == .down and pane.tabs.items.len > 0) {
-        self.service.activateGroup(pane.group);
-
-        // A double click is matched against the rectangle the first click
-        // recorded. Activating a partially visible tab can scroll the
-        // strip, so the second cell may now belong to a different tab.
-        const now = time_compat.milliTimestamp(self.async_io);
-        if (event.button == .left and !event.mods.shift and !event.mods.ctrl) {
-            if (self.editor_drop_target.last_tab_click) |previous| {
-                if (previous.pane == pane and event.y == previous.y and
-                    event.x >= previous.start and event.x < previous.end and
-                    now - previous.at_ms <= 800 and
-                    pane.indexOfTab(previous.tab) != null)
-                {
-                    self.editor_drop_target.last_tab_click = null;
-                    // Upstream: double click pins a preview tab; a pinned
-                    // tab toggles the group size (default: expand).
-                    if (pane.group.model.isPinned(.{ .editor = previous.tab.input })) {
-                        self.toggleExpandGroup(pane);
-                    } else {
-                        _ = pane.group.model.pin(previous.tab.input) catch {};
-                    }
-                    self.focusEditor();
-                    self.requestFrame();
-                    return true;
-                }
-            }
-        }
-
-        if (event.button == .left) {
-            if (@import("../vs/workbench/browser/parts/editor/editorTitleControl.zig").EditorTitleControl.hitAt(pane.toolbar_hits.items, event.x)) |hit| {
-                pane.title_control.runAction(hit, self.context_menu_api, .mouse(event)) catch |err| self.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
-                if (self.context_menu_service.current == null) self.focusEditor();
-                self.requestFrame();
-                return true;
-            }
-            if (pane.title_action_hit) |hit| {
-                if (event.x >= hit.start and event.x < hit.end) {
-                    if (pane.activeTab()) |tab| {
-                        if (SearchEditorInput.fromBase(tab.input)) |input| {
-                            input.search_editor.triggerSearch(0, true);
-                            return true;
-                        }
-                        if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
-                            self.service.activateGroup(pane.group);
-                            if (hit.dropdown_start != null and event.x >= hit.dropdown_start.?) {
-                                self.terminal_action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
-                            } else if (event.mods.alt) {
-                                self.openTerminalEditorToSide(instance) catch {};
-                            } else {
-                                _ = self.createTerminalInEditor(pane, null) catch {};
-                            }
-                            return true;
-                        }
-                    }
-                    if (pane.activeTab()) |tab| {
-                        if (tab.markdown_preview != null) self.markdown_previews.showSource() catch {} else self.markdown_previews.openDynamicPreview(!event.mods.alt) catch {};
-                    }
-                    self.focusEditor();
-                    return true;
-                }
-            }
-        }
-        if (event.button == .middle) {
-            if (tab_bar.hitAt(pane.hits.items, event.x)) |index| {
-                if (pane.tabAtIndex(self.allocator, index)) |tab| {
-                    _ = self.closeTab(pane, tab) catch {};
-                }
-            }
-            return true;
-        }
-        if (event.button == .right) {
-            if (tab_bar.hitAt(pane.hits.items, event.x)) |index| {
-                if (pane.tabAtIndex(self.allocator, index)) |tab| {
-                    self.editor_tab_menus.onTabContextMenu(pane, tab, .mouse(event)) catch {};
-                }
-            }
-            return true;
-        }
-        if (event.button != .left) return false;
-        if (pane.hits.items.len > 0 and event.x < pane.hits.items[0].start) {
-            if (self.editor_tab_menus.showOverflowMenu(pane, .mouse(event)) catch false) return true;
-        }
-        if (tab_bar.closeHitAt(pane.hits.items, event.x)) |index| {
-            if (pane.tabAtIndex(self.allocator, index)) |tab| {
-                _ = self.closeTab(pane, tab) catch {};
-            }
-            return true;
-        }
-        if (tab_bar.hitAt(pane.hits.items, event.x)) |index| {
-            const tab = pane.tabAtIndex(self.allocator, index);
-            var recorded_hit: ?tab_bar.Hit = null;
-            if (tab != null and event.button == .left) {
-                recorded_hit = for (pane.hits.items) |candidate| {
-                    if (candidate.index == index) break candidate;
-                } else null;
-            }
-            if (tab) |value| {
-                if (builtin.os.tag == .macos and event.mods.ctrl) {
-                    self.editor_tab_menus.onTabContextMenu(pane, value, .mouse(event)) catch {};
-                    return true;
-                }
-                self.editor_drop_target.selectTabForDrag(pane, value, index, event.mods) catch return true;
-                // Timestamp after activation: creating controllers or
-                // revealing a large file can take long enough that the
-                // second press would otherwise fall outside the window.
-                if (recorded_hit != null and !event.mods.shift and !event.mods.ctrl) {
-                    const entry = recorded_hit.?;
-                    self.editor_drop_target.last_tab_click = .{
-                        .pane = pane,
-                        .tab = value,
-                        .at_ms = time_compat.milliTimestamp(self.async_io),
-                        .x = event.x,
-                        .y = event.y,
-                        .start = entry.start,
-                        .end = entry.end,
-                    };
-                }
-                self.editor_drop_target.editor_drag.arm(.{ .pane = pane, .tab = value }, event.*);
-            }
-        } else {
-            self.editor_drop_target.last_tab_click = null;
-            self.editor_drop_target.editor_drag.arm(.{ .pane = pane, .tab = null }, event.*);
-        }
-    }
-    if (event.kind == .up and event.button == .left and !event.mods.shift and !event.mods.ctrl) {
-        if (tab_bar.hitAt(pane.hits.items, event.x) != null) {
-            if (pane.activeTab()) |active| pane.group.model.setSelection(active.input, &.{}) catch {};
-        }
-    }
-    return true;
+    // A body press gives focus to an inactive group. Widgets in the
+    // already-active group retain their own focus handling.
+    if (event.kind == .down and pane.group != self.service.activeGroup()) pane.focus();
+    return false;
 }
 
 fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const ui.MouseEvent) bool {
@@ -1171,7 +920,8 @@ fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const 
 /// Presses and releases keep the shape the last move established.
 pub fn beginMousePointer(self: *Workbench) void {
     self.pointer = .default;
-    self.hovered_sash = null;
+    self.layout.workbench_grid.sashes.hovered = null;
+    self.part.sashes.hovered = null;
     _ = self.ui_window.clearHover();
 }
 
@@ -1246,78 +996,16 @@ fn invalidateImageParts(self: *Workbench) void {
 // the workbench services and view contributions.
 pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.isDialogOpen() or self.quick_access.isOpen()) return false;
-    if (self.focus == .terminal and self.terminalPanelActive()) {
-        if (self.terminal_tabbed_view.tab_list.focused) {
-            switch (event.key) {
-                .up => self.focusTerminalListRow(false),
-                .down => self.focusTerminalListRow(true),
-                .delete => if (self.terminal_service) |service| try self.killTerminalTabs(service.group.active),
-                .enter, .escape, .tab => self.terminal_tabbed_view.setListFocused(false),
-                else => {},
-            }
-            return true;
-        }
-        if (event.mods.alt and !event.mods.shift) {
-            switch (event.key) {
-                .left, .up => if (self.focusPanelPane(false)) return true,
-                .right, .down => if (self.focusPanelPane(true)) return true,
-                else => {},
-            }
-        }
-        if (event.mods.ctrl and !event.mods.alt and !event.mods.shift) {
-            switch (event.key) {
-                .page_up => {
-                    self.focusPreviousTerminal();
-                    return true;
-                },
-                .page_down => {
-                    self.focusNextTerminal();
-                    return true;
-                },
-                else => {},
-            }
-        }
-    }
+    const in_panel = self.focus == .terminal and self.terminalPanelActive();
+    if (in_panel and self.terminal_tabbed_view.tab_list.focused) return self.terminal_tabbed_view.dispatchKey(event);
     const instance = self.focusedTerminal() orelse return self.focus == .terminal and self.terminalPanelActive();
-    if (event.mods.ctrl and !event.mods.alt and event.key == .char and (event.key.char == ' ' or event.key.char == 0)) {
-        const suggest = @import("../vs/workbench/contrib/terminalContrib/suggest/browser/terminalSuggestAddon.zig").command;
-        const enabled = if (self.configuration) |config| config.getBool("terminal.integrated.suggest.enabled", true) else true;
-        if (enabled and instance.shell_type != null and instance.emulator.isAtShellInput() and self.commands.get(suggest) != null) {
-            try self.commands.execute(suggest);
-            return true;
-        }
-    }
-
-    if (event.mods.alt and event.mods.shift and !event.mods.ctrl) {
-        switch (event.key) {
-            .up => {
-                self.layout_api.resizePart(.panel, 0, 1) catch {};
-                return true;
-            },
-            .down => {
-                self.layout_api.resizePart(.panel, 0, -1) catch {};
-                return true;
-            },
-            .char => |ch| switch (ch) {
-                'T' => {
-                    self.toggleTerminal() catch {};
-                    return true;
-                },
-                'N' => {
-                    self.newTerminal() catch {};
-                    return true;
-                },
-                'W' => {
-                    self.killTerminal() catch {};
-                    return true;
-                },
-                else => {},
-            },
-            else => {},
-        }
-    }
-
-    if (try handleGlobalKey(self, event)) return true;
+    if (in_panel) {
+        _ = try self.ensureGlobalService();
+        self.suppress_global_command = false;
+        const handled = self.terminal_tabbed_view.dispatchKey(event);
+        if (handled and !self.suppress_global_command) return true;
+        self.suppress_global_command = false;
+    } else if (try handleGlobalKey(self, event)) return true;
 
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(self.allocator);
@@ -1333,16 +1021,10 @@ pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 }
 
 pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const service = self.terminal_service orelse return false;
+    if (self.terminal_service == null) return false;
     const left_press = event.kind == .down and event.button == .left;
     if (self.terminalPanelActive()) {
-        const rect = self.geometry().panelRect();
-        if (self.terminal_tabbed_view.handleMouse(service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), event, time_compat.milliTimestamp(self.async_io), .{
-            .context = self,
-            .pointer = &self.pointer,
-            .focus_panel = focusTerminalTabbedView,
-            .dispatch = dispatchTerminalTabbedViewAction,
-        })) |handled| return handled;
+        if (self.terminal_tabbed_view.dispatchMouse(self.ui_window, event)) |handled| return handled;
     }
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
@@ -1357,32 +1039,19 @@ pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return routeTerminalMouse(self, instance, rect, event);
 }
 
-fn focusTerminalTabbedView(context: *anyopaque) void {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    self.setFocus(.terminal);
-}
-
-fn dispatchTerminalTabbedViewAction(context: *anyopaque, action: terminal_panel.TerminalTabbedView.MouseAction, event: *const ui.MouseEvent) bool {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    switch (action) {
-        .sync_size => self.syncTerminalSize(),
-        .move_to_editor => |source| {
-            const pane = self.part.viewAt(event.x, event.y) orelse return false;
-            const service = self.terminal_service orelse return false;
-            if (service.at(source) == null) return false;
-            self.movePanelInstanceToEditor(service, pane, source) catch {};
-        },
-        .kill_panel => |index| self.killPanelTerminal(index) catch {},
-        .tab_menu => |index| self.terminal_action_services.showMenu(.{ .tab = index }, self.context_menu_api, .mouse(event)) catch {},
-        .new_terminal => self.newPanelTerminal() catch {},
-        .profiles => self.terminal_action_services.showMenu(.{ .profiles = null }, self.context_menu_api, .mouse(event)) catch {},
-        .terminal_picker => self.terminal_action_services.showMenu(.switch_instance, self.context_menu_api, .mouse(event)) catch {},
-        .split_tabs => |index| self.splitTerminalTabs(index) catch {},
-        .kill_tabs => |index| self.killTerminalTabs(index) catch {},
-        .tab_list_menu => self.terminal_action_services.showMenu(.tab_list, self.context_menu_api, .mouse(event)) catch {},
-        .content => |pane| return routeTerminalMouse(self, self.terminal_service.?.at(pane.index).?, pane.rect, event),
-    }
-    return true;
+pub fn terminalMouseHost(self: *Workbench) terminal_panel.TerminalTabbedView.MouseHost {
+    return .{ .context = self, .pointer = &self.pointer, .actions = &self.terminal_action_services, .menus = self.context_menu_api, .sync_size = struct {
+        fn resize(ctx: *anyopaque) void {
+            const window: *Workbench = @ptrCast(@alignCast(ctx));
+            window.syncTerminalSize();
+        }
+    }.resize, .report_mouse = struct {
+        fn send(ctx: *anyopaque, index: usize, rect: ui.Rect, event: *const ui.MouseEvent) bool {
+            const window: *Workbench = @ptrCast(@alignCast(ctx));
+            const service = window.terminal_service orelse return false;
+            return routeTerminalMouse(window, service.at(index) orelse return false, rect, event);
+        }
+    }.send };
 }
 
 fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.TerminalInstance, content: ui.Rect, event: *const ui.MouseEvent) bool {
@@ -1418,7 +1087,7 @@ pub fn handleQuitKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const service = try self.ensureGlobalService();
     const command = service.softDispatch(event.*).commandId orelse return false;
     if (!std.mem.eql(u8, command, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_id)) return false;
-    return service.dispatch(event.*);
+    return service.dispatchWindow(event.*);
 }
 
 /// Workbench-global shortcuts through the abstract keybinding service.
@@ -1428,185 +1097,13 @@ pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     _ = try self.ensureContextKeys();
     if (self.quick_access.isOpen()) return false;
     self.suppress_global_command = false;
-    // Ctrl-] is the TUI-specific definition alias. F12 and its modified
-    // variants are registered in the global keybinding rules below.
-    if (!self.terminalFocused() and isCtrlChar(event, ']')) {
-        if (try self.revealDefinition()) return true;
-    }
     const service = try self.ensureGlobalService();
-    const handled = service.dispatch(event.*);
+    const handled = service.dispatchWindow(event.*);
     if (self.suppress_global_command) {
         self.suppress_global_command = false;
         return false;
     }
     return handled;
-}
-
-pub fn handleTabKey(self: *Workbench, event: *const ui.KeyEvent) !TabKeyResult {
-    self.tab_command_result = null;
-    const service = try self.ensureTabService();
-    if (service.dispatch(event.*)) {
-        if (self.tab_command_result) |result| return result;
-        return .handled;
-    }
-
-    if (isCtrlChar(event, 'w')) {
-        return if (try self.closeActive()) .quit else .handled;
-    }
-
-    if (event.mods.alt and !event.mods.ctrl and !event.mods.shift) {
-        switch (event.key) {
-            .down => {
-                if (self.activeTab()) |tab| {
-                    if (tab.nextDiffChange()) return .handled;
-                }
-            },
-            .up => {
-                if (self.activeTab()) |tab| {
-                    if (tab.previousDiffChange()) return .handled;
-                }
-            },
-            .char => |ch| {
-                if (ch == '\\') {
-                    try self.splitActive(.horizontal);
-                    return .handled;
-                }
-            },
-            else => {},
-        }
-    }
-    if (event.mods.alt and event.mods.shift and !event.mods.ctrl) {
-        switch (event.key) {
-            .char => |ch| {
-                if (ch == '|' or ch == '\\') {
-                    try self.splitActive(.vertical);
-                    return .handled;
-                }
-            },
-            else => {},
-        }
-    }
-
-    if (event.mods.ctrl and !event.mods.alt and !event.mods.shift) {
-        switch (event.key) {
-            .page_up => {
-                try self.switchTab(-1);
-                return .handled;
-            },
-            .page_down => {
-                try self.switchTab(1);
-                return .handled;
-            },
-            else => {},
-        }
-    }
-
-    if (event.mods.ctrl and event.mods.alt and !event.mods.shift) {
-        switch (event.key) {
-            .left => {
-                try self.switchGroup(-1);
-                return .handled;
-            },
-            .right => {
-                try self.switchGroup(1);
-                return .handled;
-            },
-            else => {},
-        }
-    }
-
-    if (event.mods.alt and !event.mods.ctrl and !event.mods.shift) {
-        switch (event.key) {
-            .char => |ch| {
-                if (ch >= '1' and ch <= '9') {
-                    try self.activateIndex(ch - '1');
-                    return .handled;
-                }
-            },
-            else => {},
-        }
-    }
-
-    return .unhandled;
-}
-
-/// Mouse adapter for the workbench grid's SplitView boundaries.
-pub fn handleWorkbenchSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (self.quick_access.isOpen() or event.kind == .wheel) return false;
-    const grid = &self.layout.workbench_grid;
-    if (grid.activeSash()) |sash| {
-        if (event.kind == .down) return true;
-        if (grid.drag.?.click_y != event.y) grid.drag.?.click_y = null;
-        if (sash == .sidebar and event.kind == .move and grid.drag.?.state.alt != event.mods.alt) {
-            // Terminals report modifier changes with the next mouse motion.
-            const previous = grid.drag.?.current;
-            startWorkbenchSash(self, sash, previous, event.mods.alt);
-        }
-        const size = grid.onSashChange(sash.coordinate(event.x, event.y, self.layout_api.getPanelPosition()));
-        switch (sash) {
-            .sidebar => {
-                const visible = size != 0;
-                const changed = self.layout.isVisible(.sidebar) != visible;
-                if (changed) {
-                    // ViewItem.setVisible caches the size at pointer-down.
-                    if (!visible) {
-                        self.layout.setSize(.sidebar, grid.drag.?.state.sizes[grid.drag.?.fixed_index] -| self.geometry().sidebarFrameInset()) catch return true;
-                        if (self.focus == .sidebar) self.focusEditor();
-                    }
-                    self.setSidebarVisible(visible) catch return true;
-                }
-                const width = size -| self.geometry().sidebarFrameInset();
-                if (visible and width != self.layout.size(.sidebar)) {
-                    self.layout.setSize(.sidebar, width) catch return true;
-                    self.layoutAll();
-                } else if (changed) self.layoutAll();
-            },
-            .panel => {
-                const value: layout_service_mod.IViewSize = if (layout_service_mod.isHorizontal(self.layout_api.getPanelPosition())) .{ .height = size } else .{ .width = size };
-                self.layout_api.setSize(.panel, value) catch return true;
-            },
-        }
-        if (event.kind == .up or event.kind == .click) {
-            const click = sash == .sidebar and grid.drag.?.click_y != null and self.geometry().sidebarShown();
-            grid.onSashEnd();
-            const last = grid.last_sidebar_click;
-            grid.last_sidebar_click = null;
-            if (click) {
-                const now = time_compat.milliTimestamp(self.async_io);
-                if (last != null and last.?.x == event.x and last.?.y == event.y and now - last.?.time <= 400) {
-                    resetSidebarSash(
-                        self,
-                    ) catch return true;
-                } else grid.last_sidebar_click = .{ .x = event.x, .y = event.y, .time = now };
-            }
-            const hovered = workbenchSashAt(self, event.x, event.y);
-            self.hovered_sash = if (hovered) |hit| .{ .workbench = hit } else null;
-            self.pointer = if (hovered) |hit| workbenchSashPointer(self, hit) else .default;
-        } else {
-            self.pointer = workbenchSashPointer(self, sash);
-        }
-        return true;
-    }
-
-    const sash = workbenchSashAt(self, event.x, event.y) orelse return false;
-    self.pointer = workbenchSashPointer(self, sash);
-    if (event.kind == .move) {
-        self.hovered_sash = .{ .workbench = sash };
-        if (sash == .panel) self.panel_part.setHovered(null);
-    }
-    if (event.kind == .down and event.button == .left) {
-        startWorkbenchSash(self, sash, sash.coordinate(event.x, event.y, self.layout_api.getPanelPosition()), event.mods.alt);
-        grid.drag.?.click_y = event.y;
-    }
-    return true;
-}
-
-fn startWorkbenchSash(self: *Workbench, sash: WorkbenchGrid.Sash, coordinate: usize, alt: bool) void {
-    const limits: WorkbenchGrid.Limits = switch (sash) {
-        .sidebar => .{ .minimum = self.geometry().sidebarMinimum(), .maximum = self.sidebar_part.maximum_width +| self.geometry().sidebarFrameInset() },
-        .panel => self.geometry().panelPrimaryLimits(),
-    };
-    self.layout.workbench_grid.onSashStart(sash, coordinate, self.geometry().workbenchGridLayout(), limits, if (sash == .sidebar) self.geometry().editorColumnMinimum() else 0, alt);
 }
 
 /// Routes pointer input on the workbench status row. The row is outside
@@ -1622,170 +1119,28 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
 }
 
 /// Keyboard input while the status bar owns focus. `Ctrl-Alt-S` is a
-/// TUI-specific shortcut for the upstream `focusStatusBar` command because
-/// the TUI does not port F6 part navigation.
+/// TUI-specific shortcut for the upstream `focusStatusBar` command.
 pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (event.mods.ctrl and event.mods.alt and !event.mods.shift) {
-        if (event.key == .char and (event.key.char == 's' or event.key.char == 'S')) {
-            if (self.focus == .statusbar) {
-                self.focusEditor();
-            } else {
-                self.focusStatusBar();
-            }
-            return true;
-        }
+    if (self.focus != .statusbar) {
+        const service = try self.ensureGlobalService();
+        const id = service.softDispatch(event.*).commandId orelse return false;
+        if (!std.mem.eql(u8, id, "workbench.action.focusStatusBar")) return false;
     }
-    if (self.focus != .statusbar) return false;
-
-    // StatusBarFocused selects the upstream keybinding rules in the shared
-    // resolver. Unmatched keys remain consumed by the focused status bar.
     _ = try handleGlobalKey(self, event);
     return true;
 }
 
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    // The `/` input owns text, Backspace, Enter and Escape while it is open.
     if (self.list_search.active and shell.handleListSearchKey(self, event)) return true;
-    if (isCtrlChar(event, 'b')) {
-        try self.toggleSidebar();
-        return true;
+    const service = try self.ensureGlobalService();
+    if (service.softDispatch(event.*).commandId) |id| {
+        if (std.mem.eql(u8, id, "workbench.action.toggleSidebarVisibility") or
+            std.mem.eql(u8, id, "workbench.action.findInFiles")) return handleGlobalKey(self, event);
     }
-
-    // A normal terminal cannot distinguish Ctrl-Shift-F from Ctrl-F, so
-    // the TUI exposes Find in Files as Alt-F.
-    if (event.mods.alt and !event.mods.ctrl and !event.mods.shift and event.key == .char) {
-        const ch = event.key.char;
-        if (ch == 'f' or ch == 'F') {
-            try self.showActivity(1);
-            if (self.search_window.view) |view| {
-                view.seedFromSelection() catch {};
-                view.focus();
-            }
-            return true;
-        }
-    }
-
     if (self.focus != .sidebar or !self.geometry().sidebarShown()) return false;
-
-    // Let the global Escape Escape chord exit zen mode when the side bar
-    // was reopened while zen mode is active.
     if (event.key == .escape and self.layout.isZenModeActive()) return false;
-    if (event.key == .escape) {
-        if (self.activeSidebarViewContainer()) |container| {
-            if (container.header_press != null) {
-                container.cancelHeaderDrag();
-                return true;
-            }
-        }
-        // The Extensions search box consumes Escape while it has text or the
-        // list owns focus; a second Escape leaves the side bar.
-        if (std.mem.eql(u8, self.activity_bar_part.active_id orelse "", "extensions")) {
-            if (self.extensions_view) |view| {
-                if (view.handleEscape()) return true;
-            }
-        }
-    }
-    if (event.key == .escape and !std.mem.eql(u8, self.activity_bar_part.active_id orelse "", "search")) {
-        // A focused sticky-scroll widget is the innermost focus target;
-        // Escape leaves it before leaving the side bar (upstream leaves it
-        // with Tab, which is the same terminal focus-traversal key).
-        const active = self.activity_bar_part.active_id orelse "";
-        if (std.mem.eql(u8, active, "explorer")) {
-            if (self.sidebar) |sidebar| {
-                if (sidebar.tree.stickyScrollFocused()) {
-                    sidebar.tree.clearStickyScrollFocus();
-                    return true;
-                }
-            }
-        }
-        self.focusEditor();
-        if (self.activeTab()) |tab| tab.focusEditor();
-        return true;
-    }
-
-    if (event.mods.alt and !event.mods.ctrl and !event.mods.shift) {
-        switch (event.key) {
-            .char => |ch| {
-                if (ch >= '1' and ch <= '9') {
-                    try self.showActivity(ch - '1');
-                    return true;
-                }
-            },
-            else => {},
-        }
-    }
-
-    const active_id = self.activity_bar_part.active_id orelse "";
-    if (!std.mem.eql(u8, active_id, "explorer") and !std.mem.eql(u8, active_id, "search")) {
-        if (self.activeSidebarViewContainer()) |container| {
-            if (!(container.handleKey(@constCast(event)) catch false)) _ = try handleGlobalKey(self, event);
-            return true;
-        }
-        const current = self.activeActivity();
-        if (event.key == .up) try self.showActivity(self.activity_bar_part.next(current, -1));
-        if (event.key == .down) try self.showActivity(self.activity_bar_part.next(current, 1));
-        return true;
-    }
-    if (std.mem.eql(u8, active_id, "search")) {
-        if (self.search_window.view) |view| {
-            switch (view.handleKey(event)) {
-                .handled => return true,
-                .focus_editor => {
-                    self.focusEditor();
-                    if (self.activeTab()) |tab| tab.focusEditor();
-                    return true;
-                },
-                .unhandled => {
-                    _ = try handleGlobalKey(self, event);
-                    return true;
-                },
-            }
-        }
-        return true;
-    }
-    if (self.explorer_container) |container| {
-        if (!(container.handleKey(@constCast(event)) catch false)) _ = try handleGlobalKey(self, event);
-        return true;
-    }
-    if (self.sidebar == null) return false;
-    switch (try self.sidebar.?.handleKey(event)) {
-        .open => |path| {
-            self.requestOpenPath(path);
-            self.setFocus(.editor);
-            return true;
-        },
-        .handled => return true,
-        .none => {
-            _ = try handleGlobalKey(self, event);
-            return true;
-        },
-    }
-}
-
-pub fn handleSidebarPaneHeader(
-    self: *Workbench,
-    container: *view_pane_container_mod.ViewPaneContainer,
-    event: *const ui.MouseEvent,
-    content: ui.Rect,
-) bool {
-    const target = if (event.kind == .move or event.kind == .up)
-        self.sidebar_part.dropDestination(self.geometry().sidebarRect(), event.x, event.y)
-    else
-        null;
-    if (event.kind == .up and container.handleHeaderDrop(event, target, &self.view_descriptor_service)) {
-        self.pointer = .default;
-        return true;
-    }
-    const outcome = container.handleHeaderMouse(event, content) orelse return false;
-    if (event.kind == .move) _ = container.handleHeaderDrop(event, target, &self.view_descriptor_service);
-    if (event.kind == .down) {
-        self.setFocus(.sidebar);
-        if (self.scm.changes) |view| view.blurInput();
-    }
-    switch (outcome) {
-        .handled => self.pointer = if (container.dragging_header) .grabbing else .pointer,
-        .action => |id| self.sidebar_menus.runTitleAction(id, .mouse(event)),
-        .context_menu => |id| self.sidebar_menus.show(container, .header, id, MenuAnchor.mouse(event)) catch {},
+    if (!self.sidebar_part.pane.dispatchKey(event) and event.key == .escape) {
+        self.layout_api.focusPart(.editor);
     }
     return true;
 }
@@ -1836,112 +1191,23 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         return true;
     }
     if (event.kind == .down) self.setFocus(.sidebar);
-    const active_id = self.activity_bar_part.active_id orelse "";
     if (self.activeSidebarViewContainer()) |container| {
-        if (handleSidebarPaneHeader(self, container, event, content)) return true;
-        const hit = container.hitTest(content, event.x, event.y);
-        const body_id = if (hit != null and hit.? == .body) hit.?.body else "";
-        if (event.kind == .move) {
-            container.setHoveredAt(event.x, event.y);
-            updateSidebarBodyHover(self, body_id, event, container);
-            if (hit != null and (hit.? == .action or hit.? == .toggle)) self.pointer = .pointer;
-            return true;
-        }
-        if (std.mem.eql(u8, body_id, "explorer")) {
-            if (explorerPreviewPress(event)) container.setActive(body_id);
-            return handleExplorerBodyMouse(self, event);
-        }
-        if (body_id.len > 0) _ = container.handleMouse(event, content) catch false;
-        return true;
-    }
-    if (std.mem.eql(u8, active_id, "scm")) {
-        if (self.scm.changes) |view| _ = view.handleMouse(@constCast(event), content) catch false;
-        return true;
-    }
-    if (std.mem.eql(u8, active_id, "search")) {
-        if (self.search_window.view) |view| {
-            _ = view.handleMouse(event);
-            if (event.kind == .move) self.pointer = view.pointerAt(event.x, event.y);
-        }
-        return true;
-    }
-    if (std.mem.eql(u8, active_id, "explorer")) return handleExplorerBodyMouse(self, event);
-    return true;
-}
-
-fn updateSidebarBodyHover(
-    self: *Workbench,
-    id: []const u8,
-    event: *const ui.MouseEvent,
-    container: *view_pane_container_mod.ViewPaneContainer,
-) void {
-    self.pointer = .default;
-    if (self.sidebar) |sidebar| {
-        if (!std.mem.eql(u8, id, "explorer")) sidebar.clearHover();
-    }
-    if (self.outline_view) |view| {
-        if (!std.mem.eql(u8, id, "outline")) view.clearHover();
-    }
-    if (self.scm.changes) |view| {
-        if (!std.mem.eql(u8, id, "changes")) view.clearHover();
-    }
-    if (self.scm.history) |view| {
-        if (!std.mem.eql(u8, id, "graph")) view.clearHover();
-    }
-    const rect = container.bodyRect(id) orelse return;
-    _ = container.handleMouse(event, rect) catch false;
-    if (std.mem.eql(u8, id, "explorer")) {
-        if (self.sidebar) |sidebar| self.pointer = if (sidebar.hasHoveredRow()) .pointer else .default;
-    } else if (std.mem.eql(u8, id, "outline")) {
-        if (self.outline_view) |view| self.pointer = if (view.hasHoveredRow()) .pointer else .default;
-    } else if (std.mem.eql(u8, id, "changes")) {
-        if (self.scm.changes) |view| self.pointer = view.pointerAt(event, rect);
-    } else if (std.mem.eql(u8, id, "graph")) {
-        if (self.scm.history) |view| self.pointer = view.pointerAt();
-    } else if (std.mem.eql(u8, container.model.container.id, "extensions")) {
-        if (self.extensions_view) |view| self.pointer = view.pointerAt(id, event, rect);
-    }
-}
-
-fn handleExplorerBodyMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const sidebar = self.sidebar orelse return false;
-    if (event.kind == .move) {
-        _ = sidebar.handleMouse(event);
-        self.pointer = if (sidebar.hasHoveredRow()) .pointer else .default;
-        return true;
-    }
-    if (event.kind == .wheel) {
-        _ = sidebar.handleMouse(event);
-        return true;
-    }
-    if (explorerPreviewPress(event)) {
-        if (sidebar.handleClickPreview(event.x, event.y) catch null) |path| {
-            // A single Explorer click opens a preview through the async
-            // text-open job. Upstream keeps the tree's keyboard focus on a
-            // single click (only an explicit open focuses the editor), so the
-            // side bar stays focused for list navigation. The same option also
-            // covers clicking an already-open input and image previews, whose
-            // open paths focus the editor unless `preserve_focus` is set.
-            self.requestOpenPathWithOptions(path, .{ .pinned = false, .preserve_focus = true });
-        }
+        _ = dispatchPartMouse(self, container.element, event);
+        if (event.kind == .move) self.pointer = container.pointer;
+    } else {
+        _ = dispatchPartMouse(self, self.sidebar_part.pane.activeContainer(), event);
+        if (event.kind == .move) if (self.search_window.view) |view| {
+            self.pointer = view.pointerAt(event.x, event.y);
+        };
     }
     return true;
-}
-
-fn explorerPreviewPress(event: *const ui.MouseEvent) bool {
-    return event.kind == .down and (event.button == .left or event.button == .none);
 }
 
 /// The panel title and the active panel view's input. Terminal content is
 /// left to `handleTerminalMouse` so the emulator keeps mouse reporting.
 pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.geometry().panelShown()) return false;
-    const list = &self.terminal_tabbed_view.tab_list;
-    if ((list.dragged_instance != null or list.dragging_sash or list.dragging_pane_sash != null) and
-        (event.kind == .up or event.kind == .move))
-    {
-        if (handleTerminalMouse(self, event)) return true;
-    }
+    if (self.terminal_tabbed_view.capture != null and handleCapturedMouse(self, event)) return true;
     const rect = self.geometry().panelRect();
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
@@ -1958,181 +1224,55 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     }
 
     if (event.y == rect_y) {
-        if (panel_part_mod.hitTitleAction(&self.panel_part, rect, event.x, event.y)) |id| {
-            if (event.kind == .move) self.panel_part.setHovered(id);
-            self.pointer = .pointer;
-            if (event.kind == .down and event.button == .left) self.panel_part.runTitleAction(id) catch {};
-            return true;
-        }
-        if (self.terminalPanelActive() and handleTerminalMouse(self, event)) return true;
-        const hit = panel_part_mod.hitTest(&self.panel_part, rect, event.x, event.y);
-        if (event.kind == .move) self.panel_part.setHovered(hit);
-        if (event.kind != .wheel) self.pointer = if (hit != null) .pointer else .default;
-        if (event.kind == .down and event.button == .left) {
-            // Upstream action bars activate on click, not on press: arm the
-            // tab drag now and open it on release unless a drag started.
-            if (hit) |id| self.panel_part.pressTitleTab(id, event);
-        } else if (event.kind == .up and event.button == .left) {
-            if (hit) |id| {
-                if (self.panel_part.releaseTitleTab(id)) _ = self.openPanelContainer(id) catch {};
-            } else self.panel_part.cancelPressedTab();
-        }
-        return true;
+        if (!self.panel_part.hasTitleControlAt(event.x, event.y) and self.terminalPanelActive() and handleTerminalMouse(self, event)) return true;
+        return dispatchPartMouse(self, self.panel_part.base.title_area, event);
     }
 
     self.panel_part.setHovered(null);
-    if (std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID)) {
-        if (event.kind == .down) self.setFocus(.bulk_edit);
-        if (self.bulk_edit_preview) |*view| _ = view.handleMouse(event);
-        return true;
-    }
-    if (std.mem.eql(u8, self.geometry().activePanelId(), @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
-        if (event.kind == .down) self.setFocus(.output);
-        if (self.output_view) |*view| {
-            if (event.kind == .wheel) view.scrollBy(-@as(isize, event.delta_y));
-            if (view.handleMouse(event, panel_part_mod.contentRect(rect))) return true;
-        }
-        return true;
-    }
-    if (std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID)) {
-        if (event.kind == .down) self.setFocus(.repl);
-        return true;
-    }
-    if (std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID)) {
-        if (event.kind == .down) {
-            self.setFocus(.problems);
-            self.updateProblemsHighlight();
-        }
-        const content = panel_part_mod.contentRect(rect);
-        if (self.problems_view) |*view| _ = view.handleMouse(event, content, .{ .show_header = false }) catch false;
-        return true;
-    }
-    if (self.panel_part.activeViewPaneContainer()) |container| {
-        if (event.kind == .down) self.setFocus(.panel);
-        _ = container.handleMouse(event, panel_part_mod.contentRect(rect)) catch false;
-        return true;
-    }
-    return false;
+    if (self.terminalPanelActive()) return false;
+    if (event.kind == .down) self.layout_api.focusPart(.panel);
+    return dispatchPartMouse(self, self.panel_part.pane.activeContainer(), event);
 }
 
-/// Key routing for the Problems list in the panel. Terminal keys stay with
-/// `handleTerminalKey`.
+/// Route through the mounted composite, including its focused descendants.
 pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (!self.geometry().panelShown()) return false;
     if (event.key == .escape and self.panel_part.dragActive()) {
         self.panel_part.cancelDrag();
         return true;
     }
-    if (self.focus == .bulk_edit and std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID)) {
-        if (event.key == .escape) {
-            if (self.layout.isZenModeActive()) return false;
-            self.focusEditor();
-            return true;
-        }
-        if (self.bulk_edit_preview) |*view| return view.handleKey(event);
-        return false;
+    switch (self.focus) {
+        .bulk_edit, .output, .repl, .problems, .panel => {},
+        else => return false,
     }
-    if (self.focus == .output and std.mem.eql(u8, self.geometry().activePanelId(), @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
-        if (event.key == .escape) {
-            if (self.output_view) |*view| if (view.service.filterText() != null) return view.handleKey(event);
-            if (self.layout.isZenModeActive()) return false;
-            self.focusEditor();
-            return true;
-        }
-        if (self.output_view) |*view| return view.handleKey(event);
-        return false;
-    }
-    if (self.focus == .repl and std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID)) {
-        if (event.key == .escape) {
-            if (self.layout.isZenModeActive()) return false;
-            self.focusEditor();
-            return true;
-        }
-        if (self.repl_view) |*view| return view.handleKey(event);
-        return false;
-    }
-    if (self.focus == .panel) {
-        if (event.key == .escape) {
-            if (self.layout.isZenModeActive()) return false;
-            self.focusEditor();
-            return true;
-        }
-        if (self.panel_part.activeViewPaneContainer()) |container| return container.handleKey(@constCast(event));
-        return false;
-    }
-    if (self.focus != .problems) return false;
-    if (!std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID)) return false;
+    if (event.key == .escape and self.layout.isZenModeActive()) return false;
+    _ = try self.ensureGlobalService();
+    if (self.panel_part.pane.dispatchKey(event)) return true;
     if (event.key == .escape) {
-        // Let the global Escape Escape chord exit zen mode when the panel
-        // was reopened while zen mode is active.
-        if (self.layout.isZenModeActive()) return false;
-        self.focusEditor();
-        if (self.activeTab()) |tab| tab.focusEditor();
+        self.layout_api.focusPart(.editor);
         return true;
     }
-    if (self.problems_view) |*view| {
-        _ = view.handleKey(@constCast(event)) catch {};
-    }
-    return true;
+    return self.focus == .problems;
 }
 
-/// Resolves the editor instance through the workbench's shared box tree.
-/// Editors still consume mouse coordinates relative to their own viewport.
 pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
     if (self.focus != .editor) return false;
     const tab = self.activeTab() orelse return false;
     const input = SearchEditorInput.fromBase(tab.input) orelse return false;
-    const query = input.search_editor;
-    if (event.key == .enter and !event.mods.alt and !event.mods.ctrl and !query.query_focused) {
-        return self.search_window.factory.openTarget(tab);
-    }
-    return query.handleKey(event);
+    return input.search_editor.dispatchKey(event);
 }
 
 pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
     const input = SearchEditorInput.fromBase(tab.input) orelse return false;
-    const query = input.search_editor;
-    const top = pane.rect.y.snap() + pane.chromeHeight();
-    if (event.y < top) return false;
-    const activate = event.kind == .down and event.button == .left;
-    if (event.y >= top + query.headerRows()) {
-        query.form.clearHover();
-        if (activate) {
-            query.setQueryFocused(false);
-            if (event.x -| pane.rect.x.snap() < tab.editor.gutterWidth()) {
-                query.last_result_click = null;
-                return false;
-            }
-            const now = time_compat.milliTimestamp(self.async_io);
-            const previous = query.last_result_click;
-            query.last_result_click = .{ .x = event.x, .y = event.y, .at = now };
-            const behavior = if (self.configuration) |configuration|
-                configuration.getValue("search.searchEditor.doubleClickBehaviour", .{})
-            else
-                null;
-            const go_to_location = behavior == null or behavior.?.* != .string or
-                std.mem.eql(u8, behavior.?.string, "goToLocation");
-            if (go_to_location and previous != null and previous.?.x == event.x and previous.?.y == event.y and now - previous.?.at <= 500) {
-                query.last_result_click = null;
-                return self.search_window.factory.openTarget(tab);
-            }
-        }
-        return false;
-    }
-    if (event.kind == .wheel) return false;
-    var local = event.*;
-    local.x -|= pane.rect.x.snap();
-    local.y -= top;
-    if (activate) {
+    const form = input.search_editor.form.element orelse return false;
+    if (event.kind == .wheel or !form.contains(self.ui_window.elementFromPoint(event.x, event.y) catch null)) return false;
+    if (event.kind == .down and event.button == .left) {
         self.service.activateGroup(pane.group);
         self.focusEditor();
-        query.setQueryFocused(true);
     }
-    _ = query.form.handleMouse(local.x, local.y, &local);
-    self.pointer = query.form.pointerAt(local.x, local.y);
-    return true;
+    return dispatchPartMouse(self, form, event);
 }
 
 pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
@@ -2141,32 +1281,7 @@ pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
         self.focusEditor();
         return false;
     };
-    switch (event.key) {
-        .left => {
-            control.focusPrevious();
-            return true;
-        },
-        .right => {
-            control.focusNext();
-            return true;
-        },
-        .enter, .down => {
-            _ = control.selectFocused() catch {};
-            return true;
-        },
-        .escape => {
-            _ = control.escapeFocus();
-            return true;
-        },
-        .char => |ch| {
-            if (ch == ' ') {
-                _ = control.revealFocused() catch {};
-                return true;
-            }
-            return true;
-        },
-        else => return true,
-    }
+    return control.dispatchKey(event);
 }
 
 pub fn handleDialogKey(self: *Workbench, event: *ui.KeyEvent) bool {
@@ -2199,7 +1314,7 @@ pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) !bo
         }
     }
 
-    if (!popup.handleKey(event)) {
+    if (!popup.dispatchKey(event)) {
         if (try handleGlobalKey(self, event)) {
             self.requestFrame();
             return true;
@@ -2215,8 +1330,8 @@ pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) !bo
 pub fn handleBreadcrumbPopupMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const popup = self.breadcrumbs.picker orelse return false;
     if (!popup.isVisible()) return false;
-    _ = popup.handleMouse(event);
-    if (!popup.isVisible() and self.focus == .breadcrumbs) self.focusEditor();
+    popup.dispatchMouse(event);
+    if (!self.breadcrumbs.pickerVisible() and self.focus == .breadcrumbs) self.focusEditor();
     self.requestFrame();
     return true;
 }
@@ -2285,103 +1400,9 @@ pub fn pasteTerminal(self: *Workbench, content: []const u8) !void {
     instance.scrollToBottom();
 }
 
-fn isCtrlChar(event: *const ui.KeyEvent, wanted: u21) bool {
-    if (!event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
-    return switch (event.key) {
-        .char => |ch| ch == wanted,
-        else => false,
-    };
-}
-
-fn sidebarSashAt(self: *const Workbench, x: usize, y: usize) bool {
-    if (self.sidebar == null or y >= self.geometry().workbenchRows() or
-        self.cols <= self.geometry().activityBarWidth() + self.geometry().sidebarMinimum()) return false;
-    if (self.geometry().sidebarShown() and self.geometry().clampSidebarWidth(self.sidebar_part.maximum_width) == self.sidebar_part.minimum_width) return false;
-    if (!self.geometry().sidebarShown() and self.layout.isZenModeActive()) return false;
-    const rects = self.geometry().workbenchGridLayout();
-    if (y < ui.cell.snap(rects.sidebar.y) or y >= ui.cell.snap(rects.sidebar.bottom())) return false;
-    const on_editor_row = y >= ui.cell.snap(rects.editor.y) and y < ui.cell.snap(rects.editor.bottom());
-    return rects.hitsSidebarSash(x, self.part.cell_borders or (self.part.glyphFrame() and on_editor_row));
-}
-
-fn panelSashAt(self: *const Workbench, x: usize, y: usize) bool {
-    const frame = self.geometry().panelFrameRect();
-    const sizes = self.geometry().panelPrimaryLimits();
-    if (sizes.minimum == sizes.maximum) return false;
-    const position = self.layout_api.getPanelPosition();
-    if (position != .bottom) {
-        if (position == .top) {
-            if (!WorkbenchGrid.Rects.inColumn(frame, x)) return false;
-            const bottom = frame.bottom().snap();
-            return y == bottom -| 1 or ((self.part.cell_borders or self.part.glyphFrame()) and y == bottom);
-        }
-        if (y < frame.y.snap() or y >= frame.bottom().snap()) return false;
-        const boundary = ui.cell.snap(if (position == .left) frame.floatRight() else frame.floatX());
-        const edge = if (position == .left) boundary -| 1 else boundary;
-        const adjacent = if (position == .left) boundary else boundary -| 1;
-        if (x != edge and !((self.part.cell_borders or self.part.glyphFrame()) and x == adjacent)) return false;
-        const title = self.geometry().panelRect();
-        if (panel_part_mod.hitTitleAction(&self.panel_part, title, x, y) != null or panel_part_mod.hitTest(&self.panel_part, title, x, y) != null) return false;
-        return true;
-    }
-    const top = frame.y.snap();
-    if (x < frame.x.snap() or x >= frame.right().snap()) return false;
-    if (top > 0 and y == top - 1) {
-        const editor = self.part.viewport;
-        return (self.part.cell_borders or self.part.glyphFrame()) and
-            x >= ui.cell.snap(editor.x) and x < ui.cell.snap(editor.right());
-    }
-    if (y != top) return false;
-    if (self.geometry().glyphPanelFrame(frame)) return true;
-
-    // Native borders share their row with the title. Compact terminals
-    // also use this row, so leave composite tabs and actions clickable.
-    const title = self.geometry().panelRect();
-    if (panel_part_mod.hitTitleAction(&self.panel_part, title, x, y) != null or panel_part_mod.hitTest(&self.panel_part, title, x, y) != null) return false;
-    if (self.terminalPanelActive()) {
-        if (self.terminal_service) |service| {
-            const title_end = panel_part_mod.titleContentEnd(&self.panel_part, title);
-            return self.terminal_tabbed_view.hitTest(service, title, title_end, panel_part_mod.titleActionsStart(&self.panel_part, title), x, y) == .none;
-        }
-    }
-    return true;
-}
-
-pub fn workbenchSashAt(self: *const Workbench, x: usize, y: usize) ?WorkbenchGrid.Sash {
-    if (sidebarSashAt(self, x, y)) return .sidebar;
-    const list = &self.terminal_tabbed_view.tab_list;
-    if (list.dragged_instance != null or list.dragging_sash or list.dragging_pane_sash != null) return null;
-    return if (self.geometry().panelShown() and panelSashAt(self, x, y)) .panel else null;
-}
-
-pub fn workbenchSashPointer(self: *const Workbench, sash: WorkbenchGrid.Sash) ui.Pointer {
-    if (sash == .panel) return sash_css.pointer(if (layout_service_mod.isHorizontal(self.layout_api.getPanelPosition())) .horizontal else .vertical);
-    if (!self.geometry().sidebarShown() or self.geometry().sidebarWidth() == self.sidebar_part.minimum_width) return sash_css.pointer(if (self.layout_api.getSideBarPosition() == .left) .vertical_minimum else .vertical_maximum);
-    if (self.geometry().sidebarWidth() == self.geometry().clampSidebarWidth(self.sidebar_part.maximum_width)) return sash_css.pointer(if (self.layout_api.getSideBarPosition() == .left) .vertical_maximum else .vertical_minimum);
-    return sash_css.pointer(.vertical);
-}
-
-/// Grid.onDidSashReset first asks the adjacent view for its preferred size.
-pub fn resetSidebarSash(self: *Workbench) !void {
-    const id = self.sidebar_part.pane.active_id orelse "";
-    var optimal: usize = 0;
-    if (std.mem.eql(u8, id, "scm")) {
-        optimal = layout_service_mod.widthInCells(400);
-    } else if (self.activeSidebarViewContainer()) |container| {
-        if (container.bodyRect("explorer")) |body| {
-            optimal = self.sidebar.?.getOptimalWidth(ui.cell.snap(body.h)) + layout_service_mod.widthInCells(16);
-        }
-    }
-    const available = self.cols -| self.geometry().activityBarWidth();
-    const preferred = self.sidebar_part.preferredWidth(optimal) orelse (available / 2 -| self.geometry().sidebarFrameInset());
-    try self.layout.setSize(.sidebar, self.geometry().clampSidebarWidth(preferred));
-    self.layoutAll();
-}
-
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {
     if (self.layout.workbench_grid.activeSash() == sash) return true;
-    const hovered = self.hovered_sash orelse return false;
-    return hovered == .workbench and hovered.workbench == sash;
+    return self.layout.workbench_grid.sashes.hovered == sash;
 }
 
 fn synchronizeEditorDom(self: *Workbench) !*ui.Window {

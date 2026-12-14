@@ -7,7 +7,7 @@ const keybinding_registry = @import("../../platform/keybinding/common/keybinding
 const markers_common = @import("../contrib/markers/common/markers.zig");
 const terminal_common = @import("../contrib/terminal/common/terminal.zig");
 
-pub const tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
+const tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.closeActiveEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyW) } },
     .{ .id = "workbench.action.nextEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageDown) } },
     .{ .id = "workbench.action.previousEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageUp) } },
@@ -30,7 +30,17 @@ const markdown_language_when = Expr{ .Regex = .{ .key = "editorLangId", .source 
 const markdown_source_when = Expr{ .And = @constCast(&[_]*const Expr{ &.{ .Defined = "editorFocus" }, &markdown_language_when }) };
 const markdown_toggle_when = Expr{ .Or = @constCast(&[_]*const Expr{ &markdown_source_when, &.{ .Equals = .{ .key = "activeCustomEditorId", .value = .{ .string = "vscode.markdown.preview.editor" } } } }) };
 
+const status_focused = Expr{ .Defined = "statusBarFocused" };
+const compare_active = Expr{ .Defined = "textCompareEditorActive" };
+
 const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
+    // Terminal alternatives for split and change navigation. Resolve them
+    // through the same commands and user overrides as the browser bindings.
+    .{ .id = "workbench.action.splitEditorRight", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Backslash) } },
+    .{ .id = "workbench.action.splitEditorDown", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Backslash) } },
+    .{ .id = "workbench.action.compareEditor.nextChange", .weight = 200, .when = &compare_active, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.DownArrow) } },
+    .{ .id = "workbench.action.compareEditor.previousChange", .weight = 200, .when = &compare_active, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.UpArrow) } },
+    .{ .id = "workbench.action.focusActiveEditorGroup", .weight = 201, .when = &status_focused, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyS) } },
     .{ .id = "workbench.action.splitEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash) } },
     .{ .id = terminal_common.TerminalCommandId.split, .weight = 201, .when = &terminal_focus_when, .bindings = .{
         .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash),
@@ -60,7 +70,7 @@ const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.terminal.kill", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyW) } },
     .{ .id = "workbench.action.terminal.resizeUp", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
     .{ .id = "workbench.action.terminal.resizeDown", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.revealDefinition", .weight = 200, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.F12) } },
+    .{ .id = "editor.action.revealDefinition", .weight = 200, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.F12), .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.BracketRight)} } },
     .{ .id = "editor.action.goToReferences", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F12) } },
     .{ .id = "editor.action.goToImplementation", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.F12) } },
     .{ .id = "workbench.action.gotoSymbol", .weight = 200, .bindings = .{
@@ -70,5 +80,5 @@ const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
 };
 
 /// VSCodeVim-compatible list navigation defaults combined with the base rules.
-pub const global_keybinding_rules = base_global_keybinding_rules ++
+pub const global_keybinding_rules = tab_keybinding_rules ++ base_global_keybinding_rules ++
     @import("../contrib/vim/browser/vimListKeybindings.zig").rules;

@@ -80,7 +80,6 @@ const Layout = workbench_layout.Layout;
 const workbench_core = @import("../vs/workbench/browser/workbench.zig");
 const code_editor_service = @import("../vs/editor/browser/services/codeEditorService.zig");
 const CodeEditorService = @import("../vs/workbench/services/editor/browser/codeEditorService.zig").CodeEditorService;
-const WorkbenchGrid = workbench_layout.WorkbenchGrid;
 const statusbar_mod = @import("../vs/workbench/browser/parts/statusbar/statusbarPart.zig");
 const StatusbarService = statusbar_mod.StatusbarService;
 const EntryAccessor = statusbar_mod.EntryAccessor;
@@ -237,7 +236,6 @@ const secrets_mod = @import("../vs/platform/secrets/common/secrets.zig");
 const secret_backend_mod = @import("../vs/platform/secrets/node/fileSecretBackend.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 
-pub const TabKeyResult = enum { unhandled, handled, quit };
 pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
@@ -271,8 +269,6 @@ const TerminalColorSchemeHost = struct {
     }
 };
 pub const DiffRef = git_mod.DiffRef;
-
-const LayoutNode = grid_mod.Node(*GroupPane);
 
 /// One editor group in the terminal editor part: the ported group view holds
 /// the group model, the tabs (views/controllers), the tab-strip hit cache and
@@ -461,8 +457,6 @@ pub const TerminalWorkbench = struct {
     /// Port of the native working-copy backup tracker's shutdown veto.
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     working_copy_backups: ?*@import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
-    tab_service: ?*keybinding_service.KeybindingService,
-    tab_command_result: ?TabKeyResult = null,
     /// Workbench-created service for the editor action table. The widget no
     /// longer creates one; it dispatches through the editor-owned contract.
     editor_service: ?*keybinding_service.KeybindingService = null,
@@ -544,12 +538,8 @@ pub const TerminalWorkbench = struct {
     sidebar_menus: sidebar_part_mod.SidebarViewMenus,
     editor_tab_menus: @import("../vs/workbench/browser/parts/editor/editorTabsControl.zig").EditorTabsControl,
     menu_service: @import("../vs/platform/actions/common/menuService.zig").MenuService,
-    hovered_tab: ?*Tab = null,
-    hovered_pane: ?*GroupPane = null,
-    hovered_title_action_pane: ?*GroupPane = null,
-    hovered_title_toolbar_id: ?[]const u8 = null,
+    tabs_input: @import("../vs/workbench/browser/parts/editor/multiEditorTabsControl.zig").MultiEditorTabsControl,
     /// Pointer capture for the side-bar divider drag.
-    hovered_sash: ?union(enum) { workbench: WorkbenchGrid.Sash, editor: *LayoutNode } = null,
     declarative: ?*const extensions_registry.Registry = null,
     extension_points: extensions_registry.ExtensionsRegistry,
     configuration_point_handlers: [2]IDisposable = .{ .none, .none },
@@ -676,8 +666,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_file_service.deinit();
         self.ui_window = surface;
         self.cols = surface.document().cols;
-        self.tab_service = null;
-        self.tab_command_result = null;
         self.editor_service = null;
         self.editor_keybinding_target = null;
         self.global_service = null;
@@ -693,8 +681,6 @@ pub const TerminalWorkbench = struct {
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.view_state_storage = null;
-        self.hovered_title_action_pane = null;
-        self.hovered_title_toolbar_id = null;
         self.code_lens_cache = null;
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
@@ -739,7 +725,6 @@ pub const TerminalWorkbench = struct {
         self.focus = .editor;
         self.list_search = .{};
         self.sidebar = null;
-        self.hovered_sash = null;
         self.explorer_container = null;
         self.explorer_view_model = null;
         self.explorer_panes = null;
@@ -824,8 +809,6 @@ pub const TerminalWorkbench = struct {
         };
         self.ui_window.document().copy_support = &self.copy_support;
         errdefer self.detachSelectionDocument();
-        self.hovered_tab = null;
-        self.hovered_pane = null;
         self.declarative = options.initial_declarative;
         self.extension_points = .init(allocator);
         self.configuration_point_handlers = .{ .none, .none };
@@ -1701,6 +1684,15 @@ pub const TerminalWorkbench = struct {
         self.pane_composite_api = self.pane_composite_service.interface();
         _ = try self.services.set(@import("../vs/workbench/services/panecomposite/browser/panecomposite.zig").pane_composite_part_service_id, &self.pane_composite_api);
         self.sidebar_part.layout_service_api = self.layout_api;
+        self.tabs_input = .{
+            .menus = &self.editor_tab_menus,
+            .drop = self.editor_drop_target.tabDrag(),
+            .layout = self.layout_api,
+            .io = self.async_io,
+            .legacy_action = runEditorTitleAction,
+            .report_error = reportTitleActionError,
+        };
+        self.panel_part.panes = self.pane_composite_api;
         self.activity_bar_part.panes = self.pane_composite_api;
         self.activity_bar_part.manage = self.manage_action;
         self.activity_bar_part.manage.?.in_activity_bar = true;
@@ -1832,6 +1824,7 @@ pub const TerminalWorkbench = struct {
             }
         }.finish });
         self.terminal_action_services = @import("workbenchServices.zig").terminalActionServices(self);
+        self.terminal_tabbed_view.host = @import("workbench.zig").terminalMouseHost(self);
         self.github_publish = .{
             .allocator = self.allocator,
             .io = self.io,
@@ -2018,14 +2011,16 @@ pub const TerminalWorkbench = struct {
             .context = self,
             .mount = explorerPaneMount,
             .render_body = explorerPaneRenderBody,
-            .handle_key = explorerPaneHandleKey,
+            .handle_key = ExplorerInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     if (host.sidebar) |pane| pane.setPaneFocused(focused);
                 }
             }.run,
-            .handle_mouse = explorerPaneHandleMouse,
+            .handle_mouse = ExplorerInput.mouse,
+            .pointer_at = ExplorerInput.pointer,
+            .clear_hover = ExplorerInput.clear,
             .title_actions = explorerPaneTitleActions,
             .set_body_visible = explorerPaneBodyVisible,
         };
@@ -2035,14 +2030,16 @@ pub const TerminalWorkbench = struct {
             .context = self,
             .mount = outlinePaneMount,
             .render_body = outlinePaneRenderBody,
-            .handle_key = outlinePaneHandleKey,
+            .handle_key = OutlineInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     if (host.outline_view) |pane| pane.setPaneFocused(focused);
                 }
             }.run,
-            .handle_mouse = outlinePaneHandleMouse,
+            .handle_mouse = OutlineInput.mouse,
+            .pointer_at = OutlineInput.pointer,
+            .clear_hover = OutlineInput.clear,
             .title_actions = outlinePaneTitleActions,
             .overflow_action_id = OutlinePane.more_actions_id,
             .set_visible = outlinePaneViewVisible,
@@ -2060,14 +2057,16 @@ pub const TerminalWorkbench = struct {
             .context = self,
             .mount = scmChangesMount,
             .render_body = scmChangesRenderBody,
-            .handle_key = scmChangesHandleKey,
+            .handle_key = ScmChangesInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     if (host.scm.changes) |pane| pane.setPaneFocused(focused);
                 }
             }.run,
-            .handle_mouse = scmChangesHandleMouse,
+            .handle_mouse = ScmChangesInput.mouse,
+            .pointer_at = ScmChangesInput.pointer,
+            .clear_hover = ScmChangesInput.clear,
             .title_actions = scmChangesTitleActions,
             .overflow_action_id = scm_view_mod.CHANGES_MENU_ACTION_ID,
             .append_secondary_actions = struct {
@@ -2083,14 +2082,16 @@ pub const TerminalWorkbench = struct {
             .context = self,
             .mount = scmHistoryMount,
             .render_body = scmHistoryRenderBody,
-            .handle_key = scmHistoryHandleKey,
+            .handle_key = ScmHistoryInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     if (host.scm.history) |pane| pane.setPaneFocused(focused);
                 }
             }.run,
-            .handle_mouse = scmHistoryHandleMouse,
+            .handle_mouse = ScmHistoryInput.mouse,
+            .pointer_at = ScmHistoryInput.pointer,
+            .clear_hover = ScmHistoryInput.clear,
             .title_actions = scmHistoryTitleActions,
             .overflow_action_id = scm_history_view_mod.GRAPH_MENU_ACTION_ID,
             .append_secondary_actions = struct {
@@ -2256,7 +2257,7 @@ pub const TerminalWorkbench = struct {
         );
         errdefer self.quick_access.deinit();
         self.terminal_suggest.quick_access = self.quick_access;
-        try self.terminal_suggest.registerCommand(&self.commands);
+        try self.terminal_suggest.registerCommand(&self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;
         self.quick_input_api = self.quick_access.interface();
         self.testing_contribution.view.quick_input_service = self.quick_input_api;
@@ -2481,7 +2482,9 @@ pub const TerminalWorkbench = struct {
         if (self.focus_hints) |*overlay| overlay.deinit();
         self.focus_hints = null;
         self.window_events.joinHandlers();
-        // Hide open pickers while their providers and focus targets are still alive.
+        // Closing a tab menu restores group focus, including breadcrumbs.
+        // Dismiss it and open pickers before disposing their focus targets.
+        self.context_menu_service.hideContextMenu();
         self.quick_access.input.hide();
         self.quick_access.controller.hide();
         self.themes_actions.deinit();
@@ -2573,7 +2576,6 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.deinit();
         self.sidebar = null;
         self.deinitShellModels();
-        if (self.tab_service) |service| service.deinit();
         if (self.editor_service) |service| service.deinit();
         if (self.global_service) |service| {
             service.deinit();
@@ -2701,10 +2703,24 @@ pub const TerminalWorkbench = struct {
         self.allocator.destroy(self);
     }
 
+    fn optimalSidebarWidth(context: *const anyopaque) usize {
+        const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
+        const id = self.sidebar_part.pane.active_id orelse "";
+        var optimal: usize = 0;
+        if (std.mem.eql(u8, id, "scm")) {
+            optimal = @import("../vs/workbench/services/layout/browser/layoutService.zig").widthInCells(400);
+        } else if (self.activeSidebarViewContainer()) |container| {
+            if (container.bodyRect("explorer")) |body| {
+                optimal = self.sidebar.?.getOptimalWidth(ui.cell.snap(body.h)) + @import("../vs/workbench/services/layout/browser/layoutService.zig").widthInCells(16);
+            }
+        }
+        return optimal;
+    }
+
     /// The terminal supplies only its cell dimensions and a view of the
     /// registered parts. Layout owns the grid and size constraints.
     pub fn geometry(self: *const TerminalWorkbench) workbench_layout.TerminalGeometry {
-        return .{ .layout = self.layout, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .activity_bar_part = &self.activity_bar_part, .panel_part = &self.panel_part, .sidebar_available = self.sidebar != null };
+        return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .activity_bar_part = &self.activity_bar_part, .panel_part = &self.panel_part, .sidebar_available = self.sidebar != null };
     }
 
     /// The Terminal container is active and has at least one instance.
@@ -3157,6 +3173,9 @@ pub const TerminalWorkbench = struct {
         try self.setSidebarVisible(true);
         try self.syncActivityBarVisibility();
         self.layoutAll();
+        if (self.activeSidebarViewContainer()) |container| {
+            if (self.sidebar_part.pane.activeContainer()) |parent| try container.create(parent);
+        }
         if (std.mem.eql(u8, id, "search")) {
             if (self.search_window.view) |view| {
                 const content = sidebar_part_mod.contentRect(&self.sidebar_part, self.geometry().sidebarRect());
@@ -3185,9 +3204,8 @@ pub const TerminalWorkbench = struct {
         self.layoutAll();
     }
 
-    /// Browser Tab navigation crosses workbench DOM parts. Native parts
-    /// have independent focus surfaces, so move between their registered
-    /// layout containers only when the focused control has no next stop.
+    /// Let the active editor traverse its DOM focus scope first. At a
+    /// scope boundary use the registered workbench part navigation order.
     pub fn handleTabFocus(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
         if (self.part.modal.view != null) return false;
         if (event.mods.ctrl or event.mods.alt or self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible()) return false;
@@ -3196,33 +3214,16 @@ pub const TerminalWorkbench = struct {
         if (!self.tab_focus.getTabFocusMode() and !configured) return false;
         if (event.key != .tab and event.key != .backtab) return false;
         const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
-        const layout_api = self.layout.interface();
-        const part: layout_service_mod.Parts = switch (self.focus) {
-            .editor => .editor,
-            .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output, .repl, .panel => .panel,
-            .statusbar => .statusbar,
-            .breadcrumbs => return false,
-        };
-        if (part == .editor) if (self.activeTab()) |tab| {
+        if (self.focus == .breadcrumbs) return false;
+        if (self.layout_api.hasFocus(.editor)) if (self.activeTab()) |tab| {
             if (tab.dispatchTabFocus(event, direction)) {
                 self.requestFrame();
                 return true;
             }
         };
-        const parts = [_]layout_service_mod.Parts{ .sidebar, .editor, .panel, .statusbar };
-        const current = for (parts, 0..) |candidate, index| {
-            if (candidate == part) break index;
-        } else return false;
-        for (1..parts.len) |offset| {
-            const index = if (direction == .forward) (current + offset) % parts.len else (current + parts.len - offset) % parts.len;
-            const next = parts[index];
-            if (!layout_api.isVisible(next)) continue;
-            layout_api.focusPart(next);
-            if (next == .editor) if (self.activeTab()) |tab| tab.focusTabEdge(direction);
-            self.requestFrame();
-            return true;
-        }
+        @import("../vs/workbench/browser/actions/navigationActions.zig").focusNextOrPreviousPart(self.layout_api, direction == .forward);
+        if (self.layout_api.hasFocus(.editor)) if (self.activeTab()) |tab| tab.focusTabEdge(direction);
+        self.requestFrame();
         return true;
     }
 
@@ -3327,7 +3328,7 @@ pub const TerminalWorkbench = struct {
         if (self.repl_view) |*view| if (!std.mem.eql(u8, id, DEBUG_PANEL_ID)) view.body.deinit();
         if (self.problems_view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
         if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
-        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.body.deinit();
+        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.unmount();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
@@ -3344,6 +3345,17 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.terminal);
         } else if (focus and self.panel_part.getViewPaneContainer(id) != null) {
             self.setFocus(.panel);
+        }
+        if (self.panel_part.pane.activeContainer()) |parent| {
+            if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
+                if (self.problems_view) |*view| try view.mount(parent);
+            } else if (std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
+                if (self.output_view) |*view| try view.mount(parent);
+            } else if (std.mem.eql(u8, id, BulkEditPane.ID)) {
+                if (self.bulk_edit_preview) |*view| try view.mount(parent);
+            } else if (std.mem.eql(u8, id, DEBUG_PANEL_ID)) {
+                if (self.repl_view) |*view| try view.mount(parent);
+            } else if (self.panel_part.getViewPaneContainer(id)) |container| try container.create(parent);
         }
         if (focus) {
             self.statusbar.main_part.clearFocus();
@@ -3965,15 +3977,20 @@ pub const TerminalWorkbench = struct {
     pub fn layoutAll(self: *TerminalWorkbench) void {
         const override = if (self.layout.isZenModeActive()) self.zenModeConfiguration().show_tabs else null;
         self.part.handleChangedPartOptions(self.configuration, override);
-        self.hovered_sash = null;
         self.layout.layoutTerminal(self.geometry());
         self.syncTerminalSize();
     }
 
     pub fn syncTerminalSize(self: *TerminalWorkbench) void {
+        const view = &self.terminal_tabbed_view;
+        if (!self.terminalVisible()) return view.cancelDrag();
         const service = self.terminal_service orelse return;
-        if (!self.terminalVisible()) return;
-        self.terminal_tabbed_view.layoutInstances(self.geometry().panelRect(), service);
+        const rect = self.geometry().panelRect();
+        view.layoutInstances(rect, service);
+
+        const parent = self.panel_part.pane.activeContainer() orelse return;
+        view.layoutDom(parent, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette, false) catch return;
+        self.layout.layoutSashes(view.toolbarWidth(rect, service)) catch {};
     }
 
     fn paneExists(self: *const TerminalWorkbench, pane: *GroupPane) bool {
@@ -4805,18 +4822,6 @@ pub const TerminalWorkbench = struct {
         });
     }
 
-    fn scmChangesHandleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.changes orelse return false;
-        return view.handleKey(event);
-    }
-
-    fn scmChangesHandleMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.changes orelse return false;
-        return view.handleMouse(@constCast(event), rect);
-    }
-
     fn scmChangesTitleActions(context: *anyopaque) []const views_mod.TitleAction {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.changes orelse return &.{};
@@ -4836,18 +4841,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.history orelse return;
         try view.renderWithBorderCapabilities(null, rect, focused, if (self.part.cell_borders) self.part.cell_border_capabilities else .{});
-    }
-
-    fn scmHistoryHandleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.history orelse return false;
-        return view.handleKey(event);
-    }
-
-    fn scmHistoryHandleMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.history orelse return false;
-        return view.handleMouse(event, rect);
     }
 
     fn scmHistoryTitleActions(context: *anyopaque) []const views_mod.TitleAction {
@@ -5413,7 +5406,7 @@ pub const TerminalWorkbench = struct {
 
     /// Closes the active tab without the dirty confirmation.
     pub fn forceCloseActive(self: *TerminalWorkbench) !void {
-        self.part.active_sash = null;
+        self.part.cancelSashDrag();
         self.editor_drop_target.clearTabDrag();
         const pane = self.activePane() orelse return;
         const tab = pane.activeTab() orelse return;
@@ -5424,7 +5417,7 @@ pub const TerminalWorkbench = struct {
     /// confirmation. `:q!` uses this; the group is removed when it empties and
     /// another group remains.
     pub fn forceCloseActiveGroup(self: *TerminalWorkbench) !void {
-        self.part.active_sash = null;
+        self.part.cancelSashDrag();
         self.editor_drop_target.clearTabDrag();
         const pane = self.activePane() orelse return;
         const tab_count = pane.tabs.items.len;
@@ -5448,7 +5441,7 @@ pub const TerminalWorkbench = struct {
             .prepare_dialog = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.part.active_sash = null;
+                    host.part.cancelSashDrag();
                     host.editor_drop_target.clearTabDrag();
                     host.editor_drop_target.last_tab_click = null;
                 }
@@ -5634,9 +5627,6 @@ pub const TerminalWorkbench = struct {
         for (global_keybinding_rules) |rule| {
             if (std.mem.eql(u8, rule.id, command)) return true;
         }
-        for (tab_keybinding_rules) |rule| {
-            if (std.mem.eql(u8, rule.id, command)) return true;
-        }
         return false;
     }
 
@@ -5655,10 +5645,6 @@ pub const TerminalWorkbench = struct {
         if (self.global_service) |service| {
             service.deinit();
             self.global_service = null;
-        }
-        if (self.tab_service) |service| {
-            service.deinit();
-            self.tab_service = null;
         }
         if (self.editor_service) |service| {
             service.deinit();
@@ -5833,26 +5819,12 @@ pub const TerminalWorkbench = struct {
             .context = context,
             .overrides = overrides,
         });
+        errdefer service.deinit();
+        if (self.ui_window.document().root) |root| try service.registerKeyListeners(root);
         self.global_service = service;
         return service;
     }
 
-    pub fn ensureTabService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
-        if (self.tab_service) |service| return service;
-        self.user_keybindings.ensureLoaded() catch {};
-        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &tab_keybinding_rules,
-            .executor = .{ .context = self, .execute = executeTabCommand },
-            .overrides = self.userRemovalOverrides(),
-        });
-        self.tab_service = service;
-        return service;
-    }
-
-    /// Editor action rules stay in their own workbench-created service so the
-    /// tab-level fallbacks in `handleTabKey` (diff navigation, tab switching)
-    /// keep precedence over editor chords, matching the former per-editor
-    /// dispatch order.
     pub fn ensureEditorService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
         if (self.editor_service) |service| return service;
         self.user_keybindings.ensureLoaded() catch {};
@@ -5869,36 +5841,6 @@ pub const TerminalWorkbench = struct {
         });
         self.editor_service = service;
         return service;
-    }
-
-    fn runTabCommand(self: *TerminalWorkbench, command: []const u8) !?TabKeyResult {
-        if (std.mem.eql(u8, command, "workbench.action.closeActiveEditor")) {
-            return if (try self.closeActive()) .quit else .handled;
-        }
-        if (std.mem.eql(u8, command, "workbench.action.nextEditor")) {
-            try self.group_actions.navigateEditor(false);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "workbench.action.previousEditor")) {
-            try self.group_actions.navigateEditor(true);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "workbench.action.focusLeftGroup")) {
-            try self.focusGroupDirection(.LEFT);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "workbench.action.focusRightGroup")) {
-            try self.focusGroupDirection(.RIGHT);
-            return .handled;
-        }
-        if (std.mem.startsWith(u8, command, "workbench.action.openEditorAtIndex")) {
-            const digit = command[command.len - 1];
-            if (digit >= '1' and digit <= '9') {
-                try self.activateIndex(digit - '1');
-                return .handled;
-            }
-        }
-        return null;
     }
 
     /// Port of the window close request: start the lifecycle shutdown. The
@@ -5922,13 +5864,12 @@ pub const TerminalWorkbench = struct {
         if (self.activeSidebarViewContainer()) |container| {
             sidebar_drag = container.header_press != null or container.sash_dragging != null or container.sash_hovered != null;
             container.cancelHeaderDrag();
-            container.sash_dragging = null;
+            container.cancelSashDrag();
             container.sash_hovered = null;
         }
-        if (!sidebar_drag and self.part.active_sash == null and grid.activeSash() == null and self.hovered_sash == null) return false;
-        self.part.active_sash = null;
+        if (!sidebar_drag and self.part.active_sash == null and grid.activeSash() == null and grid.sashes.hovered == null and self.part.sashes.hovered == null) return false;
+        self.part.cancelSashDrag();
         grid.onSashEnd();
-        self.hovered_sash = null;
         self.pointer = .default;
         return true;
     }
@@ -5937,7 +5878,7 @@ pub const TerminalWorkbench = struct {
     /// workbench registrations that keep raw pointers into it.
     fn discardTab(self: *TerminalWorkbench, tab: *Tab) void {
         self.editor_tab_menus.invalidateTab(tab);
-        if (self.hovered_tab == tab) self.hovered_tab = null;
+        if (self.tabs_input.hovered_tab == tab) self.tabs_input.clearHover();
         self.history.detachHistoryTab(tab);
         self.unregisterWorkingCopy(tab);
         self.detachTabViewHandlers(tab);
@@ -5974,17 +5915,9 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    /// Clears the side bar view hover state: the Explorer row hover, the SCM
-    /// pane header title action highlight and the Graph row hover. Called when
-    /// pointer motion leaves the view content for the chrome or another part.
     pub fn clearSidebarViewHover(self: *TerminalWorkbench) void {
-        if (self.sidebar) |sidebar| sidebar.clearHover();
+        if (self.activeSidebarViewContainer()) |container| container.clearHover();
         if (self.search_window.view) |view| view.clearHover();
-        if (self.scm.container) |container| container.clearHover();
-        if (self.scm.changes) |view| view.clearHover();
-        if (self.explorer_container) |container| container.clearHover();
-        if (self.scm.history) |view| view.clearHover();
-        if (self.outline_view) |view| view.clearHover();
     }
 
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
@@ -5999,11 +5932,33 @@ pub const TerminalWorkbench = struct {
         try self.saveSidebarViewStates();
     }
 
+    fn reportTitleActionError(context: *anyopaque, err: anyerror) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        self.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
+    }
+
+    // These contributions still expose native actions outside the title menu.
+    fn runEditorTitleAction(context: *anyopaque, pane: *GroupPane, dropdown: bool, event: *const ui.MouseEvent) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const tab = pane.activeTab() orelse return;
+        if (@import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput.fromBase(tab.input)) |input| {
+            input.search_editor.triggerSearch(0, true);
+        } else if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
+            if (dropdown) {
+                self.terminal_action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
+            } else if (event.mods.alt) {
+                self.openTerminalEditorToSide(instance) catch {};
+            } else {
+                _ = self.createTerminalInEditor(pane, null) catch {};
+            }
+        } else {
+            if (tab.markdown_preview != null) self.markdown_previews.showSource() catch {} else self.markdown_previews.openDynamicPreview(!event.mods.alt) catch {};
+            self.focusEditor();
+        }
+    }
+
     pub fn clearTabHover(self: *TerminalWorkbench) void {
-        self.hovered_tab = null;
-        self.hovered_pane = null;
-        self.hovered_title_action_pane = null;
-        self.hovered_title_toolbar_id = null;
+        self.tabs_input.clearHover();
         if (self.breadcrumbs.activeControl()) |control| control.clearHover();
     }
 
@@ -6174,7 +6129,10 @@ pub const TerminalWorkbench = struct {
                 (horizontal != null and horizontal.?.contains(focused));
             const in_status_bar = self.focus == .statusbar and status.activeInput() == null and
                 status.element != null and status.element.?.contains(focused);
-            if (!in_activity_bar and !in_status_bar and self.titlebar_part.action != focused) return false;
+            const in_tabs = if (self.activePane()) |pane| pane.tab_dom_root != null and pane.tab_dom_root.?.contains(focused) else false;
+            const panel_title = self.panel_part.base.title_area;
+            const in_panel_title = self.panel_part.visible and panel_title != null and panel_title.?.contains(focused);
+            if (!in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
         }
         doc.dispatchEvent(event);
         return event.default_prevented or event.propagation_stopped;
@@ -6471,10 +6429,7 @@ pub const TerminalWorkbench = struct {
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {
         _ = self.cancelSashDrag();
         self.editor_drop_target.clearTabDrag();
-        self.terminal_tabbed_view.tab_list.dragging_sash = false;
-        self.terminal_tabbed_view.tab_list.dragging_pane_sash = null;
-        self.terminal_tabbed_view.tab_list.dragged_instance = null;
-        self.terminal_tabbed_view.tab_list.drag_target = null;
+        self.terminal_tabbed_view.cancelDrag();
         self.cancelFocusHints();
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
@@ -6562,29 +6517,6 @@ fn explorerPaneBodyVisible(context: *anyopaque, visible: bool) void {
     if (self.sidebar) |sidebar| sidebar.selectActiveFile() catch {};
 }
 
-fn explorerPaneHandleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const sidebar = self.sidebar orelse return false;
-    switch (try sidebar.handleKey(event)) {
-        .open => |path| {
-            self.requestOpenPath(path);
-            self.setFocus(.editor);
-            return true;
-        },
-        .handled => return true,
-        // Unhandled keys fall through to the workbench keybinding resolver in
-        // `handleSidebarKey`, matching the browser's DOM bubbling order.
-        .none => return false,
-    }
-}
-
-fn explorerPaneHandleMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
-    _ = rect;
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const sidebar = self.sidebar orelse return false;
-    return sidebar.handleMouse(event);
-}
-
 fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.sidebar_menus.runTitleAction(id, null);
@@ -6602,18 +6534,6 @@ fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
 fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (self.outline_view) |view| try view.render(null, rect, focused);
-}
-
-fn outlinePaneHandleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| return view.handleKey(event);
-    return false;
-}
-
-fn outlinePaneHandleMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| return view.handleMouse(event, rect);
-    return false;
 }
 
 fn outlinePaneTitleActions(context: *anyopaque) []const views_mod.TitleAction {
@@ -6725,7 +6645,7 @@ fn defaultKeybindingsContent(context: *anyopaque, allocator: std.mem.Allocator) 
 
 fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const u8) !?@import("../vs/base/common/keybindings.zig").ResolvedKeybinding {
     const global = try self.ensureGlobalService();
-    return try global.service.lookupKeybinding(arena, id, false) orelse try (try self.ensureTabService()).service.lookupKeybinding(arena, id, false) orelse blk: {
+    return try global.service.lookupKeybinding(arena, id, false) orelse blk: {
         const tab = self.activeTab() orelse return null;
         if (tab.isDiff() or tab.isMultiDiff()) return null;
         break :blk try tab.editor.lookupShortcut(id) orelse return null;
@@ -6898,7 +6818,6 @@ fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.Status
     _ = try self.commands.platform.execute(command.id);
 }
 
-const tab_keybinding_rules = desktop_keybindings.tab_keybinding_rules;
 const global_keybinding_rules = desktop_keybindings.global_keybinding_rules;
 
 fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
@@ -6928,11 +6847,6 @@ fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
     if (!self.list_search.stop(restore)) return;
     self.updateContextKeys();
     self.requestFrame();
-}
-
-fn executeTabCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (try self.runTabCommand(command_id)) |result| self.tab_command_result = result;
 }
 
 fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
@@ -7077,17 +6991,13 @@ fn lookupEditorKeybinding(context: *anyopaque, allocator: std.mem.Allocator, com
 
 fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.terminalFocused() and !terminalCommandSkipsShell(command_id)) {
+    if (self.terminalFocused() and !terminal_common.skipsShell(command_id) and !self.terminal_suggest.skipsShell(command_id, self.configuration)) {
         // The shell owns this chord. Tell handleGlobalKey it was not handled so
         // the app can hand the bytes to the pty instead of the workbench.
         self.suppress_global_command = true;
         return;
     }
     try self.commands.execute(command_id);
-}
-
-fn terminalCommandSkipsShell(command_id: []const u8) bool {
-    return terminal_common.skipsShell(command_id);
 }
 
 fn dupeOwnedPaths(allocator: Allocator, paths: []const []const u8) ![]const []const u8 {
@@ -7122,3 +7032,31 @@ fn asyncEnviron() std.process.Environ {
             .empty,
     };
 }
+
+const ExplorerInput = view_pane_container_mod.Pane.Input(Sidebar, struct {
+    fn get(ctx: *anyopaque) ?*Sidebar {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        return self.sidebar;
+    }
+}.get);
+
+const OutlineInput = view_pane_container_mod.Pane.Input(OutlinePane, struct {
+    fn get(ctx: *anyopaque) ?*OutlinePane {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        return self.outline_view;
+    }
+}.get);
+
+const ScmChangesInput = view_pane_container_mod.Pane.Input(scm_view_mod.SCMViewPane, struct {
+    fn get(ctx: *anyopaque) ?*scm_view_mod.SCMViewPane {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        return self.scm.changes;
+    }
+}.get);
+
+const ScmHistoryInput = view_pane_container_mod.Pane.Input(scm_history_view_mod.SCMHistoryViewPane, struct {
+    fn get(ctx: *anyopaque) ?*scm_history_view_mod.SCMHistoryViewPane {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        return self.scm.history;
+    }
+}.get);

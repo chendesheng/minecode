@@ -9,6 +9,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../../../support/sort.zig");
 const ui = @import("ui");
+const dom_list = @import("../../../../../base/browser/ui/list/listView.zig");
 const preview = @import("bulkEditPreview.zig");
 const models = @import("../../../../../editor/common/services/modelService.zig").IModelService;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
@@ -302,8 +303,8 @@ pub const BulkEditTree = struct {
     pub fn selected(self: *BulkEditTree) ?*Element {
         return self.tree.view.selectedElement();
     }
-    pub fn selectElementAt(self: *BulkEditTree, x: usize, y: usize) bool {
-        return self.tree.view.selectElementAt(x, y) != null;
+    pub fn selectElementAt(self: *BulkEditTree, event: *const ui.MouseEvent) bool {
+        return self.tree.view.selectElementAt(event) != null;
     }
 
     pub fn selectedAnchor(self: *BulkEditTree) ?@import("../../../../../platform/contextview/browser/contextMenuService.zig").Anchor {
@@ -370,6 +371,7 @@ pub const BulkEditTree = struct {
             .width = width,
             .height = height,
             .content_height = total,
+            .handle_mouse_wheel = false,
             .initial_scroll = @min(scroll_top, total),
             .scrollbar = true,
             .background = background,
@@ -417,6 +419,7 @@ pub const BulkEditTree = struct {
         const dim = element.isDisabled(self.operations);
 
         const row = try doc.createElement(.div);
+        try dom_list.setRowIndex(row, index);
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },

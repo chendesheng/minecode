@@ -442,7 +442,7 @@ pub const GroupActions = struct {
     /// `workbench.action.closeGroup` and the fallback `closeActiveEditor`
     /// uses when its group has no tabs.
     pub fn closeEmptyActiveGroup(self: *GroupActions) !void {
-        self.part.active_sash = null;
+        self.part.cancelSashDrag();
         const source = self.part.activeView() orelse return;
         if (source.tabs.items.len != 0 or self.part.count() <= 1) return;
         const ordered_groups = try self.part.service.getGroups(self.part.allocator, .MOST_RECENTLY_ACTIVE);

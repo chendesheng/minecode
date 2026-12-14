@@ -7,6 +7,6 @@ const ui = @import("ui");
 pub const base: u16 = 0x0260;
 pub const Class = enum(u16) { editor_drop_overlay = base };
 pub const styles = [_]ui.Style{
-    .{ .position = .absolute, .z_index = 10000 },
+    .{ .position = .absolute, .z_index = 10000, .pointer_events = .none },
 };
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

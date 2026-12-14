@@ -57,17 +57,12 @@ pub const WorkbenchGrid = struct {
             if (self.sidebar.floatW() == 0) return if (left) self.editor_column.x.snap() else self.editor_column.right().snap() -| 1;
             return if (left) self.sidebar.right().snap() - 1 else self.sidebar.x.snap();
         }
-
-        pub fn hitsSidebarSash(self: Rects, x: usize, include_editor_edge: bool) bool {
-            const edge = self.sidebarSashCell();
-            if (x == edge) return true;
-            if (self.sidebar.floatW() == 0 or !include_editor_edge) return false;
-            return if (self.sidebar_position == .left) x == edge + 1 else edge != 0 and x == edge - 1;
-        }
     };
 
     pub const Limits = struct { minimum: usize, maximum: usize };
 
+    sashes: @import("../../base/browser/ui/sash/sash.zig").SashContainer(Sash) = .{},
+    toolbar_width: usize = 0,
     last_sidebar_click: ?struct { x: usize, y: usize, time: i64 } = null,
     drag: ?struct {
         sash: Sash,
@@ -163,6 +158,7 @@ pub const WorkbenchGrid = struct {
     }
 
     pub fn onSashEnd(self: *WorkbenchGrid) void {
+        self.sashes.cancel();
         self.drag = null;
     }
 };
@@ -306,6 +302,7 @@ pub const Layout = struct {
     }
 
     pub fn dispose(self: *Layout) void {
+        self.workbench_grid.sashes.deinit(self.allocator);
         if (self.editor_listeners) |listeners| listeners.dispose(self);
         self.editor_listeners = null;
         for (&self.parts.values) |*entry| if (entry.*) |*binding| Binding.dispose(binding);
@@ -514,6 +511,123 @@ pub const Layout = struct {
         self.layout(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
         if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
         geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, geometry.titlebarRect().bottom().snap());
+        self.layoutSashes(self.workbench_grid.toolbar_width) catch {};
+    }
+
+    // A panel may share the title row with a horizontal separator. Give
+    // tabs and action items their own area, leaving the gap draggable.
+    pub fn layoutSashes(self: *Layout, toolbar_width: usize) !void {
+        const parent = self.main_container orelse return;
+        const g = self.terminal_geometry orelse return;
+        const handles = &self.workbench_grid.sashes;
+        self.workbench_grid.toolbar_width = toolbar_width;
+        handles.beginLayout(self, onSashMouse);
+        defer handles.endLayout();
+        const rects = g.workbenchGridLayout();
+        const borders = g.part.cell_borders or g.part.glyphFrame();
+        if (g.sidebar_available and g.cols > g.activityBarWidth() + g.sidebarMinimum() and
+            (if (g.sidebarShown()) g.clampSidebarWidth(g.sidebar_part.maximum_width) != g.sidebar_part.minimum_width else !self.isZenModeActive()))
+        {
+            const left = rects.sidebar_position == .left;
+            const class: @import("../../base/browser/ui/sash/sash_css.zig").Class =
+                if (!g.sidebarShown() or g.sidebarWidth() == g.sidebar_part.minimum_width)
+                    (if (left) .vertical_minimum else .vertical_maximum)
+                else if (g.sidebarWidth() == g.clampSidebarWidth(g.sidebar_part.maximum_width))
+                    (if (left) .vertical_maximum else .vertical_minimum)
+                else
+                    .vertical;
+            const x = rects.sidebarSashCell();
+            try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(x), rects.sidebar.floatY(), 1, rects.sidebar.floatH()), class);
+            if (borders and g.sidebarShown()) {
+                const adjacent = if (rects.sidebar_position == .left) x + 1 else x -| 1;
+                const span = if (g.part.cell_borders) rects.sidebar else rects.editor;
+                try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(adjacent), span.floatY(), 1, span.floatH()), class);
+            }
+        }
+        if (!g.panelShown()) return;
+        const limits = g.panelPrimaryLimits();
+        if (limits.minimum == limits.maximum) return;
+        const frame = g.panelFrameRect();
+        const top = frame.y.snap();
+        switch (rects.panel_position) {
+            .left, .right => {
+                const left = rects.panel_position == .left;
+                const x = if (left) frame.right().snap() -| 1 else frame.x.snap();
+                const skip: usize = @intFromBool(!g.glyphPanelFrame(frame));
+                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top + skip), 1, @floatFromInt(frame.h.snap() -| skip)), .vertical);
+                if (borders) try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(if (left) x + 1 else x -| 1), frame.floatY(), 1, frame.floatH()), .vertical);
+            },
+            .top => try handles.layout(self.allocator, parent, .panel, .fromFloats(frame.floatX(), @floatFromInt(frame.bottom().snap() -| 1), frame.floatW(), if (borders) 2 else 1), .horizontal),
+            .bottom => {
+                if (borders and top > 0) {
+                    const editor = g.part.viewport;
+                    const x = @max(frame.x.snap(), editor.x.snap());
+                    const end = @min(frame.right().snap(), editor.right().snap());
+                    try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top - 1), @floatFromInt(end -| x), 1), .horizontal);
+                }
+                const title = g.panelRect();
+                const shared = !g.glyphPanelFrame(frame);
+                const x = if (shared) panel_part_mod.titleContentEnd(g.panel_part, title) else frame.x.snap();
+                const end = if (shared) panel_part_mod.titleActionsStart(g.panel_part, title) -| toolbar_width else frame.right().snap();
+                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), frame.floatY(), @floatFromInt(end -| x), 1), .horizontal);
+            },
+        }
+    }
+
+    fn onSashMouse(ctx: *anyopaque, sash: WorkbenchGrid.Sash, event: *ui.MouseEvent) void {
+        const self: *Layout = @ptrCast(@alignCast(ctx));
+        const geometry = self.terminal_geometry orelse return;
+        const branch = &self.workbench_grid;
+        const coordinate = sash.coordinate(event.x, event.y, self.getPanelPosition());
+        if (event.kind == .down and event.button == .left) {
+            self.startWorkbenchSash(sash, coordinate, event.mods.alt);
+            branch.drag.?.click_y = event.y;
+            return;
+        }
+        if (branch.activeSash() != sash or (event.kind != .move and event.kind != .up)) return;
+        defer if (event.kind == .up) branch.onSashEnd();
+        if (branch.drag.?.click_y != event.y) branch.drag.?.click_y = null;
+        if (sash == .sidebar and event.kind == .move and branch.drag.?.state.alt != event.mods.alt) {
+            // Terminals report modifier changes with the next mouse motion.
+            self.startWorkbenchSash(sash, branch.drag.?.current, event.mods.alt);
+        }
+        const value = branch.onSashChange(coordinate);
+        switch (sash) {
+            .sidebar => {
+                const visible = value != 0;
+                if (self.isVisible(.sidebar) != visible) {
+                    if (!visible) {
+                        const state = branch.drag.?.state;
+                        self.setSize(.sidebar, state.sizes[branch.drag.?.fixed_index] -| geometry.sidebarFrameInset()) catch return;
+                        if (hasFocusContext(self, .sidebar)) focusPartContext(self, .editor);
+                    }
+                    self.setPartHidden(!visible, .sidebar) catch return;
+                    if (visible and !self.isZenModeActive()) self.setPartHidden(!geometry.sidebar_part.shouldShowActivityBar(), .activitybar) catch return;
+                }
+                if (visible) self.setViewSize(.sidebar, .{ .width = value }) catch return;
+            },
+            .panel => self.setViewSize(.panel, if (isHorizontal(self.getPanelPosition())) .{ .height = value } else .{ .width = value }) catch return,
+        }
+        if (event.kind != .up) return;
+        const last = branch.last_sidebar_click;
+        branch.last_sidebar_click = null;
+        if (sash == .sidebar and branch.drag != null and branch.drag.?.click_y != null and geometry.sidebarShown()) {
+            const now = @import("../../base/common/timeCompat.zig").milliTimestamp(geometry.io orelse return);
+            if (last != null and last.?.x == event.x and last.?.y == event.y and now - last.?.time <= 400) {
+                const optimal = if (geometry.optimal_width) |source| source.get(source.context) else 0;
+                const preferred = geometry.sidebar_part.preferredWidth(optimal) orelse ((geometry.cols -| geometry.activityBarWidth()) / 2 -| geometry.sidebarFrameInset());
+                self.setSize(.sidebar, geometry.clampSidebarWidth(preferred)) catch return;
+            } else branch.last_sidebar_click = .{ .x = event.x, .y = event.y, .time = now };
+        }
+    }
+
+    fn startWorkbenchSash(self: *Layout, sash: WorkbenchGrid.Sash, coordinate: usize, alt: bool) void {
+        const geometry = self.terminal_geometry orelse return;
+        const limits: WorkbenchGrid.Limits = switch (sash) {
+            .sidebar => .{ .minimum = geometry.sidebarMinimum(), .maximum = geometry.sidebar_part.maximum_width +| geometry.sidebarFrameInset() },
+            .panel => geometry.panelPrimaryLimits(),
+        };
+        self.workbench_grid.onSashStart(sash, coordinate, geometry.workbenchGridLayout(), limits, if (sash == .sidebar) geometry.editorColumnMinimum() else 0, alt);
     }
 
     fn layoutPart(self: *Layout, id: Parts, rect: ui.Rect) void {
@@ -646,6 +760,7 @@ pub const Layout = struct {
     /// active composite (remembering its ID), or reopen the last/default
     /// composite. Restore the editor before hiding a maximized panel.
     fn setPanelHidden(self: *Layout, hidden: bool) !void {
+        if (hidden and self.workbench_grid.activeSash() == .panel) self.workbench_grid.onSashEnd();
         const panes = self.pane_composite_service orelse return;
         const was_hidden = !self.isVisible(.panel);
         const maximized = self.isPanelMaximized();
@@ -1200,6 +1315,8 @@ pub const TerminalGeometry = struct {
     activity_bar_part: *const ActivityBarPart,
     panel_part: *const PanelPart,
     sidebar_available: bool,
+    io: ?std.Io = null,
+    optimal_width: ?struct { context: *const anyopaque, get: *const fn (*const anyopaque) usize } = null,
 
     pub fn statusBarVisible(self: *const TerminalGeometry) bool {
         return self.layout.statusBarVisible(self.rows);

@@ -733,11 +733,9 @@ pub const ExtensionsListView = struct {
         }
 
         if (event.kind == .down and event.button == .right) {
-            const position = self.list.view.scroll_top + @as(f64, @floatFromInt(event.y - list_top));
-            const index = self.list.view.indexAt(position);
-            if (index >= 0 and index < @as(i64, @intCast(self.rows.len))) {
-                self.list.setSelection(@intCast(index));
-                try self.showRowMenu(self.rows[@intCast(index)], .mouse(event));
+            if (self.list.eventIndex(event)) |index| {
+                self.list.setSelection(index);
+                try self.showRowMenu(self.rows[index], .mouse(event));
             }
             return true;
         }
@@ -746,9 +744,8 @@ pub const ExtensionsListView = struct {
             self.setInputFocused(false);
             _ = self.list.handleMouse(event);
             const position = self.list.view.scroll_top + @as(f64, @floatFromInt(event.y - list_top));
-            const hit = self.list.view.indexAt(position);
-            if (hit >= 0 and hit < @as(i64, @intCast(self.rows.len))) {
-                const index: usize = @intCast(hit);
+            if (self.list.eventIndex(event)) |index| {
+                const hit: i64 = @intCast(index);
                 const extension = self.rows[index];
                 const row_top = self.list.view.range_map.positionAt(hit);
                 if (position - row_top >= 2 and list_width >= 10) {

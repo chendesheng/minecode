@@ -1,11 +1,8 @@
-// Port of terminalTabbedView.ts. Its horizontal SplitView is measured in
-// cells. The enclosing PanelPart supplies the view title and terminal toolbar.
-//
-// Terminal adaptation: the tab strip, the terminal action strip and the
-// vertical split dividers are retained DOM nodes built under the view's own
-// surface; the terminal emulator's content cells remain cell-painted (the pty
-// grid is a documented cell exception). Layout, hit testing, dragging,
-// scrolling and focus stay in this file and `terminalTabsList.zig`.
+// Port of src/vs/workbench/contrib/terminal/browser/terminalTabbedView.ts.
+// SplitView is measured in cells. PanelPart supplies the title area.
+// The tab list, toolbar and vertical dividers share the window document
+// with the emulator text runs. Mouse reporting to the PTY uses coordinates
+// relative to the targeted pane.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -19,6 +16,11 @@ const tabs = @import("./terminalTabsList.zig");
 const terminal_view = @import("./terminalRenderer.zig");
 
 pub const TerminalTabbedView = struct {
+    const Capture = @import("../../../../base/browser/ui/sash/sash.zig").MouseEventFactory;
+    capture: ?Capture = null,
+    host: ?MouseHost = null,
+    service: ?*TerminalService = null,
+    panel_rect: ui.Rect = .{},
     tab_list: tabs.TerminalTabList = .{},
     width_storage_path: ?[]u8 = null,
     on_list_focus: ?struct { context: *anyopaque, changed: *const fn (*anyopaque) void } = null,
@@ -32,6 +34,11 @@ pub const TerminalTabbedView = struct {
     pub fn setListFocused(self: *TerminalTabbedView, focused: bool) void {
         if (self.tab_list.focused == focused) return;
         self.tab_list.focused = focused;
+        if (focused) {
+            if (self.body.element) |node| _ = node.focus();
+        } else if (self.body.element) |node| {
+            if (node.contains(node.ownerDocument().focusedElement())) node.blur();
+        }
         if (self.on_list_focus) |listener| listener.changed(listener.context);
     }
 
@@ -61,6 +68,12 @@ pub const TerminalTabbedView = struct {
 
     pub fn deinit(self: *TerminalTabbedView, allocator: std.mem.Allocator) void {
         if (self.width_storage_path) |path| allocator.free(path);
+        self.unmount();
+    }
+
+    pub fn unmount(self: *TerminalTabbedView) void {
+        self.cancelDrag();
+        self.service = null;
         self.terminals.deinit();
         self.body.deinit();
         self.dom_signature = null;
@@ -96,33 +109,111 @@ pub const TerminalTabbedView = struct {
         return result;
     }
 
-    /// Terminal event adaptation of TerminalTabbedView's tab list, split view
-    /// and sash listeners. The panel owns the selection and hit decisions;
-    /// cross-part commands and PTY mouse input cross the host boundary.
-    pub const MouseAction = union(enum) {
-        sync_size,
-        move_to_editor: usize,
-        kill_panel: usize,
-        tab_menu: usize,
-        new_terminal,
-        profiles,
-        terminal_picker,
-        split_tabs: usize,
-        kill_tabs: usize,
-        tab_list_menu,
-        content: struct { index: usize, rect: ui.Rect },
-    };
-
+    /// Only PTY mouse reporting, terminal resize and OSC pointer output
+    /// depend on the native window. Commands use the terminal contribution.
     pub const MouseHost = struct {
         context: *anyopaque,
         pointer: *ui.Pointer,
-        focus_panel: *const fn (*anyopaque) void,
-        dispatch: *const fn (*anyopaque, MouseAction, *const ui.MouseEvent) bool,
+        actions: *@import("terminalActions.zig").TerminalActionServices,
+        menus: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+        sync_size: *const fn (*anyopaque) void,
+        report_mouse: *const fn (*anyopaque, usize, ui.Rect, *const ui.MouseEvent) bool,
+
+        fn kill(self: MouseHost, index: usize, selected: bool) void {
+            const service = self.actions.slot.* orelse return;
+            if (selected) service.killSelectedTabs(index) else service.kill(index);
+            self.actions.panel_instances_removed(self.actions.context, service) catch {};
+        }
+
+        fn split(self: MouseHost, index: usize) void {
+            const service = self.actions.slot.* orelse return;
+            service.splitSelectedTabs(index) catch return;
+            self.actions.reveal_panel(self.actions.context) catch {};
+        }
     };
 
-    /// Null means the mouse is outside the terminal panel. The encoded
-    /// terminal mouse path may explicitly decline a content event.
-    pub fn handleMouse(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, event: *const ui.MouseEvent, now_ms: i64, host: MouseHost) ?bool {
+    pub fn cancelDrag(self: *TerminalTabbedView) void {
+        if (self.capture) |events| events.dispose();
+        self.capture = null;
+        self.tab_list.dragging_sash = false;
+        self.tab_list.dragging_pane_sash = null;
+        self.tab_list.dragged_instance = null;
+        self.tab_list.drag_target = null;
+    }
+
+    fn inputListener(self: *TerminalTabbedView) ui.Listener {
+        return .{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .key_down = onKey };
+    }
+
+    fn onKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(ctx.?));
+        const service = self.service orelse return;
+        if (self.tab_list.focused) {
+            switch (event.key) {
+                .up, .down => self.focusListRow(service, self.panel_rect, event.key == .down),
+                .delete => if (self.host) |host| host.kill(service.group.active, true),
+                .enter, .escape, .tab => self.setListFocused(false),
+                else => {},
+            }
+        } else {
+            const actions = (self.host orelse return).actions;
+            if (event.mods.alt and !event.mods.shift) {
+                switch (event.key) {
+                    .left, .up, .right, .down => if (!actions.focusPane(event.key == .right or event.key == .down)) return,
+                    else => return,
+                }
+            } else if (event.mods.ctrl and !event.mods.shift) {
+                switch (event.key) {
+                    .page_up, .page_down => actions.run(if (event.key == .page_down) .focus_next else .focus_previous) catch return,
+                    else => return,
+                }
+            } else return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    pub fn dispatchKey(self: *TerminalTabbedView, key: *const ui.KeyEvent) bool {
+        const target = if (self.tab_list.focused) self.body else self.terminals;
+        return target.dispatchKey(key);
+    }
+
+    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(ctx.?));
+        const service = self.service orelse return;
+        const host = self.host orelse return;
+        const root = self.body.element orelse return;
+        const window = root.ownerDocument().defaultView() orelse return;
+        const target = if (self.capture != null) window.elementFromPoint(event.x, event.y) catch null else event.target;
+        const hit = self.resolveTarget(service, target);
+        const now = @import("../../../../base/common/timeCompat.zig").milliTimestamp(service.io);
+        const handled = self.handleTarget(service, self.panel_rect, hit, event, now, host) orelse false;
+        if (event.kind == .up) self.cancelDrag();
+        const list = &self.tab_list;
+        if (self.capture == null and (list.dragged_instance != null or list.dragging_sash or list.dragging_pane_sash != null)) {
+            self.capture = Capture.init(root, self, onMouse) catch {
+                self.cancelDrag();
+                return;
+            };
+        }
+        if (handled) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    pub fn dispatchMouse(self: *TerminalTabbedView, window: *ui.Window, sample: *const ui.MouseEvent) ?bool {
+        const service = self.service orelse return null;
+        var event = sample.*;
+        if (self.capture == null or (event.kind != .up and event.kind != .move)) {
+            const target = window.elementFromPoint(event.x, event.y) catch return null;
+            if (self.resolveTarget(service, target) == .none) return null;
+        }
+        _ = window.dispatchMouseAt(&event) catch return null;
+        return event.default_prevented;
+    }
+
+    fn handleTarget(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, hit: Hit, event: *const ui.MouseEvent, now_ms: i64, host: MouseHost) ?bool {
         const config = Config.load(service.options.configuration);
         const left_press = event.kind == .down and event.button == .left;
         const geometry = self.layoutForService(rect, service);
@@ -131,7 +222,7 @@ pub const TerminalTabbedView = struct {
             if (event.kind == .up or service.at(index) == null) list.dragging_pane_sash = null;
             if (event.kind == .move and service.at(index) != null) {
                 service.group.resizePaneBoundary(geometry.terminal, index, event.x);
-                _ = host.dispatch(host.context, .sync_size, event);
+                host.sync_size(host.context);
             }
             host.pointer.* = sash_css.pointer(.vertical);
             return true;
@@ -147,12 +238,11 @@ pub const TerminalTabbedView = struct {
                 else
                     ui.cell.snap(rect.floatX() + rect.floatW()) -| event.x -| 1;
                 list.resize(width);
-                _ = host.dispatch(host.context, .sync_size, event);
+                host.sync_size(host.context);
             }
             host.pointer.* = sash_css.pointer(.vertical);
             return true;
         }
-        const hit = self.hitTest(service, rect, title_end, title_right, event.x, event.y);
         if (list.dragged_instance) |id| {
             if (event.kind == .up) {
                 const was_dragging = list.drag_target != null or list.drag_start_y != event.y;
@@ -177,7 +267,7 @@ pub const TerminalTabbedView = struct {
                 else => null,
             };
         }
-        if (event.kind == .wheel and contains(geometry.tabs, event.x, event.y)) {
+        if (event.kind == .wheel and (hit == .tab or hit == .empty_tabs or hit == .split or hit == .kill) and event.y != rect.y.snap()) {
             list.scroll(event.delta_y, service.count(), geometry.tabs.h.snap());
             return true;
         }
@@ -185,9 +275,13 @@ pub const TerminalTabbedView = struct {
             .none => {},
             .tab => |index| {
                 host.pointer.* = .pointer;
-                if (event.kind == .down and event.button == .middle) _ = host.dispatch(host.context, .{ .kill_panel = index }, event);
-                if (event.kind == .down and event.button == .right) _ = host.dispatch(host.context, .{ .tab_menu = index }, event);
+                if (event.kind == .down and event.button == .middle) host.kill(index, false);
+                if (event.kind == .down and event.button == .right) host.actions.showMenu(.{ .tab = index }, host.menus, .mouse(event)) catch {};
                 if (left_press) {
+                    if (event.mods.alt) {
+                        host.split(index);
+                        return true;
+                    }
                     const anchor = if (event.mods.shift) service.group.active else null;
                     service.group.selectTab(index, anchor, event.mods.ctrl);
                     const id = service.at(index).?.id;
@@ -198,7 +292,7 @@ pub const TerminalTabbedView = struct {
                     list.dragged_instance = id;
                     list.drag_start_y = event.y;
                     self.setListFocused(!double_click and config.tabs_focus_mode == .doubleClick);
-                    host.focus_panel(host.context);
+                    host.actions.focus_panel(host.actions.context);
                 }
                 return true;
             },
@@ -207,25 +301,25 @@ pub const TerminalTabbedView = struct {
                 if (event.y > rect.y.snap() and event.kind == .down) {
                     switch (hit) {
                         .split, .kill => |index| {
-                            if (event.button == .middle) _ = host.dispatch(host.context, .{ .kill_panel = index }, event);
-                            if (event.button == .right) _ = host.dispatch(host.context, .{ .tab_menu = index }, event);
+                            if (event.button == .middle) host.kill(index, false);
+                            if (event.button == .right) host.actions.showMenu(.{ .tab = index }, host.menus, .mouse(event)) catch {};
                         },
                         else => {},
                     }
                 }
                 if (left_press) switch (hit) {
-                    .new_terminal => _ = host.dispatch(host.context, .new_terminal, event),
-                    .profiles => _ = host.dispatch(host.context, .profiles, event),
-                    .terminal_picker => _ = host.dispatch(host.context, .terminal_picker, event),
-                    .split => |index| _ = host.dispatch(host.context, .{ .split_tabs = index }, event),
-                    .kill => |index| _ = host.dispatch(host.context, .{ .kill_tabs = index }, event),
+                    .new_terminal => host.actions.newPanelTerminal() catch {},
+                    .profiles => host.actions.showMenu(.{ .profiles = null }, host.menus, .mouse(event)) catch {},
+                    .terminal_picker => host.actions.showMenu(.switch_instance, host.menus, .mouse(event)) catch {},
+                    .split => |index| host.split(index),
+                    .kill => |index| host.kill(index, true),
                     else => unreachable,
                 };
                 return true;
             },
             .sash => {
                 host.pointer.* = sash_css.pointer(.vertical);
-                if (event.kind == .down and event.button == .right) _ = host.dispatch(host.context, .tab_list_menu, event);
+                if (event.kind == .down and event.button == .right) host.actions.showMenu(.tab_list, host.menus, .mouse(event)) catch {};
                 if (left_press) {
                     const now = now_ms;
                     const double_click = if (list.last_sash_click_ms) |previous| now - previous <= 400 else false;
@@ -234,7 +328,7 @@ pub const TerminalTabbedView = struct {
                         const ideal = tabs.TerminalTabList.idealWidth(service);
                         list.resize(if (list.width == ideal) tabs.narrow_view_width else ideal);
                         self.storeListWidth(service.io) catch {};
-                        _ = host.dispatch(host.context, .sync_size, event);
+                        host.sync_size(host.context);
                     } else {
                         list.dragging_sash = true;
                     }
@@ -247,10 +341,10 @@ pub const TerminalTabbedView = struct {
                 return true;
             },
             .empty_tabs => {
-                if (event.kind == .down and event.button == .right) _ = host.dispatch(host.context, .tab_list_menu, event);
+                if (event.kind == .down and event.button == .right) host.actions.showMenu(.tab_list, host.menus, .mouse(event)) catch {};
                 if (left_press) {
                     const now = now_ms;
-                    if (list.last_clicked == null and now - list.last_click_ms <= 400) _ = host.dispatch(host.context, .new_terminal, event);
+                    if (list.last_clicked == null and now - list.last_click_ms <= 400) host.actions.newPanelTerminal() catch {};
                     list.last_clicked = null;
                     list.last_click_ms = now;
                 }
@@ -258,11 +352,11 @@ pub const TerminalTabbedView = struct {
             },
             .content => |pane| {
                 if (left_press) {
-                    host.focus_panel(host.context);
+                    host.actions.focus_panel(host.actions.context);
                     self.setListFocused(false);
                     _ = service.setActive(pane.index);
                 }
-                return host.dispatch(host.context, .{ .content = .{ .index = pane.index, .rect = pane.rect } }, event);
+                return host.report_mouse(host.context, pane.index, pane.rect, event);
             },
         }
         return null;
@@ -275,7 +369,11 @@ pub const TerminalTabbedView = struct {
             switch (hit) {
                 .tab, .split, .kill => |target| service.group.moveGroup(source, target),
                 .empty_tabs => service.group.moveGroup(source, null),
-                .none => if (host.dispatch(host.context, .{ .move_to_editor = source }, event)) return,
+                .none => if (host.actions.part.viewAt(event.x, event.y)) |pane| {
+                    service.moveToEditor(pane, source) catch return;
+                    host.actions.reveal_editor(host.actions.context, true) catch {};
+                    return;
+                },
                 else => {},
             }
             self.revealActive(service, rect);
@@ -324,21 +422,34 @@ pub const TerminalTabbedView = struct {
 
     /// The terminal container and tabs are siblings under the panel.
     pub fn render(self: *TerminalTabbedView, parent: *ui.Node, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors) !void {
+        try self.layoutDom(parent, service, rect, title_end, title_right, palette, true);
+    }
+
+    pub fn layoutDom(self: *TerminalTabbedView, parent: *ui.Node, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors, paint: bool) !void {
+        self.service = service;
+        self.panel_rect = rect;
         const l = self.layoutForService(rect, service);
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
-        try self.terminals.mount(parent);
+        try self.terminals.mountWithListener(parent, self.inputListener());
         const container = try self.terminals.update(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
         if (service.active() != null) {
             const group = service.group.groupRange(service.group.active);
             for (group.first..group.end) |index| {
                 const pane = service.group.paneRect(l.terminal, index);
                 if (pane.floatW() > 0 and pane.floatH() > 0) {
-                    try terminal_view.render(&service.at(index).?.emulator, container, pane.x.snap() -| l.terminal.x.snap(), pane.y.snap() -| l.terminal.y.snap(), pane.w.snap(), pane.h.snap());
+                    const node = try container.appendChild(try parent.ownerDocument().createElement(.div));
+                    var buf: [32]u8 = undefined;
+                    try node.setAttribute("data-terminal", "content");
+                    try node.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{index}));
+                    try node.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(pane.x.snap() -| l.terminal.x.snap()) }, .top = .{ .cells = @floatFromInt(pane.y.snap() -| l.terminal.y.snap()) }, .width = .{ .cells = @floatCast(pane.floatW()) }, .height = .{ .cells = @floatCast(pane.floatH()) }, .overflow = .hidden, .pointer = .text });
+                    if (paint) try terminal_view.render(&service.at(index).?.emulator, node, 0, 0, pane.w.snap(), pane.h.snap());
                 }
             }
         }
-        try self.body.mount(parent);
+        try self.body.mountWithListener(parent, self.inputListener());
+        self.body.element.?.setFocusable(true);
+        try self.body.element.?.setTabIndex(-1);
         try self.renderChromeDom(service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
     }
 
@@ -373,7 +484,7 @@ pub const TerminalTabbedView = struct {
                 const tabs_width = l.tabs.w.snap();
                 const tabs_height = l.tabs.h.snap();
                 try tabs.renderDom(doc, root, service, &self.tab_list, tabs_left, tabs_top, tabs_width, tabs_height, palette);
-                try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette);
+                try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette, null);
             }
             if (chrome_toolbar) |t| {
                 try appendToolbarDom(doc, root, t, active_title, rect, palette);
@@ -385,7 +496,7 @@ pub const TerminalTabbedView = struct {
                     const previous = service.group.paneRect(l.terminal, index - 1);
                     if (pane.floatX() <= previous.floatX() + previous.floatW()) continue;
                     const divider_x = pane.x.snap() - 1;
-                    try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette);
+                    try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette, index);
                 }
             }
             self.dom_signature = signature;
@@ -410,26 +521,32 @@ pub const TerminalTabbedView = struct {
         _ = try root.appendChild(row);
         if (t.items.picker_width > 0) {
             const picker = try doc.createElement(.div);
+            try picker.setAttribute("data-terminal", "terminal_picker");
+            try picker.setAttribute("role", "button");
             try picker.setStyle(.{ .display = .flex, .width = .{ .cells = @floatFromInt(t.newStart() - t.left) }, .flex_shrink = 0, .overflow = .hidden });
             _ = try row.appendChild(picker);
-            try appendToolbarIcon(doc, picker, tabs.runningIcon(palette), 1);
+            try appendToolbarIcon(doc, picker, tabs.runningIcon(palette), 1, null);
             const label = try doc.createElement(.span);
             try label.setStyle(.{ .flex_grow = 1, .padding = .{ .left = 1 }, .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
             _ = try label.appendText(title orelse "");
             _ = try picker.appendChild(label);
-            try appendToolbarIcon(doc, picker, tabs.dropdownIcon(palette), 2);
+            try appendToolbarIcon(doc, picker, tabs.dropdownIcon(palette), 2, null);
         }
-        try appendToolbarIcon(doc, row, tabs.addIcon(palette), action_width);
-        try appendToolbarIcon(doc, row, tabs.dropdownIcon(palette), dropdown_width);
+        try appendToolbarIcon(doc, row, tabs.addIcon(palette), action_width, "new_terminal");
+        try appendToolbarIcon(doc, row, tabs.dropdownIcon(palette), dropdown_width, "profiles");
         if (t.items.split) {
-            try appendToolbarIcon(doc, row, tabs.splitIcon(palette), action_width);
-            try appendToolbarIcon(doc, row, tabs.killIcon(palette), action_width);
+            try appendToolbarIcon(doc, row, tabs.splitIcon(palette), action_width, "split");
+            try appendToolbarIcon(doc, row, tabs.killIcon(palette), action_width, "kill");
         }
     }
 
-    fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize) !void {
+    fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize, action: ?[]const u8) !void {
         const button = try doc.createElement(.div);
-        try button.setStyle(.{ .display = .flex, .align_items = .center, .justify_content = .center, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
+        if (action) |name| {
+            try button.setAttribute("role", "button");
+            try button.setAttribute("data-terminal", name);
+        }
+        try button.setStyle(.{ .pointer = .pointer, .display = .flex, .align_items = .center, .justify_content = .center, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
         _ = try button.appendText(text);
         _ = try row.appendChild(button);
     }
@@ -498,40 +615,36 @@ pub const TerminalTabbedView = struct {
         return hasher.final();
     }
 
-    pub fn hitTest(self: *const TerminalTabbedView, service: *const TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, x: usize, y: usize) Hit {
-        const l = self.layoutForService(rect, service);
-        if (y == rect.y.snap()) {
-            if (toolbar(rect, title_end, title_right, toolbarItems(service, l))) |t| {
-                if (x < t.left or x >= t.right) return .none;
-                const start = t.newStart();
-                if (x < start) return .terminal_picker;
-                if (x < start + action_width) return .new_terminal;
-                if (x < start + action_width + dropdown_width) return .profiles;
-                if (x < start + 2 * action_width + dropdown_width) return .{ .split = service.group.active };
-                return .{ .kill = service.group.active };
+    pub fn hitTest(self: *const TerminalTabbedView, service: *const TerminalService, x: usize, y: usize) Hit {
+        const node = self.body.element orelse return .none;
+        const window = node.ownerDocument().defaultView() orelse return .none;
+        return self.resolveTarget(service, window.elementFromPoint(x, y) catch null);
+    }
+
+    fn resolveTarget(self: *const TerminalTabbedView, service: *const TerminalService, target: ?*ui.Node) Hit {
+        const root = self.body.element orelse return .none;
+        const terminal = self.terminals.element orelse return .none;
+        if (!root.contains(target) and !terminal.contains(target)) return .none;
+        var current = target;
+        var action: ?[]const u8 = null;
+        var index: ?usize = null;
+        while (current) |node| : (current = node.parent) {
+            if (node == root or node == terminal) break;
+            if (!node.isElement()) continue;
+            if (action == null) action = node.getAttribute("data-terminal");
+            if (node.getAttribute("data-index")) |value| {
+                index = std.fmt.parseUnsigned(usize, value, 10) catch return .none;
+                if (index.? >= service.count()) return .none;
+                if (std.mem.eql(u8, action orelse "", "content")) return .{ .content = .{ .index = index.?, .rect = node.boundingRect() } };
+                break;
             }
-            return .none;
         }
-        if (l.sash_x == x and y >= l.tabs.y.snap() and y < ui.cell.snap(l.tabs.floatY() + l.tabs.floatH())) return .sash;
-        if (contains(l.tabs, x, y)) {
-            const first = @min(self.tab_list.first_visible, service.count() -| l.tabs.h.snap());
-            const index = first + y - l.tabs.y.snap();
-            if (index >= service.count()) return .empty_tabs;
-            const width = l.tabs.w.snap();
-            if (tabs.TerminalTabList.hasActionBar(width)) {
-                const end = l.tabs.x.snap() + width;
-                if (x == end - 4) return .{ .split = index };
-                if (x == end - 2) return .{ .kill = index };
-            }
-            return .{ .tab = index };
+        const name = action orelse return .none;
+        inline for (.{ "new_terminal", "terminal_picker", "profiles", "sash", "empty_tabs" }) |id| {
+            if (std.mem.eql(u8, name, id)) return @unionInit(Hit, id, {});
         }
-        if (contains(l.terminal, x, y) and service.active() != null) {
-            const group = service.group.groupRange(service.group.active);
-            for (group.first..group.end) |index| {
-                const pane = service.group.paneRect(l.terminal, index);
-                if (index > group.first and x + 1 == pane.x.snap()) return .{ .pane_sash = index };
-                if (contains(pane, x, y)) return .{ .content = .{ .index = index, .rect = pane } };
-            }
+        inline for (.{ "split", "kill", "tab", "pane_sash" }) |id| {
+            if (std.mem.eql(u8, name, id)) return @unionInit(Hit, id, index orelse service.group.active);
         }
         return .none;
     }
@@ -616,11 +729,16 @@ pub const contains = @import("../../../../base/browser/ui/geometry.zig").contain
 
 /// Vertical split divider as DOM: a one-cell column with the panel/terminal
 /// background and one `│` glyph per row, matching the former per-cell paint.
-fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, height: usize, background: ui.Color, palette: ?*const ThemeColors) !void {
+fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, height: usize, background: ui.Color, palette: ?*const ThemeColors, index: ?usize) !void {
     if (height == 0) return;
     const foreground = tabs.color(palette, "terminal.border", .{ 69, 69, 69 });
     const column = try doc.createElement(.div);
+    try column.setAttribute("role", "separator");
+    try column.setAttribute("data-terminal", if (index == null) "sash" else "pane_sash");
+    var buf: [32]u8 = undefined;
+    if (index) |i| try column.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{i}));
     try column.setStyle(.{
+        .pointer = .ew_resize,
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },

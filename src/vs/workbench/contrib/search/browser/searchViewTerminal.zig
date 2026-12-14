@@ -22,6 +22,7 @@ const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig").RenderIndentGuides;
 const search_editor = @import("../../searchEditor/browser/searchEditorSerialization.zig");
 const search_editor_view = @import("../../searchEditor/browser/searchEditor.zig");
@@ -1149,7 +1150,7 @@ pub const SearchView = struct {
             }
             return true;
         }
-        const row = local_y - results_top + self.scroll;
+        const row = if (event.target != null) dom_list.getItemIndexFromEventTarget(event) orelse self.rows.items.len else local_y - results_top + self.scroll;
         if (row >= self.rows.items.len) {
             self.hovered_row = null;
             return true;
@@ -1205,13 +1206,38 @@ pub const SearchView = struct {
         self.theme = palette;
     }
 
-    /// Create the form when the view opens so its input can receive focus before paint.
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *SearchView = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented) return;
+        const action = self.handleKey(event);
+        // Let Escape bubble to the enclosing part after clearing search
+        // focus. Cancellation and closing the replace input stay local.
+        if (action != .handled) return;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *SearchView = @ptrCast(@alignCast(ctx.?));
+        if (self.handleMouse(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
         self.header_rows = @intFromBool(show_header);
-        try self.body.mount(parent);
+        const listener = ui.Listener{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .wheel = onMouse };
+        try self.body.mountWithListener(parent, listener);
+        const create = self.widget.element == null;
         if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
         const origin = parent.boundingRect();
         try self.widget.render(parent, rect.x.snap() -| origin.x.snap(), rect.y.snap() + self.header_rows -| origin.y.snap(), rect.w.snap(), rect.h.snap() -| self.header_rows);
+        if (create) {
+            var form_listener = listener;
+            form_listener.capture = true;
+            try self.widget.element.?.addEventListener(form_listener);
+        }
     }
 
     pub fn render(self: *SearchView, parent: *ui.Node, grid: ?*ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
@@ -1346,6 +1372,7 @@ pub const SearchView = struct {
                 .width = width,
                 .height = rows,
                 .content_height = self.rows.items.len,
+                .handle_mouse_wheel = false,
                 .initial_scroll = self.scroll,
                 .scrollbar = width > 1,
                 .track_color = scrollbar_track_color,
@@ -1366,6 +1393,7 @@ pub const SearchView = struct {
                     background;
                 const row_fg = if (selected) self.color("list.activeSelectionForeground", foreground) else foreground;
                 const row_node = try doc.createElement(.div);
+                try dom_list.setRowIndex(row_node, index);
                 switch (self.rows.items[index]) {
                     .heading => try row_node.addClass(css.Class.text_search_result),
                     .folder => try row_node.addClass(css.Class.folder_match),

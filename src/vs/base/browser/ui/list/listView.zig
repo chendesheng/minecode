@@ -10,6 +10,26 @@
 
 const std = @import("std");
 const ui = @import("ui");
+
+/// ListView.updateItemInDOM and getItemIndexFromEventTarget. Walk only
+/// within the listening view. Text and nested action icons belong to the row.
+pub fn setRowIndex(node: *ui.Node, index: usize) !void {
+    var buf: [32]u8 = undefined;
+    const value = try std.fmt.bufPrint(&buf, "{d}", .{index});
+    if (!std.mem.eql(u8, node.getAttribute("data-index") orelse "", value)) try node.setAttribute("data-index", value);
+}
+
+pub fn getItemIndexFromEventTarget(event: *const ui.MouseEvent) ?usize {
+    var current = event.target;
+    while (current) |node| : (current = node.parent) {
+        if (node == event.current_target) break;
+        if (!node.isElement()) continue;
+        const value = node.getAttribute("data-index") orelse continue;
+        return std.fmt.parseUnsigned(usize, value, 10) catch continue;
+    }
+    return null;
+}
+
 const list = @import("./list.zig");
 const range_map_mod = @import("./rangeMap.zig");
 const list_css = @import("./media/list_css.zig");
@@ -301,6 +321,7 @@ pub const ListView = struct {
             .hovered = self.hovered,
             .list_hovered = self.mouse_inside,
         });
+        for (host.rows.items) |row| try setRowIndex(row.node, row.index);
     }
 
     pub fn render(self: *ListView, grid: *ui.CellGrid, rect: ui.Rect) void {

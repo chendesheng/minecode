@@ -41,6 +41,7 @@ const Menu = @import("../../../../platform/contextview/browser/contextMenuServic
 
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const theme_colors_mod = @import("../../../browser/themeColors.zig");
 const views = @import("../../../common/views.zig");
 const scm = @import("../common/scm.zig");
@@ -1239,6 +1240,18 @@ pub const SCMViewPane = struct {
         _ = try self.handleKey(&event);
     }
 
+    pub fn handleBodyKey(self: *SCMViewPane, event: *ui.KeyEvent) !bool {
+        return self.handleKey(event);
+    }
+
+    pub fn onBodyMouse(self: *SCMViewPane, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
+        return self.handleMouse(@constCast(event), rect);
+    }
+
+    pub fn bodyPointer(self: *SCMViewPane, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+        return self.pointerAt(event, rect);
+    }
+
     pub fn handleKey(self: *SCMViewPane, event: *ui.KeyEvent) !bool {
         self.ensureInputConfigured();
 
@@ -1364,7 +1377,12 @@ pub const SCMViewPane = struct {
         const list_width = ui.ScrollView.contentWidth(width, list_height, self.contentRowCount());
         const col = event.x - x;
         const offset = event.y - list_top;
-        const row = self.scroll + offset;
+        // The multiline commit input occupies its own region above the
+        // list. Empty list space must not resolve to a resource behind it.
+        const row = if (event.target == null or self.scroll + offset < self.input_rows)
+            self.scroll + offset
+        else
+            dom_list.getItemIndexFromEventTarget(event) orelse self.contentRowCount();
         if (col < list_width and row < self.input_rows and event.kind != .wheel) {
             var local = event.*;
             local.x = col;
@@ -2020,6 +2038,7 @@ pub const SCMViewPane = struct {
                 .width = width,
                 .height = list_height,
                 .content_height = total_rows,
+                .handle_mouse_wheel = false,
                 .initial_scroll = @min(self.scroll, total_rows),
                 .scrollbar = true,
                 .round_thumb = true,
@@ -2034,6 +2053,7 @@ pub const SCMViewPane = struct {
                 const content_row = self.scroll + screen_row;
                 const row_index = self.resourceRowAt(content_row) orelse break;
                 const row_node = try doc.createElement(.div);
+                try dom_list.setRowIndex(row_node, content_row);
                 try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },

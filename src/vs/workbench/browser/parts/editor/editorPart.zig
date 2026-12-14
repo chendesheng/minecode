@@ -29,7 +29,6 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const Part = @import("../../part.zig").Part;
 const editor_panes = @import("editorPanes.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
-const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const editor_mod = @import("../../../common/editor.zig");
 
@@ -71,6 +70,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         cell_border_capabilities: ui.cell_border.Capabilities = .{},
         /// The split whose boundary is being dragged, if any.
         active_sash: ?*LayoutNode = null,
+        sashes: @import("../../../../base/browser/ui/sash/sash.zig").SashContainer(*LayoutNode) = .{},
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
@@ -145,6 +145,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn setVisible(self: *Self, visible: bool) !void {
             if (self.visible == visible) return;
             self.visible = visible;
+            if (!visible) self.cancelSashDrag();
             try self.base.setVisible(visible);
         }
 
@@ -163,6 +164,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             self.on_did_change_group_maximized.deinit();
             self.on_did_focus.deinit();
@@ -337,7 +339,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const source_view = self.viewForGroup(source_group) orelse return error.ViewNotFound;
             const target_view = self.viewForGroup(target_group) orelse return error.ViewNotFound;
             self.setMaximizedGroup(null);
-            self.active_sash = null;
+            self.cancelSashDrag();
             try self.moveGroupView(source_view, target_view, orientationForDirection(direction), direction == .LEFT or direction == .UP);
             return source_view.interface();
         }
@@ -352,7 +354,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Upstream addGroup: create the adjacent group in the shared grid.
         pub fn addGroup(self: *Self, source: *GroupView, direction: GroupDirection) !*GroupView {
             self.setMaximizedGroup(null);
-            self.active_sash = null;
+            self.cancelSashDrag();
             return self.splitGroup(source, orientationForDirection(direction), direction == .LEFT or direction == .UP);
         }
 
@@ -554,7 +556,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// service, then disposes the view. The last group is kept.
         pub fn removeView(self: *Self, view: *GroupView) bool {
             if (self.group_views.items.len <= 1) return false;
-            self.active_sash = null;
+            self.cancelSashDrag();
             // Keep the group's DOM alive through view.deinit after detaching.
             const block = if (self.modal.view == view) self.modal.backdrop else null;
             if (block) |node| _ = node.retain();
@@ -692,7 +694,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn copyGroup(self: *Self, source: *GroupView, direction: GroupDirection, host: TransferHost) !*GroupView {
             self.setMaximizedGroup(null);
-            self.active_sash = null;
+            self.cancelSashDrag();
             host.layout(host.copy.context);
             for (source.tabs.items) |tab| {
                 if (tab.diff != null) return error.SplitUnsupported;
@@ -753,7 +755,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn splitEditor(self: *Self, source: *GroupView, direction: GroupDirection, host: TransferHost) !void {
-            self.active_sash = null;
+            self.cancelSashDrag();
             self.setMaximizedGroup(null);
             host.clear_drag(host.copy.context);
             const tab = source.activeTab() orelse return;
@@ -857,6 +859,41 @@ pub fn EditorPart(comptime GroupView: type) type {
                     view.layoutDom(parent, self.base.bounds orelse rect, visible) catch {};
                 };
             }
+            self.sashes.beginLayout(self, onSashMouse);
+            defer self.sashes.endLayout();
+            if (self.maximized_group == null) {
+                if (self.grid_element) |parent| self.layoutDividers(parent, self.root, self.base.bounds orelse rect) catch {};
+            }
+        }
+
+        pub fn cancelSashDrag(self: *Self) void {
+            self.sashes.cancel();
+            self.active_sash = null;
+        }
+
+        fn onSashMouse(context: *anyopaque, node: *LayoutNode, event: *ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            if (event.kind == .down and event.button == .left) self.active_sash = node;
+            if (self.active_sash != node) return;
+            if (event.kind == .move or event.kind == .up) self.resizeSash(node, event.x, event.y);
+            if (event.kind == .up) self.active_sash = null;
+        }
+
+        fn layoutDividers(self: *Self, parent: *ui.Node, node: *LayoutNode, origin: ui.Rect) !void {
+            const split = switch (node.kind) {
+                .leaf => return,
+                .split => |value| value,
+            };
+            try self.layoutDividers(parent, split.first, origin);
+            try self.layoutDividers(parent, split.second, origin);
+            const rect = node.rect;
+            const shared: f64 = if (self.gap(split.direction, rect) == 0) 1 else 0;
+            const vertical = split.direction == .horizontal;
+            const area = if (vertical)
+                ui.Rect.fromFloats(split.first.rect.floatRight() - origin.floatX() - shared, rect.floatY() - origin.floatY(), 1 + shared, rect.floatH())
+            else
+                ui.Rect.fromFloats(rect.floatX() - origin.floatX(), split.first.rect.floatBottom() - origin.floatY() - shared, rect.floatW(), 1 + shared);
+            try self.sashes.layout(self.allocator, parent, node, area, if (vertical) .vertical else .horizontal);
         }
 
         /// Groups in `GroupsOrder.GRID_APPEARANCE` order: depth-first over the
@@ -879,7 +916,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             direction: Orientation,
             new_first: bool,
         ) !void {
-            self.active_sash = null;
+            self.cancelSashDrag();
             try grid.moveRoot(*GroupView, self.allocator, &self.root, source, target, direction, new_first);
             self.layout(self.viewport);
             self.on_did_move_group.fire(source) catch {};
@@ -900,24 +937,6 @@ pub fn EditorPart(comptime GroupView: type) type {
                 }
             }
             return null;
-        }
-
-        /// The split boundary under a cell, if any. Cell-border terminals put
-        /// the shared edge between two cells, so both adjacent columns/rows are
-        /// in the hit zone.
-        pub fn dividerAt(self: *const Self, x: usize, y: usize) ?*LayoutNode {
-            return findDivider(self, self.root, x, y);
-        }
-
-        /// The resize pointer a split boundary asks for: horizontal splits put
-        /// panes side by side, so their boundary is an east-west resize handle;
-        /// vertical splits use the north-south shape.
-        pub fn sashPointer(self: *const Self, node: *LayoutNode) ui.Pointer {
-            _ = self;
-            return switch (node.kind) {
-                .split => |split| sash_css.pointer(if (split.direction == .horizontal) .vertical else .horizontal),
-                .leaf => .default,
-            };
         }
 
         /// Upstream EditorPart.getSize/setSize for the terminal binary grid.
@@ -1052,35 +1071,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         fn onGroupDidFocus(view: *GroupView, self: *Self) anyerror!void {
             self.service.activateGroup(view.group);
             try self.on_did_focus.fire({});
-        }
-
-        fn findDivider(
-            self: *const Self,
-            node: *LayoutNode,
-            x: usize,
-            y: usize,
-        ) ?*LayoutNode {
-            switch (node.kind) {
-                .leaf => return null,
-                .split => |split| {
-                    const rect = node.rect;
-                    if (split.direction == .horizontal) {
-                        const edge = split.first.rect.right().snap();
-                        const on_edge = x == edge or (self.gap(split.direction, rect) == 0 and x + 1 == edge);
-                        if (on_edge and y >= rect.y.snap() and y < rect.bottom().snap()) {
-                            return node;
-                        }
-                    } else {
-                        const edge = split.first.rect.bottom().snap();
-                        const on_edge = y == edge or (self.gap(split.direction, rect) == 0 and y + 1 == edge);
-                        if (on_edge and x >= rect.x.snap() and x < rect.right().snap()) {
-                            return node;
-                        }
-                    }
-                    return self.findDivider(split.first, x, y) orelse
-                        self.findDivider(split.second, x, y);
-                },
-            }
         }
 
         fn syncRects(self: *const Self, node: *LayoutNode) void {
@@ -1221,6 +1211,10 @@ test "EditorPart: cell borders remove the gutter and expose both shared-edge cel
     const service = try editor_groups.EditorGroupsService.init(allocator, .{});
     defer service.deinit();
 
+    var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 10 });
+    defer window.deinit();
+    const root = try window.document().createElement(.div);
+    window.document().setRoot(root);
     const part = try TestPart.init(allocator, service);
     defer part.deinit();
 
@@ -1232,8 +1226,11 @@ test "EditorPart: cell borders remove the gutter and expose both shared-edge cel
     const second = part.group_views.items[1];
     try std.testing.expectEqual(first.rect.right().snap(), second.rect.x.snap());
     const boundary = first.rect.right().snap();
-    try std.testing.expectEqual(part.root, part.dividerAt(boundary, 2).?);
-    try std.testing.expectEqual(part.root, part.dividerAt(boundary - 1, 2).?);
+    part.sashes.beginLayout(part, TestPart.onSashMouse);
+    try part.layoutDividers(root, part.root, .{});
+    part.sashes.endLayout();
+    try std.testing.expectEqual(part.root, part.sashes.target(try window.elementFromPoint(boundary, 2)).?);
+    try std.testing.expectEqual(part.root, part.sashes.target(try window.elementFromPoint(boundary - 1, 2)).?);
 }
 
 test "EditorPart: sash drag clamps the split ratio to the pane minimums" {

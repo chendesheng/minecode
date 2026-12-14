@@ -1,14 +1,14 @@
 // Terminal adaptation of `src/vs/workbench/contrib/output/browser/outputView.ts`.
 // Retains a single read-only, file-backed model and renders its visible lines
-// as a DOM body. The body surface is the shared `domViewSurface.BodySurface`
-// helper: the channel title row, the output text lines and the no-channel
-// message are absolutely positioned spans over the panel background. Text
+// as a DOM body. ViewBody owns the channel title, output lines and empty
+// message, plus delegated wheel and link handlers. Text
 // filtering is a terminal adaptation on Ctrl+F (comma-separated include terms,
 // `!` exclusion); the filter widget, editor-backed selection/links and channel
 // dropdown remain portable gaps. Left/right select adjacent channels, vertical
 // keys scroll.
 const std = @import("std");
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
 const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -82,6 +82,15 @@ pub const OutputViewPane = struct {
     }
     fn updateVisibility(self: *OutputViewPane) void {
         self.service.setVisible(self.views.isViewVisible(ID));
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *OutputViewPane = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented) return;
+        if (self.handleKey(event) catch false) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     }
 
     pub fn handleKey(self: *OutputViewPane, event: *const ui.KeyEvent) !bool {
@@ -186,12 +195,32 @@ pub const OutputViewPane = struct {
         self.host.changed(self.host.context);
     }
 
+    pub fn mount(self: *OutputViewPane, parent: *ui.Node) !void {
+        try self.body.mountWithListener(parent, .{
+            .context = self,
+            .key_down = onKeyDown,
+            .mouse_down = onMouse,
+            .wheel = onMouse,
+        });
+        try self.body.element.?.setAttribute("role", "document");
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *OutputViewPane = @ptrCast(@alignCast(context.?));
+        if (event.kind == .wheel) {
+            self.scrollBy(-@as(isize, event.delta_y));
+        } else if (!self.handleMouse(event, event.current_target.?.boundingRect())) return;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
     pub fn handleMouse(self: *OutputViewPane, event: *const ui.MouseEvent, content: ui.Rect) bool {
         if (event.kind != .down or event.button != .left) return false;
         const active = self.service.active orelse return false;
         const content_y = content.y.snap();
         if (event.y <= content_y) return false;
-        const line_number = self.visibleLineNumber(active.model.content, event.y - content_y - 1) orelse return false;
+        const row = if (event.target == null) event.y - content_y - 1 else dom_list.getItemIndexFromEventTarget(event) orelse return false;
+        const line_number = self.visibleLineNumber(active.model.content, row) orelse return false;
         const target = linkTarget(line_number) orelse return false;
         if (self.host.open_path) |open| open(self.host.context, target);
         return true;
@@ -369,6 +398,7 @@ fn renderBodyDom(
         }
         if (rendered >= page_rows.*) break;
         try appendTextSpan(doc, root, left, top + 1 + rendered, width, trimmed, fg, false);
+        if (trimmed.len != 0 and width != 0) try dom_list.setRowIndex(root.lastChild().?, rendered);
         rendered += 1;
         visible_index += 1;
     }

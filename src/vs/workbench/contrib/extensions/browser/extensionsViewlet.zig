@@ -96,7 +96,7 @@ pub const ExtensionsViewPaneContainer = struct {
                 .recommended => recommended,
                 else => view,
             };
-            panes[i] = .{ .id = descriptor.id, .title = descriptor.name, .context = context, .mount = mountList, .render_body = renderBody, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .title_actions = titleActions };
+            panes[i] = .{ .id = descriptor.id, .title = descriptor.name, .context = context, .mount = mountList, .render_body = renderBody, .handle_key = handleKey, .handle_mouse = handleMouse, .pointer_at = pointerForList, .clear_hover = clearListHover, .set_focused = setFocused, .title_actions = titleActions };
         }
         const container = try sidebar.createViewPaneContainer(descriptors, view_model, panes);
         self.* = .{ .allocator = allocator, .sidebar = sidebar, .descriptors = descriptors, .model = view_model, .panes = panes, .container = container, .view = view, .themes = themes, .languages = languages, .recent = recent, .popular = popular, .recommended = recommended };
@@ -171,16 +171,6 @@ pub const ExtensionsViewPaneContainer = struct {
         }
     }
 
-    pub fn handleEscape(self: *ExtensionsViewPaneContainer) bool {
-        if (!self.container.fixed_header_focused) {
-            self.container.focusFixedHeader(true);
-            return true;
-        }
-        if (self.view.queryText().len == 0) return false;
-        self.view.clearSearch();
-        return true;
-    }
-
     pub fn pointerAt(self: *ExtensionsViewPaneContainer, id: []const u8, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
         if (std.mem.eql(u8, id, model.VIEW_ID)) return .text;
         for (self.panes) |pane| if (std.mem.eql(u8, id, pane.id)) {
@@ -202,6 +192,14 @@ pub const ExtensionsViewPaneContainer = struct {
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
         return view.handleKey(event);
+    }
+    fn pointerForList(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+        const view: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return view.pointerAt(event, rect);
+    }
+    fn clearListHover(context: *anyopaque) void {
+        const view: *ExtensionsListView = @ptrCast(@alignCast(context));
+        view.list.clearHover();
     }
     fn handleMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
@@ -225,6 +223,11 @@ pub const ExtensionsViewPaneContainer = struct {
     }
     fn handleSearchKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
+        if (event.key == .escape) {
+            if (view.queryText().len == 0) return false;
+            view.clearSearch();
+            return true;
+        }
         return view.handleSearchKey(event);
     }
     fn handleSearchMouse(context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool {

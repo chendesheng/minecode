@@ -157,6 +157,10 @@ pub const BreadcrumbsControl = struct {
         self.disposeModel();
         self.clearEditorTypeLabel();
         self.widget.deinit();
+        if (self.dom_row) |row| {
+            row.remove();
+            row.release();
+        }
         self.dom_row = null;
         self.allocator.destroy(self);
     }
@@ -404,12 +408,14 @@ pub const BreadcrumbsControl = struct {
                 " > ",
             .icon = icon_style,
         };
-        if (self.dom_row == null or self.dom_row.?.parent != title) {
-            const row = try doc.createElement(.div);
-            _ = try title.appendChild(row);
-            self.dom_row = row;
+        if (self.dom_row == null) {
+            const row = try title.appendChild(try doc.createElement(.div));
+            errdefer row.remove();
+            try row.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .wheel = onMouse });
+            self.dom_row = row.retain();
         }
         const row = self.dom_row.?;
+        if (row.parent != title) _ = try title.appendChild(row);
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -480,6 +486,53 @@ pub const BreadcrumbsControl = struct {
             }
         }
         try self.widget.drawDom(doc, row, x, width, style, self.focused);
+    }
+
+    pub fn dispatchKey(self: *BreadcrumbsControl, event: *const ui.KeyEvent) bool {
+        const row = self.dom_row orelse return false;
+        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(row, event);
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
+        if (!self.focused) return;
+        event.preventDefault();
+        event.stopPropagation();
+        switch (event.key) {
+            .left => self.focusPrevious(),
+            .right => self.focusNext(),
+            .down, .enter => {
+                _ = self.selectFocused() catch false;
+            },
+            .escape => {
+                _ = self.escapeFocus();
+            },
+            .char => |ch| if (ch == ' ') {
+                _ = self.revealFocused() catch false;
+            },
+            else => {},
+        }
+    }
+
+    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
+        event.preventDefault();
+        event.stopPropagation();
+        switch (event.kind) {
+            .wheel => {
+                _ = self.handleWheel(event);
+            },
+            .move => self.hover(event.x),
+            .down => {
+                if (event.button == .left and self.hitEditorTypeAt(event.x)) {
+                    _ = self.clickEditorType(event.x, true) catch false;
+                    return;
+                }
+                self.setFocused(true);
+                _ = self.click(event.x) catch false;
+            },
+            else => {},
+        }
     }
 
     pub fn handleWheel(self: *BreadcrumbsControl, event: *const ui.MouseEvent) bool {

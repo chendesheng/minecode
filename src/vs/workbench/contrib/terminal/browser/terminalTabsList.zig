@@ -111,6 +111,7 @@ pub const TerminalTabList = struct {
 /// from the terminal service; tests build it directly so row painting can be
 /// asserted without a process-backed service.
 pub const TabRow = struct {
+    index: usize = 0,
     title: []const u8,
     description: []const u8 = "",
     running: bool = true,
@@ -138,6 +139,8 @@ pub fn renderDom(
     palette: ?*const ThemeColors,
 ) !void {
     const strip = try doc.createElement(.div);
+    try strip.setAttribute("role", "listbox");
+    try strip.setAttribute("data-terminal", "empty_tabs");
     try strip.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -157,6 +160,7 @@ pub fn renderDom(
         const group = service.group.groupRange(index);
         const in_group = group.end - group.first > 1;
         try appendRow(doc, strip, 0, index - first, width, .{
+            .index = index,
             .title = instance.displayTitle(),
             .description = instance.labels.description,
             .running = instance.isRunning(),
@@ -193,6 +197,11 @@ pub fn appendRow(
     const description_fg = color(palette, "descriptionForeground", .{ 150, 150, 150 });
 
     const node = try doc.createElement(.div);
+    var buf: [32]u8 = undefined;
+    try node.setAttribute("role", "option");
+    try node.setAttribute("aria-selected", if (row.active) "true" else "false");
+    try node.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{row.index}));
+    try node.setAttribute("data-terminal", "tab");
     try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -228,7 +237,11 @@ pub fn appendRow(
     }
     if (actions) {
         _ = try domText.append(doc, node, width - 4, 0, 1, splitIcon(palette), .{ .color = fg });
+        try node.lastChild().?.setAttribute("data-terminal", "split");
+        try node.lastChild().?.setAttribute("role", "button");
         _ = try domText.append(doc, node, width - 2, 0, 1, killIcon(palette), .{ .color = fg });
+        try node.lastChild().?.setAttribute("data-terminal", "kill");
+        try node.lastChild().?.setAttribute("role", "button");
     }
 }
 

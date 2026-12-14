@@ -145,6 +145,7 @@ pub const SearchEditorFactory = struct {
         };
         errdefer tab.deinit();
         try tab.view.setStatusBarVisible(false);
+        try query.registerEditorListeners(tab.editor, self.host.context, self.host.open_match);
         try input.setMatchRanges(snapshot.match_ranges);
         try query.setLocations(snapshot.files);
         input.attach(self.window, .{ .context = self, .environment = searchEditorEnvironment, .extra_files = searchExtraFiles, .free_paths = searchFreePaths });
@@ -156,14 +157,5 @@ pub const SearchEditorFactory = struct {
         self.host.layout(self.host.context);
         self.host.focus_editor(self.host.context);
         if (config.query.len > 0 and query.form.contextLines() > 0) query.triggerSearch(0, true);
-    }
-
-    pub fn openTarget(self: *SearchEditorFactory, tab: *Tab) bool {
-        const query = SearchEditorInput.fromBase(tab.input).?.search_editor;
-        const target = (query.targetAtCursor(tab.editor) catch null) orelse return false;
-        self.host.open_match(self.host.context, target.path, target.range) catch |err| {
-            tab.editor.setMessage("Open failed: {s}", .{@errorName(err)});
-        };
-        return true;
     }
 };

@@ -370,7 +370,10 @@ test "tabBar: drag image renders the dragged tab as an overlay DOM row" {
     defer strip.deinit();
 
     const doc = strip.document();
+    const drop_css = @import("../../../../browser/parts/editor/media/editordroptarget_css.zig");
+    _ = try doc.registerSheet(drop_css.sheet);
     const ghost = try doc.createElement(.div);
+    try ghost.addClass(drop_css.Class.editor_drop_overlay);
     try ghost.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
@@ -395,8 +398,12 @@ test "tabBar: drag image renders the dragged tab as an overlay DOM row" {
     try std.testing.expectEqual(@as(u32, 0xE628), grid.cluster[grid.index(1, 0)]);
     // A dirty tab shows its dot in the reserved close cell.
     try std.testing.expectEqual(@as(u32, 0x25CF), grid.cluster[grid.index(10, 0)]);
-    // The overlay node is a pointer target like the tab row it mirrors.
-    try std.testing.expectEqual(ui.Pointer.pointer, (try strip.surface.pointerAt(2, 0)).?);
+    // The image and its nested icon, label and dirty dot must leave the
+    // underlying drop target reachable, even after the hit grid is cached.
+    for (0..12) |x| {
+        try std.testing.expectEqual(strip.root, (try strip.surface.elementFromPoint(x, 0)).?);
+        try std.testing.expectEqual(ui.Pointer.default, (try strip.surface.pointerAt(x, 0)).?);
+    }
     try std.testing.expect(ghost.style().border == null);
 }
 

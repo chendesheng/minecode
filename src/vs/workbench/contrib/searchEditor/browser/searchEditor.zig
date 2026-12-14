@@ -38,7 +38,13 @@ pub const SearchEditor = struct {
     search_on_type: bool = true,
     debounce: i64 = 300,
     files: []const serialization.FileLocation = &.{},
-    last_result_click: ?struct { x: usize, y: usize, at: i64 } = null,
+    results: ?struct {
+        editor: *Editor,
+        mouse_listener: usize,
+        context: *anyopaque,
+        open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
+    } = null,
+    go_to_location: bool = true,
 
     pub fn init(allocator: Allocator, io: std.Io, service: search.ISearchService, config: Config, configuration: *ConfigurationService) !*SearchEditor {
         const self = try allocator.create(SearchEditor);
@@ -77,6 +83,10 @@ pub const SearchEditor = struct {
     }
 
     pub fn deinit(self: *SearchEditor) void {
+        if (self.results) |results| results.editor.on_did_mouse_event.unlisten(results.mouse_listener);
+        if (self.form.element) |form| if (form.parent) |parent| {
+            _ = parent.removeEventListener(.{ .context = self, .key_down = onResultKey });
+        };
         serialization.freeLocations(self.allocator, self.files);
         self.on_did_change_query_focus.deinit();
         self.model.deinit();
@@ -85,6 +95,8 @@ pub const SearchEditor = struct {
     }
 
     pub fn configure(self: *SearchEditor, configuration: *ConfigurationService) void {
+        const behavior = configuration.getValue("search.searchEditor.doubleClickBehaviour", .{});
+        self.go_to_location = behavior == null or behavior.?.* != .string or std.mem.eql(u8, behavior.?.string, "goToLocation");
         self.search_on_type = configuration.getBool("search.searchOnType", true);
         self.focus_results_on_search = configuration.getBool("search.searchEditor.focusResultsOnSearch", false);
         if (configuration.getValue("search.searchOnTypeDebouncePeriod", .{})) |value| {
@@ -111,6 +123,81 @@ pub const SearchEditor = struct {
         if (self.query_focused == focused) return;
         self.query_focused = focused;
         self.on_did_change_query_focus.fire(focused) catch {};
+    }
+
+    pub fn renderForm(self: *SearchEditor, parent: *ui.Node, left: usize, top: usize, width: usize, height: usize) !void {
+        const create = self.form.element == null;
+        try self.form.render(parent, left, top, width, height);
+        if (create) try parent.addEventListener(.{ .context = self, .key_down = onResultKey });
+        if (create) try self.form.element.?.addEventListener(.{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse });
+    }
+
+    pub fn registerEditorListeners(self: *SearchEditor, editor: *Editor, context: *anyopaque, open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void) !void {
+        self.results = .{
+            .editor = editor,
+            .mouse_listener = try editor.on_did_mouse_event.listen(self, onResultMouse),
+            .context = context,
+            .open = open,
+        };
+    }
+
+    fn onResultMouse(e: @import("../../../../editor/browser/editorBrowser.zig").EditorMouseEvent, self: *SearchEditor) !void {
+        self.form.clearHover();
+        if (e.event.button != .left) return;
+        if (e.event.kind == .down) self.setQueryFocused(false);
+        if (e.event.kind != .up or e.event.detail != 2 or !self.go_to_location) return;
+        if (e.target.type != .content_text and e.target.type != .content_empty) return;
+        if (self.openTarget(e.target.position orelse return)) e.event.preventDefault();
+    }
+
+    fn onResultKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *SearchEditor = @ptrCast(@alignCast(ctx.?));
+        if (self.query_focused or event.default_prevented or event.key != .enter or event.mods.alt or event.mods.ctrl) return;
+        const results = self.results orelse return;
+        if (self.openTarget(results.editor.modelCursorPosition())) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn openTarget(self: *SearchEditor, position: Position) bool {
+        const results = self.results orelse return false;
+        const target = (self.targetAt(results.editor, position) catch null) orelse return false;
+        results.open(results.context, target.path, target.range) catch |err| {
+            results.editor.setMessage("Open failed: {s}", .{@errorName(err)});
+        };
+        return true;
+    }
+
+    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *SearchEditor = @ptrCast(@alignCast(ctx.?));
+        const origin = event.current_target.?.boundingRect();
+        if (event.kind == .down and event.button == .left) self.setQueryFocused(true);
+        var local = event.*;
+        local.x -|= origin.x.snap();
+        local.y -|= origin.y.snap();
+        if (self.form.handleMouse(local.x, local.y, &local)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *SearchEditor = @ptrCast(@alignCast(ctx.?));
+        if (self.handleKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    pub fn dispatchKey(self: *SearchEditor, event: *const ui.KeyEvent) bool {
+        const form = self.form.element orelse return false;
+        if (!self.query_focused and event.key != .tab and event.key != .backtab) {
+            if (event.key != .enter) return false;
+            var key = event.*;
+            return !(form.parent orelse return false).dispatchEvent(&key);
+        }
+        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(form, event);
     }
 
     pub fn handleKey(self: *SearchEditor, event: *ui.KeyEvent) bool {
@@ -210,10 +297,14 @@ pub const SearchEditor = struct {
         self.files = copy;
     }
 
+    const Position = @import("../../../../editor/common/core/position.zig").Position;
     pub const Target = struct { path: []const u8, range: ?Range = null };
 
     pub fn targetAtCursor(self: *SearchEditor, editor: *Editor) !?Target {
-        const position = editor.modelCursorPosition();
+        return self.targetAt(editor, editor.modelCursorPosition());
+    }
+
+    fn targetAt(self: *SearchEditor, editor: *Editor, position: Position) !?Target {
         var index = self.files.len;
         if (index == 0) return null;
         while (index > 0) {

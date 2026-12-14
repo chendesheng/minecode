@@ -156,8 +156,14 @@ pub const Header = struct {
         try self.body.mount(parent);
         const holder = try self.body.layout(x, y, width, 1, null);
         const doc = parent.ownerDocument();
+        if (!holder.isFocusableFlag()) {
+            holder.setFocusable(true);
+            try holder.setTabIndex(-1);
+            try holder.setAttribute("role", "button");
+        }
 
         if (self.signature != signature or holder.firstChild() == null) {
+            try holder.setAttribute("aria-expanded", if (self.collapsed) "false" else "true");
             holder.clearChildren();
             self.nodes.clearRetainingCapacity();
 

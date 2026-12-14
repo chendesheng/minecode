@@ -177,9 +177,45 @@ The part owns hover, focus and the context menu. Its navigation commands
 continue through the shared keybinding service. A status input uses the
 listeners on its own `InputBox`.
 
+Each editor group mounts a tab list. Tab labels and close controls are
+descendants of their tab. `MultiEditorTabsControl` handles selection, menus,
+keyboard navigation and drag start. `EditorDropTarget` uses the element under
+the pointer and its bounding rectangle for insertion and delayed activation.
+The terminal drag session supplies motion and release outside the tab strip.
+The panel title owns its composite and toolbar listeners. Moving focus along
+the composite bar leaves the active panel unchanged until Enter or Space.
 Terminals supply key-down only, so actions that use key-up upstream activate
-on key-down here. Tab dragging, sashes, sidebar view bodies, panel input
-and some editor routing still use native adapters.
+on key-down here. Middle-button and context presses use mouse-down.
+
+`ViewPaneContainer` mounts each registered pane body in the shared document.
+Focus events update the active pane. Header buttons expose their expanded
+state and handle keyboard navigation, resizing, reordering and title actions
+through the container. Mouse and wheel events bubble to the mounted body.
+Virtualized lists set `data-index` on each visible row and resolve a nested
+label or icon by walking up from the event target. The view model owns
+scrolling, so the enclosing scroll view leaves wheel events to that listener.
+Problems, Output and the refactor preview handle input in their own subtrees.
+Apply and Discard use button clicks, including cancellation when the pointer
+is released on another control.
+
+`Layout` and `EditorPart` place separator elements over the workbench and
+group boundaries. The sash listener retains its split during a drag and
+forwards motion to the split model. `ViewPaneContainer` and
+`TerminalTabbedView` use the same window listener lifetime for their own
+drags. The terminal toolbar, instance list, split handles and emulator panes
+are DOM targets. The terminal host supplies process I/O, sizing and mouse
+reporting to applications running inside the terminal.
+
+Keydown travels from the focused control through its composite to the
+window keybinding service. A view can consume the event before an enclosing
+shortcut runs. Desktop bindings include the terminal aliases for splitting
+groups, navigating comparisons and focusing the status bar. Tab commands
+share the window resolver and its user overrides. When Tab moves focus,
+the active editor traverses its local focus scope before workbench part
+navigation chooses the next visible part. Search Editor
+listens to its results editor's mouse events and reads the reported click
+count on release. The host still decodes terminal input, selects the active
+focus scope and delivers unclaimed shell input to the PTY.
 
 ## Performance
 

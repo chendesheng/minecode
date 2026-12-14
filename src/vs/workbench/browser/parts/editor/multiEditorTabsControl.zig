@@ -1,18 +1,13 @@
-//! Terminal tab strip over the ported `EditorGroupModel`.
+//! Port of `src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts`.
+//! Tabs, close actions, overflow and title actions are DOM descendants of
+//! the group title. Delegated listeners resolve the target within the strip.
+//! The model owns order, selection and preview state. A terminal reports
+//! middle and context presses without auxclick or contextmenu, so these
+//! actions use mouse-down. A second press can follow a scrolled tab.
 //!
-//! This is the TUI adaptation of the workbench title/tabs control
-//! (`src/vs/workbench/browser/parts/editor/editorTabsControl.ts` and
-//! `multiEditorTabsControl.ts`): it builds the labels as a DOM row under the
-//! editor group's `title` node and reports the hit rectangle of every visible
-//! tab and of its close action. The model owns order, MRU, preview/pinned/
-//! sticky state and activation; this file only decides how the labels are laid
-//! out in cells.
-//!
-//! Terminal adaptations, documented in `README.md` and `docs/terminal-ui.md`:
-//! - The strip is a retained root under the group title node. Its coordinate
-//!   origin is the group rectangle, so the tab container owns row 0 while the
-//!   hit rectangles stay in absolute viewport columns for the host's mouse
-//!   routing (`TabDom.x`).
+//! Terminal adaptations:
+//! - The strip retains its root. Tab widths use whole cells. The visible
+//!   spans also describe drag feedback and the geometry for focus hints.
 //! - The file icon theme is adapted as the Explorer's Nerd Font glyphs; tabs
 //!   reuse `fileIconThemeData.zig`, so the header and the breadcrumb row paint the same
 //!   glyph and color for one file.
@@ -197,7 +192,274 @@ const editor = @import("../../../common/editor.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const ThemeService = @import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService;
 
+const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
+const time = @import("../../../../base/common/timeCompat.zig");
+const TabTarget = struct {
+    index: usize,
+    node: *ui.Node,
+    close: bool,
+};
+
+const Target = union(enum) {
+    tab: TabTarget,
+    toolbar: usize,
+    title: bool,
+    overflow,
+    strip,
+};
+
+fn targetOf(root: *ui.Node, target: ?*ui.Node) ?Target {
+    if (!root.contains(target)) return null;
+    var current = target.?;
+    var close = false;
+    while (current != root) : (current = current.parent orelse return null) {
+        if (current.getAttribute("data-close") != null) close = true;
+        if (current.getAttribute("data-tab")) |value| return .{ .tab = .{
+            .index = std.fmt.parseInt(usize, value, 10) catch return null,
+            .node = current,
+            .close = close,
+        } };
+        if (current.getAttribute("data-toolbar")) |value| return .{ .toolbar = std.fmt.parseInt(usize, value, 10) catch return null };
+        if (current.getAttribute("data-dropdown") != null) return .{ .title = true };
+        if (current.getAttribute("data-title") != null) return .{ .title = false };
+        if (current.getAttribute("data-overflow") != null) return .overflow;
+    }
+    return .strip;
+}
+
+pub const TabDropLocation = struct {
+    index: ?usize,
+    insertion: usize,
+};
+
+/// MultiEditorTabsControl.getTabDragOverLocation. A gap inserts before
+/// the next visible tab. The close button belongs to its enclosing tab.
+pub fn dropLocation(pane: *GroupView, x: usize, y: usize) ?TabDropLocation {
+    const root = pane.tab_dom_root orelse return null;
+    const surface = root.ownerDocument().defaultView() orelse return null;
+    const target = targetOf(root, surface.elementFromPoint(x, y) catch return null) orelse return null;
+    switch (target) {
+        .toolbar, .title => return null,
+        .tab => |tab| {
+            const rect = tab.node.boundingRect();
+            const after = x > rect.x.snap() + rect.w.snap() / 2;
+            return .{ .index = tab.index, .insertion = tab.index + @as(usize, @intFromBool(after)) };
+        },
+        .strip, .overflow => {
+            var child = root.firstChild();
+            while (child) |node| : (child = node.nextSibling()) {
+                const value = node.getAttribute("data-tab") orelse continue;
+                if (node.boundingRect().x.snap() > x) return .{ .index = null, .insertion = std.fmt.parseInt(usize, value, 10) catch return null };
+            }
+            return .{ .index = null, .insertion = pane.tabs.items.len };
+        },
+    }
+}
+
+pub const TabClick = struct {
+    pane: *GroupView,
+    tab: *Tab,
+    at_ms: i64,
+    x: usize,
+    y: usize,
+    /// Geometry of the clicked tab in the frame the click was recorded in.
+    /// The strip can scroll when the click activates a partially visible tab,
+    /// so the second click is matched against the old rectangle instead of
+    /// trusting the new frame's hit.
+    start: usize,
+    end: usize,
+};
+
+pub const TabDrag = struct {
+    context: *anyopaque,
+    last_click: *?TabClick,
+    select: *const fn (*anyopaque, *GroupView, *Tab, usize, ui.Modifiers) anyerror!void,
+    arm: *const fn (*anyopaque, *GroupView, ?*Tab, ui.MouseEvent) void,
+    activate_context: *anyopaque,
+    activate_index: *const fn (*anyopaque, usize) anyerror!void,
+};
+
+/// The window provides the existing group actions, menus and drag service.
+/// Listeners belong to each retained group title and disappear with it.
+pub const MultiEditorTabsControl = struct {
+    menus: *@import("editorTabsControl.zig").EditorTabsControl,
+    drop: TabDrag,
+    layout: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    io: std.Io,
+    legacy_action: *const fn (*anyopaque, *GroupView, bool, *const ui.MouseEvent) void,
+    report_error: *const fn (*anyopaque, anyerror) void,
+    hovered_pane: ?*GroupView = null,
+    hovered_tab: ?*Tab = null,
+    hovered_title: bool = false,
+    hovered_toolbar: ?[]const u8 = null,
+
+    pub fn clearHover(self: *MultiEditorTabsControl) void {
+        self.hovered_pane = null;
+        self.hovered_tab = null;
+        self.hovered_title = false;
+        self.hovered_toolbar = null;
+    }
+
+    fn groupFor(self: *MultiEditorTabsControl, root: *ui.Node) ?*GroupView {
+        const part = self.menus.groups.part;
+        if (part.modal.view) |pane| if (pane.tab_dom_root == root) return pane;
+        for (part.group_views.items) |pane| if (pane.tab_dom_root == root) return pane;
+        return null;
+    }
+
+    fn onMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
+        const pane = self.groupFor(event.current_target.?) orelse return;
+        self.clearHover();
+        self.hovered_pane = pane;
+        const target = targetOf(event.current_target.?, event.target) orelse return;
+        switch (target) {
+            .tab => |tab| self.hovered_tab = pane.tabAtIndex(pane.allocator, tab.index),
+            .title => self.hovered_title = true,
+            .toolbar => |slot| if (slot < pane.toolbar_hits.items.len) {
+                self.hovered_toolbar = pane.toolbar_hits.items[slot].id;
+            },
+            else => {},
+        }
+    }
+
+    fn onMouseUp(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.button != .left or event.mods.shift or event.mods.ctrl) return;
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
+        const pane = self.groupFor(event.current_target.?) orelse return;
+        const target = targetOf(event.current_target.?, event.target) orelse return;
+        if (target != .tab or target.tab.close) return;
+        target.tab.node.blur();
+        if (pane.group.model.selection.items.len <= 1) return;
+        if (pane.activeTab()) |active| pane.group.model.setSelection(active.input, &.{}) catch {};
+    }
+
+    fn onMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
+        const pane = self.groupFor(event.current_target.?) orelse return;
+        const target = targetOf(event.current_target.?, event.target) orelse return;
+        event.preventDefault();
+        event.stopPropagation();
+        self.layout.focusPart(.editor);
+        self.menus.groups.part.service.activateGroup(pane.group);
+        if (event.button == .left and !event.mods.shift and !event.mods.ctrl and self.doubleClick(pane, event)) return;
+
+        const host = self.menus.host;
+        const menu = self.menus.context_menu.interface();
+        switch (target) {
+            .title => |dropdown| if (event.button == .left) self.legacy_action(host.context, pane, dropdown, event),
+            .toolbar => |slot| {
+                if (event.button != .left or slot >= pane.toolbar_hits.items.len) return;
+                const action = pane.toolbar_hits.items[slot];
+                if (!action.enabled) return;
+                pane.title_control.runAction(action, menu, .mouse(event)) catch |err| self.report_error(host.context, err);
+                if (self.menus.context_menu.current == null) self.layout.focusPart(.editor);
+                host.request_frame(host.context);
+            },
+            .overflow => if (event.button == .left) {
+                _ = self.menus.showOverflowMenu(pane, .mouse(event)) catch false;
+            },
+            .tab => |hit| {
+                const tab = pane.tabAtIndex(pane.allocator, hit.index) orelse return;
+                if (event.button == .right or (event.button == .left and @import("builtin").os.tag == .macos and event.mods.ctrl)) {
+                    self.menus.onTabContextMenu(pane, tab, .mouse(event)) catch {};
+                    return;
+                }
+                if (event.button == .middle or (event.button == .left and hit.close)) {
+                    self.menus.groups.closeEditor(pane, tab) catch {};
+                    return;
+                }
+                if (event.button != .left) return;
+                const rect = hit.node.boundingRect();
+                self.drop.select(self.drop.context, pane, tab, hit.index, event.mods) catch return;
+                if (!event.mods.shift and !event.mods.ctrl) self.drop.last_click.* = .{
+                    .pane = pane,
+                    .tab = tab,
+                    .at_ms = time.milliTimestamp(self.io),
+                    .x = event.x,
+                    .y = event.y,
+                    .start = rect.x.snap(),
+                    .end = rect.right().snap(),
+                };
+                self.arm(pane, tab, event);
+            },
+            .strip => if (event.button == .left) {
+                self.drop.last_click.* = null;
+                self.arm(pane, null, event);
+            },
+        }
+    }
+
+    fn arm(self: *MultiEditorTabsControl, pane: *GroupView, tab: ?*Tab, event: *ui.MouseEvent) void {
+        // The drag session outlives this dispatch and the next redraw can
+        // replace the source element. Keep only the pointer sample.
+        var sample = event.*;
+        sample.target = null;
+        sample.current_target = null;
+        self.drop.arm(self.drop.context, pane, tab, sample);
+    }
+
+    fn doubleClick(self: *MultiEditorTabsControl, pane: *GroupView, event: *ui.MouseEvent) bool {
+        const previous = self.drop.last_click.* orelse return false;
+        if (previous.pane != pane or event.y != previous.y or event.x < previous.start or event.x >= previous.end or
+            time.milliTimestamp(self.io) - previous.at_ms > 800 or pane.indexOfTab(previous.tab) == null) return false;
+        self.drop.last_click.* = null;
+        if (pane.group.model.isPinned(.{ .editor = previous.tab.input })) {
+            self.menus.groups.part.toggleExpandGroup(pane);
+        } else {
+            _ = pane.group.model.pin(previous.tab.input) catch {};
+        }
+        self.menus.host.request_frame(self.menus.host.context);
+        return true;
+    }
+
+    // Terminals expose key-down only. VS Code handles navigation on key-up.
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
+        const pane = self.groupFor(event.current_target.?) orelse return;
+        const target = targetOf(event.current_target.?, event.target) orelse return;
+        if (target != .tab or event.mods.ctrl or event.mods.alt) return;
+        const hit = target.tab;
+        if (event.key == .f10 and event.mods.shift) {
+            const tab = pane.tabAtIndex(pane.allocator, hit.index) orelse return;
+            self.menus.onTabContextMenu(pane, tab, .rect(hit.node.boundingRect(), false)) catch {};
+        } else {
+            if (event.mods.shift) return;
+            const index = switch (event.key) {
+                .left, .up => if (hit.index > 0) hit.index - 1 else return,
+                .right, .down => hit.index + 1,
+                .home => 0,
+                .end => pane.tabs.items.len -| 1,
+                .enter => hit.index,
+                .char => |ch| if (ch == ' ') hit.index else return,
+                else => return,
+            };
+            if (index >= pane.tabs.items.len) return;
+            self.menus.groups.part.service.activateGroup(pane.group);
+            self.drop.activate_index(self.drop.activate_context, index) catch return;
+            if (event.key == .enter or event.key == .char) {
+                hit.node.blur();
+                self.layout.focusPart(.editor);
+            } else focusTab(event.current_target.?, index);
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    fn focusTab(root: *ui.Node, index: usize) void {
+        var child = root.firstChild();
+        while (child) |node| : (child = node.nextSibling()) {
+            const value = node.getAttribute("data-tab") orelse continue;
+            if ((std.fmt.parseInt(usize, value, 10) catch continue) == index) {
+                _ = node.focus();
+                return;
+            }
+        }
+    }
+};
+
 pub const RedrawOptions = struct {
+    input: ?*MultiEditorTabsControl = null,
     configuration: ?*ConfigurationService,
     workspace: *const Workspace,
     theme_service: ?*ThemeService,
@@ -279,6 +541,28 @@ pub const TabDom = struct {
     /// Visible strip size in cells, clamped to the document viewport.
     width: usize,
     height: usize,
+    origin: usize = 0,
+
+    /// Position children relative to the action they belong to. The row
+    /// layout still measures all columns from the start of the strip.
+    fn item(self: *TabDom, start: usize, width: usize, role: []const u8) !TabDom {
+        const node = try self.doc.createElement(.div);
+        _ = try self.root.appendChild(node);
+        try node.setAttribute("role", role);
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(start - self.origin) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+            .pointer = .pointer,
+        });
+        var child = self.*;
+        child.root = node;
+        child.origin = start;
+        return child;
+    }
 
     pub fn init(doc: *ui.Document, root: *ui.Node, x: usize, y: usize, width: usize, height: usize) TabDom {
         const cols = if (x >= doc.cols) 0 else @min(width, doc.cols - x);
@@ -294,7 +578,7 @@ pub const TabDom = struct {
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(col) },
+            .left = .{ .cells = @floatFromInt(col - self.origin) },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(visible) },
             .height = .{ .cells = 1 },
@@ -307,7 +591,6 @@ pub const TabDom = struct {
             .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
             .dim = paint.attrs & ui.cell.Attr.dim != 0,
             .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
-            .pointer = .pointer,
         });
         _ = try self.root.appendChild(node);
     }
@@ -325,12 +608,12 @@ pub const TabDom = struct {
         const span = try self.doc.createElement(.span);
         try span.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(col) },
+            .left = .{ .cells = @floatFromInt(col - self.origin) },
             .top = .{ .cells = 0 },
             .height = .{ .cells = 1 },
             .white_space = .nowrap,
             .overflow = .hidden,
-            .pointer = .pointer,
+            .pointer_events = .none,
         });
         const text = try self.doc.createText(value);
         try text.setStyle(textPaint(paint));
@@ -348,14 +631,13 @@ pub const TabDom = struct {
             const span = try self.doc.createElement(.span);
             try span.setStyle(.{
                 .position = .absolute,
-                .left = .{ .cells = @floatFromInt(col) },
+                .left = .{ .cells = @floatFromInt(col - self.origin) },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(limit) },
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
                 .text_overflow = .ellipsis,
-                .pointer = .pointer,
                 .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
                 .background = if (paint.bg == 0) null else ui.cell.unpackColor(paint.bg),
                 .bold = paint.attrs & ui.cell.Attr.bold != 0,
@@ -379,7 +661,7 @@ pub const TabDom = struct {
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(col) },
+            .left = .{ .cells = @floatFromInt(col - self.origin) },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(visible) },
             .height = .{ .cells = 1 },
@@ -397,10 +679,11 @@ pub const TabDom = struct {
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(col) },
+            .left = .{ .cells = @floatFromInt(col - self.origin) },
             .top = .{ .cells = 0 },
             .width = .{ .cells = 1 },
             .height = .{ .cells = 1 },
+            .pointer_events = .none,
             .border = if (segment == ui.cell_border.Segment.left)
                 .{ .left = border_stroke_cells }
             else
@@ -570,7 +853,10 @@ pub const TabDom = struct {
             // Reserve the leading ellipsis and re-walk with the reduced width.
             const reduced = layout_cols -| 2;
             if (active < tabs.len) first = revealFirst(tabs.len, widths, active, reduced);
-            try self.glyph(0, 0x2026, separator_style);
+            var more = try self.item(0, @min(2, layout_cols), "button");
+            try more.root.setAttribute("data-overflow", "");
+            try more.root.setAttribute("aria-label", "Show Opened Editors");
+            try more.glyph(0, 0x2026, separator_style);
         }
 
         var col: usize = if (first > 0) 2 else 0;
@@ -607,9 +893,16 @@ pub const TabDom = struct {
                 })
             else
                 inactive_style;
-            try self.fill(col, tab_width, paint);
+            var tab_view = try self.item(col, tab_width, "tab");
+            var index_buf: [32]u8 = undefined;
+            try tab_view.root.setAttribute("data-tab", try std.fmt.bufPrint(&index_buf, "{d}", .{index}));
+            try tab_view.root.setAttribute("aria-selected", if (is_active or tab.selected) "true" else "false");
+            try tab_view.root.setAttribute("aria-label", tab.label);
+            tab_view.root.setFocusable(true);
+            try tab_view.root.setTabIndex(if (is_active) 0 else -1);
+            try tab_view.fill(col, tab_width, paint);
             if (is_active and options.cell_borders) {
-                if (active_top_color) |border_color| try self.borderTop(col, tab_width, border_color);
+                if (active_top_color) |border_color| try tab_view.borderTop(col, tab_width, border_color);
             }
 
             var cursor = col + 1 + (if (options.close_button_left) closeWidth(tab) else 0);
@@ -618,20 +911,20 @@ pub const TabDom = struct {
             if (cursor + iconSpace(tab) <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
                 if (tab.icon_text) |text| {
                     const cells = textWidth(text);
-                    _ = try self.label(cursor, text, cells, .{
+                    _ = try tab_view.label(cursor, text, cells, .{
                         .fg = ui.cell.packColor(tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 }),
                         .bg = paint.bg,
                     });
                     cursor += cells;
-                    try self.glyph(cursor, ' ', paint);
+                    try tab_view.glyph(cursor, ' ', paint);
                     cursor += 1;
                 } else if (tab.icon) |icon| {
-                    try self.glyph(cursor, icon.glyph, .{
+                    try tab_view.glyph(cursor, icon.glyph, .{
                         .fg = ui.cell.packColor(icon.color),
                         .bg = paint.bg,
                     });
                     cursor += 1;
-                    try self.glyph(cursor, ' ', paint);
+                    try tab_view.glyph(cursor, ' ', paint);
                     cursor += 1;
                 }
             }
@@ -644,12 +937,12 @@ pub const TabDom = struct {
             const label_cells = label_end -| cursor;
             var label_paint = paint;
             if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
-            const drawn = try self.label(cursor, tab.label, label_cells, label_paint);
+            const drawn = try tab_view.label(cursor, tab.label, label_cells, label_paint);
             if (drawn == textWidth(tab.label) and tab.description.len > 0 and cursor + drawn + 1 < label_end) {
                 const desc_start = cursor + drawn + 1;
                 const desc_cells = label_end - desc_start;
                 const desc_paint = PaintStyle{ .fg = ui.cell.packColor(description_color), .bg = paint.bg };
-                _ = try self.label(desc_start, tab.description, desc_cells, desc_paint);
+                _ = try tab_view.label(desc_start, tab.description, desc_cells, desc_paint);
             }
 
             if (reserved_close == 2 and tab_width >= 4) {
@@ -665,7 +958,10 @@ pub const TabDom = struct {
                         PaintStyle{ .fg = dirty_style.fg, .bg = paint.bg, .attrs = dirty_style.attrs }
                     else
                         PaintStyle{ .fg = paint.fg, .bg = paint.bg };
-                    _ = try self.label(close_col, close_text, 1, close_paint);
+                    var close = try tab_view.item(close_col, 1, "button");
+                    try close.root.setAttribute("data-close", "");
+                    try close.root.setAttribute("aria-label", "Close");
+                    _ = try close.label(close_col, close_text, 1, close_paint);
                     try hits.append(.{
                         .start = self.x + col,
                         .end = self.x + col + tab_width,
@@ -697,10 +993,20 @@ pub const TabDom = struct {
                 const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, action.id()) else false;
                 var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
                 if (!action.enabled()) paint.fg = inactive_style.fg;
-                try self.fill(start, 3, paint);
+                var control = try self.item(start, 3, "button");
+                try control.root.setAttribute("aria-label", action.label());
+                if (!action.enabled()) {
+                    try control.root.setAttribute("aria-disabled", "true");
+                    var style = control.root.style();
+                    style.pointer = .default;
+                    try control.root.setStyle(style);
+                }
+                var slot_buf: [32]u8 = undefined;
+                try control.root.setAttribute("data-toolbar", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
+                try control.fill(start, 3, paint);
                 const action_icon = title_control.EditorTitleControl.glyphIcon(action);
                 const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
-                _ = try self.label(start + 1, action_text, 1, paint);
+                _ = try control.label(start + 1, action_text, 1, paint);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = action.id(), .enabled = action.enabled() });
                 slot += 1;
             }
@@ -708,8 +1014,11 @@ pub const TabDom = struct {
                 const start = layout_cols + slot * 3;
                 const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, title_control.overflow_id) else false;
                 const paint = if (hovered) title_action_hover_style else title_action_style;
-                try self.fill(start, 3, paint);
-                try self.glyph(start + 1, 0x2026, paint);
+                var control = try self.item(start, 3, "button");
+                var slot_buf: [32]u8 = undefined;
+                try control.root.setAttribute("data-toolbar", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
+                try control.fill(start, 3, paint);
+                try control.glyph(start + 1, 0x2026, paint);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
             }
             return null;
@@ -723,19 +1032,23 @@ pub const TabDom = struct {
                 title_action_hover_style
             else
                 title_action_style;
+            var control = try self.item(layout_cols, legacy_width, "button");
+            try control.root.setAttribute("data-title", "");
             if (action.dropdown) |chevron| {
-                try self.fill(layout_cols, legacy_width, paint);
-                _ = try self.label(layout_cols + 1, action.glyphs, 1, paint);
-                _ = try self.label(cols - 1, chevron, 1, paint);
+                try control.fill(layout_cols, legacy_width, paint);
+                _ = try control.label(layout_cols + 1, action.glyphs, 1, paint);
+                var dropdown = try control.item(cols - 2, 2, "button");
+                try dropdown.root.setAttribute("data-dropdown", "");
+                _ = try dropdown.label(cols - 1, chevron, 1, paint);
                 return .{ .start = self.x + layout_cols, .end = self.x + cols, .dropdown_start = self.x + cols - 2 };
             }
-            try self.fill(start - 1, 3, paint);
+            try control.fill(start - 1, 3, paint);
             var offset: usize = 0;
             var cell = start;
             while (offset < action.glyphs.len and cell < cols) {
                 const decoded = ui.dom.decodeAt(action.glyphs, offset);
                 if (decoded.len == 0) break;
-                try self.glyph(cell, decoded.cp, paint);
+                try control.glyph(cell, decoded.cp, paint);
                 cell += 1;
                 offset += decoded.len;
             }
@@ -976,9 +1289,19 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     if (pane.tab_dom_root.* == null or pane.tab_dom_root.*.?.parent != title or pane.tab_dom_root.*.?.ownerDocument() != doc) {
         if (pane.tab_dom_root.*) |old| old.remove();
         pane.tab_dom_root.* = try doc.createElement(.div);
-        _ = try title.appendChild(pane.tab_dom_root.*.?);
+        const strip = pane.tab_dom_root.*.?;
+        _ = try title.appendChild(strip);
+        try strip.setAttribute("role", "tablist");
+        if (options.input) |input| try strip.addEventListener(.{
+            .context = input,
+            .mouse_down = MultiEditorTabsControl.onMouseDown,
+            .mouse_up = MultiEditorTabsControl.onMouseUp,
+            .mouse_move = MultiEditorTabsControl.onMouseMove,
+            .key_down = MultiEditorTabsControl.onKeyDown,
+        });
     }
     const root = pane.tab_dom_root.*.?;
+    const restore_focus = root.contains(doc.focusedElement());
     root.clearChildren();
 
     var tab_dom = TabDom.init(doc, root, x, y, width, 1);
@@ -1001,9 +1324,10 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     };
     if (!std.meta.eql(root.style(), root_style)) try root.setStyle(root_style);
 
+    const active_index = if (active_tab) |active| std.mem.indexOfScalar(*Tab, ordered.items, active) orelse 0 else 0;
     pane.title_action_hit.* = try tab_dom.drawDom(
         infos,
-        if (active_tab) |active| std.mem.indexOfScalar(*Tab, ordered.items, active) orelse 0 else 0,
+        active_index,
         pane.hits,
         .{
             .group_active = options.group_active,
@@ -1019,6 +1343,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         },
         options.palette,
     );
+    if (restore_focus) MultiEditorTabsControl.focusTab(root, active_index);
 }
 
 fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions, close_visible: bool) ![]TabInfo {

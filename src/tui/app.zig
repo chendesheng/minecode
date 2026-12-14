@@ -1133,6 +1133,7 @@ const InputDelivery = struct {
                     }
                     if (workbench.editor_drop_target.cancelEditorDrag()) self.needs_render.* = true;
                     workbench.panel_part.cancelDrag();
+                    workbench.terminal_tabbed_view.cancelDrag();
                     if (workbench.cancelSashDrag()) self.needs_render.* = true;
                 }
             },
@@ -1213,11 +1214,6 @@ const InputDelivery = struct {
                 }
                 if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
-                switch (try terminal_workbench.handleTabKey(workbench, event)) {
-                    .quit => return self.quit(),
-                    .handled => return,
-                    .unhandled => {},
-                }
                 if (try terminal_workbench.handleBreadcrumbsKey(workbench, event)) return;
                 if (terminal_workbench.handleWatermarkKey(workbench, event)) return;
 
@@ -1287,6 +1283,7 @@ const InputDelivery = struct {
                     if (workbench.activeTab()) |active| if (active.isMultiDiff()) active.hideEditorHovers();
                 };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
+                if (terminal_workbench.handleCapturedMouse(workbench, event)) return;
                 if (terminal_workbench.handleDialogMouse(workbench, event)) return;
                 if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;

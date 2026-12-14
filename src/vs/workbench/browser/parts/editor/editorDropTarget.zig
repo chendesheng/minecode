@@ -272,27 +272,13 @@ const builtin = @import("builtin");
 const DragSource = struct { pane: *GroupPane, tab: ?*Tab };
 const DragTarget = union(enum) {
     pane: *GroupPane,
-    tabs: struct { pane: *GroupPane, index: ?usize },
+    tabs: struct { pane: *GroupPane, index: ?usize, insertion: usize },
     terminal_panel,
 };
 const EditorDrag = ui.DragSession(DragSource, DragTarget, []*Tab);
 const TabDrop = struct { pane: *GroupPane, index: usize };
 const EditorOverlay = DropOverlay(*GroupPane);
 const DragHover = struct { pane: *GroupPane, tab: *Tab, deadline: ?i64 };
-const TabClick = struct {
-    pane: *GroupPane,
-    tab: *Tab,
-    at_ms: i64,
-    x: usize,
-    y: usize,
-    /// Geometry of the clicked tab in the frame the click was recorded in.
-    /// The strip can scroll when the click activates a partially visible tab,
-    /// so the second click is matched against the old rectangle instead of
-    /// trusting the new frame's hit.
-    start: usize,
-    end: usize,
-};
-
 /// The drop target owns the drag, hover activation deadline and overlay. The
 /// terminal uses DragSession instead of browser DragEvent/DataTransfer. It
 /// supplies the pointer for drag-image projection, the window overlay document
@@ -316,7 +302,28 @@ pub const EditorDropTarget = struct {
     /// Retained drop-zone rectangle on the window overlay surface.
     drop_preview: ?*ui.Node = null,
     tab_selection_anchor: ?struct { pane: *GroupPane, tab: *Tab } = null,
-    last_tab_click: ?TabClick = null,
+    last_tab_click: ?tab_bar.TabClick = null,
+
+    pub fn tabDrag(self: *EditorDropTarget) tab_bar.TabDrag {
+        return .{
+            .context = self,
+            .last_click = &self.last_tab_click,
+            .select = struct {
+                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab, index: usize, mods: ui.Modifiers) !void {
+                    const owner: *EditorDropTarget = @ptrCast(@alignCast(context));
+                    try owner.selectTabForDrag(pane, tab, index, mods);
+                }
+            }.run,
+            .arm = struct {
+                fn run(context: *anyopaque, pane: *GroupPane, tab: ?*Tab, sample: ui.MouseEvent) void {
+                    const owner: *EditorDropTarget = @ptrCast(@alignCast(context));
+                    owner.editor_drag.arm(.{ .pane = pane, .tab = tab }, sample);
+                }
+            }.run,
+            .activate_index = self.host.activate_index,
+            .activate_context = self.host.context,
+        };
+    }
 
     pub const Host = struct {
         context: *anyopaque,
@@ -407,10 +414,8 @@ pub const EditorDropTarget = struct {
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;
         if (!pane.isEmpty() and pane.tabs_visible and mouse.y == pane.rect.y.snap()) {
-            if (pane.title_action_hit) |hit| {
-                if (mouse.x >= hit.start and mouse.x < hit.end) return null;
-            }
-            return .{ .tabs = .{ .pane = pane, .index = tab_bar.hitAt(pane.hits.items, mouse.x) } };
+            const location = tab_bar.dropLocation(pane, mouse.x, mouse.y) orelse return null;
+            return .{ .tabs = .{ .pane = pane, .index = location.index, .insertion = location.insertion } };
         }
         return .{ .pane = pane };
     }
@@ -606,7 +611,7 @@ pub const EditorDropTarget = struct {
                 if (!canTransferTabs(source, tabs, strip.pane, copy)) return;
                 self.drag_tab_drop = .{
                     .pane = strip.pane,
-                    .index = tab_bar.dropIndexAt(strip.pane.hits.items, event.mouse.x, strip.pane.tabs.items.len),
+                    .index = strip.insertion,
                 };
                 if (strip.index) |index| {
                     if (strip.pane.tabAtIndex(self.allocator, index)) |tab| {

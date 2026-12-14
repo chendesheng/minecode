@@ -31,6 +31,7 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 const languages = @import("../../../../editor/common/languages.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const views = @import("../../../common/views.zig");
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const outline_service_mod = @import("../../../services/outline/browser/outlineService.zig");
@@ -580,6 +581,7 @@ pub const OutlinePane = struct {
             .width = width,
             .height = height,
             .content_height = total,
+            .handle_mouse_wheel = false,
             .initial_scroll = @min(ui.cell.snap(viewport.scroll_top), total),
             .scrollbar = false,
             .background = background_color,
@@ -641,6 +643,7 @@ pub const OutlinePane = struct {
         if (width == 0 or height == 0) return;
         const paint = rowColors(self.theme, details.selected, details.focused_selection, details.hovered);
         const row = try doc.createElement(.div);
+        try dom_list.setRowIndex(row, top);
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -713,6 +716,7 @@ pub const OutlinePane = struct {
         const sticky = view.stickyScrollNodes();
         if (sticky.len == 0 or content_width == 0 or height == 0) return;
         const overlay = try doc.createElement(.div);
+        overlay.setPointerEvents(false);
         try overlay.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -762,6 +766,20 @@ pub const OutlinePane = struct {
             theme.color("list.warningForeground", .{ 204, 167, 0 })
         else
             ui.Color{ .r = 204, .g = 167, .b = 0 };
+    }
+
+    pub fn handleBodyKey(self: *OutlinePane, event: *ui.KeyEvent) !bool {
+        return self.handleKey(event);
+    }
+
+    pub fn onBodyMouse(self: *OutlinePane, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
+        return self.handleMouse(event, rect);
+    }
+
+    pub fn bodyPointer(self: *OutlinePane, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+        _ = event;
+        _ = rect;
+        return if (self.hasHoveredRow()) .pointer else .default;
     }
 
     pub fn handleKey(self: *OutlinePane, event: *const ui.KeyEvent) !bool {

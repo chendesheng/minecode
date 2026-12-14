@@ -29,6 +29,7 @@ const Menu = @import("../../../../platform/contextview/browser/contextMenuServic
 
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const history = @import("../common/history.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
@@ -1145,6 +1146,20 @@ pub const SCMHistoryViewPane = struct {
         _ = try self.handleKey(&.{ .key = operation.key() });
     }
 
+    pub fn handleBodyKey(self: *SCMHistoryViewPane, event: *ui.KeyEvent) !bool {
+        return self.handleKey(event);
+    }
+
+    pub fn onBodyMouse(self: *SCMHistoryViewPane, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
+        return self.handleMouse(event, rect);
+    }
+
+    pub fn bodyPointer(self: *SCMHistoryViewPane, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+        _ = event;
+        _ = rect;
+        return self.pointerAt();
+    }
+
     pub fn handleKey(self: *SCMHistoryViewPane, event: *const ui.KeyEvent) !bool {
         switch (event.key) {
             .up => self.moveSelection(-1),
@@ -1230,7 +1245,6 @@ pub const SCMHistoryViewPane = struct {
         const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
-        const row_index = event.y - y + self.scroll;
         if (event.kind == .wheel) {
             if (event.delta_y < 0) {
                 self.scroll = self.scroll -| @as(usize, @intCast(-event.delta_y));
@@ -1252,6 +1266,10 @@ pub const SCMHistoryViewPane = struct {
             if (event.kind == .move) self.clearHover();
             return false;
         }
+        const row_index = if (event.target == null) event.y - y + self.scroll else dom_list.getItemIndexFromEventTarget(event) orelse {
+            if (event.kind == .move) self.clearHover();
+            return false;
+        };
         const over_action = if (self.actionStart(row_index, list_width)) |start|
             col >= start and col < start + css.inline_action_width
         else
@@ -1518,6 +1536,7 @@ pub const SCMHistoryViewPane = struct {
                     .width = width,
                     .height = height,
                     .content_height = total,
+                    .handle_mouse_wheel = false,
                     .initial_scroll = @min(self.scroll, total),
                     .scrollbar = true,
                     .round_thumb = true,
@@ -1530,6 +1549,7 @@ pub const SCMHistoryViewPane = struct {
                 var row_index = self.scroll;
                 while (row_index < end) : (row_index += 1) {
                     const row_node = try doc.createElement(.div);
+                    try dom_list.setRowIndex(row_node, row_index);
                     try row_node.setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = 0 },

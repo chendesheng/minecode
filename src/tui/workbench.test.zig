@@ -17,7 +17,6 @@ const cursorCell = @import("workbench.zig").cursorCell;
 const shell = @import("workbenchWindow.zig");
 const Focus = shell.Focus;
 const GroupPane = shell.GroupPane;
-const TabKeyResult = shell.TabKeyResult;
 const Workbench = shell.TerminalWorkbench;
 const DropZone = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig").Zone;
 const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
@@ -757,10 +756,10 @@ test "Workbench: opens two files, switches tabs and closes them" {
     try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
 
     const ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expectEqual(TabKeyResult.handled, try terminal_workbench.handleTabKey(workbench, &ctrl_w));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
-    try std.testing.expectEqual(TabKeyResult.handled, try terminal_workbench.handleTabKey(workbench, &ctrl_w));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 }
 
@@ -786,7 +785,7 @@ test "Workbench: ownsEditor follows tab ownership across close" {
 
     try workbench.activeTab().?.ensureControllers();
     const ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expectEqual(TabKeyResult.handled, try terminal_workbench.handleTabKey(workbench, &ctrl_w));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     // `closed` is only compared, never dereferenced: the tab close freed it.
     try std.testing.expect(!ownsEditor(workbench, closed));
@@ -1769,6 +1768,49 @@ test "Workbench: dragging a tab into a pane moves it there" {
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 1), workbench.part.group_views.items.len);
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+}
+
+test "Workbench: focused DOM tabs navigate, retain focus across redraw and open their menu" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const a = try seedFile(allocator, io, &tmp, "a.txt", "alpha");
+    defer allocator.free(a);
+    const b = try seedFile(allocator, io, &tmp, "b.txt", "beta");
+    defer allocator.free(b);
+    const window = try TestWindow.init(allocator, io, &.{ a, b }, 80, 10);
+    defer window.deinit();
+    const workbench = window.workbench;
+    try workbench.activateIndex(0);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const pane = workbench.part.group_views.items[0];
+    const root = pane.tab_dom_root.?;
+    const doc = root.ownerDocument();
+    var child = root.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        const index = node.getAttribute("data-tab") orelse continue;
+        if (std.mem.eql(u8, index, "0")) {
+            _ = node.focus();
+            break;
+        }
+    } else return error.MissingTab;
+    var right = ui.KeyEvent{ .key = .right };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expectEqual(pane.tabAtIndex(allocator, 1), pane.activeTab());
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqualStrings("1", doc.focusedElement().?.getAttribute("data-tab").?);
+    var edge = ui.KeyEvent{ .key = .right };
+    try std.testing.expect(!workbench.dispatchFocusedDomKey(&edge));
+    var home = ui.KeyEvent{ .key = .home };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&home));
+    try std.testing.expectEqual(pane.tabAtIndex(allocator, 0), pane.activeTab());
+    var menu = ui.KeyEvent{ .key = .f10, .mods = .{ .shift = true } };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&menu));
+    try std.testing.expect(workbench.context_menu_service.current != null);
 }
 
 test "Workbench: dragging over a tab strip previews the insertion and reorders on drop" {
@@ -3085,6 +3127,23 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &tab_up));
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
     try std.testing.expectEqual(Focus.output, workbench.focus);
+
+    // Moving DOM focus across the action bar does not activate the tab
+    // until Enter. Redrawing a hovered label must preserve that focus.
+    try renderFrame(workbench, &out.writer);
+    _ = workbench.panel_part.title_nodes.items[1].node.focus();
+    var right = ui.KeyEvent{ .key = .right };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
+    workbench.panel_part.setHovered(DEBUG_CONTAINER_ID);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(workbench.panel_part.title_nodes.items[2].node, workbench.ui_window.document().focusedElement().?);
+    var activate = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&activate));
+    try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
+    try std.testing.expectEqual(Focus.repl, workbench.focus);
+    try workbench.commands.execute("workbench.debug.action.toggleRepl");
+    try std.testing.expect(!workbench.geometry().panelShown());
 
     // Return to the Debug Console for the keyboard assertions.
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
@@ -6718,6 +6777,18 @@ test "Workbench: EOL and language pickers update the editor" {
     );
 }
 
+test "workbench: unhandled keydown bubbles from a child to the window keybinding listener" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 70, 14);
+    defer window.deinit();
+    const workbench = window.workbench;
+    _ = try workbench.ensureGlobalService();
+    const doc = workbench.ui_window.document();
+    const child = try doc.root.?.appendChild(try doc.createElement(.div));
+    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(!child.dispatchEvent(&ctrl_p));
+    try std.testing.expect(workbench.isQuickAccessOpen());
+}
+
 test "workbench: global shortcuts dispatch through the keybinding registry" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -7624,7 +7695,7 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try workbench.activeTab().?.editor.insertText("x");
 
     var ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expectEqual(TabKeyResult.handled, try terminal_workbench.handleTabKey(workbench, &ctrl_w));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
     try std.testing.expect(workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 
@@ -8317,7 +8388,7 @@ test "Workbench: new terminal creates one tab and hover does not act" {
 
     const title_y = panel.y.snap();
     var plus_x = panel.x.snap();
-    while (view.hitTest(service, panel, panel_part_mod.titleContentEnd(&workbench.panel_part, panel), panel_part_mod.titleActionsStart(&workbench.panel_part, panel), plus_x, title_y) != .new_terminal) : (plus_x += 1) {
+    while (view.hitTest(service, plus_x, title_y) != .new_terminal) : (plus_x += 1) {
         if (plus_x >= panel.right().snap()) return error.TestUnexpectedResult;
     }
     var move = ui.MouseEvent{ .kind = .move, .x = plus_x, .y = title_y };
@@ -8329,7 +8400,8 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = plus_x, .y = title_y };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &click));
+    _ = try workbench.ui_window.dispatchMouseAt(&click);
+    try std.testing.expect(click.default_prevented);
     try std.testing.expectEqual(@as(usize, 2), workbench.terminalCount());
     // Both terminals resize when the second instance reveals the side list.
     const with_tabs = view.layoutForService(panel, service);
@@ -10666,11 +10738,11 @@ test "Workbench: panel positions, alignment and orthogonal sash sizes follow Lay
     try std.testing.expectEqual(rects.editor.floatH(), rects.panel.floatH());
     const x = rects.panel.x.snap();
     const y = rects.panel.y.snap() + 4;
-    try std.testing.expectEqual(@import("../vs/workbench/browser/layout.zig").WorkbenchGrid.Sash.panel, terminal_workbench.workbenchSashAt(wb, x, y).?);
-    try std.testing.expectEqual(ui.Pointer.ew_resize, terminal_workbench.workbenchSashPointer(wb, .panel));
-    try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
-    try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .move, .button = .left, .x = x - 3, .y = y }));
-    try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .up, .button = .left, .x = x - 3, .y = y }));
+    try std.testing.expectEqual(@import("../vs/workbench/browser/layout.zig").WorkbenchGrid.Sash.panel, wb.layout.workbench_grid.sashes.target(try wb.ui_window.elementFromPoint(x, y)).?);
+    try std.testing.expectEqual(ui.Pointer.ew_resize, (try wb.ui_window.pointerAt(x, y)).?);
+    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
+    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .move, .button = .left, .x = x - 3, .y = y }));
+    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .up, .button = .left, .x = x - 3, .y = y }));
     try std.testing.expectEqual(@as(f64, 27), wb.geometry().workbenchGridLayout().panel.floatW());
     try wb.commands.execute("workbench.action.positionPanelLeft");
     rects = wb.geometry().workbenchGridLayout();
@@ -10910,9 +10982,12 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
 
     const divider = first.right().snap();
     const y = first.y.snap();
+    const initial_capture_count = workbench.ui_window.document().active_capture_listeners;
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .down, .button = .left, .x = divider, .y = y }));
+    try std.testing.expectEqual(initial_capture_count + 1, workbench.ui_window.document().active_capture_listeners);
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .move, .button = .left, .x = divider + 5, .y = y }));
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .up, .button = .left, .x = divider + 5, .y = y }));
+    try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
     try std.testing.expect(service.at(0).?.cols > first.w.snap());
     try std.testing.expect(service.at(1).?.cols < second.w.snap());
 
@@ -10925,6 +11000,18 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     try service.group.joinInstances(&.{ first_instance, second_instance });
     try std.testing.expectEqual(@as(usize, 1), service.group.groupCount());
     try std.testing.expectEqual(first_instance, service.active().?);
+
+    // Hiding a split terminal during a drag must release the window even
+    // if no further mouse-up arrives.
+    workbench.layoutAll();
+    const split_x = service.group.paneRect(layout.terminal, 0).right().snap();
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = split_x, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&press);
+    try std.testing.expect(view.capture != null);
+    workbench.hidePanel();
+    try std.testing.expect(view.capture == null);
+    try std.testing.expect(workbench.ui_window.document().pointer_capture == null);
+    try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
 }
 
 test "terminal host flushes final output and fires one exit before removing panel and editor instances" {
@@ -11127,11 +11214,14 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
         const editor_split = workbench.part.root.kind.split;
         const editor_sash_x = editor_split.first.rect.right().snap();
         const sidebar_sash_x = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1;
+        const initial_capture_count = workbench.ui_window.document().active_capture_listeners;
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = editor_sash_x, .y = 3, .button = .left }));
+        try std.testing.expectEqual(initial_capture_count + 1, workbench.ui_window.document().active_capture_listeners);
         terminal_workbench.beginMousePointer(workbench);
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = sidebar_sash_x, .y = 3 }));
         try std.testing.expect(editor_split.first.rect.right().snap() < editor_sash_x);
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = sidebar_sash_x, .y = 3, .button = .left }));
+        try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
         try workbench.group_actions.joinAllGroups();
 
         try workbench.layout.setPartHidden(true, .sidebar);
@@ -11301,17 +11391,22 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     const divider = ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w) + before;
     try std.testing.expect(workbench.layout.isVisible(.sidebar));
 
-    const down = ui.MouseEvent{ .kind = .down, .x = divider, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &down));
+    const doc = workbench.ui_window.document();
+    const captures = doc.active_capture_listeners;
+    var down = ui.MouseEvent{ .kind = .down, .x = divider, .y = 2, .button = .left };
+    _ = try workbench.ui_window.dispatchMouseAt(&down);
+    try std.testing.expectEqualStrings("separator", down.target.?.getAttribute("role").?);
+    try std.testing.expectEqual(captures + 1, doc.active_capture_listeners);
     try std.testing.expectEqual(WorkbenchGrid.Sash.sidebar, workbench.layout.workbench_grid.activeSash().?);
 
-    const move = ui.MouseEvent{ .kind = .move, .x = divider + 4, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &move));
+    var move = ui.MouseEvent{ .kind = .move, .x = divider + 4, .y = 2, .button = .left };
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
     try std.testing.expectEqual(before + 4, workbench.layout.size(.sidebar));
 
-    const up = ui.MouseEvent{ .kind = .up, .x = divider + 4, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &up));
+    var up = ui.MouseEvent{ .kind = .up, .x = divider + 4, .y = 2, .button = .left };
+    _ = try workbench.ui_window.dispatchMouseAt(&up);
     try std.testing.expect(workbench.layout.workbench_grid.activeSash() == null);
+    try std.testing.expectEqual(captures, doc.active_capture_listeners);
 
     // The editor minimum, not a fraction of the window, stops the sash.
     const far = ui.MouseEvent{ .kind = .down, .x = ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w) + workbench.layout.size(.sidebar), .y = 2, .button = .left };
@@ -12528,11 +12623,10 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     // Navigation keys are TUI-specific (Alt-Up/Alt-Down).
     const before_change = tab.diff.?.widget.current_change;
     const next_key = ui.KeyEvent{ .key = .down, .mods = .{ .alt = true } };
-    const result = try terminal_workbench.handleTabKey(workbench, &next_key);
-    try std.testing.expectEqual(TabKeyResult.handled, result);
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &next_key));
     try std.testing.expect(tab.diff.?.widget.current_change != before_change);
     const previous_key = ui.KeyEvent{ .key = .up, .mods = .{ .alt = true } };
-    try std.testing.expectEqual(TabKeyResult.handled, try terminal_workbench.handleTabKey(workbench, &previous_key));
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &previous_key));
     try std.testing.expectEqual(before_change, tab.diff.?.widget.current_change);
 
     // A comparison edits the same working resource and forwards dirty state;
@@ -14559,6 +14653,27 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     try wb.commands.execute("refactorPreview.discard");
     try std.testing.expect(!pane.hasInput());
     try std.testing.expect(probe.failure == null and !probe.result.?.is_applied);
+
+    // A button activates on a matching release, even if the view redraws
+    // between the two events. Moving from Apply to Discard cancels the click.
+    probe = .{};
+    _ = try wb.bulk_edit_api.apply(.{ .edits = &edits }, .{ .show_preview = true }, .{ .context = &probe, .complete = Probe.complete });
+    try renderFrame(wb, &frame.writer);
+    const body = pane.body.element.?.boundingRect();
+    var button: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = body.x.snap() + 2, .y = body.bottom().snap() - 1 };
+    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try std.testing.expect(pane.hasInput());
+    button.x = body.x.snap() + 11;
+    button.kind = .up;
+    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try std.testing.expect(pane.hasInput());
+    button.kind = .down;
+    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try renderFrame(wb, &frame.writer);
+    button.kind = .up;
+    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try std.testing.expect(!pane.hasInput());
+    try std.testing.expect(probe.failure == null and !probe.result.?.is_applied);
 }
 
 test "Diff editor commands: workspace text and file edit groups share real model undo and redo" {
@@ -15439,7 +15554,7 @@ test "Workbench: panel title menu follows maximization and alignment context eve
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = ui.cell.snap(wb.geometry().panelRect().y) };
     try std.testing.expectEqualStrings("Maximize Panel", wb.panel_part.titleActionTooltip(maximize_id).?);
     // The title action must win over the panel sash in the compact border mode.
-    try std.testing.expect(terminal_workbench.workbenchSashAt(wb, click.x, click.y) == null);
+    try std.testing.expect(wb.layout.workbench_grid.sashes.target(try wb.ui_window.elementFromPoint(click.x, click.y)) == null);
     try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &click));
     try std.testing.expect(wb.layout.isPanelMaximized());
     try std.testing.expectEqualStrings("Restore Panel", wb.panel_part.titleActionTooltip(maximize_id).?);

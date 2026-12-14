@@ -627,8 +627,13 @@ paths (scroll, flush, and rows removed or ejected by `ViewLinesDeleted` /
 `ViewLinesInserted`, including wrapped injected text) invoke the retained DOM
 and box disposal hook. Detached runs keep their document-owned text and paint
 styles after the line renderer releases its buffers. Text runs share interned `PaintStyle` objects
-(the CSS-class analogue); `Element.pointer_events` is the hit-testing
-`pointer-events` analogue for transparent layout containers.
+(the CSS-class analogue). The inherited `Style.pointer_events` property
+supports `.none` and `.auto`. Both the hit grid and reverse paint walk skip
+transparent elements and their text. A descendant with an explicit `.auto`
+can receive events through a transparent ancestor. This lets a tab drag image
+paint over the real tabs without intercepting drag targets. SVG shape-specific
+hit tests are outside the cell renderer. The separate `Node.setPointerEvents`
+switch skips only the local box of a transparent layout container.
 
 ### 5.3 Why the tree
 
@@ -1370,9 +1375,19 @@ TUI resolution: nodes built on the `ui` tree express their shape in `Style`
 (editor content `.text`, input boxes `.text`, links/buttons/list rows/status
 entries `.pointer`, sashes `.ew_resize`/`.ns_resize`, editor drags
 `.grabbing`, `.copy` or `.no_drop`).
-Direct-painted chrome that remains (sashes, empty-view placeholders, the tab
-drag image) has no style tree; the workbench maps its existing hit-test
-results to the same shapes in its mouse handlers. Activity bar, editor tabs,
+
+Workbench, editor-group and sidebar dividers use sash elements. A shared
+cell edge can span two hit columns or rows. The sidebar width limits select
+directional cursor classes. During a drag, window listeners capture motion
+and release on the document root, even outside the viewport. The terminal
+reports a single mouse stream. `setPointerCapture`, `hasPointerCapture` and
+`releasePointerCapture` therefore use one implicit pointer, without touch
+IDs, pointer lock or separate got/lost capture events. Mouse-up and detaching
+a captured subtree clear the target override. `elementFromPoint` still
+returns the element underneath for drop feedback. The owning part disposes
+its listeners on release, cancellation and teardown.
+
+Activity bar, editor tabs,
 breadcrumbs, breadcrumb picker, terminal tabs, notifications, quick pick,
 dialogs and views are DOM nodes and declare their own pointers. The sash cursors come from the hand-ported `sash_css.zig`
 sheet, which also styles the find widget's resize node. For sidebar and editor
@@ -1381,7 +1396,13 @@ hovered or grabbed. `app.zig` resets the shape to `default` before routing each
 mouse move and calls `Workbench.updateMousePointer` for the pane
 under the pointer (`Tab.pointerAt` covers the editor, Markdown preview,
 image pane and diff widget). A side preview occupies a regular editor group.
-Its divider is painted and hit-tested by the editor grid.
+The editor grid positions its divider and the UI box tree hit-tests it.
+
+A native keydown starts at the focused element. A forwarded key can also
+target a specific element through `Node.dispatchEvent`. Both paths use
+capture, target and bubble listeners. Synthetic dispatch returns false when
+canceled and skips keyboard defaults such as moving focus on Tab or copying
+a selection. A forwarded shortcut therefore cannot run those defaults twice.
 
 No capability probe is added: OSC 22 is out-of-band, has no layout or cell
 payload, and terminals that do not implement it ignore the sequence. The

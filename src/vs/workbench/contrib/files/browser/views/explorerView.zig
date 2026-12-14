@@ -18,6 +18,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
+const dom_list = @import("../../../../../base/browser/ui/list/listView.zig");
 const explorer = @import("../../common/explorerModel.zig");
 const workspace_context = @import("../../../../services/workspaces/common/workspaceContextService.zig");
 const configuration_mod = @import("../../../../services/configuration/browser/configurationService.zig");
@@ -443,6 +444,28 @@ pub const Sidebar = struct {
         self.tree.setFocus(self.list_focus.focused);
     }
 
+    pub fn handleBodyKey(self: *Sidebar, event: *ui.KeyEvent) !bool {
+        switch (try self.handleKey(event)) {
+            .open => |path| {
+                if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{}, .active);
+                return true;
+            },
+            .handled => return true,
+            .none => return false,
+        }
+    }
+
+    pub fn onBodyMouse(self: *Sidebar, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
+        _ = rect;
+        return self.handleBodyMouse(event);
+    }
+
+    pub fn bodyPointer(self: *Sidebar, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+        _ = event;
+        _ = rect;
+        return if (self.hasHoveredRow()) .pointer else .default;
+    }
+
     pub fn handleKey(self: *Sidebar, event: *const ui.KeyEvent) !Action {
         // While the sticky widget owns the focus, upstream's
         // `list.stickyScroll*` commands take priority over the Explorer's own
@@ -485,6 +508,24 @@ pub const Sidebar = struct {
         return .none;
     }
 
+    /// ExplorerView's tree open listener. A single press can select a
+    /// folder or a sticky row without producing an editor open request.
+    pub fn handleBodyMouse(self: *Sidebar, event: *const ui.MouseEvent) !bool {
+        if (event.kind == .down and (event.button == .left or event.button == .none)) {
+            if (try self.handleClickInternal(event.x, event.y, event.target)) |path| {
+                if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{
+                    .pinned = false,
+                    .preserve_focus = true,
+                }, .active);
+            }
+            return true;
+        }
+        return switch (event.kind) {
+            .move, .wheel => self.handleMouse(event),
+            else => false,
+        };
+    }
+
     /// Routes wheel and other pointer events to the ported tree viewport.
     pub fn handleMouse(self: *Sidebar, event: *const ui.MouseEvent) bool {
         return self.tree.handleMouse(event);
@@ -501,16 +542,16 @@ pub const Sidebar = struct {
     }
 
     pub fn handleClick(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y);
+        return self.handleClickInternal(x, y, null);
     }
 
     /// A single click in the Explorer opens a preview editor; Enter stays
     /// pinned. Tree toggling and selection behavior are unchanged.
     pub fn handleClickPreview(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y);
+        return self.handleClickInternal(x, y, null);
     }
 
-    fn handleClickInternal(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
+    fn handleClickInternal(self: *Sidebar, x: usize, y: usize, target: ?*ui.Node) !?[]const u8 {
         const rect = self.last_rect;
         const left = rect.x.snap();
         const top = rect.y.snap();
@@ -518,13 +559,14 @@ pub const Sidebar = struct {
         const height = rect.h.snap();
         if (x < left or x >= left + width or y < top + self.header_rows or y >= top + height) return null;
 
-        const sticky_hit = self.tree.stickyRowAt(x, y) != null;
         const event = ui.MouseEvent{
+            .target = target,
             .kind = .down,
             .x = x,
             .y = y,
             .button = .left,
         };
+        const sticky_hit = self.tree.tree.view.stickyRowForEvent(&event) != null;
         if (!self.tree.handleMouse(&event)) return null;
         if (sticky_hit) {
             // Upstream's sticky click selects/reveals the node; a click on its
@@ -539,11 +581,12 @@ pub const Sidebar = struct {
             return null;
         }
 
-        // Ignore clicks below the last rendered row.
-        const list_y = y - top - self.header_rows;
-        const position = self.tree.scrollTop() + @as(f64, @floatFromInt(list_y));
-        const index = self.tree.indexAt(position);
-        if (index < 0 or index >= @as(i64, @intCast(self.tree.count()))) return null;
+        if (target == null) {
+            // Coordinate-only callers do not have a DOM row to select.
+            const position = self.tree.scrollTop() + @as(f64, @floatFromInt(y - top - self.header_rows));
+            const index = self.tree.indexAt(position);
+            if (index < 0 or index >= @as(i64, @intCast(self.tree.count()))) return null;
+        }
 
         const node = self.tree.selectionNode() orelse return null;
         const item = node.element orelse return null;
@@ -780,6 +823,7 @@ pub const Sidebar = struct {
             .width = width,
             .height = rows,
             .content_height = total,
+            .handle_mouse_wheel = false,
             .initial_scroll = @min(scroll_top, total),
             .scrollbar = true,
             .background = background,
@@ -808,6 +852,7 @@ pub const Sidebar = struct {
         while (index < end) : (index += 1) {
             const row_data = self.tree.renderedRow(index) orelse continue;
             const row_node = try doc.createElement(.div);
+            try dom_list.setRowIndex(row_node, index);
             try row_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
@@ -832,6 +877,7 @@ pub const Sidebar = struct {
         const sticky = self.tree.tree.view.stickyScrollNodes();
         if (sticky.len > 0) {
             const overlay = try doc.createElement(.div);
+            overlay.setPointerEvents(false);
             try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
@@ -844,6 +890,9 @@ pub const Sidebar = struct {
                 const last = sticky_index + 1 == sticky.len;
                 _ = self.tree.stickyRenderedRow(sticky_index) orelse continue;
                 const row_node = try doc.createElement(.div);
+                try dom_list.setRowIndex(row_node, node.start_index);
+                var sticky_buf: [32]u8 = undefined;
+                try row_node.setAttribute("data-sticky-index", try std.fmt.bufPrint(&sticky_buf, "{d}", .{sticky_index}));
                 try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },

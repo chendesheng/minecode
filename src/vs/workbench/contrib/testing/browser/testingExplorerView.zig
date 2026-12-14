@@ -5,6 +5,7 @@
 // subtree inside a `ui.ScrollView` (`renderDomBody`). The cell renderer registered with the tree is unused.
 const std = @import("std");
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const types = @import("../common/testTypes.zig");
@@ -404,6 +405,7 @@ pub const TestingExplorerView = struct {
             .width = width,
             .height = height,
             .content_height = total,
+            .handle_mouse_wheel = false,
             .initial_scroll = @min(scroll_top, total),
             // The tree's cell path painted full-width rows and no bar; keep
             // that output and leave wheel handling with the shared tree.
@@ -436,6 +438,7 @@ pub const TestingExplorerView = struct {
         const sticky = view.stickyScrollNodes();
         if (sticky.len > 0) {
             const overlay = try doc.createElement(.div);
+            overlay.setPointerEvents(false);
             try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
@@ -497,6 +500,7 @@ pub const TestingExplorerView = struct {
         }
 
         const row = try doc.createElement(.div);
+        try dom_list.setRowIndex(row, @intFromFloat(@max(0, top)));
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },

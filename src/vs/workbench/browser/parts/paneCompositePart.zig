@@ -156,6 +156,14 @@ pub const PaneCompositePart = struct {
         _ = try parent.appendChild(node);
     }
 
+    /// The mounted composite owns keydown. Before its first focus event,
+    /// target its body. A focused child (e.g. a search field) takes priority.
+    pub fn dispatchKey(self: *const PaneCompositePart, event: *const ui.KeyEvent) bool {
+        const parent = self.activeContainer() orelse return false;
+        const target = if (parent.contains(parent.ownerDocument().focusedElement())) parent else parent.firstChild() orelse parent;
+        return @import("../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(target, event);
+    }
+
     pub fn activeContainer(self: *const PaneCompositePart) ?*ui.Node {
         return self.composite_containers.get(self.active_id orelse return null);
     }

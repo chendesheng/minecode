@@ -55,7 +55,6 @@ pub const BulkEditPane = struct {
     context_categories: ?contextkey.IContextKey = null,
     context_checked: ?contextkey.IContextKey = null,
     context_grouping: ?contextkey.IContextKey = null,
-    last_rect: ui.Rect = .{},
     /// The pane chrome (background, status/message and action row) is a DOM
     /// subtree alongside the tree body.
     body: ViewBody = .{},
@@ -248,7 +247,6 @@ pub const BulkEditPane = struct {
     /// span and the buttons row), paints it, then lets the converted tree
     /// paint its own body into the rows above the footer.
     pub fn render(self: *BulkEditPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
-        self.last_rect = rect;
         const height = rect.h.snap();
         const width = rect.w.snap();
         const x = rect.x.snap();
@@ -261,7 +259,13 @@ pub const BulkEditPane = struct {
         };
         const session = self.session orelse return;
         if (session.tree_view) |view| {
-            view.body.mount(self.body.element orelse return) catch return;
+            view.body.mountWithListener(self.body.element orelse return, .{
+                .context = self,
+                .mouse_down = onTreeMouse,
+                .mouse_up = onTreeMouse,
+                .mouse_move = onTreeMouse,
+                .wheel = onTreeMouse,
+            }) catch return;
             view.render(grid, ui.Rect.fromFloats(rect.floatX(), rect.floatY(), rect.floatW(), @max(0, rect.floatH() - 1)), focused, palette) catch |err| {
                 std.log.scoped(.bulk_edit).err("bulk edit tree render failed: {s}", .{@errorName(err)});
             };
@@ -285,8 +289,8 @@ pub const BulkEditPane = struct {
             if (session.tree_view == null) try appendTextSpan(doc, root, 0, 1, width -| 1, self.status, .{ .color = fg });
             const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
             const button_bg: ui.Color = if (palette) |colors| colors.color("button.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 };
-            try appendTextSpan(doc, root, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled });
-            try appendTextSpan(doc, root, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg });
+            try appendTextSpan(doc, root, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled, .button = .{ .pane = self, .apply = true } });
+            try appendTextSpan(doc, root, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg, .button = .{ .pane = self, .apply = false } });
         } else {
             try appendTextSpan(doc, root, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
         }
@@ -303,6 +307,19 @@ pub const BulkEditPane = struct {
         try self.services.context_menu.showContextMenu(menu, anchor);
     }
 
+    pub fn mount(self: *BulkEditPane, parent: *ui.Node) !void {
+        try self.body.mountWithListener(parent, .{ .context = self, .key_down = onKeyDown });
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *BulkEditPane = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented) return;
+        if (self.handleKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     pub fn handleKey(self: *BulkEditPane, event: *const ui.KeyEvent) bool {
         const session = self.session orelse return false;
         if (event.key == .f10 and event.mods.shift) {
@@ -315,25 +332,31 @@ pub const BulkEditPane = struct {
         }
         return if (session.tree_view) |value| value.handleKey(event) else false;
     }
-    pub fn handleMouse(self: *BulkEditPane, event: *const ui.MouseEvent) bool {
-        const session = self.session orelse return false;
+    fn onTreeMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *BulkEditPane = @ptrCast(@alignCast(context.?));
+        const session = self.session orelse return;
+        const tree_view = session.tree_view orelse return;
         if (event.kind == .down and event.button == .right) {
-            if (session.tree_view) |value| {
-                if (value.selectElementAt(event.x, event.y)) self.showContextMenu(.mouse(event)) catch {};
-            }
-            return true;
-        }
-        const footer = ui.cell.snap(self.last_rect.floatY() + self.last_rect.floatH()) -| 1;
-        if (event.y == footer and event.kind == .down and event.button == .left) {
-            const relative = event.x -| self.last_rect.x.snap();
-            if (relative >= 1 and relative < 8) self.accept() catch {} else if (relative >= 10 and relative < 19) self.discard();
-            return true;
-        }
-        return if (session.tree_view) |value| value.handleMouse(event) else false;
+            if (tree_view.selectElementAt(event)) self.showContextMenu(.mouse(event)) catch {};
+        } else if (!tree_view.handleMouse(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    fn onButtonClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *BulkEditPane = @ptrCast(@alignCast(context.?));
+        const button = event.current_target.?;
+        event.preventDefault();
+        event.stopPropagation();
+        if (button.isDisabled()) return;
+        if (std.mem.eql(u8, button.getAttribute("id").?, "refactorPreview.apply")) {
+            self.accept() catch {};
+        } else self.discard();
     }
 };
 
 const TextOptions = struct {
+    button: ?struct { pane: *BulkEditPane, apply: bool } = null,
     color: ui.Color,
     background: ?ui.Color = null,
     dim: bool = false,
@@ -349,9 +372,15 @@ fn appendTextSpan(
     options: TextOptions,
 ) !void {
     if (width == 0 or text.len == 0) return;
-    const span = try doc.createElement(.span);
+    const span = try doc.createElement(if (options.button != null) .button else .span);
+    if (options.button) |button| {
+        try span.setAttribute("id", if (button.apply) "refactorPreview.apply" else "refactorPreview.discard");
+        try span.setDisabled(options.dim);
+        try span.addEventListener(.{ .context = button.pane, .click = BulkEditPane.onButtonClick });
+    }
     try span.setStyle(.{
         .position = .absolute,
+        .pointer = if (options.button != null and !options.dim) .pointer else null,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
         .width = .{ .cells = @floatFromInt(width) },

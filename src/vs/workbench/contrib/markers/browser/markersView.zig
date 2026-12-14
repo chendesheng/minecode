@@ -11,6 +11,7 @@ const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamp
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const Allocator = std.mem.Allocator;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const markers = @import("../../../../platform/markers/common/markers.zig");
@@ -351,6 +352,32 @@ pub const MarkersView = struct {
         return .{ .start = start, .length = length };
     }
 
+    pub fn mount(self: *MarkersView, parent: *ui.Node) !void {
+        try self.body.mountWithListener(parent, .{
+            .context = self,
+            .key_down = onKeyDown,
+            .mouse_down = onMouse,
+            .wheel = onMouse,
+        });
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *MarkersView = @ptrCast(@alignCast(context.?));
+        if (self.handleMouse(event, event.current_target.?.boundingRect(), .{ .show_header = false }) catch false) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *MarkersView = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented) return;
+        if (self.handleKey(event) catch false) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     pub fn handleKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
         const host = self.host orelse return false;
         switch (event.key) {
@@ -426,7 +453,7 @@ pub const MarkersView = struct {
         const visible_index = event.y - list_top;
         if (visible_index >= list_height) return false;
         self.updateScroll(list_height);
-        const row_index = self.scroll + visible_index;
+        const row_index = if (event.target != null) dom_list.getItemIndexFromEventTarget(event) orelse return false else self.scroll + visible_index;
         if (row_index >= self.rowCount()) return false;
         const row = self.rowsSlice()[row_index];
         const marker_index = switch (row.kind) {
@@ -529,6 +556,7 @@ pub const MarkersView = struct {
                 .width = width,
                 .height = list_height,
                 .content_height = self.rowCount(),
+                .handle_mouse_wheel = false,
                 .initial_scroll = @min(self.scroll, self.rowCount()),
                 .scrollbar = false,
                 .background = null,
@@ -549,6 +577,7 @@ pub const MarkersView = struct {
                 const row_fg = if (selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
 
                 const row = try doc.createElement(.div);
+                try dom_list.setRowIndex(row, source);
                 try row.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },

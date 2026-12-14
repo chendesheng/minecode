@@ -134,6 +134,7 @@ test "breadcrumb picker: parent directory stops at the root" {
 // ---------------------------------------------------------------------------
 
 const ui = @import("ui");
+const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_view_mod = @import("../../../../base/browser/ui/list/listView.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
@@ -512,7 +513,7 @@ pub const FilePicker = struct {
             if (top >= @as(f64, @floatFromInt(inner_height))) break;
             if (top + 1 <= 0) continue;
             const row_top = ui.cell.snap(view.range_map.positionAt(@intCast(index)));
-            try self.buildRow(doc, content, node, row_top, inner_width, .{
+            try self.buildRow(doc, content, node, index, row_top, inner_width, .{
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
@@ -525,6 +526,7 @@ pub const FilePicker = struct {
         doc: *ui.Document,
         frame: *ui.Node,
         node: *const FileTree.Node,
+        index: usize,
         row_top: usize,
         inner_width: usize,
         state: RowState,
@@ -532,6 +534,7 @@ pub const FilePicker = struct {
         const item = node.element orelse return;
         const colors = rowColors(self.theme, state.selected, state.hovered);
         const row = try doc.createElement(.div);
+        try dom_list.setRowIndex(row, index);
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -605,7 +608,7 @@ pub const FilePicker = struct {
             if (event.kind == .down or event.kind == .click) self.close();
             return true;
         }
-        const index = widget.indexAt(event.x, event.y);
+        const index = widget.eventIndex(event);
         _ = self.tree.handleMouse(event);
         if (event.kind == .down and event.button == .left) {
             if (index) |row| {
@@ -824,7 +827,7 @@ pub const OutlinePicker = struct {
             if (top >= @as(f64, @floatFromInt(inner_height))) break;
             if (top + 1 <= 0) continue;
             const row_top = ui.cell.snap(view.range_map.positionAt(@intCast(index)));
-            try self.buildRow(doc, content, node, row_top, inner_width, .{
+            try self.buildRow(doc, content, node, index, row_top, inner_width, .{
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
@@ -837,6 +840,7 @@ pub const OutlinePicker = struct {
         doc: *ui.Document,
         frame: *ui.Node,
         node: *const OutlineTree.Node,
+        index: usize,
         row_top: usize,
         inner_width: usize,
         state: RowState,
@@ -844,6 +848,7 @@ pub const OutlinePicker = struct {
         const item = node.element orelse return;
         const colors = rowColors(self.theme, state.selected, state.hovered);
         const row = try doc.createElement(.div);
+        try dom_list.setRowIndex(row, index);
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -931,7 +936,7 @@ pub const OutlinePicker = struct {
             if (event.kind == .down or event.kind == .click) self.close();
             return true;
         }
-        const index = widget.indexAt(event.x, event.y);
+        const index = widget.eventIndex(event);
         _ = self.tree.handleMouse(event);
         if (event.kind == .down and event.button == .left) {
             if (index) |row| {
@@ -1096,8 +1101,46 @@ pub const Picker = struct {
     /// so a hidden one hides its retained frame instead of leaving stale cells
     /// in the overlay document.
     pub fn renderDom(self: *Picker, parent: *ui.Node, cell_borders: bool) !void {
+        const previous = self.root();
         if (self.file) |picker| try picker.renderDom(parent, cell_borders);
         if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
+        const node = self.root() orelse return;
+        if (previous != node) try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .click = onMouse });
+    }
+
+    fn root(self: *Picker) ?*ui.Node {
+        if (self.file) |picker| if (picker.isVisible()) return picker.rootNode();
+        if (self.outline) |picker| if (picker.isVisible()) return picker.rootNode();
+        return null;
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *Picker = @ptrCast(@alignCast(ctx.?));
+        if (self.handleKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *Picker = @ptrCast(@alignCast(ctx.?));
+        if (self.handleMouse(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    pub fn dispatchKey(self: *Picker, key: *const ui.KeyEvent) bool {
+        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(self.root() orelse return false, key);
+    }
+
+    pub fn dispatchMouse(self: *Picker, sample: *const ui.MouseEvent) void {
+        const node = self.root() orelse return;
+        const doc = node.ownerDocument();
+        const window = doc.defaultView() orelse return;
+        const hit = window.elementFromPoint(sample.x, sample.y) catch null;
+        var event = sample.*;
+        doc.dispatchMouse(if (node.contains(hit)) hit.? else node, &event);
     }
 
     pub fn handleKey(self: *Picker, event: *const ui.KeyEvent) bool {

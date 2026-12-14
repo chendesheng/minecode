@@ -46,6 +46,7 @@ test "workbench css: registers the part and search sheets" {
     try std.testing.expectEqual(ui.Display.flex, header.display.?);
     const drop = doc.classStyle(@backingInt(editor_drop_target.Class.editor_drop_overlay)).?;
     try std.testing.expectEqual(10000, drop.z_index.?);
+    try std.testing.expect(drop.pointer_events.? == .none);
     const part_style = doc.classStyle(@backingInt(part.Class.part)).?;
     try std.testing.expectEqual(ui.Overflow.hidden, part_style.overflow.?);
     const editor_group_style = doc.classStyle(@backingInt(editor_group.Class.editor_group_container)).?;

@@ -12,7 +12,8 @@
 //! text bypasses keybinding dispatch.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const input = @import("ui").input;
+const ui = @import("ui");
+const input = ui.input;
 const keyboard_event = @import("../../../../base/browser/keyboardEvent.zig");
 const platform = @import("../../../../base/common/platform.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
@@ -70,6 +71,7 @@ pub const KeybindingService = struct {
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
     last_command: ?[]const u8 = null,
+    window_target: ?*ui.Node = null,
 
     pub fn init(allocator: Allocator, rules: []const registry_module.IKeybindingRule, executor: abstract_mod.CommandExecutor) !*KeybindingService {
         return initWithOptions(allocator, .{ .rules = rules, .executor = executor });
@@ -152,7 +154,37 @@ pub const KeybindingService = struct {
         return self;
     }
 
+    /// Port of _registerKeyListeners. The document root is the terminal
+    /// window. There is no keyup event in the terminal input protocol.
+    pub fn registerKeyListeners(self: *KeybindingService, root: *ui.Node) !void {
+        if (self.window_target == root) return;
+        try root.addEventListener(.{ .context = self, .key_down = onKeyDown });
+        self.unregisterKeyListeners();
+        self.window_target = root.retain();
+    }
+
+    fn unregisterKeyListeners(self: *KeybindingService) void {
+        const root = self.window_target orelse return;
+        _ = root.removeEventListener(.{ .context = self, .key_down = onKeyDown });
+        root.release();
+        self.window_target = null;
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *KeybindingService = @ptrCast(@alignCast(ctx.?));
+        if (!event.default_prevented and self.dispatch(event.*)) event.preventDefault();
+    }
+
+    /// Keys forwarded by native controls have already visited their target.
+    /// Deliver them to the window without re-running the control or its defaults.
+    pub fn dispatchWindow(self: *KeybindingService, key: ui.KeyEvent) bool {
+        const root = self.window_target orelse return self.dispatch(key);
+        var event = key;
+        return !root.dispatchEvent(&event);
+    }
+
     pub fn deinit(self: *KeybindingService) void {
+        self.unregisterKeyListeners();
         self.service.deinit();
         self.resolver.deinit();
         for (self.items.items) |item| {

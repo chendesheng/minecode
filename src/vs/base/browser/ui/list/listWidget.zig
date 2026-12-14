@@ -160,6 +160,14 @@ pub const ListWidget = struct {
 
     /// Wheel scrolls the viewport independently of selection. A left click
     /// selects the row under the pointer. Coordinates are viewport cells.
+    pub fn eventIndex(self: *const ListWidget, event: *const ui.MouseEvent) ?usize {
+        // Non-DOM callers (including standalone list model tests) supply
+        // coordinates only. A dispatched event never selects through a gap.
+        if (event.target == null) return self.indexAt(event.x, event.y);
+        const index = list_view_mod.getItemIndexFromEventTarget(event) orelse return null;
+        return if (index < self.view.count()) index else null;
+    }
+
     pub fn handleMouse(self: *ListWidget, event: *const ui.MouseEvent) bool {
         const rect = self.last_rect;
         const x = rect.x.snap();
@@ -175,7 +183,7 @@ pub const ListWidget = struct {
         }
 
         if (event.kind == .move) {
-            self.view.hovered = self.indexAt(event.x, event.y);
+            self.view.hovered = self.eventIndex(event);
             return true;
         }
 
@@ -187,7 +195,8 @@ pub const ListWidget = struct {
             },
             .down => {
                 if (event.button != .left) return false;
-                if (self.indexAt(event.x, event.y)) |index| self.setSelection(index);
+                const index = self.eventIndex(event) orelse return event.target == null;
+                self.setSelection(index);
                 return true;
             },
             else => return false,

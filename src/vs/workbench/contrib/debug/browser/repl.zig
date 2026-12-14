@@ -90,6 +90,19 @@ pub const Repl = struct {
     /// A focused read-only editor consumes text input without changing the
     /// model. Return false for workbench chords and Escape so their bindings
     /// and the terminal's escape-to-editor convention still work.
+    pub fn mount(self: *Repl, parent: *ui.Node) !void {
+        try self.body.mountWithListener(parent, .{ .context = self, .key_down = onKeyDown });
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *Repl = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented) return;
+        if (self.handleKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     pub fn handleKey(_: *Repl, event: *const ui.KeyEvent) bool {
         if (event.mods.ctrl or event.mods.alt) return false;
         if (event.key == .escape) return false;

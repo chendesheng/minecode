@@ -31,6 +31,109 @@ const TestPane = struct {
     }
 };
 
+test "ViewPaneContainer: mounted body events and sash capture follow the DOM across redraw" {
+    const dom_list = @import("../../../../../base/browser/ui/list/listView.zig");
+    const Probe = struct {
+        moves: usize = 0,
+        wheels: usize = 0,
+        wheel_index: ?usize = null,
+        fn mount(_: *anyopaque, parent: *ui.Node) !void {
+            if (parent.firstChild() != null) return;
+            const child = try parent.appendChild(try parent.ownerDocument().createElement(.div));
+            child.setFocusable(true);
+            try dom_list.setRowIndex(child, 42);
+            const label = try child.appendChild(try parent.ownerDocument().createElement(.span));
+            label.setFocusable(true);
+            _ = try label.appendText("row");
+        }
+        fn mouse(context: *anyopaque, event: *const ui.MouseEvent, _: ui.Rect) !bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (event.kind == .move) self.moves += 1;
+            if (event.kind == .wheel) {
+                self.wheel_index = dom_list.getItemIndexFromEventTarget(event);
+                self.wheels += 1;
+            }
+            return true;
+        }
+        fn render(_: *anyopaque, _: ui.Rect, _: bool) !void {}
+        fn actions(_: *anyopaque) []const views.TitleAction {
+            return &.{};
+        }
+    };
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "scm", .title = "Source Control", .icon = "" });
+    defer model.deinit();
+    var first: Probe = .{};
+    var second: Probe = .{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "changes", .title = "Changes", .context = &first, .mount = Probe.mount, .render_body = Probe.render, .handle_key = TestPane.key, .handle_mouse = Probe.mouse, .title_actions = Probe.actions },
+        .{ .id = "graph", .title = "Graph", .context = &second, .mount = Probe.mount, .render_body = Probe.render, .handle_key = TestPane.key, .handle_mouse = Probe.mouse, .title_actions = Probe.actions },
+    };
+    for (panes, 0..) |pane, index| try model.addView(.{ .id = pane.id, .name = pane.title, .order = @intCast(index), .weight = 40 });
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 12 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 12);
+    try container.create(root);
+    container.setVisible(true);
+    try container.render(null, rect, true, null);
+    const graph_y = container.bodyRect("graph").?.y.snap();
+    const child = (try window.elementFromPoint(1, graph_y)).?;
+    _ = child.focus();
+    try testing.expectEqualStrings("graph", model.activeView().?);
+    var wheel: ui.MouseEvent = .{ .kind = .wheel, .x = 1, .y = graph_y, .delta_y = 1 };
+    _ = try window.dispatchMouseAt(&wheel);
+    try testing.expectEqual(@as(usize, 1), second.wheels);
+    try testing.expectEqual(@as(usize, 0), first.wheels);
+    try testing.expectEqual(@as(?usize, 42), second.wheel_index);
+
+    const captures = doc.active_capture_listeners;
+    var header: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 2, .y = container.sections.items[0].header_rect.y.snap() };
+    _ = try window.dispatchMouseAt(&header);
+    try testing.expectEqual(captures + 1, doc.active_capture_listeners);
+    try container.render(null, rect, true, null);
+    var release_header: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = header.x, .y = header.y };
+    _ = try window.dispatchMouseAt(&release_header);
+    try testing.expectEqual(captures, doc.active_capture_listeners);
+    try testing.expect(model.isCollapsed("changes"));
+    _ = doc.dispatchKey(.right, .{});
+    try testing.expect(!model.isCollapsed("changes"));
+    try container.render(null, rect, true, null);
+    const sash_y = container.sashes.items[0].rect.y.snap();
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 1, .y = sash_y };
+    _ = try window.dispatchMouseAt(&press);
+    try testing.expect(container.sash_dragging != null);
+    try testing.expectEqual(captures + 1, doc.active_capture_listeners);
+    try container.render(null, rect, true, null);
+    var move: ui.MouseEvent = .{ .kind = .move, .x = 1, .y = graph_y };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expectEqual(@as(usize, 0), second.moves);
+    var release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 1, .y = graph_y };
+    _ = try window.dispatchMouseAt(&release);
+    try testing.expect(container.sash_dragging == null);
+    try testing.expectEqual(captures, doc.active_capture_listeners);
+    try container.render(null, rect, true, null);
+    try testing.expect(container.sashes.items[0].rect.y.snap() > sash_y);
+    press.y = container.sashes.items[0].rect.y.snap();
+    _ = try window.dispatchMouseAt(&press);
+    try testing.expect(container.sash_dragging != null);
+    model.removeView("graph");
+    container.removePane("graph");
+    try testing.expectEqual(captures, doc.active_capture_listeners);
+    try testing.expect(container.sash_dragging == null);
+    try container.render(null, rect, true, null);
+    _ = try window.dispatchMouseAt(&wheel);
+    try testing.expectEqual(@as(usize, 1), second.wheels);
+    try testing.expectEqual(@as(usize, 1), first.wheels);
+}
+
 test "ViewPaneContainer: splits rows by weight and collapses to a header" {
     const allocator = testing.allocator;
     var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "scm", .title = "Source Control", .icon = "" });
