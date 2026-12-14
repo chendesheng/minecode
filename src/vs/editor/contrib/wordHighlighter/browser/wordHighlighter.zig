@@ -956,19 +956,6 @@ pub const WordHighlighterContribution = struct {
 
     pub const dispose = deinit;
 
-    pub fn getOrCreate(editor: *Editor, host: WordHighlighterHost, settings: WordHighlighterSettings) !*WordHighlighterContribution {
-        if (editor.getContribution(WordHighlighterContribution)) |self| {
-            self.applyConfiguration(settings);
-            self.bindHost(host);
-            return self;
-        }
-        const self = try init(editor.allocator, editor, host, settings);
-        errdefer self.deinit();
-        self.native_model_sink = true;
-        try editor.registerOwnedContribution(WordHighlighterContribution, self, deinit);
-        return self;
-    }
-
     fn createWordHighlighterIfPossible(self: *WordHighlighterContribution) !void {
         const model = self.editor.getModel() orelse return;
         if (model.isTooLargeForTokenization() or std.mem.eql(u8, model.uri().scheme, "accessible-view")) return;

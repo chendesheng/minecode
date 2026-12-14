@@ -630,8 +630,12 @@ test "WordHighlighterContribution: retains model decorations only while another 
             shared.deinit();
             a.destroy(shared);
         }
-        const contribution = try WordHighlighterContribution.getOrCreate(editor, capture.host(), .{});
-        const other = if (second_has_highlighter) try WordHighlighterContribution.getOrCreate(shared, second_capture.host(), .{}) else null;
+        const contribution = editor.getContribution(WordHighlighterContribution) orelse return error.MissingWordHighlighter;
+        contribution.applyConfiguration(.{});
+        contribution.bindHost(capture.host());
+        const other = shared.getContribution(WordHighlighterContribution);
+        try std.testing.expectEqual(second_has_highlighter, other != null);
+        if (other) |shared_highlighter| shared_highlighter.bindHost(second_capture.host());
         contribution.trigger();
         try std.testing.expectEqual(3, try countModelHighlights(document.model));
         if (other) |other_contribution| try std.testing.expect(other_contribution.saveViewState());
@@ -673,8 +677,12 @@ test "WordHighlighterContribution: single and multiple model providers run again
     left.attachLanguageServices(&features, null, null);
     right.attachLanguageServices(&features, null, null);
     registry.focused = left;
-    const source = try WordHighlighterContribution.getOrCreate(left, left_capture.host(), .{});
-    const recipient = try WordHighlighterContribution.getOrCreate(right, right_capture.host(), .{});
+    const source = left.getContribution(WordHighlighterContribution) orelse return error.MissingWordHighlighter;
+    source.applyConfiguration(.{});
+    source.bindHost(left_capture.host());
+    const recipient = right.getContribution(WordHighlighterContribution) orelse return error.MissingWordHighlighter;
+    recipient.applyConfiguration(.{});
+    recipient.bindHost(right_capture.host());
     var calls: std.ArrayList([]const u8) = .empty;
     defer calls.deinit(a);
     var semantic: HighlightProvider = .{ .name = "semantic", .calls = &calls, .answer = &.{ first_highlight, second_highlight } };
@@ -725,7 +733,9 @@ test "WordHighlighterContribution: cancels in-flight merged results on setting a
     defer lower.dispose();
     const higher = try features.document_highlight_provider.register(.{ .language = "plaintext" }, fast.interface(false));
     defer higher.dispose();
-    const contribution = try WordHighlighterContribution.getOrCreate(editor, capture.host(), .{ .merge_providers = true });
+    const contribution = editor.getContribution(WordHighlighterContribution) orelse return error.MissingWordHighlighter;
+    contribution.applyConfiguration(.{ .merge_providers = true });
+    contribution.bindHost(capture.host());
     contribution.trigger();
     try std.testing.expect(slow.callback != null);
     contribution.applyConfiguration(.{});

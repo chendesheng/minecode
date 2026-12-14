@@ -14,10 +14,6 @@ const time = @import("../../../../base/common/timeCompat.zig");
 /// id. The terminal keeps the same shape without naming contribution types:
 /// each entry owns the parsed JSON value in an arena.
 pub const State = struct {
-    pub const folding_id = "editor.contrib.folding";
-    pub const find_id = "editor.contrib.findController";
-    pub const word_highlighter_id = "editor.contrib.wordHighlighter";
-
     const Entry = struct {
         arena: std.heap.ArenaAllocator,
         value: std.json.Value,
@@ -43,9 +39,10 @@ pub const State = struct {
     pub fn setJson(self: *State, allocator: std.mem.Allocator, id: []const u8, json: []const u8) !void {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
-        const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{});
-        self.remove(allocator, id);
-        try self.entries.put(allocator, id, .{ .arena = arena, .value = value });
+        const key = try arena.allocator().dupe(u8, id);
+        const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{ .allocate = .alloc_always });
+        self.remove(allocator, key);
+        try self.entries.put(allocator, key, .{ .arena = arena, .value = value });
     }
 
     pub fn remove(self: *State, allocator: std.mem.Allocator, id: []const u8) void {
@@ -80,19 +77,11 @@ pub const State = struct {
                 .object_end => break,
                 else => return error.UnexpectedToken,
             };
-            const known = std.mem.eql(u8, name, folding_id) or
-                std.mem.eql(u8, name, find_id) or
-                std.mem.eql(u8, name, word_highlighter_id);
-            if (!known) {
-                var scratch = std.heap.ArenaAllocator.init(allocator);
-                defer scratch.deinit();
-                _ = try std.json.Value.jsonParse(scratch.allocator(), source, options);
-                continue;
-            }
-            const key = if (std.mem.eql(u8, name, folding_id)) folding_id else if (std.mem.eql(u8, name, find_id)) find_id else word_highlighter_id;
             var arena = std.heap.ArenaAllocator.init(allocator);
             errdefer arena.deinit();
+            const key = try arena.allocator().dupe(u8, name);
             const value = try std.json.Value.jsonParse(arena.allocator(), source, options);
+            state.remove(allocator, key);
             try state.entries.put(allocator, key, .{ .arena = arena, .value = value });
         }
         return state;
@@ -383,19 +372,29 @@ test "CodeEditorContributions: upstream instantiation phases and model-bound fac
     try std.testing.expect(!queue.dispatch(time.milliTimestamp(std.testing.io)));
 }
 
+test "contribution ownership preserves view state for arbitrary contribution ids" {
+    const allocator = std.testing.allocator;
+    const json = "{\"test.custom\":{\"active\":true}}";
+    const parsed = try std.json.parseFromSlice(State, allocator, json, .{});
+    defer parsed.deinit();
+    const encoded = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
+    defer allocator.free(encoded);
+    try std.testing.expectEqualStrings(json, encoded);
+}
+
 test "contributions: state memento serializes as a keyed object" {
     const allocator = std.testing.allocator;
     const json = "{\"editor.contrib.findController\":{\"widgetViewZoneVisible\":true,\"scrollTop\":3},\"editor.contrib.wordHighlighter\":false}";
     const parsed = try std.json.parseFromSlice(State, allocator, json, .{});
     defer parsed.deinit();
     const FindState = struct { widgetViewZoneVisible: bool, scrollTop: usize };
-    const find_json = (try parsed.value.getJson(allocator, State.find_id)) orelse return error.MissingFindState;
+    const find_json = (try parsed.value.getJson(allocator, "editor.contrib.findController")) orelse return error.MissingFindState;
     defer allocator.free(find_json);
     const find = try std.json.parseFromSlice(FindState, allocator, find_json, .{});
     defer find.deinit();
     try std.testing.expect(find.value.widgetViewZoneVisible);
     try std.testing.expectEqual(@as(usize, 3), find.value.scrollTop);
-    const word_json = (try parsed.value.getJson(allocator, State.word_highlighter_id)) orelse return error.MissingWordState;
+    const word_json = (try parsed.value.getJson(allocator, "editor.contrib.wordHighlighter")) orelse return error.MissingWordState;
     defer allocator.free(word_json);
     const word = try std.json.parseFromSlice(bool, allocator, word_json, .{});
     defer word.deinit();

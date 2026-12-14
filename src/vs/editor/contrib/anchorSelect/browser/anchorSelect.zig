@@ -34,14 +34,6 @@ pub const SelectionAnchorController = struct {
     anchor: ?Position = null,
     model_listener: ?usize = null,
 
-    pub fn getOrCreate(editor: *Editor) !*SelectionAnchorController {
-        if (editor.getContribution(SelectionAnchorController)) |self| return self;
-        const self = try create(editor);
-        errdefer self.dispose();
-        try editor.registerOwnedContribution(SelectionAnchorController, self, dispose);
-        return self;
-    }
-
     pub fn create(editor: *Editor) !*SelectionAnchorController {
         const self = try editor.allocator.create(SelectionAnchorController);
         errdefer editor.allocator.destroy(self);
@@ -142,7 +134,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 allocator.destroy(editor);
             }
             try editor.setCursorPosition(Position.init(1, 3));
-            const controller = try SelectionAnchorController.getOrCreate(editor);
+            const controller = editor.getContribution(SelectionAnchorController) orelse return error.MissingSelectionAnchorController;
             controller.setSelectionAnchor();
             try std.testing.expect(controller.decorationRange() != null);
             try std.testing.expectEqual(@as(usize, 3), controller.decorationRange().?.column);

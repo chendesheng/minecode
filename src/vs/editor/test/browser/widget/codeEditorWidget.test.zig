@@ -238,7 +238,7 @@ test "CodeEditorWidget: owned Find contribution survives model changes and resta
         editor.deinit();
         a.destroy(editor);
     }
-    const find = try FindController.getOrCreate(editor);
+    const find = editor.getContribution(FindController).?;
     const widget = find.widget();
     find.setSeedSearchStringFromSelection(.never);
     try find.open(false);
@@ -252,7 +252,7 @@ test "CodeEditorWidget: owned Find contribution survives model changes and resta
     try std.testing.expectEqualStrings("alpha", find.state.search_string);
     try std.testing.expectEqual(@as(usize, 0), find.state.matches_count);
     try editor.setModel(second);
-    try std.testing.expectEqual(find, try FindController.getOrCreate(editor));
+    try std.testing.expectEqual(find, editor.getContribution(FindController).?);
     try std.testing.expectEqual(widget, find.widget());
     try std.testing.expectEqual(find.model, widget.model.?);
     try std.testing.expectEqual(@as(usize, 3), find.state.matches_count);
@@ -282,12 +282,13 @@ test "CodeEditorWidget: word highlighter contribution and view state survive mod
         a.destroy(editor);
     }
     const host: @import("../../../contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterHost = .{ .context = editor, .has_text_focus = Host.focus, .set_decorations = Host.set, .request_frame = Host.frame };
-    const word = try Word.getOrCreate(editor, host, .{});
+    const word = editor.getContribution(Word) orelse return error.MissingWordHighlighter;
+    word.bindHost(host);
     word.trigger();
     try std.testing.expect(word.saveViewState());
     var state = try editor.saveViewState(a);
     defer state.deinit(a);
-    const word_json = (try state.contributionsState.getJson(a, @import("../../../browser/widget/codeEditor/codeEditorContributions.zig").State.word_highlighter_id)) orelse return error.MissingWordState;
+    const word_json = (try state.contributionsState.getJson(a, Word.ID)) orelse return error.MissingWordState;
     defer a.free(word_json);
     const word_state = try std.json.parseFromSlice(bool, a, word_json, .{});
     defer word_state.deinit();
@@ -297,7 +298,8 @@ test "CodeEditorWidget: word highlighter contribution and view state survive mod
     try std.testing.expectEqual(word, editor.getContribution(Word).?);
     try std.testing.expect(word.word_highlighter == null);
     try editor.setModel(second);
-    try std.testing.expectEqual(word, try Word.getOrCreate(editor, host, .{}));
+    try std.testing.expectEqual(word, editor.getContribution(Word).?);
+    word.bindHost(host);
     try std.testing.expectEqual(second.model, word.word_highlighter.?.model);
     try editor.restoreViewState(state);
     _ = word.onTick(std.math.maxInt(i64));

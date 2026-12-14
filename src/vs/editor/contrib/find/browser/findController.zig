@@ -152,17 +152,6 @@ pub const FindController = struct {
         if (self.mounted_view != null) self.setTheme(@import("findWidget.zig").resolveTheme(theme));
     }
 
-    /// The widget owns the contribution; the model-bound search and its
-    /// decorations follow the model change events. Native view adapters only
-    /// mount and unmount the retained FindWidget.
-    pub fn getOrCreate(editor: *Editor) !*FindController {
-        if (editor.getContribution(FindController)) |find| return find;
-        const self = try init(editor.allocator, editor, .{ .context = editor, .set = setModelDecorations });
-        errdefer self.deinit();
-        try editor.registerOwnedContribution(FindController, self, deinit);
-        return self;
-    }
-
     fn setModelDecorations(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {
         const editor: *Editor = @ptrCast(@alignCast(context orelse return));
         const model = editor.getModel() orelse return;

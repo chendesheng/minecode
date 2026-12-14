@@ -2478,7 +2478,7 @@ pub fn Tests(comptime View: type) type {
             var saved = try editor.saveViewState(a);
             defer saved.deinit(a);
             {
-                const json = (try saved.contributionsState.getJson(testing.allocator, @import("../../../browser/widget/codeEditor/codeEditorContributions.zig").State.folding_id)) orelse return error.MissingFoldingState;
+                const json = (try saved.contributionsState.getJson(testing.allocator, @import("../../../contrib/folding/browser/folding.zig").FoldingController.ID)) orelse return error.MissingFoldingState;
                 defer testing.allocator.free(json);
                 const parsed = try std.json.parseFromSlice(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, testing.allocator, json, .{});
                 defer parsed.deinit();

@@ -201,8 +201,7 @@ pub const FileLifecycle = document_mod.FileLifecycle;
 pub const EditorDocument = document_mod.EditorDocument;
 pub const LoadedText = document_mod.LoadedText;
 
-/// The serializable CodeEditorWidget view state. The contribution map is
-/// typed for the currently implemented stateful editor contributions.
+/// The serializable CodeEditorWidget view state, keyed by contribution id.
 pub const ICodeEditorViewState = struct {
     cursorState: []editor_common.ICursorState,
     viewState: editor_common.IViewState,
