@@ -1,5 +1,9 @@
 # Workbench port audit
 
+See the [contribution ownership audit](workbench-contribution-ownership.md)
+for the per-feature comparison with the pinned VS Code registrations,
+including startup phases, service and editor lifetimes, and disposal.
+
 The reference is `vscode/src/vs/workbench/browser/workbench.ts` at
 `e31c2e52`. It composes services and parts. The portable Zig Workbench now occupies that path. The native window and
 terminal event loop live in src/tui; the native window still has remaining
