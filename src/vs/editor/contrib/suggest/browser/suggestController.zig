@@ -429,9 +429,9 @@ pub const SuggestController = struct {
             }
         }
         if (isCtrlSpace(event)) {
-            if (!self.model.isOpen() and !host.has_editor_focus(host.context)) return false;
+            if (!self.widget.isVisible() and !host.has_editor_focus(host.context)) return false;
             host.focus_editor(host.context);
-            if (self.model.isOpen()) {
+            if (self.widget.isVisible()) {
                 self.widget.toggleDetails();
             } else {
                 try self.triggerSuggest(now_ms);
@@ -516,7 +516,7 @@ pub const SuggestController = struct {
     }
 
     pub fn triggerSuggest(self: *SuggestController, now_ms: i64) !void {
-        if (!self.model_attached or self.editor.isReadOnly() or self.model.isOpen()) return;
+        if (!self.model_attached or self.editor.isReadOnly()) return;
         self.syncOptions();
         self.host.?.focus_editor(self.host.?.context);
         _ = try self.model.triggerExplicit(now_ms);

@@ -314,12 +314,18 @@ pub fn Tests(comptime ViewType: type) type {
                 }
             };
             var deferred = Deferred{};
-            const providers = [_]completion.CompletionItemProvider{deferred.interface()};
+            var providers = [_]completion.CompletionItemProvider{deferred.interface()};
+            providers[0].trigger_characters = &.{"\""};
             var harness = makeHarness(editor);
             const controller = try makeController(allocator, editor, &harness, &providers);
             defer controller.deinit();
-            _ = try controller.model.triggerExplicit(0);
-            _ = try controller.onTick(10);
+            // Ctrl+Space before the automatic request shows a widget must
+            // invoke all providers instead of toggling the hidden details.
+            try std.testing.expect(try controller.onTypedCharacter('"', 0));
+            try std.testing.expect(controller.model.isLoading());
+            var invoke = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(try controller.handleKey(&invoke, 10));
+            try std.testing.expectEqual(.explicit, controller.model.trigger);
             // A provider with a deferred request does not contribute immediate
             // items; the list opens when the request completes.
             try std.testing.expectEqual(@as(usize, 0), controller.model.completionModel().?.count());

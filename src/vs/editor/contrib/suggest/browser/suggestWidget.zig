@@ -222,10 +222,16 @@ pub const SuggestWidget = struct {
         return "editor.contrib.suggestWidget";
     }
 
+    // SuggestContext.Visible is set by _show, not when a request starts.
+    pub fn isVisible(self: *const SuggestWidget) bool {
+        return self.anchor != null and (self.suggestionCount() > 0 or self.loading or
+            (self.model.isExplicitEmpty() and !self.model.isLoading()));
+    }
+
     fn getPosition(context: *anyopaque) ?browser.IContentWidgetPosition {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        const anchor = self.anchor orelse return null;
-        if (self.suggestionCount() == 0 and !self.loading and (!self.model.isExplicitEmpty() or self.model.isLoading())) return null;
+        if (!self.isVisible()) return null;
+        const anchor = self.anchor.?;
         const row = self.host.visible_row_of(self.host.context, anchor) orelse return null;
         const below = row + height(context) + 1 <= self.host.text_height(self.host.context);
         return .{ .position = anchor, .preference = if (below) &.{ .below, .above } else &.{ .above, .below } };
