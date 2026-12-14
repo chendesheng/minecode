@@ -397,7 +397,7 @@ diff navigation and Markdown preview updates in a real terminal.
 
 ### 6. Capture panel drag images inside the UI library
 
-- [ ] Keep `PanelPart`'s delegated title listeners. Moving focus along the
+- [x] Keep `PanelPart`'s delegated title listeners. Moving focus along the
   bar must leave the active composite unchanged until activation. Resolve
   the source tab from its nested label or badge. The drag can outlive the
   pressed node, so never retain a borrowed event target after dispatch.

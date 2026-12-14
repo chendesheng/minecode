@@ -1231,6 +1231,65 @@ test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
     try std.testing.expect(window.grid().borderSetAt(problems_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) == null);
 }
 
+test "panelPart: title focus navigation activates only on keyboard activation" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    var part = PanelPart.init(allocator);
+    defer part.deinit();
+    try part.base.create(doc.root.?);
+    try addFourPanelTabs(&part);
+    part.visible = true;
+    _ = try part.openPaneComposite("workbench.panel.markers");
+    const Location = @import("../../../common/views.zig").ViewContainerLocation;
+    const Service = struct {
+        part: *PanelPart,
+        fn open(context: *anyopaque, id: []const u8, _: Location, _: bool) anyerror!bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.part.openPaneComposite(id);
+        }
+        fn active(_: *anyopaque, _: Location) ?pane.PaneCompositeDescriptor {
+            return null;
+        }
+        fn lastActive(_: *anyopaque, _: Location) ?[]const u8 {
+            return null;
+        }
+        fn restoreLastActive(_: *anyopaque, _: Location, _: ?[]const u8) void {}
+        fn visibleIds(_: *anyopaque, _: Location, a: std.mem.Allocator) anyerror![][]const u8 {
+            return a.alloc([]const u8, 0);
+        }
+        fn hideActive(_: *anyopaque, _: Location) anyerror!void {}
+    };
+    var service: Service = .{ .part = &part };
+    part.panes = .{
+        .context = &service,
+        .allocator = allocator,
+        .open_composite = Service.open,
+        .active_composite = Service.active,
+        .last_active_id = Service.lastActive,
+        .restore_last_active_id = Service.restoreLastActive,
+        .visible_ids = Service.visibleIds,
+        .hide_active = Service.hideActive,
+    };
+
+    const rect = ui.Rect.fromFloats(0, 0, 100, 2);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintFrame();
+    const markers_tab = part.title_nodes.items[0].node;
+    const output_tab = part.title_nodes.items[1].node;
+    try std.testing.expect(markers_tab.focus());
+    try std.testing.expectEqual(@as(?*ui.Node, markers_tab), doc.focusedElement());
+
+    _ = doc.dispatchKey(.right, .{});
+    try std.testing.expectEqual(@as(?*ui.Node, output_tab), doc.focusedElement());
+    try std.testing.expectEqualStrings("workbench.panel.markers", part.activePaneComposite().?.id);
+
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqualStrings("workbench.panel.output", part.activePaneComposite().?.id);
+}
+
 test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     const allocator = std.testing.allocator;
     var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
