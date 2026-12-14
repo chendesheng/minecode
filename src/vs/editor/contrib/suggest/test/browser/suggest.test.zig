@@ -972,9 +972,13 @@ pub fn Tests(comptime ViewType: type) type {
                 .provide_completion_items = Provider.provide,
                 .request_resolve_completion_item = Provider.resolve,
             }};
+            var registry = @import("../../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider).init(allocator);
+            defer registry.deinit();
             var harness = makeHarness(editor);
             const controller = try makeController(allocator, editor, &harness, &providers);
             defer controller.deinit();
+            const first = try registry.register(.{ .language = "*" }, providers[0]);
+            try controller.model.setRegistry(&registry);
             try controller.triggerSuggest(0);
             try std.testing.expect(provider.pending != null);
             controller.selectSuggestion(1, false);
@@ -990,6 +994,20 @@ pub fn Tests(comptime ViewType: type) type {
             controller.cancel();
             try std.testing.expectEqual(@as(usize, 1), provider.released);
             try std.testing.expectEqual(@as(usize, 1), provider.cancelled);
+
+            // The extension host unregisters providers before releasing its RPC
+            // proxy. The old list must be released before unregister returns.
+            try controller.triggerSuggest(1);
+            const second = try registry.register(.{ .language = "*" }, providers[0]);
+            try std.testing.expect(controller.model.isOpen());
+            try std.testing.expectEqual(2, provider.released);
+            first.dispose();
+            try std.testing.expect(controller.model.isOpen());
+            try std.testing.expectEqual(4, provider.released);
+            second.dispose();
+            try std.testing.expect(!controller.model.isOpen());
+            try std.testing.expectEqual(5, provider.released);
+            try std.testing.expect(provider.pending == null);
         }
 
         test "SuggestController: provider receives the typed trigger character" {

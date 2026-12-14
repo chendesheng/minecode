@@ -136,9 +136,9 @@ pub const SuggestController = struct {
         const commands = if (editor.contribution_services) |services| services.invokeFunction(commandHost, .{}) catch null else null;
         const registry = if (editor.language_features) |service| &service.completion_provider else null;
         self.host = viewHost(view, commands);
-        self.model.registry = registry;
         self.fallback_providers[0] = self.word_provider.interface();
         self.model.providers = if (registry == null) &self.fallback_providers else &.{};
+        try self.model.setRegistry(registry);
         if (self.mounted_view == null) {
             errdefer self.unbindHost();
             self.model.active_providers = self.model.providers;

@@ -73,11 +73,13 @@ const Session = struct {
     }
 };
 
+const CompletionRegistry = @import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider);
+
 pub const SuggestModel = struct {
     allocator: Allocator,
     editor: *Editor,
     providers: []const completion.CompletionItemProvider,
-    registry: ?*@import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider) = null,
+    registry: ?*CompletionRegistry = null,
     active_providers: []const completion.CompletionItemProvider = &.{},
     arena: std.heap.ArenaAllocator,
     completion: ?CompletionModel = null,
@@ -105,6 +107,7 @@ pub const SuggestModel = struct {
     listener: ?Listener = null,
     current_selection: Selection,
     cursor_listener: ?usize = null,
+    provider_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     content_listener: ?usize = null,
     language_listener: ?usize = null,
     type_listener: ?usize = null,
@@ -134,7 +137,7 @@ pub const SuggestModel = struct {
         allocator: Allocator,
         editor: *Editor,
         providers: []const completion.CompletionItemProvider,
-        registry: ?*@import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider),
+        registry: ?*CompletionRegistry,
     ) SuggestModel {
         return .{
             .allocator = allocator,
@@ -149,7 +152,42 @@ pub const SuggestModel = struct {
         };
     }
 
+    // A pooled terminal editor can receive language services after its view.
+    // Listen on the current completion registry for the model lifetime.
+    pub fn setRegistry(self: *SuggestModel, registry: ?*CompletionRegistry) !void {
+        if (self.registry == registry) return;
+        if (self.provider_listener) |sub| sub.dispose();
+        self.provider_listener = null;
+        self.registry = registry;
+        if (self.cursor_listener != null) {
+            try self.listenForProviderChanges();
+            try self.updateActiveSuggestSession();
+        }
+    }
+
+    fn listenForProviderChanges(self: *SuggestModel) !void {
+        if (self.registry) |registry| self.provider_listener = try registry.on_did_change.listenSignal(self, updateActiveSuggestSession);
+    }
+
+    fn updateActiveSuggestSession(self: *SuggestModel) !void {
+        if (!self.open) return;
+        // Trigger characters are read directly from the registry on each type.
+        // Discard lists and outstanding requests while the old provider lives.
+        if (!self.editor.hasModel() or self.registry == null or !self.registry.?.has(self.editor.model)) {
+            self.cancel();
+        } else {
+            // A retrigger preserves automatic invocation after punctuation,
+            // but no longer restricts providers to the original character.
+            const trigger = self.trigger;
+            self.cancel();
+            _ = try self.triggerNow(time_compat.milliTimestamp(self.editor.clockIo()), trigger, null);
+        }
+        self.notifyChanged();
+    }
+
     pub fn unregisterListeners(self: *SuggestModel) void {
+        if (self.provider_listener) |sub| sub.dispose();
+        self.provider_listener = null;
         if (self.cursor_listener) |id| self.editor.on_did_change_cursor_selection.unlisten(id);
         self.cursor_listener = null;
         if (self.type_listener) |id| self.editor.on_did_type.unlisten(id);
@@ -176,6 +214,7 @@ pub const SuggestModel = struct {
         self.content_listener = try self.editor.model.onDidChangeContentWithContextId(self, onModelContentChanged);
         self.language_listener = try self.editor.model.listenDidChangeLanguage(self, onLanguageChanged);
         self.type_listener = try self.editor.on_did_type.listen(self, onDidType);
+        try self.listenForProviderChanges();
         self.focus_handler = ViewEventHandler.init(self, .{ .onFocusChanged = onFocusChanged });
         self.editor.addViewEventHandler(&self.focus_handler);
         self.focus_handler_registered = true;
@@ -661,11 +700,7 @@ pub const SuggestModel = struct {
                 if (!provider.is_snippet_provider and !triggerCharIn(&.{provider}, ch)) continue;
             }
             const context = completion.CompletionContext{
-                .trigger_kind = switch (trigger) {
-                    .quick => .Invoke,
-                    .character => .TriggerCharacter,
-                    .explicit => .Invoke,
-                },
+                .trigger_kind = if (trigger_character != null) .TriggerCharacter else .Invoke,
                 .trigger_character = trigger_text,
             };
             if (provider.provide_completion_items_deferred) |deferred| {
