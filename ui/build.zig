@@ -126,6 +126,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    applyCodegen(bench_exe.root_module, strip, fast_dev);
     bench_exe.root_module.addImport("ui", ui);
     const run_bench = b.addRunArtifact(bench_exe);
     const bench_args = b.option(
@@ -197,6 +198,7 @@ pub fn build(b: *std.Build) void {
                 .optimize = optimize,
             }),
         });
+        applyCodegen(exe.root_module, strip, fast_dev);
         exe.root_module.addImport("ui", ui);
         if (std.mem.eql(u8, example.step, "example-markdown")) exe.root_module.addImport("markdown", markdown);
 
@@ -221,6 +223,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{.{ .name = "ui", .module = ui }},
         }) });
+        applyCodegen(example_tests.root_module, strip, fast_dev);
         if (comptime std.mem.eql(u8, name, "markdown")) example_tests.root_module.addImport("markdown", markdown);
         const run_example_tests = b.addRunArtifact(example_tests);
         b.step("test-" ++ name ++ "-example", "Test the " ++ name ++ " example layout").dependOn(&run_example_tests.step);
@@ -238,6 +241,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    applyCodegen(gallery_exe.root_module, strip, fast_dev);
     gallery_exe.root_module.addImport("ui", ui);
     gallery_exe.root_module.addImport("markdown", markdown);
     const run_gallery = b.addRunArtifact(gallery_exe);
@@ -245,5 +249,3 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&gallery_exe.step);
     check_step.dependOn(&gallery_exe.step);
 }
-
-
