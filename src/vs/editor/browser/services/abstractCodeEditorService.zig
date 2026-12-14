@@ -250,3 +250,41 @@ pub const TransientModelPropertyStore = struct {
         }
     }
 };
+
+// URI properties survive closing and reopening a model in this window.
+pub const ModelProperties = struct {
+    allocator: Allocator,
+    properties: std.StringHashMapUnmanaged(TransientPropertyValue) = .empty,
+
+    fn propertyKey(self: *@This(), resource: std.Uri, key: []const u8) ![]u8 {
+        const uri = try std_uri.resourceKey(self.allocator, resource);
+        defer self.allocator.free(uri);
+        return std.mem.concat(self.allocator, u8, &.{ uri, "\x00", key });
+    }
+    pub fn setModelProperty(self: *@This(), resource: std.Uri, key: []const u8, value: TransientPropertyValue) !void {
+        const k = try self.propertyKey(resource, key);
+        errdefer self.allocator.free(k);
+        const copy: TransientPropertyValue = if (value == .string) .{ .string = try self.allocator.dupe(u8, value.string) } else value;
+        errdefer if (copy == .string) self.allocator.free(copy.string);
+        const entry = try self.properties.getOrPut(self.allocator, k);
+        if (entry.found_existing) {
+            self.allocator.free(k);
+            if (entry.value_ptr.* == .string) self.allocator.free(entry.value_ptr.string);
+        }
+        entry.value_ptr.* = copy;
+    }
+    pub fn getModelProperty(self: *@This(), resource: std.Uri, key: []const u8) ?TransientPropertyValue {
+        if (self.properties.count() == 0) return null;
+        const k = self.propertyKey(resource, key) catch return null;
+        defer self.allocator.free(k);
+        return self.properties.get(k);
+    }
+    pub fn deinit(self: *@This()) void {
+        var it = self.properties.iterator();
+        while (it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            if (entry.value_ptr.* == .string) self.allocator.free(entry.value_ptr.string);
+        }
+        self.properties.deinit(self.allocator);
+    }
+};

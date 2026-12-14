@@ -30,3 +30,17 @@ type Alt+Q
 expect app() stopped
 launch edit.txt
 expect screen() "NewOriginalText"
+type Alt+Q
+expect app() stopped
+
+# Confirm removal of both Unicode line and paragraph separators.
+file unusual.txt "alpha\u2028beta\u2029gamma\n"
+launch unusual.txt --cols 130 --rows 35
+expect screen() "Detected unusual line terminators"
+type Enter
+expect-not screen() "Detected unusual line terminators"
+expect screen() "alphabetagamma"
+type Ctrl+S
+expect file("unusual.txt") equals "alphabetagamma\n"
+type Alt+Q
+expect app() stopped

@@ -2141,6 +2141,30 @@ test "CodeEditorWidget: placeholder, long line click, middle button and read-onl
     defer line.deinit();
     try std.testing.expectEqualStrings("abcdef", line.items);
 }
+test "CodeEditorWidget: unusual line terminators respect off, auto, read-only and undo" {
+    const a = std.testing.allocator;
+    const original = "a\u{2028}b\u{2029}c";
+    const editor = try editor_all.createFromText(a, std.testing.io, original, "separators.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    _ = editor.getContribution(@import("../../../contrib/unusualLineTerminators/browser/unusualLineTerminators.zig").UnusualLineTerminatorsDetector).?;
+    try editor.updateOption(.unusualLineTerminators, .off);
+    editor.setReadOnly(true);
+    try editor.updateOption(.unusualLineTerminators, .auto);
+    try std.testing.expect(editor.model.mightContainUnusualLineTerminators());
+    editor.setReadOnly(false);
+    try editor.updateOption(.unusualLineTerminators, .off);
+    try editor.updateOption(.unusualLineTerminators, .auto);
+    const cleaned = try editor.model.getValue(null, false);
+    defer cleaned.deinit();
+    try std.testing.expectEqualStrings("abc", cleaned.items);
+    try editor.undo();
+    const restored = try editor.model.getValue(null, false);
+    defer restored.deinit();
+    try std.testing.expectEqualStrings(original, restored.items);
+}
 test "CodeEditorWidget: drag and drop moves and copies a UTF-8 selection as one undo step" {
     const a = std.testing.allocator;
     for ([_]bool{ false, true }) |copy| {

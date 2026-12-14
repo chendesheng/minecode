@@ -52,9 +52,18 @@ pub const ICodeEditorService = struct {
     remove_decoration_type: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     set_decorations_by_type: ?*const fn (*anyopaque, *TextModel, []const u8, []const Range) anyerror!void = null,
     clear_editor_decorations: ?*const fn (*anyopaque) void = null,
+    set_model_property: ?*const fn (*anyopaque, std.Uri, []const u8, TransientPropertyValue) anyerror!void = null,
+    get_model_property: ?*const fn (*anyopaque, std.Uri, []const u8) ?TransientPropertyValue = null,
     set_transient_model_property: ?*const fn (*anyopaque, *TextModel, []const u8, TransientPropertyValue) anyerror!void = null,
     get_transient_model_property: ?*const fn (*anyopaque, *const TextModel, []const u8) ?TransientPropertyValue = null,
     on_did_change_transient_model_property: ?*Emitter(*TextModel) = null,
+
+    pub fn setModelProperty(self: ICodeEditorService, resource: std.Uri, key: []const u8, value: TransientPropertyValue) !void {
+        if (self.set_model_property) |set| try set(self.context, resource, key, value);
+    }
+    pub fn getModelProperty(self: ICodeEditorService, resource: std.Uri, key: []const u8) ?TransientPropertyValue {
+        return (self.get_model_property orelse return null)(self.context, resource, key);
+    }
 
     pub fn setTransientModelProperty(self: ICodeEditorService, model: *TextModel, key: []const u8, value: TransientPropertyValue) !void {
         if (self.set_transient_model_property) |set| try set(self.context, model, key, value);

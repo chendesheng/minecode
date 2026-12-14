@@ -20,14 +20,16 @@ pub const CodeEditorService = struct {
     editors: std.ArrayList(ICodeEditor) = .empty,
     diff_editors: std.ArrayList(IDiffEditor) = .empty,
     decorations: Registry,
+    model_properties: @import("../../../../editor/browser/services/abstractCodeEditorService.zig").ModelProperties,
     transient_properties: TransientStore,
     opening: ?struct { context: *anyopaque, open: *const fn (*anyopaque, service.OpenCodeEditorOptions) anyerror!void } = null,
 
     pub fn init(allocator: std.mem.Allocator, part: *EditorPart) CodeEditorService {
-        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator), .transient_properties = .init(allocator) };
+        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator), .model_properties = .{ .allocator = allocator }, .transient_properties = .init(allocator) };
     }
 
     pub fn deinit(self: *CodeEditorService) void {
+        self.model_properties.deinit();
         self.transient_properties.deinit();
         self.decorations.deinit();
         self.diff_editors.deinit(self.allocator);
@@ -51,10 +53,21 @@ pub const CodeEditorService = struct {
             .remove_decoration_type = removeDecorationType,
             .set_decorations_by_type = setDecorationsByType,
             .clear_editor_decorations = clearEditorDecorations,
+            .set_model_property = setModelProperty,
+            .get_model_property = getModelProperty,
             .set_transient_model_property = setTransientModelProperty,
             .get_transient_model_property = getTransientModelProperty,
             .on_did_change_transient_model_property = &self.transient_properties.on_did_change_transient_model_property,
         };
+    }
+
+    fn setModelProperty(context: *anyopaque, resource: std.Uri, key: []const u8, value: service.TransientPropertyValue) !void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        try self.model_properties.setModelProperty(resource, key, value);
+    }
+    fn getModelProperty(context: *anyopaque, resource: std.Uri, key: []const u8) ?service.TransientPropertyValue {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        return self.model_properties.getModelProperty(resource, key);
     }
 
     fn setTransientModelProperty(context: *anyopaque, model: *TextModel, key: []const u8, value: service.TransientPropertyValue) !void {
