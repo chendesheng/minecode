@@ -3387,6 +3387,18 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 
 ## Editor contributions
 
+The [ownership audit](editor-contribution-ownership.md) maps the pinned
+registrations to editor, model, view and action lifetimes and records gaps.
+The code editor collects descriptors before eager construction. It retains
+contributions across model changes and stores each contribution's view state
+under its own ID. View changes attach and detach native resources while the
+editor retains its controllers. The snippet controller requests suggestions
+when a choice becomes active. The terminal delivers the choice through the
+window queue and uses the options directly in the suggest model. Code actions resolve the lightbulb and inline message
+independently through lazy editor registrations. Each editor owns its pending
+link requests. The tab-size action owns its picker and updates the captured
+model if it is still live when the user chooses a size.
+
 The missing-command audit is tracked in [missing-commands.md](missing-commands.md).
 The registered core commands share the editor service target resolution with
 contributions. Argument-bearing cursor/scroll/reveal handlers are owned by
