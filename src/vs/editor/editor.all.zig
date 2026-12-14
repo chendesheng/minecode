@@ -75,6 +75,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/indentation/browser/indentation.zig").AutoIndentOnPaste, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/multicursor/browser/multicursor.zig").SelectionHighlighter, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/contextmenu/browser/contextmenu.zig").ContextMenuController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController, .eventually);
     try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution, .before_first_interaction);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }

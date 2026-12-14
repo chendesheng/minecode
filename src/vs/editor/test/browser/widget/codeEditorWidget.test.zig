@@ -1834,6 +1834,42 @@ test "wrapped view lines retain immutable text through edits and undo" {
     try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
 }
 
+test "CodeEditorWidget: editor contribution registrations use the upstream phases and survive detachment" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "abc", "phases.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const copy = @import("../../../contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController;
+    const peek = @import("../../../contrib/peekView/browser/peekView.zig").PeekContextController;
+    const drop = @import("../../../contrib/dropOrPasteInto/browser/dropIntoEditorController.zig").DropIntoEditorController;
+    const menu = @import("../../../contrib/contextmenu/browser/contextmenu.zig").ContextMenuController;
+    const definition = @import("../../../contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution;
+    const format = @import("../../../contrib/format/browser/formatActions.zig").FormatOnPaste;
+    const indent = @import("../../../contrib/indentation/browser/indentation.zig").AutoIndentOnPaste;
+    const selection = @import("../../../contrib/multicursor/browser/multicursor.zig").SelectionHighlighter;
+    const marker = @import("../../../contrib/gotoError/browser/markerSelectionStatus.zig").MarkerSelectionStatus;
+    const completions = @import("../../../contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+    try std.testing.expect(editor.getInstantiatedContribution(copy) != null);
+    try std.testing.expect(editor.getInstantiatedContribution(peek) != null);
+    try std.testing.expect(!editor.in_reference_search_editor);
+    inline for (.{ drop, menu, definition, format, indent }) |T| try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(T.ID).?.instantiation);
+    inline for (.{ selection, marker }) |T| try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(T.ID).?.instantiation);
+    try std.testing.expectEqual(.eventually, editor.contributions.pending.get(completions.ID).?.instantiation);
+    editor.onBeforeInteractionEvent();
+    inline for (.{ drop, menu, definition, format, indent }) |T| try std.testing.expect(editor.getInstantiatedContribution(T) != null);
+    const first = editor.getContribution(completions).?;
+    const other = try Editor.createViewFromEditor(editor, 80, 20);
+    defer {
+        other.deinit();
+        a.destroy(other);
+    }
+    try std.testing.expect(first != other.getContribution(completions).?);
+    try editor.setModel(null);
+    try std.testing.expect(first == editor.getContribution(completions).?);
+}
+
 const PasteOptions = struct {
     key: []const u8,
     value: std.json.Value = .{ .bool = true },
@@ -1966,6 +2002,67 @@ test "CodeEditorWidget: selection diagnostics tracks marker changes, severity, c
     try std.testing.expect(editor.selection_has_diagnostics);
     editor.attachLanguageServices(null, null, null);
     try std.testing.expect(!editor.selection_has_diagnostics);
+}
+
+test "CodeEditorWidget: inline completions debounce typing and paste and cancel on blur or model switch" {
+    const Inline = @import("../../../contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+    const Probe = struct {
+        calls: usize = 0,
+        pending: bool = false,
+        enabled: bool = true,
+        detached: bool = false,
+        fn from(ctx: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(ctx));
+        }
+        fn isEnabled(ctx: *anyopaque) bool {
+            return from(ctx).enabled;
+        }
+        fn request(ctx: *anyopaque, _: i64) !void {
+            from(ctx).calls += 1;
+            from(ctx).pending = true;
+        }
+        fn cancel(ctx: *anyopaque, _: bool) void {
+            from(ctx).pending = false;
+        }
+        fn accepted(_: *anyopaque) !void {}
+        fn refresh(_: *anyopaque) void {}
+        fn detach(ctx: *anyopaque) void {
+            from(ctx).detached = true;
+        }
+    };
+    const a = std.testing.allocator;
+    var probe = Probe{};
+    var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    const editor = try editor_all.createFromText(a, std.testing.io, "", "inline.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const ctrl = editor.getContribution(Inline).?;
+    ctrl.bind(.{ .context = &probe, .window = &queue, .enabled = Probe.isEnabled, .request = Probe.request, .cancel = Probe.cancel, .accepted = Probe.accepted, .refresh = Probe.refresh, .detach = Probe.detach });
+    editor.setViewFocus(true);
+    try editor.typeCharacter("x");
+    const due = ctrl.edit_task.at.?;
+    _ = queue.dispatch(due);
+    _ = queue.dispatch(due + 199);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    _ = queue.dispatch(due + 200);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(probe.pending);
+    editor.setViewFocus(false);
+    try std.testing.expect(!probe.pending);
+    editor.setViewFocus(true);
+    try editor.pasteText("xyz");
+    const pasted = ctrl.edit_task.at.?;
+    _ = queue.dispatch(pasted);
+    _ = queue.dispatch(pasted + 200);
+    try std.testing.expectEqual(@as(usize, 2), probe.calls);
+    try std.testing.expect(!ctrl.request_edits);
+    try editor.setModel(null);
+    try std.testing.expect(!probe.pending);
+    ctrl.unbind();
+    try std.testing.expect(probe.detached);
+    try std.testing.expect(queue.scheduled.first == null);
 }
 
 test "CodeEditorWidget: definition gesture decorates the provider origin range until modifier release" {

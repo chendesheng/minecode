@@ -1,16 +1,11 @@
-// Terminal adapter for inlineCompletionsController.ts. Active-editor/model
-// events trigger the debounced provider request; stale RPC replies are discarded.
+// Terminal extension-host transport for inline completions. The active editor
+// borrows the transport. Its contribution owns scheduling, visibility and edits.
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;
-const Tab = @import("../../browser/parts/editor/editorPane.zig").Tab;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
 const configuration = @import("../../../platform/configuration/common/configuration.zig");
 const dispatch = @import("../../../base/common/windowDispatch.zig");
-const view_events = @import("../../../editor/common/viewEvents.zig");
-const ViewEventHandler = @import("../../../editor/common/viewEventHandler.zig").ViewEventHandler;
-const ModelChange = @import("../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
-const SuggestWidget = @import("../../../editor/contrib/suggest/browser/suggestWidget.zig").SuggestWidget;
 const Position = @import("../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../editor/common/core/range.zig").Range;
 const features = @import("mainThreadLanguageFeatures.zig");
@@ -19,11 +14,10 @@ const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const proxy = ext_host_proxy.identifierFromEnum;
 const time = @import("../../../base/common/timeCompat.zig");
-const visibility = @import("../../../editor/contrib/inlineCompletions/browser/model/inlineCompletionIsVisible.zig");
-const inline_view = @import("../../../editor/contrib/inlineCompletions/browser/view/inlineEdits/inlineEditsViewInterface.zig");
-const TextReplacement = @import("../../../editor/common/core/edits/textEdit.zig").TextReplacement;
 const uri = @import("../../../base/common/stdUri.zig");
 const endpoint = proxy(protocol.ExtHostContext.ExtHostLanguageFeatures);
+
+const Controller = @import("../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
 
 pub const Session = struct {
     editors: EditorService,
@@ -38,18 +32,10 @@ pub const Session = struct {
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
     provider_listener: ?usize = null,
-    content_listener: ?usize = null,
-    suggest_listener: ?usize = null,
-    suggest_widget: ?*SuggestWidget = null,
-    view_handler: ViewEventHandler = .{},
-    edit_task: dispatch.Task = .{},
+    controller: ?*Controller = null,
     request_task: dispatch.Task = .{},
-    tab: ?*Tab = null,
-    accepting: bool = false,
     host: *manager.HostManager,
     arena: std.heap.ArenaAllocator,
-    version: u32 = 0,
-    position: Position = .{ .lineNumber = 1, .column = 1 },
     pending: ?u32 = null,
     remaining: []const features.InlineProvider = &.{},
     handle: u32 = 0,
@@ -59,15 +45,10 @@ pub const Session = struct {
     stale: bool = false,
     list_id: ?i64 = null,
     command: ?std.json.Value = null,
-    request_edits: bool = false,
     is_edit: bool = false,
     item_index: ?i64 = null,
-    jump_position: ?Position = null,
-    jumping: bool = false,
-
     pub fn start(self: *Session, actor: *features.MainThreadLanguageFeatures) !void {
         self.actor = actor;
-        self.edit_task = .{ .queue = self.window, .context = self, .run = onEditDeadline };
         self.request_task = .{ .queue = self.window, .context = self, .run = onRequestDeadline };
         self.active_listener = try self.editors.onDidActiveEditorChange().listen(self, onActiveEditorChange);
         self.visible_listener = try self.editors.onDidVisibleEditorsChange().listen(self, onVisibleEditorsChange);
@@ -84,18 +65,57 @@ pub const Session = struct {
     }
 
     fn detachEditor(self: *Session) void {
-        self.dismiss();
-        if (self.suggest_widget) |widget| {
-            if (self.suggest_listener) |listener| widget.on_did_show.unlisten(listener);
+        if (self.controller) |controller| controller.unbind();
+    }
+
+    fn from(context: *anyopaque) *Session {
+        return @ptrCast(@alignCast(context));
+    }
+    fn detached(context: *anyopaque) void {
+        from(context).controller = null;
+    }
+    fn enabled(context: *anyopaque) bool {
+        const self = from(context);
+        return self.has_editor_focus(self.host_context) and self.actor.?.inlineProviders().entries.items.len != 0 and self.configuration.getBool("editor.inlineSuggest.enabled", true);
+    }
+    fn refresh(context: *anyopaque) void {
+        const self = from(context);
+        self.request_frame(self.host_context);
+    }
+    fn startRequest(context: *anyopaque, now: i64) !void {
+        try from(context).requestNext(now);
+    }
+    fn cancel(context: *anyopaque, accepting: bool) void {
+        const self = from(context);
+        self.request_task.schedule(null);
+        if (self.pending) |id| self.host.rpc.cancel(id);
+        self.pending = null;
+        self.remaining = &.{};
+        self.stale = true;
+        if (self.is_edit and !accepting and self.supports_events) {
+            if (self.list_id) |id| self.host.notify(endpoint, "$handleInlineCompletionRejection", &.{
+                .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = id } }, .{ .json = .{ .integer = self.item_index orelse 0 } },
+            }) catch {};
         }
-        self.suggest_widget = null;
-        self.suggest_listener = null;
-        if (self.tab) |tab| {
-            if (self.content_listener) |listener| tab.editor.model.removeDidChangeContentListener(listener);
-            tab.editor.removeViewEventHandler(&self.view_handler);
+        if (self.list_id) |id| self.release(id);
+        self.list_id = null;
+        self.command = null;
+        self.is_edit = false;
+        self.item_index = null;
+        self.delay_handle = null;
+        _ = self.arena.reset(.retain_capacity);
+    }
+
+    fn accepted(context: *anyopaque) !void {
+        const self = from(context);
+        if (self.command) |cmd| {
+            if (cmd == .object) {
+                if (cmd.object.get("id")) |id| {
+                    const args = cmd.object.get("arguments") orelse std.json.Value{ .array = std.json.Array.init(self.arena.allocator()) };
+                    if (id == .string and args == .array) try self.host.executeContributedCommand(id.string, args.array.items);
+                }
+            }
         }
-        self.tab = null;
-        self.content_listener = null;
     }
 
     fn onActiveEditorChange(_: ?*EditorInput, self: *Session) !void {
@@ -107,145 +127,44 @@ pub const Session = struct {
     }
 
     fn onProvidersChanged(count: usize, self: *Session) !void {
-        if (count == 0) self.dismiss();
+        _ = count;
+        self.dismiss();
     }
 
     fn updateActiveEditor(self: *Session) !void {
         const next = self.editors.activeEditorPane();
-        if (self.tab == next) return;
+
+        if (self.controller) |controller| {
+            if (next) |tab| if (tab.editor == controller.editor and !tab.editor.read_only and !tab.isImage() and tab.terminal_control == null and tab.markdown_preview == null) return;
+        }
         self.detachEditor();
         const tab = next orelse return;
         if (tab.editor.read_only or tab.isImage() or tab.terminal_control != null or tab.markdown_preview != null) return;
-        self.tab = tab;
-        self.view_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onCursorChange, .onFocusChanged = onFocusChange });
-        self.content_listener = try tab.editor.model.onDidChangeContentWithContextId(self, onContentChange);
-        tab.editor.addViewEventHandler(&self.view_handler);
+        const controller = tab.editor.getContribution(Controller) orelse return;
+        controller.bind(.{ .context = self, .window = self.window, .enabled = enabled, .request = startRequest, .cancel = cancel, .accepted = accepted, .refresh = refresh, .detach = detached });
+        self.controller = controller;
     }
 
-    fn onContentChange(_: ModelChange, self: *Session) !void {
-        if (self.accepting) return;
-        self.request_edits = false;
-        self.dismiss();
-        // The command runner updates the cursor after the model emits content
-        // changes. Observe the final selection in the next window turn.
-        self.edit_task.schedule(time.milliTimestamp(self.window.io));
-    }
-
-    fn onCursorChange(context: *anyopaque, event: *const view_events.ViewCursorStateChangedEvent) bool {
-        const self: *Session = @ptrCast(@alignCast(context));
-        if (self.accepting or self.jumping or self.edit_task.at != null) return false;
-        const selection = if (event.modelSelections.len == 1) event.modelSelections[0] else null;
-        if (selection == null or !selection.?.isEmpty() or selection.?.getPosition().equals(self.position)) return false;
-        // A cursor move that did not come from typing starts a next-edit
-        // request. Content changes schedule the completion request instead.
-        self.dismiss();
-        self.request_edits = true;
-        self.edit_task.schedule(time.milliTimestamp(self.window.io) + 150);
-        return false;
-    }
-
-    fn onFocusChange(context: *anyopaque, event: *const view_events.ViewFocusChangedEvent) bool {
-        const self: *Session = @ptrCast(@alignCast(context));
-        if (!event.isFocused) self.dismiss();
-        return false;
-    }
-
-    fn onSuggestShown(_: *SuggestWidget, self: *Session) !void {
-        self.dismiss();
-    }
-
-    fn onEditDeadline(context: *anyopaque, now: i64, _: bool) bool {
-        const self: *Session = @ptrCast(@alignCast(context));
-        const tab = self.tab orelse return false;
-        if (!self.eligible(tab)) return false;
-        if (tab.editor.cursorCount() != 1 or !tab.editor.modelSelection().isEmpty()) return false;
-        if (tab.controllers) |controllers| {
-            if (self.suggest_listener == null) {
-                if (controllers.editor.getContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController)) |suggest| {
-                    self.suggest_widget = suggest.widget;
-                    self.suggest_listener = suggest.widget.on_did_show.listen(self, onSuggestShown) catch null;
-                }
-            }
-        }
-        self.version = tab.editor.model.getVersionId();
-        self.position = tab.editor.modelCursorPosition();
-        self.request_task.schedule(now + 200);
-        return false;
-    }
-
-    fn eligible(self: *Session, tab: *Tab) bool {
-        if (!self.has_editor_focus(self.host_context) or tab.editor.read_only or tab.markdown_preview != null) return false;
-        if (self.actor == null or self.actor.?.inlineProviders().entries.items.len == 0) return false;
-        if (!self.configuration.getBool("editor.inlineSuggest.enabled", true)) return false;
-        if (tab.editor.snippet_state.in_snippet_mode) return false;
-        if (tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController)) |suggest| if (suggest.isOpen()) return false;
-        return true;
-    }
-
-    /// True while the session still owns a shown edit or an in-flight list,
-    /// even when its view was invalidated by a model version change.
-    pub fn hasSuggestion(self: *Session) bool {
-        return self.is_edit or self.list_id != null or self.pending != null;
-    }
-
-    /// The command-palette trigger runs the provider immediately instead of
-    /// waiting for the next typing/cursor deadline.
     pub fn trigger(self: *Session) !void {
-        const tab = self.tab orelse return;
-        if (!self.eligible(tab)) return;
-        self.request_edits = false;
-        self.dismiss();
-        self.version = tab.editor.model.getVersionId();
-        self.position = tab.editor.modelCursorPosition();
-        try self.requestNext(time.milliTimestamp(self.window.io));
+        if (self.controller) |ctrl| try ctrl.trigger();
     }
-
+    pub fn dismiss(self: *Session) void {
+        if (self.controller) |ctrl| ctrl.dismiss();
+    }
     pub fn hide(self: *Session) void {
         self.dismiss();
     }
-
-    /// Moves the cursor to a visible inline edit without accepting it.
-    pub fn jump(self: *Session) !bool {
-        const tab = self.tab orelse return false;
-        if (!tab.view.ghost_text.isVisible() or tab.view.ghost_text.mode() != .edit) return false;
-        const range = tab.view.ghost_text.range() orelse return false;
-        if (inline_view.tabAction(range, tab.editor.modelCursorPosition()) != .jump) return false;
-        self.jumping = true;
-        defer self.jumping = false;
-        if (!try tab.view.ghost_text.jump()) return false;
-        if (tab.view.ghost_text.jumpPosition()) |target| self.position = target;
-        self.version = tab.editor.model.getVersionId();
-        self.request_frame(self.host_context);
-        return true;
+    pub fn hasSuggestion(self: *Session) bool {
+        return self.pending != null or self.list_id != null;
     }
-
-    pub fn dismiss(self: *Session) void {
-        self.edit_task.schedule(null);
-        self.request_task.schedule(null);
-        if (self.pending) |id| self.host.rpc.cancel(id);
-        self.pending = null;
-        self.remaining = &.{};
-        self.stale = true;
-        if (self.tab) |tab| {
-            if (tab.view.ghost_text.text() != null) {
-                tab.view.ghost_text.clear();
-                tab.view.invalidate();
-                self.request_frame(self.host_context);
-            }
-        }
-        if (self.is_edit and !self.accepting and self.supports_events) {
-            if (self.list_id) |id| self.host.notify(endpoint, "$handleInlineCompletionRejection", &.{
-                .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = id } }, .{ .json = .{ .integer = self.item_index orelse 0 } },
-            }) catch {};
-        }
-        if (self.list_id) |id| self.release(id);
-        self.list_id = null;
-        self.command = null;
-        self.is_edit = false;
-        self.item_index = null;
-        self.jump_position = null;
-        self.delay_handle = null;
-        _ = self.arena.reset(.retain_capacity);
+    pub fn jump(self: *Session) !bool {
+        return if (self.controller) |ctrl| ctrl.jump() else false;
+    }
+    pub fn handleTab(self: *Session) !bool {
+        return if (self.controller) |ctrl| ctrl.handleTab() else false;
+    }
+    pub fn accept(self: *Session) !bool {
+        return if (self.controller) |ctrl| ctrl.accept() else false;
     }
 
     fn release(self: *Session, id: i64) void {
@@ -261,12 +180,10 @@ pub const Session = struct {
     }
 
     fn requestNext(self: *Session, now: i64) !void {
-        const tab = self.tab orelse return;
-        if (!self.eligible(tab) or tab.editor.model.getVersionId() != self.version or !tab.editor.modelCursorPosition().equals(self.position)) {
-            self.dismiss();
-            return;
-        }
-        const editor = tab.editor;
+        const ctrl = self.controller orelse return;
+
+        if (!ctrl.isCurrent()) return self.dismiss();
+        const editor = ctrl.editor;
         const a = self.arena.allocator();
         if (self.pending) |request| {
             self.host.rpc.cancel(request);
@@ -296,16 +213,16 @@ pub const Session = struct {
         const hex = std.fmt.bytesToHex(uuid, .lower);
         const request_uuid = try std.fmt.allocPrint(a, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..] });
         var ctx: std.json.ObjectMap = .empty;
-        try ctx.put(a, "triggerKind", .{ .integer = if (self.request_edits) 1 else 0 });
+        try ctx.put(a, "triggerKind", .{ .integer = if (ctrl.explicit or ctrl.request_edits) 1 else 0 });
         try ctx.put(a, "requestUuid", .{ .string = request_uuid });
-        try ctx.put(a, "includeInlineCompletions", .{ .bool = !self.request_edits });
-        try ctx.put(a, "includeInlineEdits", .{ .bool = self.request_edits });
+        try ctx.put(a, "includeInlineCompletions", .{ .bool = !ctrl.request_edits });
+        try ctx.put(a, "includeInlineEdits", .{ .bool = ctrl.request_edits });
         try ctx.put(a, "requestIssuedDateTime", .{ .integer = now });
         try ctx.put(a, "earliestShownDateTime", .{ .integer = now });
         self.stale = false;
         self.pending = try self.host.call(endpoint, "$provideInlineCompletions", &.{
             .{ .json = .{ .integer = self.handle } },                                           .{ .json = try uri.jsonComponents(a, editor.model.uri()) },
-            .{ .json = try features.positionJson(a, editor.model.interface(), self.position) }, .{ .json = .{ .object = ctx } },
+            .{ .json = try features.positionJson(a, editor.model.interface(), ctrl.position) }, .{ .json = .{ .object = ctx } },
         }, .None, .{ .context = self, .callback = receive });
         self.request_task.schedule(now + 15_000);
     }
@@ -320,9 +237,10 @@ pub const Session = struct {
         const id = list.get("pid") orelse return;
         if (id != .integer) return;
         defer if (self.list_id == null) self.release(id.integer);
-        const tab = self.tab orelse return;
-        const editor = tab.editor;
-        if (self.stale or !self.eligible(tab) or editor.model.getVersionId() != self.version or !editor.modelCursorPosition().equals(self.position)) return;
+
+        const ctrl = self.controller orelse return;
+        const editor = ctrl.editor;
+        if (self.stale or !ctrl.isCurrent()) return;
         const items = list.get("items") orelse return;
         if (items != .array) return;
         for (items.array.items) |item| {
@@ -330,37 +248,27 @@ pub const Session = struct {
             const text = item.object.get("insertText") orelse continue;
             if (text != .string) continue;
             const is_edit = if (item.object.get("isInlineEdit")) |edit| edit == .bool and edit.bool else false;
-            if (is_edit != self.request_edits) continue;
-            const p = self.position;
+            if (is_edit != ctrl.request_edits) continue;
+            const p = ctrl.position;
             const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model.interface(), raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
-            if (!is_edit) {
-                const replacement = TextReplacement.init(range, text.string);
-                if (!(visibility.inlineCompletionIsVisible(self.arena.allocator(), replacement, null, editor.model, self.position) catch false)) continue;
-            }
-            const shown = if (is_edit)
-                tab.view.ghost_text.showEdit(range, text.string) catch false
-            else
-                tab.view.ghost_text.show(range, text.string) catch false;
-            if (!shown) continue;
+
+            const jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
+            if (!ctrl.show(range, text.string, is_edit, jump_position)) continue;
             self.remaining = &.{};
             self.is_edit = is_edit;
             self.list_id = id.integer;
             self.item_index = if (item.object.get("idx")) |index| if (index == .integer) index.integer else null else null;
             if (is_edit) {
-                self.jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
-                tab.view.ghost_text.setJumpPosition(self.jump_position);
                 if (self.status_hint) |hint| {
                     var buffer: [160]u8 = undefined;
                     const message = if (self.provider_name) |name|
                         std.fmt.bufPrint(&buffer, "{s} next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{ name, range.startLineNumber }) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
-                    else if (range.startLineNumber != tab.editor.modelCursorPosition().lineNumber)
+                    else if (range.startLineNumber != editor.modelCursorPosition().lineNumber)
                         std.fmt.bufPrint(&buffer, "Next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{range.startLineNumber}) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
                     else
                         "Next edit suggestion: Tab to accept, Esc to reject";
                     hint(self.host_context, message);
                 }
-            } else {
-                self.jump_position = null;
             }
             if (self.supports_events) {
                 if (item.object.get("idx")) |index| self.host.notify(endpoint, "$handleInlineCompletionDidShow", &.{
@@ -368,55 +276,9 @@ pub const Session = struct {
                 }) catch {};
             }
             if (item.object.get("command")) |cmd| self.command = rpc.cloneJsonValue(self.arena.allocator(), cmd) catch null;
-            tab.view.invalidate();
             self.request_frame(self.host_context);
             return;
         }
-    }
-
-    /// Tab accepts a completion, or jumps to an inline edit that is not under
-    /// the cursor. A second Tab accepts the edit.
-    pub fn handleTab(self: *Session) !bool {
-        const tab = self.tab orelse return false;
-        if (!tab.view.ghost_text.isVisible()) return false;
-        if (tab.view.ghost_text.mode() == .edit) {
-            const cursor = tab.editor.modelCursorPosition();
-            const range = tab.view.ghost_text.range() orelse return false;
-            if (inline_view.tabAction(range, cursor) == .jump) {
-                self.jumping = true;
-                defer self.jumping = false;
-                if (!try tab.view.ghost_text.jump()) return false;
-                if (tab.view.ghost_text.jumpPosition()) |target| self.position = target;
-                self.version = tab.editor.model.getVersionId();
-                self.request_frame(self.host_context);
-                return true;
-            }
-        }
-        return self.accept();
-    }
-
-    pub fn accept(self: *Session) !bool {
-        const tab = self.tab orelse return false;
-        self.accepting = true;
-        defer self.accepting = false;
-        const was_edit = tab.view.ghost_text.mode() == .edit;
-        if (!self.eligible(tab) or !try tab.view.ghost_text.accept()) return false;
-        if (self.command) |cmd| {
-            if (cmd == .object) {
-                if (cmd.object.get("id")) |id| {
-                    const args = cmd.object.get("arguments") orelse std.json.Value{ .array = std.json.Array.init(self.arena.allocator()) };
-                    if (id == .string and args == .array) try self.host.executeContributedCommand(id.string, args.array.items);
-                }
-            }
-        }
-        self.dismiss();
-        if (was_edit) {
-            // Upstream asks for the next edit after an accepted edit.
-            self.request_edits = true;
-            self.edit_task.schedule(time.milliTimestamp(self.window.io) + 150);
-        }
-        self.request_frame(self.host_context);
-        return true;
     }
 
     fn positionFromJson(model: *@import("../../../editor/common/model/textModel.zig").TextModel, value: std.json.Value) ?Position {
