@@ -36,6 +36,7 @@ pub const ShowOptions = struct {
 pub const QuickAccessController = struct {
     allocator: Allocator,
     registry: *Registry,
+    map_provider_to_descriptor: std.AutoHashMapUnmanaged(*const quick_access.ProviderDescriptor, Provider) = .empty,
     presenter: Presenter,
     picker: QuickPick,
     pick_callback: ?quick_access.PickCallback = null,
@@ -75,8 +76,22 @@ pub const QuickAccessController = struct {
             callback.complete(callback.context, null) catch |err| self.report(err);
         }
         self.cancelRun();
+        var providers = self.map_provider_to_descriptor.valueIterator();
+        while (providers.next()) |provider| {
+            if (provider.dispose) |dispose| dispose(provider.context);
+        }
+        self.map_provider_to_descriptor.deinit(self.allocator);
         self.picker.deinit();
         self.allocator.destroy(self);
+    }
+
+    pub fn getOrInstantiateProvider(self: *QuickAccessController, value: []const u8) !?Provider {
+        const descriptor = self.registry.getQuickAccessProvider(value) orelse return null;
+        if (self.map_provider_to_descriptor.get(descriptor)) |provider| return provider;
+        const provider = try descriptor.ctor(descriptor.context, self.allocator);
+        errdefer if (provider.dispose) |dispose| dispose(provider.context);
+        try self.map_provider_to_descriptor.put(self.allocator, descriptor, provider);
+        return provider;
     }
 
     pub fn pickerRef(self: *QuickAccessController) *QuickPick {
@@ -89,7 +104,7 @@ pub const QuickAccessController = struct {
 
     pub fn show(self: *QuickAccessController, value: []const u8, options: ShowOptions) !void {
         const lookup = options.prefix orelse value;
-        const provider = self.registry.get(lookup);
+        const provider = try self.getOrInstantiateProvider(lookup);
 
         // Same provider already showing: only update the value, as upstream
         // does. The provider receives the change through the picker callback.
@@ -169,7 +184,7 @@ pub const QuickAccessController = struct {
         if (self.suppress_change) return;
 
         const value = self.picker.value.items;
-        const provider = self.registry.get(value);
+        const provider = self.getOrInstantiateProvider(value) catch |err| return self.report(err);
         if (!sameProvider(self.visible_provider, provider)) {
             self.show(value, .{ .preserve_value = true }) catch |err| self.report(err);
             return;
@@ -221,11 +236,22 @@ fn sameProvider(a: ?Provider, b: ?Provider) bool {
 
 test "QuickAccessController: provider switching and hide" {
     const State = struct {
+        creates: usize = 0,
+        disposes: usize = 0,
         provides: usize = 0,
         refreshes: usize = 0,
         accepts: usize = 0,
         hidden: usize = 0,
         picker: ?*QuickPick = null,
+        fn create(context: *anyopaque, _: Allocator) !Provider {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.creates += 1;
+            return .{ .context = self, .prefix = "", .provide = provide, .accept = accept, .refresh = refresh, .dispose = dispose };
+        }
+        fn dispose(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.disposes += 1;
+        }
         fn provide(context: *anyopaque, picker: *QuickPick, _: cancellation.CancellationToken) anyerror!void {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.provides += 1;
@@ -252,32 +278,31 @@ test "QuickAccessController: provider switching and hide" {
     var registry = Registry.init(std.testing.allocator);
     defer registry.deinit();
 
-    try registry.register(.{
-        .context = &provider_state,
-        .prefix = "",
-        .provide = State.provide,
-        .refresh = State.refresh,
-        .accept = State.accept,
-    });
+    _ = try registry.registerQuickAccessProvider(.{ .context = &provider_state, .prefix = "", .ctor = State.create });
+    {
+        const controller = try QuickAccessController.init(std.testing.allocator, std.testing.io, &registry, .{
+            .context = &presenter_state,
+            .show = State.show,
+            .hide = State.hide,
+        });
+        defer controller.deinit();
 
-    const controller = try QuickAccessController.init(std.testing.allocator, std.testing.io, &registry, .{
-        .context = &presenter_state,
-        .show = State.show,
-        .hide = State.hide,
-    });
-    defer controller.deinit();
+        try std.testing.expectEqual(@as(usize, 0), provider_state.creates);
+        try controller.show("", .{});
+        try std.testing.expect(controller.isVisible());
+        try std.testing.expectEqual(@as(usize, 1), provider_state.provides);
+        try std.testing.expectEqualStrings("Default", controller.picker.activeItem().?.label);
 
-    try controller.show("", .{});
-    try std.testing.expect(controller.isVisible());
-    try std.testing.expectEqual(@as(usize, 1), provider_state.provides);
-    try std.testing.expectEqualStrings("Default", controller.picker.activeItem().?.label);
+        try controller.picker.setValue("d");
+        try std.testing.expectEqual(@as(usize, 1), provider_state.refreshes);
 
-    try controller.picker.setValue("d");
-    try std.testing.expectEqual(@as(usize, 1), provider_state.refreshes);
-
-    controller.picker.accept();
-    try std.testing.expectEqual(@as(usize, 1), provider_state.accepts);
-    controller.hide();
-    try std.testing.expect(!controller.isVisible());
-    try std.testing.expectEqual(@as(usize, 1), presenter_state.hidden);
+        controller.picker.accept();
+        try std.testing.expectEqual(@as(usize, 1), provider_state.accepts);
+        controller.hide();
+        try std.testing.expect(!controller.isVisible());
+        try std.testing.expectEqual(@as(usize, 1), presenter_state.hidden);
+        try controller.show("", .{});
+        try std.testing.expectEqual(@as(usize, 1), provider_state.creates);
+    }
+    try std.testing.expectEqual(@as(usize, 1), provider_state.disposes);
 }

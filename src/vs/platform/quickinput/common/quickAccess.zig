@@ -1,9 +1,8 @@
 // Portable subset of `src/vs/platform/quickinput/common/quickAccess.ts`.
 //
-// The registry maps a typed prefix to a provider. Upstream descriptors carry
-// a constructor and context-key `when` expressions resolved through the
-// instantiation service. The terminal registry currently holds live providers
-// and chooses them by prefix.
+// Descriptors carry explicit Zig factories in place of decorated constructors.
+// The registry keeps descriptor identities stable for controller caches.
+// None of the three ported descriptors requires a context-key expression.
 //
 // Upstream `provide()` registers listeners on the picker and returns a
 // disposable. The TUI keeps one persistent picker, so the host calls
@@ -51,52 +50,61 @@ pub const Provider = struct {
     dispose: ?*const fn (context: *anyopaque) void = null,
 };
 
+pub const ProviderDescriptor = struct {
+    context: *anyopaque,
+    prefix: []const u8,
+    ctor: *const fn (*anyopaque, std.mem.Allocator) anyerror!Provider,
+};
+
 pub const Registry = struct {
-    allocator: std.mem.Allocator,
-    providers: std.array_list.Managed(Provider),
-    default_provider: ?Provider = null,
+    const Disposable = @import("../../../base/common/lifecycle.zig").IDisposable;
+    const Registration = struct {
+        registry: *Registry,
+        descriptor: ProviderDescriptor,
+
+        fn unregister(self: *Registration) void {
+            if (self.registry.default_provider == &self.descriptor) self.registry.default_provider = null;
+            for (self.registry.providers.items, 0..) |provider, i| {
+                if (provider == &self.descriptor) {
+                    _ = self.registry.providers.orderedRemove(i);
+                    return;
+                }
+            }
+        }
+    };
+
+    descriptors: std.heap.ArenaAllocator,
+    providers: std.ArrayList(*const ProviderDescriptor) = .empty,
+    default_provider: ?*const ProviderDescriptor = null,
 
     pub fn init(allocator: std.mem.Allocator) Registry {
-        return .{
-            .allocator = allocator,
-            .providers = std.array_list.Managed(Provider).init(allocator),
-        };
+        return .{ .descriptors = .init(allocator) };
     }
 
     pub fn deinit(self: *Registry) void {
-        if (self.default_provider) |provider| {
-            if (provider.dispose) |dispose| dispose(provider.context);
+        self.descriptors.deinit();
+    }
+
+    pub fn registerQuickAccessProvider(self: *Registry, descriptor: ProviderDescriptor) !Disposable {
+        const allocator = self.descriptors.allocator();
+        const registration = try allocator.create(Registration);
+        registration.* = .{ .registry = self, .descriptor = descriptor };
+        if (descriptor.prefix.len == 0) {
+            self.default_provider = &registration.descriptor;
+        } else {
+            try self.providers.append(allocator, &registration.descriptor);
+            support_sort.stable(*const ProviderDescriptor, self.providers.items, {}, struct {
+                fn lessThan(_: void, a: *const ProviderDescriptor, b: *const ProviderDescriptor) bool {
+                    return a.prefix.len > b.prefix.len;
+                }
+            }.lessThan);
         }
+        return .from(Registration, registration, Registration.unregister);
+    }
+
+    pub fn getQuickAccessProvider(self: *const Registry, value: []const u8) ?*const ProviderDescriptor {
         for (self.providers.items) |provider| {
-            if (provider.dispose) |dispose| dispose(provider.context);
-        }
-        self.providers.deinit();
-    }
-
-    pub fn register(self: *Registry, provider: Provider) !void {
-        if (provider.prefix.len == 0) {
-            if (self.default_provider) |existing| {
-                if (existing.dispose) |dispose| dispose(existing.context);
-            }
-            self.default_provider = provider;
-            return;
-        }
-        try self.providers.append(provider);
-        // Longest prefix wins, so `ext install` beats `ext`.
-        support_sort.stable(Provider, self.providers.items, {}, struct {
-            fn lessThan(_: void, a: Provider, b: Provider) bool {
-                return a.prefix.len > b.prefix.len;
-            }
-        }.lessThan);
-    }
-
-    /// Resolves the provider for the value being typed. An empty or unmatched
-    /// value falls back to the default provider.
-    pub fn get(self: *const Registry, value: []const u8) ?Provider {
-        if (value.len > 0) {
-            for (self.providers.items) |provider| {
-                if (std.mem.startsWith(u8, value, provider.prefix)) return provider;
-            }
+            if (std.mem.startsWith(u8, value, provider.prefix)) return provider;
         }
         return self.default_provider;
     }
@@ -104,41 +112,21 @@ pub const Registry = struct {
 
 test "quickAccess: registry uses longest prefix and default fallback" {
     const Dummy = struct {
-        fn provide(_: *anyopaque, _: *QuickPick, _: CancellationToken) anyerror!void {}
-        fn refresh(_: *anyopaque, _: *QuickPick) anyerror!void {}
-        fn accept(_: *anyopaque, _: *QuickPick) anyerror!void {}
+        fn create(_: *anyopaque, _: std.mem.Allocator) !Provider {
+            return error.ShouldNotInstantiate;
+        }
     };
-
     var registry = Registry.init(std.testing.allocator);
     defer registry.deinit();
+    _ = try registry.registerQuickAccessProvider(.{ .context = &registry, .prefix = "ext", .ctor = Dummy.create });
+    const long = try registry.registerQuickAccessProvider(.{ .context = &registry, .prefix = "ext install", .ctor = Dummy.create });
+    const default = try registry.registerQuickAccessProvider(.{ .context = &registry, .prefix = "", .ctor = Dummy.create });
 
-    const default = Provider{
-        .context = undefined,
-        .prefix = "",
-        .provide = Dummy.provide,
-        .refresh = Dummy.refresh,
-        .accept = Dummy.accept,
-    };
-    const short = Provider{
-        .context = undefined,
-        .prefix = "ext",
-        .provide = Dummy.provide,
-        .refresh = Dummy.refresh,
-        .accept = Dummy.accept,
-    };
-    const long = Provider{
-        .context = undefined,
-        .prefix = "ext install",
-        .provide = Dummy.provide,
-        .refresh = Dummy.refresh,
-        .accept = Dummy.accept,
-    };
-
-    try registry.register(short);
-    try registry.register(long);
-    try registry.register(default);
-
-    try std.testing.expectEqualStrings("", registry.get("anything").?.prefix);
-    try std.testing.expectEqualStrings("ext", registry.get("ext").?.prefix);
-    try std.testing.expectEqualStrings("ext install", registry.get("ext install foo").?.prefix);
+    try std.testing.expectEqualStrings("", registry.getQuickAccessProvider("anything").?.prefix);
+    try std.testing.expectEqualStrings("ext", registry.getQuickAccessProvider("ext").?.prefix);
+    try std.testing.expectEqualStrings("ext install", registry.getQuickAccessProvider("ext install foo").?.prefix);
+    long.dispose();
+    try std.testing.expectEqualStrings("ext", registry.getQuickAccessProvider("ext install foo").?.prefix);
+    default.dispose();
+    try std.testing.expect(registry.getQuickAccessProvider("other") == null);
 }

@@ -18,7 +18,7 @@ const Allocator = std.mem.Allocator;
 
 pub const SymbolsQuickAccessProvider = struct {
     allocator: Allocator,
-    registry: search.WorkspaceSymbolProviderRegistry,
+    registry: *search.WorkspaceSymbolProviderRegistry,
     registry_listener: ?usize = null,
     editor_service: ?*const IEditorService,
     timer: dispatch.Task,
@@ -38,16 +38,15 @@ pub const SymbolsQuickAccessProvider = struct {
     pub const PREFIX = "#";
     const TYPING_SEARCH_DELAY = 200;
 
-    pub fn create(allocator: Allocator, window: ?*dispatch.Queue, editors: ?*const IEditorService) !*SymbolsQuickAccessProvider {
+    pub fn create(allocator: Allocator, window: ?*dispatch.Queue, editors: ?*const IEditorService, registry: *search.WorkspaceSymbolProviderRegistry) !*SymbolsQuickAccessProvider {
         const self = try allocator.create(SymbolsQuickAccessProvider);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .registry = .init(allocator),
+            .registry = registry,
             .editor_service = editors,
             .timer = .{ .queue = window, .context = self, .run = onTimer, .progress = true },
         };
-        errdefer self.registry.deinit();
         self.registry_listener = try self.registry.on_did_change.listen(self, onRegistryChanged);
         return self;
     }
@@ -60,7 +59,6 @@ pub const SymbolsQuickAccessProvider = struct {
         const self: *SymbolsQuickAccessProvider = @ptrCast(@alignCast(context));
         self.cancelShowing();
         if (self.registry_listener) |id| self.registry.on_did_change.unlisten(id);
-        self.registry.deinit();
         self.picks.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -121,7 +119,7 @@ pub const SymbolsQuickAccessProvider = struct {
         const request = try search.WorkspaceSymbolsRequest.init(self.allocator, .{ .context = self, .complete = resultsReady });
         self.request = request;
         const symbol_query = query[0 .. std.mem.indexOfScalar(u8, query, ' ') orelse query.len];
-        try request.getWorkspaceSymbols(&self.registry, symbol_query);
+        try request.getWorkspaceSymbols(self.registry, symbol_query);
     }
 
     fn resultsReady(context: *anyopaque, items: []const search.WorkspaceSymbolItem) void {

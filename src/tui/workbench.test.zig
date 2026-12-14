@@ -3507,7 +3507,7 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     try std.testing.expectEqual(@as(usize, 0), quick.controller.pickerRef().rows.items.len);
 
     const command = "workbench.action.splitEditor";
-    try quick.commands_provider.base.history.push(command);
+    try (try quick.commandsProvider()).base.history.push(command);
     try quick.showCommandPicker();
     const picker = quick.controller.pickerRef();
     try picker.setValue(">" ++ command);
@@ -3520,7 +3520,7 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     try std.testing.expectEqualStrings("B", keys[2]);
     try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &configure_click));
     try std.testing.expect(quick.isOpen());
-    try std.testing.expectEqual(@as(?usize, null), quick.commands_provider.base.history.rank(command));
+    try std.testing.expectEqual(@as(?usize, null), (try quick.commandsProvider()).base.history.rank(command));
     try renderFrame(workbench, &out.writer);
     var tab_key = ui.KeyEvent{ .key = .tab };
     var enter = ui.KeyEvent{ .key = .enter };
@@ -20927,7 +20927,7 @@ test "Workbench: markdown workspace symbols provider answers quick access" {
     try workbench.setWorkspaceFolders(&.{root});
     try workbench.enableLanguageFeatures();
 
-    const providers = try workbench.quick_access.workspace_symbols.registry.all(allocator);
+    const providers = try workbench.quick_access.workspace_symbols.all(allocator);
     defer allocator.free(providers);
     try std.testing.expect(providers.len >= 1);
 

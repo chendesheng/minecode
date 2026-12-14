@@ -4125,7 +4125,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_adapter.?.attach();
         const workspace_symbols = try @import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider.create(self.allocator, markdown_features);
         errdefer workspace_symbols.deinit();
-        self.markdown_workspace_symbols_registration = try self.quick_access.workspace_symbols.registry.register(workspace_symbols.interface());
+        self.markdown_workspace_symbols_registration = try self.quick_access.workspace_symbols.register(workspace_symbols.interface());
         self.markdown_workspace_symbols = workspace_symbols;
         self.code_lens_cache = try self.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
         const DocumentSemanticTokensFeature = @import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;

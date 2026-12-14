@@ -1,12 +1,9 @@
 // TUI quick-open service: the terminal workbench side of
 // `src/vs/workbench/browser/quickaccess.ts` and the quick-input host.
 //
-// Terminal adaptation: the service and the Anything/Commands/Symbols provider
-// registry are constructed together, so this merged module lives with the
-// quick-access contribution instead of `workbench/browser`.
-//
-// It owns the provider registry, the file index, the two providers, the
-// controller, a one-shot picker for workbench selectors, and the terminal
+// The terminal host supplies window bindings for the provider descriptors.
+// The controller instantiates providers on demand and owns their lifetimes.
+// The host owns the symbol registry, file-search worker and terminal
 // widget, and routes keys/mouse/render from the workbench. `Ctrl-P` opens
 // Go to File; typing `>` switches to the command palette; `Alt-P` opens the
 // command palette directly. While a picker is open, `Ctrl-N`/`Ctrl-P` select
@@ -37,14 +34,11 @@ const glob = @import("../../../../base/common/glob.zig");
 const filters = @import("../../../../base/common/filters.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const anything = @import("../../search/browser/anythingQuickAccess.zig");
-const AnythingQuickAccessProvider = anything.AnythingQuickAccessProvider;
-const FileSource = anything.FileSource;
 const RecentFile = anything.RecentFile;
 const FileMatch = anything.FileMatch;
 const commands_quick_access = @import("./commandsQuickAccess.zig");
 const CommandsQuickAccessProvider = commands_quick_access.CommandsQuickAccessProvider;
 const platform_commands_quick_access = @import("../../../../platform/quickinput/browser/commandsQuickAccess.zig");
-const CommandExecutor = platform_commands_quick_access.CommandExecutor;
 const quick_access = @import("../../../../platform/quickinput/common/quickAccess.zig");
 const Registry = quick_access.Registry;
 const controller_mod = @import("../../../../platform/quickinput/browser/quickAccess.zig");
@@ -192,9 +186,9 @@ pub const QuickAccessService = struct {
     registry: Registry,
     controller: *QuickAccessController,
     widget: *QuickPickWidget,
-    files_provider: *AnythingQuickAccessProvider,
-    commands_provider: *CommandsQuickAccessProvider,
-    workspace_symbols: *@import("../../search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider,
+    command_bindings: @import("quickAccess.contribution.zig").Commands,
+    search_bindings: @import("../../search/browser/searchQuickAccess.contribution.zig").Search,
+    workspace_symbols: @import("../../search/common/search.zig").WorkspaceSymbolProviderRegistry,
     input: *QuickInputService,
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
@@ -249,7 +243,9 @@ pub const QuickAccessService = struct {
         self.registry = Registry.init(allocator);
         errdefer self.registry.deinit();
 
-        self.files_provider = try AnythingQuickAccessProvider.init(allocator, .{
+        self.workspace_symbols = .init(allocator);
+        errdefer self.workspace_symbols.deinit();
+        self.search_bindings = .{ .window = host.window, .editors = host.editor_service, .symbols = &self.workspace_symbols, .source = .{
             .context = self,
             .start = sourceStart,
             .request = sourceRequest,
@@ -257,37 +253,22 @@ pub const QuickAccessService = struct {
             .is_indexing = sourceIsIndexing,
             .recent = sourceRecent,
             .search = sourceSearch,
-        }, .{
+        }, .open_file = .{
             .context = self,
             .open = openFile,
             .on_error = reportError,
-        });
-        self.registry.register(self.files_provider.interface()) catch |err| {
-            if (self.files_provider.interface().dispose) |dispose| dispose(self.files_provider);
-            return err;
-        };
-
-        self.commands_provider = try CommandsQuickAccessProvider.init(
-            allocator,
-            commands.source(),
-            .{
+        } };
+        try self.search_bindings.register(&self.registry);
+        self.command_bindings = .{
+            .source = commands.source(),
+            .executor = .{
                 .context = self,
                 .execute = executeCommand,
                 .lookup_keycaps = lookupKeycaps,
                 .on_error = reportError,
             },
-        );
-        self.registry.register(self.commands_provider.interface()) catch |err| {
-            if (self.commands_provider.interface().dispose) |dispose| dispose(self.commands_provider);
-            return err;
         };
-
-        self.workspace_symbols = try @import("../../search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider.create(allocator, host.window, host.editor_service);
-        const symbols_provider = self.workspace_symbols.interface();
-        self.registry.register(symbols_provider) catch |err| {
-            symbols_provider.dispose.?(symbols_provider.context);
-            return err;
-        };
+        try self.command_bindings.register(&self.registry);
 
         self.controller = try QuickAccessController.init(allocator, if (host.window) |window| window.io else io, &self.registry, .{
             .context = self,
@@ -313,6 +294,7 @@ pub const QuickAccessService = struct {
     pub fn deinit(self: *QuickAccessService) void {
         self.input.deinit();
         self.controller.deinit();
+        self.workspace_symbols.deinit();
         self.on_show.deinit();
         self.on_hide.deinit();
         self.registry.deinit();
@@ -426,6 +408,13 @@ pub const QuickAccessService = struct {
             self.endFileSession();
             return err;
         };
+    }
+
+    pub fn commandsProvider(self: *QuickAccessService) !*CommandsQuickAccessProvider {
+        const descriptor = self.registry.getQuickAccessProvider(CommandsQuickAccessProvider.PREFIX) orelse return error.QuickAccessUnavailable;
+        if (descriptor.context != @as(*anyopaque, @ptrCast(&self.command_bindings))) return error.QuickAccessUnavailable;
+        const provider = try self.controller.getOrInstantiateProvider(CommandsQuickAccessProvider.PREFIX) orelse return error.QuickAccessUnavailable;
+        return @ptrCast(@alignCast(provider.context));
     }
 
     pub fn showCommandPicker(self: *QuickAccessService) !void {
@@ -682,7 +671,7 @@ pub const QuickAccessService = struct {
                     self.history.remove(id);
                     picker.removeItem(index);
                 } else {
-                    self.commands_provider.base.history.remove(id);
+                    (try self.commandsProvider()).base.history.remove(id);
                     try self.controller.refresh();
                 }
             },

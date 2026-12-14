@@ -17,7 +17,15 @@ const TestProvider = struct {
     refreshes: usize = 0,
     accepts: usize = 0,
 
-    fn provider(self: *TestProvider, prefix: []const u8) quick_access.Provider {
+    prefix: []const u8 = "",
+    fn descriptor(self: *TestProvider, prefix: []const u8) quick_access.ProviderDescriptor {
+        self.prefix = prefix;
+        return .{ .context = self, .prefix = prefix, .ctor = create };
+    }
+
+    fn create(context: *anyopaque, _: std.mem.Allocator) !quick_access.Provider {
+        const self: *TestProvider = @ptrCast(@alignCast(context));
+        const prefix = self.prefix;
         return .{
             .context = self,
             .prefix = prefix,
@@ -75,13 +83,13 @@ test "quickAccess: registry prefers the longest prefix and falls back to default
     var default = TestProvider{};
     var short = TestProvider{};
     var long = TestProvider{};
-    try registry.register(default.provider(""));
-    try registry.register(short.provider("ext"));
-    try registry.register(long.provider("ext install"));
+    _ = try registry.registerQuickAccessProvider(default.descriptor(""));
+    _ = try registry.registerQuickAccessProvider(short.descriptor("ext"));
+    _ = try registry.registerQuickAccessProvider(long.descriptor("ext install"));
 
-    try std.testing.expectEqualStrings("", registry.get("anything").?.prefix);
-    try std.testing.expectEqualStrings("ext", registry.get("ext foo").?.prefix);
-    try std.testing.expectEqualStrings("ext install", registry.get("ext install foo").?.prefix);
+    try std.testing.expectEqualStrings("", registry.getQuickAccessProvider("anything").?.prefix);
+    try std.testing.expectEqualStrings("ext", registry.getQuickAccessProvider("ext foo").?.prefix);
+    try std.testing.expectEqualStrings("ext install", registry.getQuickAccessProvider("ext install foo").?.prefix);
 }
 
 test "quickAccess: controller switches providers on the typed prefix" {
@@ -96,8 +104,8 @@ test "quickAccess: controller switches providers on the typed prefix" {
     };
     var files = TestProvider{ .picks = &file_items };
     var commands = TestProvider{ .picks = &command_items };
-    try registry.register(files.provider(""));
-    try registry.register(commands.provider(">"));
+    _ = try registry.registerQuickAccessProvider(files.descriptor(""));
+    _ = try registry.registerQuickAccessProvider(commands.descriptor(">"));
 
     var presenter = TestPresenter{};
     const controller = try controller_mod.QuickAccessController.init(

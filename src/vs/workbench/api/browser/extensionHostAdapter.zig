@@ -1200,7 +1200,7 @@ pub const Extensions = struct {
             .notify = languageFeaturesNotify,
             .request_async = languageFeaturesRequestAsync,
         });
-        self.language_features_actor.?.workspace_symbol_registry = &self.services.quick_access.workspace_symbols.registry;
+        self.language_features_actor.?.workspace_symbol_registry = &self.services.quick_access.workspace_symbols;
         try self.inline_completions.start(&self.language_features_actor.?);
         self.diagnostics_actor = try MainThreadDiagnostics.init(self.allocator, marker_service, .{
             .context = self,
