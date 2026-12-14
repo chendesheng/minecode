@@ -1095,6 +1095,7 @@ pub const Editor = struct {
     pub fn setModel(self: *Editor, document: ?*EditorDocument) !void {
         const old_document = if (self.hasModel()) self.document else null;
         if (old_document == document) return;
+        const had_view_focus = self.view_focus;
         self.cancelFormat();
         // Retain both event URIs across detaching even the last editor view.
         if (old_document) |old| old.retain();
@@ -1112,6 +1113,11 @@ pub const Editor = struct {
             self.on_did_change_model.fire(change) catch {};
             return err;
         };
+        if (!self.hasModel()) {
+            if (self.view_focus) self.setViewFocus(false);
+        } else if (had_view_focus and !self.view_focus) {
+            self.setViewFocus(true);
+        }
         self.on_did_change_model.fire(change) catch {};
     }
 

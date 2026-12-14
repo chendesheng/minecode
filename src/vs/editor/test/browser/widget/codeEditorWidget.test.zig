@@ -117,6 +117,19 @@ test "Editor: setModel keeps the widget and its lifecycle listeners across null 
     try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
 }
 
+test "CodeEditorWidget: setModel clears view focus when the model becomes null" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "one\ntwo", "focus.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.setViewFocus(true);
+    try std.testing.expect(editor.hasViewFocus());
+    try editor.setModel(null);
+    try std.testing.expect(!editor.hasViewFocus());
+}
+
 test "Editor: setModel detaches shared cursor tracking and reattaches model updates" {
     const a = std.testing.allocator;
     const io = std.testing.io;
