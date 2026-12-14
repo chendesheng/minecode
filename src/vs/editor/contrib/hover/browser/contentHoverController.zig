@@ -139,6 +139,7 @@ const ContentHoverControllerHost = struct {
 };
 
 pub const ContentHoverController = struct {
+    const ColorParticipant = @import("../../colorPicker/browser/hoverColorPicker/hoverColorPickerParticipant.zig").HoverColorPickerParticipant;
     const binding = @import("hoverContribution.zig");
     const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 
@@ -154,6 +155,7 @@ pub const ContentHoverController = struct {
     }
 
     pub const ID = "editor.contrib.contentHover";
+    color_participant: ?ColorParticipant = null,
     allocator: Allocator,
     model: ?*TextModel = null,
     settings: HoverSettings = .{},
@@ -194,6 +196,11 @@ pub const ContentHoverController = struct {
         const self = try allocate(editor.allocator, editor.clockIo());
         errdefer self.deinit();
         self.editor = editor;
+        self.color_participant = @as(ColorParticipant, undefined);
+        self.color_participant.?.init(editor) catch |err| {
+            self.color_participant = null;
+            return err;
+        };
         self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onModelAttached);
         self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
@@ -339,6 +346,7 @@ pub const ContentHoverController = struct {
     }
 
     pub fn deinit(self: *ContentHoverController) void {
+        if (self.color_participant) |*p| p.deinit();
         if (self.view_listeners) |listeners| listeners.dispose(self.editor.?);
         if (self.did_change_listener) |id| self.editor.?.on_did_change_model.unlisten(id);
         if (self.will_change_listener) |id| self.editor.?.on_will_change_model.unlisten(id);
@@ -422,11 +430,12 @@ pub const ContentHoverController = struct {
     }
 
     fn shouldKeepHoverWidgetVisible(_: *const ContentHoverController, event: EditorMouseEvent) bool {
-        return event.target.type == .content_widget;
+        return event.target.type == .content_widget or @import("../../colorPicker/browser/hoverColorPicker/hoverColorPicker.zig").isOnColorDecorator(event.target);
     }
 
     fn shouldKeepCurrentHover(self: *const ContentHoverController, event: EditorMouseEvent) bool {
         if (self.should_keep_open_on_editor_mouse_move_or_leave) return true;
+        if (self.isColorPickerVisible() and (self.is_mouse_down or event.target.type == .content_widget)) return true;
         if (self.wrapper.?.isFocused()) return true;
         if (self.settings.sticky and self.wrapper.?.isVisibleFromKeyboard()) return true;
         if (self.settings.sticky and self.shouldKeepHoverWidgetVisible(event)) return true;
@@ -474,6 +483,13 @@ pub const ContentHoverController = struct {
 
     fn reactToEditorMouseMove(self: *ContentHoverController, event: EditorMouseEvent) void {
         if (self.shouldShowHover(event)) {
+            if (self.color_participant) |*p| {
+                if (event.target.range) |r| if (p.show(r, .mouse, self.settings.delay)) {
+                    self.wrapper.?.hide();
+                    return;
+                };
+                p.handleHide();
+            }
             if (self.wrapper.?.showsOrWillShow(event)) return;
         }
         self.hideContentHover();
@@ -530,7 +546,7 @@ pub const ContentHoverController = struct {
 
         // A focused hover owns the keyboard through the widget listener.
         if (self.wrapper.?.isFocused()) return false;
-        const had_hover = self.wrapper.?.isVisible() or !self.wrapper.?.operation.isIdle() or self.react_timer.isScheduled();
+        const had_hover = self.isColorPickerVisible() or self.wrapper.?.isVisible() or !self.wrapper.?.operation.isIdle() or self.react_timer.isScheduled();
         self.hideContentHover();
         return had_hover and event.key == .escape;
     }
@@ -548,7 +564,11 @@ pub const ContentHoverController = struct {
         self.cancelSchedulerAndHide();
     }
 
+    pub fn isColorPickerVisible(self: *const ContentHoverController) bool {
+        return if (self.color_participant) |*p| p.widget.visible else false;
+    }
     pub fn hideContentHover(self: *ContentHoverController) void {
+        if (self.color_participant) |*p| p.handleHide();
         self.react_timer.cancel();
         if (!self.isAttached()) return;
         const had_focus = self.wrapper.?.isFocused();
@@ -558,7 +578,7 @@ pub const ContentHoverController = struct {
 
     pub fn cancel(self: *ContentHoverController) void {
         self.cancelScheduler();
-        if (self.isAttached()) self.wrapper.?.hide();
+        self.hideContentHover();
     }
 
     pub fn showContentHover(
@@ -568,6 +588,13 @@ pub const ContentHoverController = struct {
         source: HoverStartSource,
         focus: bool,
     ) void {
+        if (self.color_participant) |*p| {
+            if (p.show(range, source, if (mode == .delayed) self.settings.delay else 0)) {
+                if (self.isAttached()) self.wrapper.?.hide();
+                return;
+            }
+            p.handleHide();
+        }
         if (self.isAttached()) self.wrapper.?.startShowingAtRange(range, mode, source, focus);
     }
 
@@ -594,7 +621,7 @@ pub const ContentHoverController = struct {
     }
 
     pub fn isVisible(self: *const ContentHoverController) bool {
-        return self.isAttached() and self.wrapper.?.isVisible();
+        return self.isColorPickerVisible() or (self.isAttached() and self.wrapper.?.isVisible());
     }
 
     pub fn isFocused(self: *const ContentHoverController) bool {

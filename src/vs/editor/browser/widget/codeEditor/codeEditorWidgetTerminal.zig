@@ -351,6 +351,8 @@ pub const Editor = struct {
     find_widget_visible: bool = false,
     reference_search_visible: bool = false,
     linked_editing_visible: bool = false,
+    standalone_color_picker_visible: bool = false,
+    standalone_color_picker_focused: bool = false,
     selection_has_diagnostics: bool = false,
     in_reference_search_editor: bool = false,
     snippet_state: SnippetState = .{},
@@ -443,6 +445,8 @@ pub const Editor = struct {
     on_did_change_paste_drop_boundary: Emitter(void),
     on_did_change_marker_service: Emitter(void),
     on_did_change_linked_editing: Emitter(bool),
+    on_did_change_standalone_color_picker_visible: Emitter(bool),
+    on_did_change_standalone_color_picker_focused: Emitter(bool),
     on_did_change_selection_diagnostics: Emitter(bool),
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
     on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
@@ -739,6 +743,8 @@ pub const Editor = struct {
             .on_did_change_paste_drop_boundary = .init(allocator),
             .on_did_change_marker_service = .init(allocator),
             .on_did_change_linked_editing = .init(allocator),
+            .on_did_change_standalone_color_picker_visible = .init(allocator),
+            .on_did_change_standalone_color_picker_focused = .init(allocator),
             .on_did_change_selection_diagnostics = .init(allocator),
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
@@ -814,6 +820,8 @@ pub const Editor = struct {
             if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
             if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
             if (std.mem.eql(u8, key, "LinkedEditingInputVisible")) return .{ .boolean = target.linked_editing_visible };
+            if (std.mem.eql(u8, key, "standaloneColorPickerVisible")) return .{ .boolean = target.standalone_color_picker_visible };
+            if (std.mem.eql(u8, key, "standaloneColorPickerFocused")) return .{ .boolean = target.standalone_color_picker_focused };
             if (std.mem.eql(u8, key, "editorSelectionHasDiagnostics")) return .{ .boolean = target.selection_has_diagnostics };
             if (std.mem.eql(u8, key, "inReferenceSearchEditor") and target.in_reference_search_editor) return .{ .boolean = true };
             if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = target.in_diff_editor };
@@ -1783,6 +1791,8 @@ pub const Editor = struct {
         self.on_did_change_paste_drop_boundary.deinit();
         self.on_did_change_marker_service.deinit();
         self.on_did_change_linked_editing.deinit();
+        self.on_did_change_standalone_color_picker_visible.deinit();
+        self.on_did_change_standalone_color_picker_focused.deinit();
         self.on_did_change_selection_diagnostics.deinit();
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();

@@ -87,6 +87,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/floatingMenu/browser/floatingMenu.zig").FloatingEditorToolbar, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/sectionHeaders/browser/sectionHeaders.zig").SectionHeaderDetector, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").UnicodeHighlighter, .after_first_render);
+    try @import("contrib/colorPicker/browser/colorPickerContribution.zig").register(editor);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
@@ -261,6 +262,7 @@ pub fn registerActions(registrar: ActionRegistrar) !void {
     for (@import("contrib/indentation/browser/indentation.zig").reindent_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/folding/browser/folding.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (sticky_actions.editor_actions) |action| try registrar.registerEditorAction(action);
+    try @import("contrib/colorPicker/browser/colorPickerContribution.zig").registerActions(registrar);
     try registrar.registerAction(@import("contrib/linkedEditing/browser/linkedEditing.zig").execute_provider_action);
     for (@import("contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").editor_actions) |action| try registrar.registerAction(action);
     for (@import("contrib/linkedEditing/browser/linkedEditing.zig").editor_actions) |action| try registrar.registerEditorAction(action);

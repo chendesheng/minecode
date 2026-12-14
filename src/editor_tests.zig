@@ -5,6 +5,9 @@
 //! benchmarks that still need one monolithic test binary.
 
 comptime {
+    _ = @import("./vs/editor/contrib/colorPicker/test/browser/defaultDocumentColorProvider.test.zig");
+    _ = @import("./vs/editor/contrib/colorPicker/test/browser/colorPickerPointerMonitor.test.zig");
+    _ = @import("./vs/editor/contrib/colorPicker/test/browser/colorDetector.test.zig");
     _ = @import("./vs/editor/contrib/linkedEditing/test/browser/linkedEditing.test.zig");
     _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");
     _ = @import("./vs/editor/test/browser/defaultKeybindings.test.zig");

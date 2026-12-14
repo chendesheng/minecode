@@ -588,6 +588,7 @@ pub const TerminalWorkbench = struct {
     word_completion_provider: ?*WordBasedCompletionProvider = null,
     word_completion_registration: ?IDisposable = null,
     textual_highlight_feature: ?*@import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature = null,
+    default_color_feature: ?*@import("../vs/editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature = null,
     code_lens_cache: ?*@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache = null,
     focus: Focus = .editor,
     focus_hints: ?hint_overlay.Overlay = null,
@@ -859,6 +860,7 @@ pub const TerminalWorkbench = struct {
         self.word_completion_provider = null;
         self.word_completion_registration = null;
         self.textual_highlight_feature = null;
+        self.default_color_feature = null;
         self.outline_view = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
             try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
@@ -2684,6 +2686,7 @@ pub const TerminalWorkbench = struct {
         self.extension_points.deinit();
         if (self.word_completion_registration) |registration| registration.dispose();
         if (self.textual_highlight_feature) |feature| feature.dispose();
+        if (self.default_color_feature) |feature| feature.dispose();
         if (self.word_completion_provider) |provider| self.allocator.destroy(provider);
         if (self.marker_decorations) |service| service.deinit();
         if (self.marker_navigation) |*service| service.deinit();
@@ -4073,6 +4076,8 @@ pub const TerminalWorkbench = struct {
         errdefer paste_drop.deinit();
         const textual_highlights = try @import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature.create(self.allocator, features.interface());
         errdefer textual_highlights.dispose();
+        const default_colors = try @import("../vs/editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature.create(self.allocator, features.interface());
+        errdefer default_colors.dispose();
         const marker_service = try self.allocator.create(MarkerService);
         errdefer self.allocator.destroy(marker_service);
         marker_service.* = MarkerService.init(self.allocator);
@@ -4139,6 +4144,7 @@ pub const TerminalWorkbench = struct {
         self.word_completion_provider = word_provider;
         self.word_completion_registration = words;
         self.textual_highlight_feature = textual_highlights;
+        self.default_color_feature = default_colors;
         self.marker_listener = listener;
         if (self.markers_status) |status| status.attach(marker_service);
         if (self.problems_view) |*view| view.setService(marker_service);

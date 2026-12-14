@@ -13639,6 +13639,12 @@ test "Editor: actions resolve the same mounted contribution through getContribut
         try std.testing.expectEqual(tab.view, toolbar.widget.overlay.attached.?);
     }
     try std.testing.expect(!toolbar.widget.overlay.visible);
+    try wb.commands.execute("editor.action.showOrFocusStandaloneColorPicker");
+    try std.testing.expect(tab.editor.standalone_color_picker_visible);
+    try wb.commands.execute("editor.action.showOrFocusStandaloneColorPicker");
+    try std.testing.expect(tab.editor.standalone_color_picker_focused);
+    try wb.commands.execute("editor.action.hideColorPicker");
+    try std.testing.expect(!tab.editor.standalone_color_picker_visible);
     var key: ui.KeyEvent = .{ .key = .right };
     var pasting = false;
     _ = try tab.handleEditorKey(&key, &pasting, time_compat.milliTimestamp(std.testing.io), null);

@@ -1,0 +1,17 @@
+# Use the normal palette command and switch a hex color to RGB through
+# the picker header. The editor line still contains the same hex label.
+file colors.txt "#ff0000\n"
+launch colors.txt --cols 120 --rows 32
+expect screen() "#ff0000"
+type Ctrl+P ">Show or Focus Standalone Color Picker"
+expect screen(.picker) "Show or Focus Standalone Color Picker"
+type Enter
+expect screen() "Replace"
+click on-row="×", text="#ff0000"
+expect screen() "rgb(255, 0, 0)"
+click text="Replace"
+expect-not screen() "Replace"
+type Ctrl+S
+expect file("colors.txt") equals "rgb(255, 0, 0)\n"
+type Alt+Q
+expect app() stopped
