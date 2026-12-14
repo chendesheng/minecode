@@ -11,10 +11,11 @@
 // Dynamic heights follow upstream `supportDynamicHeights`: delegate-provided
 // `getDynamicHeight` values probe the render range, and rendered rows with
 // `hasDynamicHeight` have their row height cleared, measured through the
-// terminal box tree, and published via `setDynamicHeight`. Bulk offscreen
-// measurement rows retained across renders are not part of this slice.
-// Rendered-row probing is deferred while the row host is detached or hidden
-// with `display: none`, matching upstream `canMeasureRows`.
+// terminal box tree, and published via `setDynamicHeight`. Unrendered rows in
+// the probe range are measured through temporary measurement rows that are
+// cleaned up after the probe; promoting them through a bounded RowCache is not
+// part of this slice. Rendered-row probing is deferred while the row host is
+// detached or hidden with `display: none`, matching upstream `canMeasureRows`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -741,78 +742,175 @@ pub const ListView = struct {
         node: *ui.Node,
     };
 
-    /// Port of the rendered-row part of `ListView.probeDynamicHeights` and
-    /// `_rerender`: delegate-provided heights, then a batched natural-height
-    /// read of rendered dynamic rows, update the range map.
+    const RetainedMeasurement = struct {
+        index: usize,
+        element: Element,
+        renderer: list.DomRenderer,
+        node: *ui.Node,
+        template: *anyopaque,
+        rendered: bool = false,
+    };
+
+    fn createRetainedMeasurement(
+        self: *ListView,
+        host: *ui.RowHost,
+        index: usize,
+        element: Element,
+    ) !RetainedMeasurement {
+        const template_id = self.delegate.templateId(element);
+        const renderer = hostRenderer(host, template_id) orelse return error.NoRendererForTemplate;
+        const node = try host.doc.createElement(.div);
+        errdefer node.remove();
+        if (host.options.row_class) |class| try node.addClass(class);
+        if (renderer.row_class) |class| try node.addClass(class);
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(host.scroll_view.viewportWidth()) },
+            .height = null,
+            .overflow = .hidden,
+        });
+        try setRowIndex(node, index);
+        _ = try host.scroll_view.contentNode().appendChild(node);
+        const template = try renderer.render_template(renderer.context, node);
+        return .{
+            .index = index,
+            .element = element,
+            .renderer = renderer,
+            .node = node,
+            .template = template,
+        };
+    }
+
+    fn disposeRetainedMeasurements(retained: *std.array_list.Managed(RetainedMeasurement)) void {
+        for (retained.items) |*measurement| {
+            if (measurement.rendered) {
+                if (measurement.renderer.dispose_element) |dispose|
+                    dispose(measurement.renderer.context, measurement.element, measurement.index, measurement.template);
+            }
+            if (measurement.renderer.dispose_template) |dispose|
+                dispose(measurement.renderer.context, measurement.template);
+            measurement.node.remove();
+        }
+        retained.clearRetainingCapacity();
+    }
+
+    fn hasRetainedMeasurement(retained: []const RetainedMeasurement, index: usize, element: Element) bool {
+        for (retained) |measurement| {
+            if (measurement.index == index and measurement.element == element) return true;
+        }
+        return false;
+    }
+
+    /// Port of the dynamic-height probe loop in `ListView._rerender`:
+    /// delegate-provided heights, rendered rows, and unrendered rows measured
+    /// through retained temporary rows update the range map.
     fn probeDynamicHeights(self: *ListView, doc: *ui.Document) !bool {
         const window = doc.defaultView() orelse return false;
-        const range = self.renderRange(self.scroll_top, self.viewport_height);
-        if (range.start >= range.end) return false;
-        const can_measure_rows = self.canMeasureRows();
+        const host = if (self.dom_host) |*mounted| mounted else return false;
 
+        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
+        defer {
+            disposeRetainedMeasurements(&retained);
+            retained.deinit();
+        }
         var measurements: std.array_list.Managed(DynamicHeightMeasurement) = .init(self.allocator);
         defer measurements.deinit();
-        var changed = false;
+        var any_changed = false;
 
-        var index = range.start;
-        while (index < range.end and index < self.items.items.len) : (index += 1) {
-            const element = self.items.items[index].element;
+        while (true) {
+            const range = self.renderRange(self.scroll_top, self.viewport_height);
+            if (range.start >= range.end) break;
+            const can_measure_rows = self.canMeasureRows();
+            measurements.clearRetainingCapacity();
+            var did_change = false;
 
-            if (self.delegate.dynamicHeight(element)) |new_size| {
+            var index = range.start;
+            while (index < range.end and index < self.items.items.len) : (index += 1) {
+                const element = self.items.items[index].element;
+
+                if (self.delegate.dynamicHeight(element)) |new_size| {
+                    const previous_size = self.range_map.sizeAt(@intCast(index));
+                    if (index < self.items.items.len and self.items.items[index].element == element) {
+                        self.items.items[index].last_dynamic_height_width = self.render_width;
+                    }
+                    if (new_size > 0) self.delegate.setDynamicHeight(element, new_size);
+                    if (index >= self.items.items.len or self.items.items[index].element != element) continue;
+                    if (new_size != previous_size) {
+                        try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
+                        did_change = true;
+                    }
+                    continue;
+                }
+
+                if (!self.shouldProbeDynamicHeight(index)) continue;
+                if (!can_measure_rows) continue;
                 const previous_size = self.range_map.sizeAt(@intCast(index));
-                if (index < self.items.items.len and self.items.items[index].element == element) {
-                    self.items.items[index].last_dynamic_height_width = self.render_width;
+                if (self.renderedRow(index, element)) |node| {
+                    var style = node.style();
+                    style.height = null;
+                    try node.setStyle(style);
+                    try measurements.append(.{
+                        .index = index,
+                        .element = element,
+                        .previous_size = previous_size,
+                        .node = node,
+                    });
+                    continue;
                 }
-                if (new_size > 0) self.delegate.setDynamicHeight(element, new_size);
-                if (index >= self.items.items.len or self.items.items[index].element != element) continue;
-                if (new_size != previous_size) {
-                    try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
-                    changed = true;
-                }
-                continue;
+
+                if (hasRetainedMeasurement(retained.items, index, element)) continue;
+                try retained.ensureUnusedCapacity(1);
+                const measurement = try self.createRetainedMeasurement(host, index, element);
+                retained.appendAssumeCapacity(measurement);
+                const retained_measurement = &retained.items[retained.items.len - 1];
+                retained_measurement.rendered = true;
+                try retained_measurement.renderer.render_element(
+                    retained_measurement.renderer.context,
+                    element,
+                    index,
+                    retained_measurement.template,
+                    .{},
+                );
+                try measurements.append(.{
+                    .index = index,
+                    .element = element,
+                    .previous_size = previous_size,
+                    .node = retained_measurement.node,
+                });
             }
 
-            if (!self.shouldProbeDynamicHeight(index)) continue;
-            if (!can_measure_rows) continue;
-            const node = self.renderedRow(index, element) orelse continue;
-            const previous_size = self.range_map.sizeAt(@intCast(index));
-            var style = node.style();
-            style.height = null;
-            try node.setStyle(style);
-            try measurements.append(.{
-                .index = index,
-                .element = element,
-                .previous_size = previous_size,
-                .node = node,
-            });
+            if (measurements.items.len > 0) {
+                try window.ensureLayout();
+                var heights: std.array_list.Managed(f64) = .init(self.allocator);
+                defer heights.deinit();
+                try heights.ensureTotalCapacity(measurements.items.len);
+                for (measurements.items) |measurement| {
+                    heights.appendAssumeCapacity(measurement.node.boundingRect().h.toFloat());
+                }
+                for (measurements.items, heights.items) |measurement, measured| {
+                    var style = measurement.node.style();
+                    style.height = .{ .cells = @floatCast(measured) };
+                    try measurement.node.setStyle(style);
+                    if (measurement.index >= self.items.items.len or
+                        self.items.items[measurement.index].element != measurement.element) continue;
+                    self.items.items[measurement.index].last_dynamic_height_width = self.render_width;
+                    if (measured > 0) self.delegate.setDynamicHeight(measurement.element, measured);
+                    if (measurement.index >= self.items.items.len or
+                        self.items.items[measurement.index].element != measurement.element) continue;
+                    if (measured != measurement.previous_size) {
+                        try self.range_map.splice(measurement.index, 1, &.{.{ .size = measured }});
+                        did_change = true;
+                    }
+                }
+            }
+
+            if (!did_change) break;
+            any_changed = true;
         }
 
-        if (measurements.items.len > 0) {
-            try window.ensureLayout();
-            var heights: std.array_list.Managed(f64) = .init(self.allocator);
-            defer heights.deinit();
-            try heights.ensureTotalCapacity(measurements.items.len);
-            for (measurements.items) |measurement| {
-                heights.appendAssumeCapacity(measurement.node.boundingRect().h.toFloat());
-            }
-            for (measurements.items, heights.items) |measurement, measured| {
-                var style = measurement.node.style();
-                style.height = .{ .cells = @floatCast(measured) };
-                try measurement.node.setStyle(style);
-                if (measurement.index >= self.items.items.len or
-                    self.items.items[measurement.index].element != measurement.element) continue;
-                self.items.items[measurement.index].last_dynamic_height_width = self.render_width;
-                if (measured > 0) self.delegate.setDynamicHeight(measurement.element, measured);
-                if (measurement.index >= self.items.items.len or
-                    self.items.items[measurement.index].element != measurement.element) continue;
-                if (measured != measurement.previous_size) {
-                    try self.range_map.splice(measurement.index, 1, &.{.{ .size = measured }});
-                    changed = true;
-                }
-            }
-        }
-
-        return changed;
+        return any_changed;
     }
 
     fn domRowsMatchPlacements(self: *const ListView, host: *const ui.RowHost) bool {

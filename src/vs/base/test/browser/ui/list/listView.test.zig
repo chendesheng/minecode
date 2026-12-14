@@ -309,6 +309,66 @@ fn hiddenDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
     self.allocator.destroy(hidden);
 }
 
+const CleanupItem = struct {
+    height: f64,
+    throw_on_render: bool = false,
+};
+
+const CleanupTemplate = struct {
+    content: *ui.Node,
+};
+
+const CleanupRenderContext = struct {
+    allocator: std.mem.Allocator,
+    disposed_elements: usize = 0,
+
+    fn renderer(self: *CleanupRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = cleanupTemplate,
+            .render_element = cleanupRenderElement,
+            .dispose_element = cleanupDisposeElement,
+            .dispose_template = cleanupDisposeTemplate,
+        };
+    }
+};
+
+fn cleanupTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *CleanupRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(CleanupTemplate);
+    errdefer self.allocator.destroy(template);
+    const content = try container.ownerDocument().createElement(.div);
+    _ = try container.appendChild(content);
+    template.* = .{ .content = content };
+    return @ptrCast(template);
+}
+
+fn cleanupRenderElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const item: *const CleanupItem = @ptrCast(@alignCast(element));
+    const cleanup: *CleanupTemplate = @ptrCast(@alignCast(template));
+    var style = cleanup.content.style();
+    style.height = .{ .cells = @floatCast(item.height) };
+    try cleanup.content.setStyle(style);
+    if (item.throw_on_render) return error.RenderFailed;
+}
+
+fn cleanupDisposeElement(context: *anyopaque, _: list.Element, _: usize, _: *anyopaque) void {
+    const self: *CleanupRenderContext = @ptrCast(@alignCast(context));
+    self.disposed_elements += 1;
+}
+
+fn cleanupDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *CleanupRenderContext = @ptrCast(@alignCast(context));
+    const cleanup: *CleanupTemplate = @ptrCast(@alignCast(template));
+    self.allocator.destroy(cleanup);
+}
+
 fn expectAnchorSnapshot(
     context: *AnchorRenderContext,
     view: *ListView,
@@ -1044,6 +1104,39 @@ test "ListView: measures rows only once a hidden list is shown again (display:no
 
 test "ListView: measures rows only once a hidden list is shown again (detached)" {
     try runHiddenListMeasurementCase(testing.allocator, .detached);
+}
+
+test "ListView: cleans up retained dynamic height rows after a render error" {
+    const allocator = testing.allocator;
+    var render_context = CleanupRenderContext{ .allocator = allocator };
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = fixedHundredHeight,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    var elements = [_]CleanupItem{
+        .{ .height = 20 },
+        .{ .height = 20, .throw_on_render = true },
+    };
+    var refs = [_]list.Element{ @ptrCast(&elements[0]), @ptrCast(&elements[1]) };
+    try view.splice(0, 0, &refs);
+
+    try testing.expectError(
+        error.RenderFailed,
+        fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100)),
+    );
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try testing.expectEqual(@as(usize, 1), render_context.disposed_elements);
 }
 
 test "ListView: splice replaces and deletes rows" {
