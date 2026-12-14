@@ -1,5 +1,9 @@
-// Port of the synchronous input/children cases of
-// `src/vs/base/test/browser/ui/tree/dataTree.test.ts`.
+// Port of the synchronous input/children and implicit view-state reset cases
+// of `src/vs/base/test/browser/ui/tree/dataTree.test.ts`.
+//
+// Terminal adaptation: DataTree does not expose collapse/selection/view-state
+// wrappers yet, so the view-state case drives the same ObjectTreeModel and
+// AbstractTree through the DataTree's public tree field.
 
 const std = @import("std");
 const testing = std.testing;
@@ -51,6 +55,16 @@ fn domRenderer() list.DomRenderer {
     };
 }
 
+fn renderedLabels(tree: *Data, buffer: []u8) []const u8 {
+    var len: usize = 0;
+    for (tree.tree.view.rendered.items) |node| {
+        const element = node.element orelse continue;
+        buffer[len] = element.label;
+        len += 1;
+    }
+    return buffer[0..len];
+}
+
 test "DataTree: setInput resolves children" {
     const allocator = testing.allocator;
     var c = TestNode{ .label = 'c' };
@@ -95,4 +109,43 @@ test "DataTree: setInput resolves children" {
 
     try tree.setInput(null);
     try testing.expectEqual(@as(usize, 0), tree.count());
+}
+
+test "DataTree: view state is lost implicitly" {
+    const allocator = testing.allocator;
+    var ten = TestNode{ .label = 'A' };
+    var eleven = TestNode{ .label = 'B' };
+    var twelve = TestNode{ .label = 'C' };
+    var zero_children = [_]*const TestNode{ &ten, &eleven, &twelve };
+    var zero = TestNode{ .label = '0', .children = &zero_children };
+    var one = TestNode{ .label = '1' };
+    var two = TestNode{ .label = '2' };
+    var root_children = [_]*const TestNode{ &zero, &one, &two };
+    var root = TestNode{ .label = 'r', .children = &root_children };
+    var empty = TestNode{ .label = 'e' };
+
+    var context: u8 = 0;
+    const tree = try Data.init(allocator, "test", .{
+        .context = &context,
+        .get_children = getChildren,
+        .has_children = hasChildren,
+    }, false, .{});
+    defer tree.deinit();
+
+    try tree.setInput(&root);
+    var buffer: [16]u8 = undefined;
+    try testing.expectEqualStrings("0ABC12", renderedLabels(tree, &buffer));
+
+    _ = try tree.tree.setCollapsed(&zero, true, false);
+    try testing.expectEqualStrings("012", renderedLabels(tree, &buffer));
+
+    const b_node = try tree.tree.model.getNode(&one);
+    tree.tree.view.setSelectionNode(b_node);
+    tree.tree.view.setFocus(true);
+
+    try tree.setInput(&empty);
+    try tree.setInput(&root);
+    try testing.expectEqualStrings("0ABC12", renderedLabels(tree, &buffer));
+
+    try testing.expect(tree.tree.view.selection() == null);
 }

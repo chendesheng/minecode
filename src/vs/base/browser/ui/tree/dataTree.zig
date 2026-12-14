@@ -101,6 +101,7 @@ pub fn DataTree(comptime T: type) type {
             } else {
                 try self.tree.setChildren(null, &.{});
             }
+            self.tree.view.setSelectionNode(null);
         }
 
         pub fn getInput(self: *const DataTree(T)) ?T {

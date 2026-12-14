@@ -652,6 +652,10 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 node.stale = true;
                 node.loaded = false;
                 try self.setNodeChildren(node, &.{}, recursive);
+                // A collapsed refresh stays stale until it is expanded, even
+                // though setNodeChildren clears staleness for normal loads.
+                node.stale = true;
+                node.loaded = false;
                 return;
             }
             if (node.pending) return;
@@ -776,6 +780,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 for (items) |element| {
                     const child = try self.createAsyncNode(node, element);
                     if (child.has_children and !child.default_collapsed) {
+                        child.force_expanded = true;
                         try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
                     }
                     node.children.appendAssumeCapacity(child);
@@ -810,6 +815,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     } else {
                         const child = try self.createAsyncNode(node, element);
                         if (child.has_children and !child.default_collapsed) {
+                            child.force_expanded = true;
                             try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
                         }
                         next.appendAssumeCapacity(child);
@@ -1116,12 +1122,16 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             var index: isize = -1;
             if (start) |element| {
                 for (0..self.count()) |i| {
-                    if (self.renderedItem(i)) |candidate| {
-                        if (candidate == element) {
-                            index = @intCast(i);
-                            break;
+                    const row = self.renderedRow(i) orelse continue;
+                    for (row.elements) |node| {
+                        if (node.element) |candidate| {
+                            if (candidate == element) {
+                                index = @intCast(i);
+                                break;
+                            }
                         }
                     }
+                    if (index >= 0) break;
                 }
             }
             return .{ .tree = self, .index = index };
