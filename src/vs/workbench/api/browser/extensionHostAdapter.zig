@@ -5723,25 +5723,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const listener = try host.services.task_service.on_did_state_change.listen(&result, TaskResult.changed);
             defer host.services.task_service.on_did_state_change.unlisten(listener);
             try wb.commands.execute("workbench.action.tasks.runTask");
-            time_compat.sleepMillis(io, 20);
-            _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-            try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
-            picker.accept();
-            const task_deadline = time_compat.milliTimestamp(io) + 15_000;
-            var build_selected = false;
-            while (!build_selected and time_compat.milliTimestamp(io) < task_deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.isVisible()) for (picker.items.items, 0..) |item, index| {
-                    if (item == .item and std.mem.eql(u8, item.item.label, "build")) {
-                        picker.setActiveIndex(index);
-                        picker.accept();
-                        build_selected = true;
-                        break;
-                    }
-                };
-                time_compat.sleepMillis(io, 10);
+            // Repeated builds put Recent tasks before Workspace tasks.
+            // Select both levels by label, including on the recovery build.
+            for ([_][]const u8{ "Workspace tasks", "build" }) |label| {
+                const task_deadline = time_compat.milliTimestamp(io) + 15_000;
+                select: while (time_compat.milliTimestamp(io) < task_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    if (picker.isVisible()) for (picker.items.items, 0..) |item, index| {
+                        if (item == .item and std.mem.eql(u8, item.item.label, label)) {
+                            picker.setActiveIndex(index);
+                            picker.accept();
+                            break :select;
+                        }
+                    };
+                    time_compat.sleepMillis(io, 10);
+                } else return error.CSharpTaskPickTimedOut;
             }
-            try std.testing.expect(build_selected);
             const build_deadline = time_compat.milliTimestamp(io) + 90_000;
             while (result.exit_code == null and time_compat.milliTimestamp(io) < build_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
