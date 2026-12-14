@@ -130,6 +130,16 @@ pub const Options = struct {
     sticky_scroll_node_source_range_provider: ?StickyScrollNodeSourceRangeProvider = null,
 };
 
+/// Partial options accepted by `AbstractTree.updateOptions`. Zig has no
+/// `undefined` spread, so unset fields mean "keep the current value".
+pub const OptionsUpdate = struct {
+    indent: ?usize = null,
+    render_indent_guides: ?RenderIndentGuides = null,
+    enable_sticky_scroll: ?bool = null,
+    sticky_scroll_max_item_count: ?usize = null,
+    sticky_scroll_max_node_height: ?f64 = null,
+};
+
 /// Port of `StickyScrollNode` from `abstractTree.ts`. Heights and positions are
 /// terminal rows rather than pixels.
 pub fn StickyScrollNode(comptime Node: type) type {
@@ -242,6 +252,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.rendered.deinit();
             self.widget.deinit();
             self.allocator.destroy(self);
+        }
+
+        /// Port of `AbstractTree.updateOptions`: apply the supplied options
+        /// and invalidate the sticky projection so the next paint reflects
+        /// the new enablement and maximum.
+        pub fn updateOptions(self: *AbstractTreeForModel(T, Model), update: OptionsUpdate) void {
+            if (update.indent) |value| self.options.indent = value;
+            if (update.render_indent_guides) |value| self.options.render_indent_guides = value;
+            if (update.enable_sticky_scroll) |value| self.options.enable_sticky_scroll = value;
+            if (update.sticky_scroll_max_item_count) |value| self.options.sticky_scroll_max_item_count = @max(1, value);
+            if (update.sticky_scroll_max_node_height) |value| self.options.sticky_scroll_max_node_height = value;
+            self.invalidateStickyScroll();
         }
 
         fn getHeight(context: *anyopaque, _: list.Element) f64 {

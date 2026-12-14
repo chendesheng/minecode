@@ -653,6 +653,40 @@ test "ObjectTree: shows the default sticky node after its source row starts scro
     try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(2, 1)]);
 }
 
+test "ObjectTree: sticky scroll follows runtime option updates" {
+    const allocator = testing.allocator;
+    const tree = try initStickyTree(allocator, .{
+        .enable_sticky_scroll = true,
+        .sticky_scroll_max_item_count = 1,
+    });
+    const children = [_]Element{
+        .{ .element = 1 },
+        .{ .element = 2 },
+        .{ .element = 3 },
+        .{ .element = 4 },
+        .{ .element = 5 },
+        .{ .element = 6 },
+    };
+    try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
+    tree.view.widget.view.setScrollTop(1);
+    try renderTreeRows(tree, &fixture, 5);
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+
+    tree.view.updateOptions(.{ .enable_sticky_scroll = false });
+    try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
+    try renderTreeRows(tree, &fixture, 5);
+    try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
+
+    tree.view.updateOptions(.{ .enable_sticky_scroll = true });
+    try renderTreeRows(tree, &fixture, 5);
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+}
+
 test "ObjectTree: evaluates a custom sticky source range once per scroll update" {
     const Calls = struct {
         count: usize = 0,
