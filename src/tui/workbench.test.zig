@@ -9,7 +9,7 @@ fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
     try std.testing.expectEqualStrings(expected, content.items);
 }
 
-const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createWorkbenchHandle);
+const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const git_fixture = @import("gitTestFixture.zig");
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
@@ -799,11 +799,11 @@ test "Workbench: opening a new file rebuilds its view once" {
 
     try workbench.openPath(path_b);
     const tab = workbench.activeTab().?;
-    try std.testing.expectEqual(@as(usize, 0), @import("./editorView.zig").View.nativeView(tab.view).renderCount());
+    try std.testing.expectEqual(@as(usize, 0), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    try std.testing.expectEqual(@as(usize, 1), @import("./editorView.zig").View.nativeView(tab.view).renderCount());
+    try std.testing.expectEqual(@as(usize, 1), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount());
 }
 
 test "Workbench: markdown preview toggle changes the current editor in place" {
@@ -1124,7 +1124,7 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const NativeView = @import("./editorView.zig").View;
+    const NativeView = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
     const left_root = NativeView.nativeView(left.activeTab().?.view).root_node.?;
     const right_root = NativeView.nativeView(right.activeTab().?.view).root_node.?;
     try std.testing.expect(left_root != right_root);
@@ -1144,7 +1144,7 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     try std.testing.expect(!right.activeTab().?.editor.hasViewFocus());
 
     const active = workbench.activeTab().?;
-    try std.testing.expect(!@import("./editorView.zig").View.nativeView(inactive.view).needsRender());
+    try std.testing.expect(!@import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(inactive.view).needsRender());
     try active.editor.deleteRight();
     // The input loop refreshes the active view before painting the workbench.
     try active.view.refresh();
@@ -1216,12 +1216,12 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(right_tab.view.isFocused());
     const surface = workbench.ui_window;
-    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.ownerDocument());
-    try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(right_tab.view).root_node.?.ownerDocument());
+    try std.testing.expectEqual(surface.document(), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(left_tab.view).root_node.?.ownerDocument());
+    try std.testing.expectEqual(surface.document(), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(right_tab.view).root_node.?.ownerDocument());
     try std.testing.expectEqual(left.dom.?.editor_container, left_tab.element.?.parent.?);
     try std.testing.expectEqual(right.dom.?.editor_container, right_tab.element.?.parent.?);
     try std.testing.expect(left.dom.?.split_view.hasClass(workbench_css.splitview.Class.split_view_view));
-    try std.testing.expect(@import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.hasClass(editor_css.code_editor.Class.monaco_editor));
+    try std.testing.expect(@import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(left_tab.view).root_node.?.hasClass(editor_css.code_editor.Class.monaco_editor));
 
     const x = left.rect.x.snap() + left_tab.editor.gutterWidth();
     const y = left.rect.y.snap() + left.chromeHeight();
@@ -2268,7 +2268,7 @@ fn waitForSaveCompletion(workbench: *Workbench, completion: enum { closed, next_
 }
 
 fn waitForSearch(workbench: *Workbench) !void {
-    const Signal = @import("wakeSignal.zig").Signal;
+    const Signal = ui.WakeSignal;
     const clock = @import("../vs/base/common/timeCompat.zig");
     var signal = try Signal.init();
     defer signal.deinit();
@@ -12916,7 +12916,7 @@ test "Ports commands use the registered workspace tunnel provider" {
 test "workbench restores scoped layout and honors zenMode.restore on reopening" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;
+    const LayoutStorage = @import("../vs/workbench/services/storage/browser/layoutStorage.zig").LayoutStorage;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const file = try seedFile(allocator, io, &tmp, "notes.txt", "one");
@@ -13078,7 +13078,7 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     defer surface.deinit();
     var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
     defer services.deinit();
-    const wb = try Workbench.init(allocator, std.testing.io, @import("./editorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
+    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
     try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
     wb.deinit();
     try std.testing.expect(surface.document().root.?.firstChild() == null);
@@ -13099,7 +13099,7 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(std.testing.allocator);
         defer services.deinit();
         _ = try services.set(models.outline_model_service_id, &supplied_models);
-        const wb = try Workbench.init(std.testing.allocator, std.testing.io, @import("./editorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
+        const wb = try Workbench.init(std.testing.allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
         defer wb.deinit();
         try std.testing.expect(wb.layout.main_container == null);
         try std.testing.expect(sibling.nextSibling() == null);
@@ -13127,7 +13127,7 @@ test "workbench starts contribution and editor factory registries before context
     defer services.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
-    const wb = try Workbench.init(allocator, std.testing.io, @import("./editorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, .{ .registry = &registry });
+    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, .{ .registry = &registry });
     defer wb.deinit();
     const Probe = struct {
         window: *Workbench,
@@ -15134,7 +15134,7 @@ test "Workbench: group close confirmation veto keeps the entire editor set" {
 test "Workbench: restore remembers hidden composites without opening their views" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;
+    const LayoutStorage = @import("../vs/workbench/services/storage/browser/layoutStorage.zig").LayoutStorage;
     const OpenEvent = @import("../vs/workbench/browser/parts/paneCompositePart.zig").OpenEvent;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -15432,7 +15432,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
     try std.testing.expect(widget.currentOptions().accessibility_verbose);
-    const native_view = @import("editorView.zig").View;
+    const native_view = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
     const original_label = native_view.nativeView(widget.original_view).root_node.?.getAttribute("aria-label").?;
     const modified_label = native_view.nativeView(widget.modified_view).root_node.?.getAttribute("aria-label").?;
     try std.testing.expect(std.mem.indexOf(u8, original_label, "open the accessibility help") != null);
@@ -18525,8 +18525,8 @@ test "Workbench: ExtensionHostRuntime.startAsync fails fast when extensionHost.m
     const Extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig").Extensions;
     var host: ?*Extensions = null;
     defer if (host) |ext| ext.deinit();
-    var runtime: @import("extensionHostRuntime.zig").ExtensionHostRuntime = .{
-        .workbench = workbench,
+    var runtime: @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").ExtensionHostRuntime = .{
+        .runtime_host = workbench.extensionHostRuntimeHost(),
         .service = service,
         .host = &host,
         .user_data_dir = root,
@@ -21797,7 +21797,7 @@ test "Workbench: gw word hints select an editor word" {
     const node = overlay.level[0];
     try std.testing.expectEqual(@as(u8, 2), node.label_len);
     const hint_pane = workbench.activePane().?;
-    const hint_view: *@import("editorView.zig").View = @ptrCast(@alignCast(hint_pane.activeTab().?.view.context));
+    const hint_view: *@import("../vs/editor/standalone/browser/terminalEditorView.zig").View = @ptrCast(@alignCast(hint_pane.activeTab().?.view.context));
     try std.testing.expect(node.rect.floatX() >= hint_pane.rect.floatX() + @as(f64, @floatFromInt(hint_view.editor.gutterWidth())));
     const doc = workbench.ui_window.document();
     var first_label_buffer = [1]u8{node.label[0]};

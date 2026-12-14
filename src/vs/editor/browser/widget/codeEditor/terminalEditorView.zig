@@ -157,6 +157,7 @@ pub const IEditorView = struct {
         addConfigurationListener: *const fn (*anyopaque, ConfigurationListener) anyerror!void,
         removeConfigurationListener: *const fn (*anyopaque, ConfigurationListener) void,
         visibleRowOf: *const fn (*anyopaque, Position) ?usize,
+        cellForModelPosition: *const fn (*anyopaque, Position) ?Cell,
         stickyScrollHost: *const fn (*anyopaque) *anyopaque,
         interface: *const fn (*anyopaque) editorBrowser.IEditorKeyTarget,
         themeColors: *const fn (*anyopaque) ?theme_service.IColorTheme,
@@ -349,6 +350,10 @@ pub const IEditorView = struct {
 
     pub fn visibleRowOf(self: *IEditorView, position: Position) ?usize {
         return self.vtable.visibleRowOf(self.context, position);
+    }
+
+    pub fn cellForModelPosition(self: *IEditorView, position: Position) ?Cell {
+        return self.vtable.cellForModelPosition(self.context, position);
     }
 
     /// Opaque `StickyScrollHost` value owned by the concrete view; the
@@ -565,6 +570,10 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.visibleRowOf(position);
             }
+            fn cellForModelPosition(context: *anyopaque, position: Position) ?Cell {
+                const view: *Native = @ptrCast(@alignCast(context));
+                return view.cellForModelPosition(position);
+            }
             fn stickyScrollHost(context: *anyopaque) *anyopaque {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.stickyScrollHostPtr();
@@ -630,6 +639,7 @@ pub const IEditorView = struct {
                 .addConfigurationListener = @This().addConfigurationListener,
                 .removeConfigurationListener = @This().removeConfigurationListener,
                 .visibleRowOf = @This().visibleRowOf,
+                .cellForModelPosition = @This().cellForModelPosition,
                 .stickyScrollHost = @This().stickyScrollHost,
                 .interface = @This().interface,
                 .themeColors = @This().themeColors,

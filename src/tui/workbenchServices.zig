@@ -15,6 +15,9 @@ const EditorGroups = @import("../vs/workbench/services/editor/common/editorGroup
 const ExtensionServices = @import("../vs/workbench/api/browser/extensionHostServices.zig").Services;
 const themes_contribution = @import("../vs/workbench/contrib/themes/browser/themes.contribution.zig");
 const ThemeService = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig").ThemeService;
+const ExtensionsViewPaneContainer = @import("../vs/workbench/contrib/extensions/browser/extensionsViewlet.zig").ExtensionsViewPaneContainer;
+const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
+const RuntimeHost = @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").RuntimeHost;
 
 /// Binds the installed-theme pickers to the native window: the theme service is
 /// created lazily after configuration startup, and "Install Additional ..."
@@ -305,34 +308,94 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
     };
 }
 
-/// An independent workbench needs its own controlling terminal. Pass the
-/// executable and resource as arguments to the platform terminal launcher.
-pub fn openFileInNewTerminal(a: std.mem.Allocator, io: std.Io, path: []const u8) !void {
-    const exe = try std.process.executablePathAlloc(io, a);
-    defer a.free(exe);
-    const apple = "on run argv\ntell application \"Terminal\"\ndo script (\"exec \" & quoted form of (item 1 of argv) & \" \" & quoted form of (item 2 of argv))\nactivate\nend tell\nend run";
-    const argv: []const []const u8 = switch (@import("builtin").os.tag) {
-        .macos => &.{ "/usr/bin/osascript", "-e", apple, "--", exe, path },
-        .windows => &.{ "conhost.exe", exe, path },
-        .linux => &.{ "x-terminal-emulator", "-e", exe, path },
-        else => return error.TerminalLauncherUnavailable,
+pub fn extensionHostRuntimeHost(host: *TerminalWorkbench) RuntimeHost {
+    const Adapter = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn services(context: *anyopaque) ExtensionServices {
+            return get(context).extensionHostServices();
+        }
+        fn requestFrame(context: *anyopaque) void {
+            get(context).requestFrame();
+        }
+        fn reloadConfiguration(context: *anyopaque) anyerror!void {
+            if (get(context).configuration) |configuration| try configuration.reload();
+        }
     };
-    var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
-    if (@import("builtin").os.tag == .macos) {
-        const status = try child.wait(io);
-        if (status != .exited or status.exited != 0) return error.TerminalLaunchFailed;
-    } else {
-        const waiter = std.Thread.spawn(.{}, waitForTerminal, .{child}) catch |err| {
-            child.kill(io);
-            return err;
-        };
-        waiter.detach();
-    }
+    return .{
+        .context = host,
+        .allocator = host.allocator,
+        .io = host.io,
+        .window_events = &host.window_events,
+        .services = &host.services,
+        .extension_points = &host.extension_points,
+        .notifications = host.notification_api,
+        .extension_host_services = Adapter.services,
+        .request_frame = Adapter.requestFrame,
+        .reload_configuration = Adapter.reloadConfiguration,
+    };
 }
 
-fn waitForTerminal(process: std.process.Child) void {
-    var child = process;
-    var threaded = std.Io.Threaded.init(std.heap.page_allocator, .{});
-    defer threaded.deinit();
-    _ = child.wait(threaded.io()) catch {};
+pub fn attachExtensionsView(workbench: *TerminalWorkbench) !void {
+    if (workbench.extensions_view != null) return;
+    if (workbench.extensions_service) |service| {
+        service.attachWindow(&workbench.window_events);
+        try service.attachWorkspace(workbench.workspace);
+        service.quick_input = workbench.quick_input_api;
+        service.pane_service = workbench.pane_composite_api;
+        service.dialog_service = workbench.dialog_api;
+    }
+    const Adapter = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn requestFrame(context: *anyopaque) void {
+            get(context).requestFrame();
+        }
+        fn showStatus(context: *anyopaque, message: []const u8) void {
+            get(context).setStatusHint("{s}", .{message});
+        }
+        fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
+            return get(context).theme_palette;
+        }
+    };
+    const contribution = try ExtensionsViewPaneContainer.attach(
+        workbench.allocator,
+        &workbench.sidebar_part,
+        &workbench.view_descriptor_service,
+        .{
+            .service = workbench.extensions_service,
+            .host = .{
+                .context = workbench,
+                .copy_support = &workbench.copy_support,
+                .open_extension = openExtensionEditor,
+                .request_frame = Adapter.requestFrame,
+                .status = Adapter.showStatus,
+                .context_menu = workbench.context_menu_api,
+                .notifications = workbench.notification_api,
+                .theme = .{ .context = workbench, .get = Adapter.themePalette },
+                .window = &workbench.window_events,
+            },
+        },
+    );
+    workbench.extensions_view = contribution;
+    workbench.extensions_list = contribution.list();
+}
+
+pub fn detachExtensionsView(workbench: *TerminalWorkbench) void {
+    if (workbench.extensions_service) |service| service.detachWindow();
+    if (workbench.extensions_view) |contribution| {
+        contribution.deinit();
+        workbench.extensions_view = null;
+    }
+    workbench.extensions_list = null;
+}
+
+pub fn openExtensionEditor(context: *anyopaque, identifier: []const u8) anyerror!void {
+    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const service = workbench.extensions_service orelse return;
+    try @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
+    if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_palette);
+    workbench.requestFrame();
 }

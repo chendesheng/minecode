@@ -45,21 +45,18 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const ui = @import("ui");
-const hint_overlay = @import("hintOverlay.zig");
+const hint_overlay = @import("../vs/workbench/contrib/hints/browser/focusHints.zig");
+const word_hints = @import("../vs/editor/contrib/hints/browser/wordHints.zig");
 const list_service = @import("../vs/platform/list/browser/listService.zig");
 const grid_mod = @import("../vs/base/browser/ui/grid/grid.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
 const editor_drop_target = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig");
-const paste_drop_host_mod = @import("pasteDropHost.zig");
+const paste_drop_host_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const copy_paste_controller_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
 const drop_into_editor_controller_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
-const markdown_paste_drop = @import("../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
-const markdown_smart = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/smartDropOrPaste.zig");
-const markdown_copy_files = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/copyFiles.zig");
-const markdown_drop_resource = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/dropOrPasteResource.zig");
-const markdown_uri = @import("../extensions/markdown-language-features/src/util/uri.zig");
-const markdown_service_config = @import("markdown_language_server").config;
-const markdown_service_workspace = @import("markdown_language_server").workspace;
+const markdown_workbench_adapter_mod = @import("../vs/workbench/contrib/markdown/browser/markdownWorkbenchAdapter.zig");
+const json_language_runtime_mod = @import("../vs/workbench/electron-browser/jsonLanguageRuntime.zig");
+const links_contrib_mod = @import("../vs/editor/contrib/links/browser/links.zig");
 const editor_group_view = @import("../vs/workbench/browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
 const editor_part = @import("../vs/workbench/browser/parts/editor/editorPart.zig");
@@ -204,7 +201,7 @@ const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/media
 const MediaPreviewStatus = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").MediaPreviewStatus;
 const media_actions = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig");
 const std_uri = @import("../vs/base/common/stdUri.zig");
-const definitions_peek_mod = @import("definitionsPeek.zig");
+const definitions_peek_mod = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.zig");
 const MarkerService = @import("../vs/platform/markers/common/markerService.zig").MarkerService;
 const MarkerChangeEvent = @import("../vs/platform/markers/common/markerService.zig").MarkerChangeEvent;
 const MarkerDecorationsService = @import("../vs/editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
@@ -227,7 +224,9 @@ const SCMContribution = scm_contribution.SCMContribution;
 const extensions_workbench_service = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const extensions_views = @import("../vs/workbench/contrib/extensions/browser/extensionsViews.zig");
 const extensions_viewlet = @import("../vs/workbench/contrib/extensions/browser/extensionsViewlet.zig");
-const extensions_view_host = @import("extensionsViewHost.zig");
+const workbench_services = @import("workbenchServices.zig");
+const desktop_keybindings = @import("../vs/workbench/electron-browser/desktopKeybindings.zig");
+const ListSearch = @import("../vs/platform/list/browser/listSearch.zig").ListSearch;
 const scm_common = @import("../vs/workbench/contrib/scm/common/scm.zig");
 const repository_mod = @import("../extensions/git/src/repository.zig");
 const scm_view_mod = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig");
@@ -237,7 +236,7 @@ const view_container_model_mod = @import("../vs/workbench/services/views/common/
 const view_pane_container_mod = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../vs/platform/storage/common/storage.zig");
 const secrets_mod = @import("../vs/platform/secrets/common/secrets.zig");
-const secret_backend_mod = @import("secretStorage.zig");
+const secret_backend_mod = @import("../vs/platform/secrets/node/fileSecretBackend.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 
 pub const TabKeyResult = enum { unhandled, handled, quit };
@@ -296,17 +295,6 @@ const views_service = @import("../vs/workbench/services/views/common/viewsServic
 
 const ViewsService = @import("../vs/workbench/services/views/browser/viewsService.zig").ViewsService;
 const ViewRegistration = @import("../vs/workbench/services/views/browser/viewsService.zig").ViewRegistration;
-
-/// Terminal type-navigation (`/`) state. The query is rendered in the side bar
-/// title row and matched against the focused list's visible labels.
-const ListSearch = struct {
-    active: bool = false,
-    query: [128]u8 = undefined,
-    query_len: usize = 0,
-    /// Visible index selected when the input opened; Escape restores it.
-    origin: ?usize = null,
-    widget: ?list_service.WorkbenchListWidget = null,
-};
 
 pub const TerminalWorkbench = struct {
     core: workbench_core.Workbench,
@@ -556,7 +544,7 @@ pub const TerminalWorkbench = struct {
     context_menu_service: context_menus.ContextMenuService,
     accessible_view: @import("../vs/workbench/contrib/accessibility/browser/accessibleView.zig").AccessibleViewService,
     accessible_view_api: @import("../vs/platform/accessibility/browser/accessibleView.zig").IAccessibleViewService,
-    clipboard_service: @import("clipboardService.zig").ClipboardService,
+    clipboard_service: @import("../vs/platform/clipboard/browser/clipboardService.zig").ClipboardService,
     copy_support: ui.text_selection.CopySupport,
     clipboard_api: @import("../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
     context_view_service: @import("../vs/platform/contextview/browser/contextViewService.zig").ContextViewService,
@@ -582,14 +570,15 @@ pub const TerminalWorkbench = struct {
     language_catalog_api: ?*const @import("../vs/editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     json_client: ?*json_language.Client = null,
     json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
-    json_activation: ?*JsonClientActivation = null,
+    json_runtime: ?json_language_runtime_mod.JsonLanguageRuntime = null,
     markdown_features: ?*@import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures = null,
+    markdown_adapter: ?markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter = null,
     markdown_file_references: ?*@import("../vs/workbench/contrib/markdown/browser/fileReferences.zig").Command = null,
     markdown_link_updater: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").UpdateLinksOnFileRenameHandler = null,
     markdown_link_updater_edits: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider = null,
     markdown_workspace_symbols: ?*@import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider = null,
     markdown_workspace_symbols_registration: ?IDisposable = null,
-    markdown_open_link: ?*PendingOpenLink = null,
+    open_link_controller: links_contrib_mod.OpenLinkController = .{},
     language_features: ?*LanguageFeaturesService = null,
     language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
     sticky_definition_position: ?@import("../vs/editor/common/core/position.zig").Position = null,
@@ -856,14 +845,15 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.language_catalog = self.language_catalog_api;
         self.json_client = null;
         self.json_features = null;
-        self.json_activation = null;
+        self.json_runtime = null;
         self.markdown_features = null;
+        self.markdown_adapter = null;
         self.markdown_file_references = null;
         self.markdown_link_updater = null;
         self.markdown_link_updater_edits = null;
         self.markdown_workspace_symbols = null;
         self.markdown_workspace_symbols_registration = null;
-        self.markdown_open_link = null;
+        self.open_link_controller = .{};
         self.paste_drop = null;
         self.clipboard_copy_fallback = null;
         self.clipboard_cut_fallback = null;
@@ -907,6 +897,19 @@ pub const TerminalWorkbench = struct {
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
         self.configuration_api = self.configuration_binding.interface();
+        self.json_runtime = .{
+            .allocator = allocator,
+            .io = io,
+            .worker_io = self.worker_io,
+            .window_events = &self.window_events,
+            .workspace = self.workspace,
+            .configuration_api = &self.configuration_api,
+            .configuration_slot = &self.configuration,
+            .client_slot = &self.json_client,
+            .features_slot = &self.json_features,
+            .request_frame_context = self,
+            .request_frame = requestWorkbenchFrame,
+        };
         self.settings_watcher = null;
         self.workspace_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
@@ -2137,7 +2140,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
-        extensions_view_host.detach(self);
+        workbench_services.detachExtensionsView(self);
         self.testing_contribution.deinit();
         self.deinitBulkEditPreview();
         self.lists.deinit();
@@ -2313,6 +2316,10 @@ pub const TerminalWorkbench = struct {
 
     pub fn extensionHostServices(self: *TerminalWorkbench) @import("../vs/workbench/api/browser/extensionHostServices.zig").Services {
         return @import("workbenchServices.zig").extensionHostServices(self);
+    }
+
+    pub fn extensionHostRuntimeHost(self: *TerminalWorkbench) @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").RuntimeHost {
+        return workbench_services.extensionHostRuntimeHost(self);
     }
 
     fn overrideCommand(
@@ -2661,7 +2668,7 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
-        if (self.markdown_open_link) |pending| pending.deinit();
+        self.open_link_controller.deinit();
         if (self.markdown_link_updater) |handler| handler.deinit();
         self.markdown_link_updater = null;
         if (self.markdown_link_updater_edits) |provider| self.allocator.destroy(provider);
@@ -2848,7 +2855,7 @@ pub const TerminalWorkbench = struct {
                 try self.replaceWorkspace(w.folders, w.names, w.configuration);
                 if (w.folders.len > 0) try self.initSidebarFromWorkspace();
             },
-            .file => |path| try @import("workbenchServices.zig").openFileInNewTerminal(self.allocator, self.io, path),
+            .file => |path| try ui.launcher.openFileInNewTerminal(self.allocator, self.io, path),
         }
     }
 
@@ -3264,7 +3271,7 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view == null) try self.search_window.initFromWorkspace();
         self.sidebar.?.theme_service = self.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
-        try extensions_view_host.attach(self);
+        try workbench_services.attachExtensionsView(self);
         self.layoutAll();
     }
 
@@ -4219,88 +4226,18 @@ pub const TerminalWorkbench = struct {
         );
         errdefer markdown_features.deinit();
         markdown_features.setWorkspaceFolder(self.workspaceFolderPath());
-        markdown_features.setPasteDropWorkspace(.{
-            .context = self,
-            .get_workspace_folder = pasteDropGetWorkspaceFolder,
-            .get_workspace_folders = pasteDropGetWorkspaceFolders,
-            .is_trusted = pasteDropIsTrusted,
-            .stat = pasteDropStat,
-            .open_text_document = pasteDropOpenDocument,
-            .copy_files_configuration = pasteDropCopyFileConfiguration,
-            .config_for = pasteDropConfigFor,
-            .media_snippets = pasteDropMediaSnippets,
-            .now_ms = pasteDropNowMs,
-        });
-        markdown_features.setOccurrencesHighlightEnabled(self, struct {
-            fn enabled(context: *anyopaque, document_uri: ?[]const u8) bool {
-                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                var arena_state = std.heap.ArenaAllocator.init(host.allocator);
-                defer arena_state.deinit();
-                const resource = host.markdownConfigResource(arena_state.allocator(), document_uri);
-                if (host.configuration_api.getValueWithOverrides("markdown.occurrencesHighlight.enabled", .{ .resource = resource })) |value| {
-                    if (value.* == .bool) return value.bool;
-                }
-                return false;
-            }
-        }.enabled);
-        markdown_features.setPathCompletionsSettings(self, struct {
-            fn settings(context: *anyopaque, document_uri: ?[]const u8) @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings {
-                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return host.markdownPathCompletionSettings(document_uri);
-            }
-        }.settings);
-        markdown_features.setPasteDropSettings(.{
-            .context = self,
-            .update_links_on_paste = struct {
-                fn get(context: *anyopaque) bool {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.configuration_api.getBool("markdown.editor.updateLinksOnPaste.enabled", true);
-                }
-            }.get,
-            .paste_url = struct {
-                fn get(context: *anyopaque) markdown_smart.InsertMarkdownLink {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return markdown_paste_drop.insertMarkdownLinkFromSetting(
-                        host.configuration_api.getString("markdown.editor.pasteUrlAsFormattedLink.enabled"),
-                        .smartWithSelection,
-                    );
-                }
-            }.get,
-            .paste_enabled = struct {
-                fn get(context: *anyopaque) markdown_smart.InsertMarkdownLink {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.configuration_api.getValue("markdown.editor.filePaste.enabled") != null) {
-                        return copyFilesInsertSetting(host.configuration_api, "markdown.editor.filePaste.enabled");
-                    }
-                    return copyFilesInsertSetting(host.configuration_api, "markdown.editor.paste.enabled");
-                }
-            }.get,
-            .drop_enabled = struct {
-                fn get(context: *anyopaque) markdown_smart.InsertMarkdownLink {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return copyFilesInsertSetting(host.configuration_api, "markdown.editor.drop.enabled");
-                }
-            }.get,
-            .drop_copy_into_workspace = struct {
-                fn get(context: *anyopaque) markdown_drop_resource.CopyFilesSettings {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return markdown_drop_resource.readCopyFilesSettings(
-                        host.configuration_api.getString("markdown.editor.drop.copyIntoWorkspace"),
-                    );
-                }
-            }.get,
-            .paste_copy_into_workspace = struct {
-                fn get(context: *anyopaque) markdown_drop_resource.CopyFilesSettings {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return markdown_drop_resource.readCopyFilesSettings(
-                        host.configuration_api.getString("markdown.editor.paste.copyIntoWorkspace"),
-                    );
-                }
-            }.get,
-        });
-        markdown_features.setDiagnosticsOptions(self, markdownDiagnosticOptions);
-        markdown_features.setDiagnosticsPublisher(self, publishMarkdownDiagnostics);
-        markdown_features.setCodeActionDiagnostics(self, collectMarkdownCodeActionDiagnostics);
+        self.markdown_adapter = .{
+            .allocator = self.allocator,
+            .io = self.io,
+            .workspace = self.workspace,
+            .configuration_api = self.configuration_api,
+            .file_service_api = self.file_service_api,
+            .marker_service = marker_service,
+            .features = markdown_features,
+            .commands = &self.commands.platform,
+        };
+        errdefer self.markdown_adapter = null;
+        self.markdown_adapter.?.attach();
         const workspace_symbols = try @import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider.create(self.allocator, markdown_features);
         errdefer workspace_symbols.deinit();
         self.markdown_workspace_symbols_registration = try self.quick_access.workspace_symbols.registry.register(workspace_symbols.interface());
@@ -4496,196 +4433,11 @@ pub const TerminalWorkbench = struct {
     }
 
     fn syncMarkdownWorkspaceFolders(self: *TerminalWorkbench) void {
-        const features = self.markdown_features orelse return;
-        const folders = self.workspace.getWorkspace().folders.items;
-        if (folders.len == 0) {
-            features.setWorkspaceFolders(&.{});
-            return;
-        }
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const paths = arena_state.allocator().alloc([]const u8, folders.len) catch return;
-        for (folders, 0..) |folder, index| {
-            paths[index] = folder.resource;
-        }
-        features.setWorkspaceFolders(paths);
+        if (self.markdown_adapter) |*adapter| adapter.syncWorkspaceFolders();
     }
 
     fn syncMarkdownConfiguration(self: *TerminalWorkbench) void {
-        const features = self.markdown_features orelse return;
-        const style: @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").PreferredMdPathExtensionStyle = blk: {
-            const text = self.configuration_api.getString("markdown.preferredMdPathExtensionStyle") orelse break :blk .include_extension;
-            if (std.mem.eql(u8, text, "removeExtension")) break :blk .remove_extension;
-            break :blk .include_extension;
-        };
-        features.setPreferredMdPathExtensionStyle(style);
-    }
-
-    fn markdownConfigResource(self: *TerminalWorkbench, arena: std.mem.Allocator, document_uri: ?[]const u8) ?[]const u8 {
-        _ = self;
-        const text = document_uri orelse return null;
-        const parsed = markdown_uri.parse(arena, text) catch return text;
-        if (std.ascii.eqlIgnoreCase(parsed.scheme, "file")) {
-            return markdown_uri.nativeFsPath(arena, parsed) catch text;
-        }
-        return text;
-    }
-
-    fn markdownDiagnosticOptions(
-        context: *anyopaque,
-        arena: std.mem.Allocator,
-        document_uri: ?[]const u8,
-    ) @import("markdown_language_server").diagnostics.DiagnosticOptions {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const resource = self.markdownConfigResource(arena, document_uri);
-        const enabled = if (self.configuration_api.getValueWithOverrides("markdown.validate.enabled", .{ .resource = resource })) |value|
-            (value.* == .bool and value.bool)
-        else
-            false;
-        if (!enabled) return .{};
-        const ignore_links: []const []const u8 = blk: {
-            const value = self.configuration_api.getValueWithOverrides("markdown.validate.ignoredLinks", .{ .resource = resource }) orelse break :blk &.{};
-            if (value.* != .array) break :blk &.{};
-            var list: std.ArrayList([]const u8) = .empty;
-            for (value.array.items) |item| {
-                if (item == .string) list.append(arena, item.string) catch break :blk &.{};
-            }
-            break :blk list.toOwnedSlice(arena) catch &.{};
-        };
-        return .{
-            .validate_references = markdownDiagnosticLevelFor(self, "markdown.validate.referenceLinks.enabled", resource),
-            .validate_fragment_links = markdownDiagnosticLevelFor(self, "markdown.validate.fragmentLinks.enabled", resource),
-            .validate_file_links = markdownDiagnosticLevelFor(self, "markdown.validate.fileLinks.enabled", resource),
-            .validate_markdown_file_link_fragments = markdownDiagnosticLevelFor(self, "markdown.validate.fileLinks.markdownFragmentLinks", resource),
-            .validate_unused_link_definitions = markdownDiagnosticLevelFor(self, "markdown.validate.unusedLinkDefinitions.enabled", resource),
-            .validate_duplicate_link_definitions = markdownDiagnosticLevelFor(self, "markdown.validate.duplicateLinkDefinitions.enabled", resource),
-            .ignore_links = ignore_links,
-        };
-    }
-
-    fn markdownPathCompletionSettings(
-        self: *TerminalWorkbench,
-        document_uri: ?[]const u8,
-    ) @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings {
-        var settings = @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings{};
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const resource = self.markdownConfigResource(arena_state.allocator(), document_uri);
-        if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.enabled", .{ .resource = resource })) |value| {
-            if (value.* == .bool) settings.enabled = value.bool;
-        }
-        const path_completions = @import("markdown_language_server").pathCompletions;
-        if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.includeWorkspaceHeaderCompletions", .{ .resource = resource })) |value| {
-            if (value.* == .string) {
-                settings.include_workspace_header_completions = path_completions.includeWorkspaceHeaderCompletionsFromSetting(value.string);
-            }
-        }
-        return settings;
-    }
-
-    fn markdownDiagnosticLevelFor(
-        self: *TerminalWorkbench,
-        key: []const u8,
-        resource: ?[]const u8,
-    ) ?@import("markdown_language_server").diagnostics.DiagnosticLevel {
-        const value = self.configuration_api.getValueWithOverrides(key, .{ .resource = resource }) orelse return null;
-        const text = switch (value.*) {
-            .string => |text| text,
-            else => return null,
-        };
-        if (std.mem.eql(u8, text, "inherit")) return null;
-        if (std.mem.eql(u8, text, "ignore")) return .ignore;
-        if (std.mem.eql(u8, text, "hint")) return .hint;
-        if (std.mem.eql(u8, text, "warning")) return .warning;
-        if (std.mem.eql(u8, text, "error")) return .@"error";
-        return null;
-    }
-
-    fn publishMarkdownDiagnostics(
-        context: *anyopaque,
-        resource: []const u8,
-        version: u32,
-        values: []const @import("markdown_language_server").diagnostics.Diagnostic,
-    ) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = self.marker_service orelse return;
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
-        const parsed = std.Uri.parse(resource) catch return;
-        const marker_resource = markers_mod.Resource.fromUri(arena, parsed) catch return;
-        var data = std.array_list.Managed(markers_mod.MarkerData).init(arena);
-        for (values) |value| {
-            const severity = switch (value.severity) {
-                .@"error" => markers_mod.MarkerSeverity.Error,
-                .warning => markers_mod.MarkerSeverity.Warning,
-                .information => markers_mod.MarkerSeverity.Info,
-                .hint => markers_mod.MarkerSeverity.Hint,
-            };
-            const tags: []const u32 = if (value.tags.unnecessary) blk: {
-                const list = arena.alloc(u32, 1) catch break :blk &.{};
-                list[0] = markers_mod.MarkerTag.unnecessary;
-                break :blk list;
-            } else &.{};
-            data.append(.{
-                .code = value.codeString(),
-                .severity = severity,
-                .message = value.message,
-                .source = "markdown",
-                .start_line_number = @intCast(value.range.start.line + 1),
-                .start_column = @intCast(value.range.start.character + 1),
-                .end_line_number = @intCast(value.range.end.line + 1),
-                .end_column = @intCast(value.range.end.character + 1),
-                .model_version_id = version,
-                .tags = tags,
-            }) catch return;
-        }
-        service.changeOne("markdown", marker_resource, data.items, null) catch {};
-    }
-
-    /// Supplies `CodeActionContext.diagnostics` from the Markdown-owned
-    /// markers, mirroring the diagnostics the VS Code LSP client attaches to
-    /// code-action requests.
-    fn collectMarkdownCodeActionDiagnostics(
-        context: *anyopaque,
-        allocator: std.mem.Allocator,
-        model: ITextModel,
-        range: Range,
-    ) anyerror![]const @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").CodeActionDiagnostic {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = self.marker_service orelse return &.{};
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const scratch = arena_state.allocator();
-        const resource = try markers_mod.Resource.fromUri(scratch, model.uri());
-        const found = try service.read(scratch, .{ .resource = resource, .owner = "markdown" });
-        var result = std.array_list.Managed(@import("../vs/workbench/services/language/common/markdownLanguageClient.zig").CodeActionDiagnostic).init(allocator);
-        errdefer result.deinit();
-        for (found) |marker| {
-            const marker_range = Range.init(
-                marker.start_line_number,
-                marker.start_column,
-                marker.end_line_number,
-                marker.end_column,
-            );
-            if (Range.intersectRanges(&range, &marker_range) == null) continue;
-            const code_text = marker.code orelse continue;
-            const code = @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").diagnosticCodeFromString(code_text) orelse continue;
-            try result.append(.{
-                .code = code,
-                .range = .{
-                    .start = .{
-                        .line = marker.start_line_number - 1,
-                        .character = marker.start_column - 1,
-                    },
-                    .end = .{
-                        .line = marker.end_line_number - 1,
-                        .character = marker.end_column - 1,
-                    },
-                },
-            });
-        }
-        return result.toOwnedSlice();
+        if (self.markdown_adapter) |*adapter| adapter.syncConfiguration();
     }
 
     fn textResourceConfiguration(self: *TerminalWorkbench) ?@import("../vs/editor/common/services/textResourceConfiguration.zig").ITextResourceConfigurationService {
@@ -4813,35 +4565,7 @@ pub const TerminalWorkbench = struct {
             self.dismissDefinitionsPeek();
             return;
         };
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        var entries: std.ArrayList(definitions_peek_mod.Entry) = .empty;
-        defer entries.deinit(self.allocator);
-        for (links) |link| {
-            const parsed = std.Uri.parse(link.uri) catch continue;
-            const path = std_uri.path(parsed, a) catch link.uri;
-            const label = std.fmt.allocPrint(a, "{s}:{d}:{d}", .{
-                std.fs.path.basename(path),
-                link.target_selection_range.startLineNumber,
-                link.target_selection_range.startColumn,
-            }) catch continue;
-            var detail: []const u8 = "";
-            if (tab.editor.hasModel()) {
-                const current = std_uri.resourceKey(a, tab.editor.model.uri()) catch "";
-                if (std.mem.eql(u8, current, link.uri)) {
-                    const line = tab.editor.model.getLineContent(link.target_selection_range.startLineNumber) catch null;
-                    if (line) |content| {
-                        defer content.deinit();
-                        var value = content.items;
-                        while (value.len > 0 and (value[value.len - 1] == '\n' or value[value.len - 1] == '\r')) value = value[0 .. value.len - 1];
-                        detail = std.fmt.allocPrint(a, "{s}", .{value}) catch "";
-                    }
-                }
-            }
-            entries.append(self.allocator, .{ .link = link, .label = label, .detail = detail }) catch break;
-        }
-        peek.show(anchor, title, entries.items) catch self.dismissDefinitionsPeek();
+        peek.showLinks(anchor, title, links) catch self.dismissDefinitionsPeek();
     }
 
     fn definitionsPeekOwnerDisposed(_: void, self: *TerminalWorkbench) !void {
@@ -4932,108 +4656,27 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn configureJsonLanguage(self: *TerminalWorkbench) void {
-        const client = self.json_client orelse return;
-        if (self.configuration == null) return;
-        const json_settings = @import("../vs/workbench/services/language/common/jsonLanguageSettings.zig");
-        const WorkspaceTrust = @import("../vs/workbench/services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
-
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const alloc = arena.allocator();
-
-        var folder_uris: std.ArrayListUnmanaged([]const u8) = .empty;
-        for (self.workspace.getWorkspace().folders.items) |folder| {
-            const uri = std_uri.encodedResource(alloc, .{
-                .scheme = "file",
-                .path = .{ .raw = folder.resource },
-            }) catch continue;
-            folder_uris.append(alloc, uri) catch continue;
-        }
-        const trusted = (WorkspaceTrust{ .io = self.io, .workspace = self.workspace }).isWorkspaceTrusted();
-        const task_schema = @import("../vs/workbench/contrib/tasks/common/taskSchema.zig").setting(alloc) catch null;
-        const extra_schemas = if (task_schema) |schema| &[_]json_language.JsonSchemaSetting{schema} else &[_]json_language.JsonSchemaSetting{};
-        const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted, if (self.configuration) |service| service.registry else null, extra_schemas) catch return;
-        client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
-        if (self.json_features) |features| features.refreshDiagnostics();
+        if (self.json_runtime) |*runtime| runtime.configure();
     }
 
     /// Raw `json.schemas` setting used by the JSON language service.
     pub fn jsonSchemasValue(self: *TerminalWorkbench) ?*const std.json.Value {
-        const config = self.configuration orelse return null;
-        return config.getValue("json.schemas", .{});
+        return if (self.json_runtime) |*runtime| runtime.jsonSchemasValue() else null;
     }
 
-    const JsonClientActivation = struct {
-        owner: *TerminalWorkbench,
-        result: ?*json_language.Client = null,
-        completion: @import("../vs/base/common/windowDispatch.zig").Task,
-        future: Io.Future(void) = undefined,
-
-        fn run(self: *JsonClientActivation) void {
-            defer self.completion.post();
-            const dispatch = @import("../vs/base/common/windowDispatch.zig");
-            self.result = dispatch.workerCall(self.completion.queue.?.io, json_language.Client.start, .{ self.owner.allocator, self.owner.worker_io }) catch null;
-        }
-
-        fn complete(context: *anyopaque, _: i64, _: bool) bool {
-            const self: *JsonClientActivation = @ptrCast(@alignCast(context));
-            const owner = self.owner;
-            self.future.await(self.completion.queue.?.io);
-            owner.json_activation = null;
-            const client = self.result;
-            owner.allocator.destroy(self);
-            if (client) |started| {
-                if (owner.json_client != null) {
-                    started.deinit();
-                    return false;
-                }
-                owner.setJsonLanguageClient(started);
-                owner.configureJsonLanguage();
-                owner.requestFrame();
-                return true;
-            }
-            return false;
-        }
-
-        fn cancel(self: *JsonClientActivation) void {
-            self.completion.detach();
-            self.future.cancel(self.completion.queue.?.io);
-            if (self.result) |client| client.deinit();
-            self.owner.allocator.destroy(self);
-        }
-    };
-
-    fn isJsonLanguage(language_id: []const u8) bool {
-        return std.mem.eql(u8, language_id, "json") or
-            std.mem.eql(u8, language_id, "jsonc") or
-            std.mem.eql(u8, language_id, "snippets");
-    }
-
-    /// Lazily activates the in-process JSON language service on the first
-    /// `json`, `jsonc`, or `snippets` document, running initialization off the
-    /// terminal thread via the window-fiber / window-dispatcher path.
     fn maybeStartJsonLanguageServer(self: *TerminalWorkbench, editor: *Editor) void {
-        if (self.json_client != null or self.json_activation != null) return;
-        if (!isJsonLanguage(editor.languageId())) return;
-        const job = self.allocator.create(JsonClientActivation) catch return;
-        job.* = .{
-            .owner = self,
-            .completion = .{ .queue = &self.window_events, .context = job, .run = JsonClientActivation.complete, .progress = true },
-        };
-        job.future = self.window_events.io.concurrent(JsonClientActivation.run, .{job}) catch {
-            self.allocator.destroy(job);
-            return;
-        };
-        self.json_activation = job;
+        if (self.json_runtime) |*runtime| runtime.maybeStart(editor.languageId());
     }
 
     fn cancelJsonActivation(self: *TerminalWorkbench) void {
-        const job = self.json_activation orelse return;
-        self.json_activation = null;
-        job.cancel();
+        if (self.json_runtime) |*runtime| runtime.cancelActivation();
     }
 
     pub fn setJsonLanguageClient(self: *TerminalWorkbench, client: ?*json_language.Client) void {
+        if (self.json_runtime) |*runtime| {
+            runtime.setClient(client);
+            return;
+        }
         if (self.json_client != client) {
             if (self.json_client) |previous| {
                 previous.attachWindow(null);
@@ -5415,7 +5058,7 @@ pub const TerminalWorkbench = struct {
         service.pane_service = self.pane_composite_api;
         service.dialog_service = self.dialog_api;
         service.context_menu = self.context_menu_api;
-        service.open_editor = .{ .context = self, .run = @import("extensionsViewHost.zig").openExtension };
+        service.open_editor = .{ .context = self, .run = workbench_services.openExtensionEditor };
         if (self.extensions_view) |contribution| contribution.setService(service) catch {};
     }
 
@@ -5594,133 +5237,16 @@ pub const TerminalWorkbench = struct {
     fn openLinkAtCursor(self: *TerminalWorkbench) !void {
         const tab = self.activeTab() orelse return;
         const features = self.language_features orelse return;
-        if (self.markdown_open_link) |pending| pending.deinit();
-
-        const pending = try self.allocator.create(PendingOpenLink);
-        pending.* = .{
-            .owner = self,
-            .arena = std.heap.ArenaAllocator.init(self.allocator),
-            .editor = tab.editor,
-            .position = tab.editor.modelCursorPosition(),
-        };
-        self.markdown_open_link = pending;
-        pending.providers = features.link_provider.ordered(
-            pending.arena.allocator(),
-            tab.editor.model,
-            false,
-        ) catch {
-            pending.deinit();
-            return;
-        };
-        if (pending.providers.len == 0) {
-            pending.deinit();
-            tab.editor.setMessage("No link provider for this document", .{});
-            return;
-        }
-        pending.requestNext();
+        try self.open_link_controller.openLinkAtCursor(self.allocator, tab.editor, features, .{
+            .context = self,
+            .open_url = openLinkUrlCallback,
+        });
     }
 
-    const PendingOpenLink = struct {
-        owner: *TerminalWorkbench,
-        arena: std.heap.ArenaAllocator,
-        editor: *Editor,
-        position: Position,
-        providers: []const languages.LinkProvider = &.{},
-        next_index: usize = 0,
-        active_provider: ?languages.LinkProvider = null,
-        request: ?@import("../vs/base/common/lifecycle.zig").IDisposable = null,
-        finished: bool = false,
-
-        fn ready(context: *anyopaque, result: anyerror!?languages.LinksList) void {
-            const self: *PendingOpenLink = @ptrCast(@alignCast(context));
-            if (self.finished) return;
-            self.request = null;
-            const list = result catch {
-                self.requestNext();
-                return;
-            };
-            if (list) |links| {
-                if (self.open(links)) return;
-            }
-            self.requestNext();
-        }
-
-        fn requestNext(self: *PendingOpenLink) void {
-            while (self.next_index < self.providers.len) {
-                const provider = self.providers[self.next_index];
-                self.next_index += 1;
-                self.active_provider = provider;
-                if (provider.request_links) |request| {
-                    self.request = request(
-                        provider.context,
-                        self.arena.allocator(),
-                        self.editor.model.interface(),
-                        .{ .context = self, .complete = ready },
-                    ) catch continue;
-                    if (self.request == null) continue;
-                    return;
-                }
-                const result = provider.provide_links(
-                    provider.context,
-                    self.arena.allocator(),
-                    self.editor.model.interface(),
-                    .None,
-                ) catch continue;
-                if (result) |links| {
-                    if (self.open(links)) return;
-                }
-            }
-            self.finish("No link at cursor");
-        }
-
-        fn open(self: *PendingOpenLink, list: languages.LinksList) bool {
-            var cursor = self.position;
-            var selected: ?*const languages.ILink = null;
-            for (list.links) |*link| {
-                if (link.range.containsPosition(&cursor)) {
-                    selected = link;
-                    break;
-                }
-            }
-            if (selected) |link| {
-                var resolved = link.*;
-                if (resolved.url == null) {
-                    if (self.active_provider.?.resolve_link) |resolve| {
-                        if (resolve(self.active_provider.?.context, self.arena.allocator(), resolved, .None) catch null) |value| {
-                            resolved = value;
-                        }
-                    }
-                }
-                if (resolved.url) |url| {
-                    self.owner.openUrl(url) catch |err| self.editor.setMessage("Cannot open link: {s}", .{@errorName(err)});
-                    if (list.disposable) |disposable| disposable.dispose();
-                    self.finish(null);
-                    return true;
-                }
-            }
-            if (list.disposable) |disposable| disposable.dispose();
-            return false;
-        }
-
-        fn finish(self: *PendingOpenLink, message: ?[]const u8) void {
-            if (message) |text| self.editor.setMessage("{s}", .{text});
-            self.deinit();
-        }
-
-        fn deinit(self: *PendingOpenLink) void {
-            if (self.finished) return;
-            self.finished = true;
-            if (self.request) |request| request.dispose();
-            if (self.owner.markdown_open_link == self) self.owner.markdown_open_link = null;
-            const allocator = self.owner.allocator;
-            self.arena.deinit();
-            allocator.destroy(self);
-        }
-
-        fn disposeList(list: languages.LinksList) void {
-            if (list.disposable) |disposable| disposable.dispose();
-        }
-    };
+    fn openLinkUrlCallback(context: *anyopaque, url: []const u8) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        try self.openUrl(url);
+    }
 
     fn openUrl(self: *TerminalWorkbench, url: []const u8) !void {
         if (std.mem.startsWith(u8, url, "command:")) {
@@ -5731,36 +5257,16 @@ pub const TerminalWorkbench = struct {
             var scratch = std.heap.ArenaAllocator.init(self.allocator);
             defer scratch.deinit();
             const arena = scratch.allocator();
-            const range = parseLinkUrlRange(arena, url) orelse Range.init(1, 1, 1, 1);
+            const range = links_contrib_mod.parseLinkUrlRange(url) orelse Range.init(1, 1, 1, 1);
             const link = languages.LocationLink{
                 .uri = try arena.dupe(u8, url),
                 .range = range,
                 .target_selection_range = range,
             };
-            try self.navigateToLink(link, .{ .beside = self.markdownOpenBeside() });
+            try self.navigateToLink(link, .{ .beside = markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter.openBeside(self.configuration_api) });
             return;
         }
         try self.external_opener.requestOpen(url);
-    }
-
-    fn parseLinkUrlRange(arena: std.mem.Allocator, url: []const u8) ?Range {
-        const hash = std.mem.indexOfScalar(u8, url, '#') orelse return null;
-        var fragment = url[hash + 1 ..];
-        if (fragment.len == 0 or (fragment[0] != 'L' and fragment[0] != 'l')) return null;
-        fragment = fragment[1..];
-        const comma = std.mem.indexOfScalar(u8, fragment, ',');
-        const line_text = if (comma) |index| fragment[0..index] else fragment;
-        if (line_text.len == 0) return null;
-        const line = std.fmt.parseInt(usize, line_text, 10) catch return null;
-        var column: usize = 1;
-        if (comma) |index| {
-            const rest = fragment[index + 1 ..];
-            const dash = std.mem.indexOfScalar(u8, rest, '-');
-            const col_text = if (dash) |end| rest[0..end] else rest;
-            if (col_text.len > 0) column = std.fmt.parseInt(usize, col_text, 10) catch 1;
-        }
-        _ = arena;
-        return Range.init(line, column, line, column);
     }
 
     fn focusSideEditorGroup(self: *TerminalWorkbench) !void {
@@ -5770,14 +5276,6 @@ pub const TerminalWorkbench = struct {
         const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse
             try self.editor_opening.group_actions.newEmptyGroup(direction);
         destination.focus();
-    }
-
-    fn markdownOpenBeside(self: *TerminalWorkbench) bool {
-        const value = self.configuration_api.getValue("markdown.links.openLocation") orelse return false;
-        return switch (value.*) {
-            .string => |text| std.mem.eql(u8, text, "beside"),
-            else => false,
-        };
     }
 
     const NavigateLinkOptions = struct { beside: bool = false };
@@ -6706,10 +6204,7 @@ pub const TerminalWorkbench = struct {
         return .{ .context = self, .render = renderWatermarkShortcuts };
     }
 
-    pub const HintClick = struct {
-        context: *anyopaque,
-        dispatch: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!void,
-    };
+    pub const HintClick = hint_overlay.HintClick;
 
     pub fn applyHintAction(self: *TerminalWorkbench, action: hint_overlay.Action, click: ?HintClick) !void {
         switch (action) {
@@ -6753,25 +6248,15 @@ pub const TerminalWorkbench = struct {
         try overlay.start(self.ui_window.document(), self.cols, self.rows, foreground, background);
         overlay.setCloseListener(self, restoreHintFocus);
         overlay.min_label_len = 2;
-        const view: *@import("editorView.zig").View = @ptrCast(@alignCast(tab.view.context));
-        const words = try view.visibleWordRects(overlay.allocator());
-        if (words.len == 0) {
+        const nodes = try hint_overlay.buildWordHintTargets(
+            overlay.allocator(),
+            tab.view,
+            pane.rect.x.snap(),
+            pane.rect.y.snap() + pane.chromeHeight(),
+        );
+        if (nodes.len == 0) {
             overlay.close();
             return;
-        }
-        const nodes = try overlay.allocator().alloc(*hint_overlay.HintNode, words.len);
-        for (words, 0..) |word, index| {
-            const node = try overlay.allocator().create(hint_overlay.HintNode);
-            node.* = .{
-                .rect = ui.Rect.fromFloats(
-                    @as(f64, @floatFromInt(pane.rect.x.snap())) + @as(f64, @floatFromInt(word.cell.col)),
-                    @as(f64, @floatFromInt(pane.rect.y.snap())) + @as(f64, @floatFromInt(pane.chromeHeight() + word.cell.row)),
-                    1,
-                    1,
-                ),
-                .action = .{ .word = word.range },
-            };
-            nodes[index] = node;
         }
         try overlay.show(nodes);
         self.requestFrame();
@@ -6781,43 +6266,7 @@ pub const TerminalWorkbench = struct {
         const pane = self.activePane() orelse return;
         const tab = pane.activeTab() orelse return;
         self.focusEditor();
-        const model = tab.editor.model;
-        const start = word.getStartPosition();
-        const end = word.getEndPosition();
-        const end_offset = model.getOffsetAt(end);
-        const TextReader = @import("../vs/editor/contrib/modal/common/textReader.zig").TextReader;
-        const helix_selection = @import("../vs/editor/contrib/helix/browser/helixSelection.zig");
-        var reader = try TextReader.init(model);
-        defer reader.deinit();
-        const display_end_offset = try helix_selection.readerPrevBoundary(&reader, end_offset);
-        const display_end = model.getPositionAt(display_end_offset);
-        const selection = @import("../vs/editor/common/core/selection.zig").Selection.init(
-            start.lineNumber,
-            start.column,
-            @max(display_end.lineNumber, start.lineNumber),
-            if (display_end.lineNumber == start.lineNumber) @max(display_end.column, start.column) else display_end.column,
-        );
-        try tab.editor.setSelections(&.{selection});
-        self.ensureHintCursorVisible(tab.editor, selection);
-    }
-
-    fn ensureHintCursorVisible(self: *TerminalWorkbench, editor: *Editor, selection: @import("../vs/editor/common/core/selection.zig").Selection) void {
-        _ = self;
-        const height = editor.textHeight();
-        if (height == 0) return;
-        const scrolloff = @min(5, (height -| 1) / 2);
-        const view_count = editor.viewLineCount();
-        const cursor_model = selection.getPosition();
-        const cursor = editor.viewPositionOfModelPosition(cursor_model).lineNumber;
-        const top = editor.topViewLine();
-        var next = top;
-        if (cursor < top +| scrolloff) {
-            next = cursor -| scrolloff;
-        } else if (cursor +| scrolloff >= top +| height) {
-            next = cursor -| (height -| scrolloff -| 1);
-        }
-        next = std.math.clamp(next, 1, view_count);
-        if (next != top) _ = editor.setTopViewLine(next);
+        try word_hints.selectWord(tab.editor, word);
     }
 
     pub fn startFocusHints(self: *TerminalWorkbench) !void {
@@ -6845,33 +6294,21 @@ pub const TerminalWorkbench = struct {
     }
 
     fn appendChromeHintTargets(self: *TerminalWorkbench, targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator) !void {
-        for (self.panel_part.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
-        for (self.panel_part.title_action_nodes.items) |action| try appendClickHint(targets, allocator, action.node.boundingRect());
-        for (self.sidebar_part.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
-        for (self.sidebar_part.bar_nodes.items) |button| try appendClickHint(targets, allocator, button.node.boundingRect());
+        for (self.panel_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.panel_part.title_action_nodes.items) |action| try hint_overlay.appendClickHint(targets, allocator, action.node.boundingRect());
+        for (self.sidebar_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.sidebar_part.bar_nodes.items) |button| try hint_overlay.appendClickHint(targets, allocator, button.node.boundingRect());
         const bar = self.statusbar.main_part;
         const bar_rect = bar.rect;
         for (bar.nodes.items) |entry| {
             if (entry.hit_width == 0) continue;
-            try appendClickHint(targets, allocator, ui.Rect.fromFloats(
+            try hint_overlay.appendClickHint(targets, allocator, ui.Rect.fromFloats(
                 @floatFromInt(bar_rect.x.snap() + entry.hit_x),
                 @floatFromInt(bar_rect.y.snap()),
                 @floatFromInt(entry.hit_width),
                 1,
             ));
         }
-    }
-
-    fn appendClickHint(targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator, rect: ui.Rect) !void {
-        if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
-        const x = rect.x.snap();
-        const y = rect.y.snap();
-        for (targets.items) |existing| {
-            if (existing.rect.x.snap() == x and existing.rect.y.snap() == y) return;
-        }
-        const node = try allocator.create(hint_overlay.HintNode);
-        node.* = .{ .rect = rect, .action = .{ .click = rect } };
-        try targets.append(allocator, node);
     }
 
     fn restoreHintFocus(context: *anyopaque) void {
@@ -7622,90 +7059,12 @@ fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.Statusb
     _ = try self.commands.platform.execute(command.id);
 }
 
-const base_tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
-    .{ .id = "workbench.action.closeActiveEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyW) } },
-    .{ .id = "workbench.action.nextEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageDown) } },
-    .{ .id = "workbench.action.previousEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageUp) } },
-    .{ .id = "workbench.action.focusLeftGroup", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.LeftArrow) } },
-    .{ .id = "workbench.action.focusRightGroup", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.RightArrow) } },
-    .{ .id = "workbench.action.openEditorAtIndex1", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit1) } },
-    .{ .id = "workbench.action.openEditorAtIndex2", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit2) } },
-    .{ .id = "workbench.action.openEditorAtIndex3", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit3) } },
-    .{ .id = "workbench.action.openEditorAtIndex4", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit4) } },
-    .{ .id = "workbench.action.openEditorAtIndex5", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit5) } },
-    .{ .id = "workbench.action.openEditorAtIndex6", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit6) } },
-    .{ .id = "workbench.action.openEditorAtIndex7", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit7) } },
-    .{ .id = "workbench.action.openEditorAtIndex8", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit8) } },
-    .{ .id = "workbench.action.openEditorAtIndex9", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit9) } },
-};
+const tab_keybinding_rules = desktop_keybindings.tab_keybinding_rules;
+const global_keybinding_rules = desktop_keybindings.global_keybinding_rules;
 
-const tab_keybinding_rules = base_tab_keybinding_rules;
-
-const terminal_focus_when = context_key_mod.Expr{ .Defined = "terminalFocus" };
-const Expr = context_key_mod.Expr;
-const markdown_language_when = Expr{ .Regex = .{ .key = "editorLangId", .source = "^(markdown|prompt|instructions|chatagent|skill)$", .flags = "" } };
-const markdown_source_when = Expr{ .And = @constCast(&[_]*const Expr{ &.{ .Defined = "editorFocus" }, &markdown_language_when }) };
-const markdown_toggle_when = Expr{ .Or = @constCast(&[_]*const Expr{ &markdown_source_when, &.{ .Equals = .{ .key = "activeCustomEditorId", .value = .{ .string = "vscode.markdown.preview.editor" } } } }) };
-
-const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
-    .{ .id = "workbench.action.splitEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash) } },
-    .{ .id = terminal_common.TerminalCommandId.split, .weight = 201, .when = &terminal_focus_when, .bindings = .{
-        .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash),
-        .secondary = &.{key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Digit5)},
-    } },
-    .{ .id = "workbench.action.splitEditorOrthogonal", .weight = 200, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash)) } },
-    .{ .id = "workbench.action.quickOpen", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyP) } },
-    .{ .id = "workbench.action.findInFiles", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyF), .secondary = &.{key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyF)} } },
-    .{ .id = "workbench.action.replaceInFiles", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyH) } },
-    .{ .id = "workbench.action.toggleSidebarVisibility", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyB) } },
-    .{ .id = "workbench.action.focusSideBar", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Digit0) } },
-    .{ .id = "workbench.action.focusStatusBar", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyS) } },
-    .{ .id = markers_common.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID, .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyM) } },
-    .{ .id = "workbench.action.output.toggleOutput", .weight = 200, .bindings = .{
-        .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyU),
-        .linux = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyH)) },
-    } },
-    .{ .id = "workbench.debug.action.toggleRepl", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyY) } },
-    .{ .id = "workbench.action.togglePanel", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyJ) } },
-    .{ .id = "workbench.view.extensions", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyX) } },
-    .{ .id = "breadcrumbs.focusAndSelect", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Period) } },
-    .{ .id = "breadcrumbs.focus", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Semicolon) } },
-    .{ .id = "workbench.action.terminal.toggleTerminal", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyT) } },
-    .{ .id = "markdown.showPreviewToSide", .weight = 200, .when = &markdown_source_when, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), @backingInt(key_codes.KeyCode.KeyV)) } },
-    .{ .id = "markdown.togglePreview", .weight = 200, .when = &markdown_toggle_when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyV) } },
-    .{ .id = "workbench.action.terminal.new", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyN) } },
-    .{ .id = "workbench.action.terminal.kill", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyW) } },
-    .{ .id = "workbench.action.terminal.resizeUp", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
-    .{ .id = "workbench.action.terminal.resizeDown", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
-    .{ .id = "editor.action.revealDefinition", .weight = 200, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.F12) } },
-    .{ .id = "editor.action.goToReferences", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F12) } },
-    .{ .id = "editor.action.goToImplementation", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.F12) } },
-    // Legacy terminals cannot distinguish Ctrl+Shift+O from Ctrl+O; the
-    // secondary binding keeps Go to Symbol reachable in both cases.
-    .{ .id = "workbench.action.gotoSymbol", .weight = 200, .bindings = .{
-        .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyO),
-        .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyO)},
-    } },
-};
-
-/// VSCodeVim-compatible list navigation defaults (see the module header).
-const global_keybinding_rules = base_global_keybinding_rules ++
-    @import("../vs/workbench/contrib/vim/browser/vimListKeybindings.zig").rules;
-
-/// Starts the terminal's visible type-navigation input for a registered list.
-/// Lists without `type_navigation` ignore the command.
 fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const navigation = widget.type_navigation orelse return;
-    if (self.list_search.active) return;
-    // A palette invocation must not open the input over an unfocused or hidden
-    // side bar; the `/` keybinding already requires `listFocus`.
-    if (!widget.focus.focused or !self.geometry().sidebarShown()) return;
-    self.list_search = .{
-        .active = true,
-        .widget = widget,
-        .origin = navigation.selected_index(navigation.context),
-    };
+    if (!self.list_search.start(widget, self.geometry().sidebarShown())) return;
     self.updateContextKeys();
     self.requestFrame();
 }
@@ -7714,91 +7073,22 @@ pub fn listSearchActive(self: *const TerminalWorkbench) bool {
     return self.list_search.active;
 }
 
-/// Routes one key to the `/` input. Returns false for keys the input does not
-/// own, so the regular side bar handling continues.
 pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
-    if (!self.list_search.active) return false;
-    switch (event.key) {
-        .escape => {
-            stopListSearch(self, true);
+    switch (self.list_search.handleKey(event)) {
+        .unhandled => return false,
+        .updated => return true,
+        .closed => {
+            self.updateContextKeys();
+            self.requestFrame();
             return true;
         },
-        .enter => {
-            stopListSearch(self, false);
-            return true;
-        },
-        .backspace => {
-            removeListSearchCodepoint(self);
-            applyListSearch(self);
-            return true;
-        },
-        .char => |codepoint| {
-            if (event.mods.ctrl or event.mods.alt) return false;
-            appendListSearch(self, codepoint);
-            applyListSearch(self);
-            return true;
-        },
-        // Terminal printable input arrives as a text run, not one char event.
-        .text => |text| {
-            if (event.mods.ctrl or event.mods.alt) return false;
-            var index: usize = 0;
-            while (index < text.len) {
-                const len = std.unicode.utf8ByteSequenceLength(text[index]) catch break;
-                if (index + len > text.len) break;
-                const codepoint = std.unicode.utf8Decode(text[index..][0..len]) catch break;
-                appendListSearch(self, codepoint);
-                index += len;
-            }
-            applyListSearch(self);
-            return true;
-        },
-        else => return false,
     }
 }
 
 fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
-    if (!self.list_search.active) return;
-    if (restore) if (self.list_search.widget) |widget| if (widget.type_navigation) |navigation| {
-        if (self.list_search.origin) |index| navigation.select_index(navigation.context, index);
-    };
-    self.list_search = .{};
+    if (!self.list_search.stop(restore)) return;
     self.updateContextKeys();
     self.requestFrame();
-}
-
-fn appendListSearch(self: *TerminalWorkbench, codepoint: u21) void {
-    var buffer: [4]u8 = undefined;
-    const len = std.unicode.utf8Encode(codepoint, &buffer) catch return;
-    if (self.list_search.query_len + len > self.list_search.query.len) return;
-    @memcpy(self.list_search.query[self.list_search.query_len..][0..len], buffer[0..len]);
-    self.list_search.query_len += len;
-}
-
-fn removeListSearchCodepoint(self: *TerminalWorkbench) void {
-    if (self.list_search.query_len == 0) return;
-    var index = self.list_search.query_len - 1;
-    while (index > 0 and (self.list_search.query[index] & 0xC0) == 0x80) index -= 1;
-    self.list_search.query_len = index;
-}
-
-/// Prefix match over the focused list's visible labels, starting at the current
-/// selection and wrapping once (upstream `TypeNavigationController.onInput`).
-fn applyListSearch(self: *TerminalWorkbench) void {
-    const widget = self.list_search.widget orelse return;
-    const navigation = widget.type_navigation orelse return;
-    if (self.list_search.query_len == 0) return;
-    const count = navigation.count(navigation.context);
-    if (count == 0) return;
-    const query = self.list_search.query[0..self.list_search.query_len];
-    const start = navigation.selected_index(navigation.context) orelse 0;
-    for (0..count) |offset| {
-        const index = (start + offset) % count;
-        const label = navigation.label(navigation.context, index) orelse continue;
-        if (label.len < query.len) continue;
-        if (!std.ascii.eqlIgnoreCase(label[0..query.len], query)) continue;
-        navigation.select_index(navigation.context, index);
-        return;
-    }
 }
 
 fn executeTabCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
@@ -7916,136 +7206,6 @@ fn pasteDropHasTextFocus(context: *anyopaque, editor: *Editor) bool {
     return tab.editor == editor;
 }
 
-/// Builds a `file:` URI for a workspace folder path, matching the language
-/// client's `file://{path}` convention.
-fn pasteDropFolderUri(arena: Allocator, folder: []const u8) ?markdown_uri.URI {
-    const text = std.fmt.allocPrint(arena, "file://{s}", .{folder}) catch return null;
-    return markdown_uri.parse(arena, text) catch null;
-}
-
-fn pasteDropGetWorkspaceFolder(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) ?markdown_uri.URI {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const path = markdown_uri.fsPath(arena, uri) catch return null;
-    const folder = host.workspace.getWorkspaceFolder(path) orelse return null;
-    return pasteDropFolderUri(arena, folder.resource);
-}
-
-fn pasteDropGetWorkspaceFolders(context: *anyopaque, arena: Allocator) ![]const markdown_uri.URI {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const folders = host.workspace.getWorkspace().folders.items;
-    const result = try arena.alloc(markdown_uri.URI, folders.len);
-    for (folders, result) |folder, *out| {
-        out.* = pasteDropFolderUri(arena, folder.resource) orelse return error.InvalidWorkspaceFolder;
-    }
-    return result;
-}
-
-/// The terminal workbench has no restricted-mode service; the workbench is
-/// always trusted, so `markdown.copyFiles.destination` may point outside a
-/// workspace folder.
-fn pasteDropIsTrusted(_: *anyopaque) bool {
-    return true;
-}
-
-fn pasteDropStat(context: *anyopaque, uri: markdown_uri.URI) anyerror!markdown_copy_files.FileStat {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    var arena_state = std.heap.ArenaAllocator.init(host.allocator);
-    defer arena_state.deinit();
-    const resource = try std.Uri.parse(try uri.toString(arena_state.allocator()));
-    const stat = try host.file_service_api.stat(resource);
-    return .{ .type = stat.type };
-}
-
-fn pasteDropOpenDocument(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) anyerror!?markdown_service_workspace.OwnedTextDocument {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    // Open editor documents win over the file service, exactly like
-    // `vscode.workspace.openTextDocument`.
-    if (host.markdown_features) |features| {
-        if (try features.openDocumentText(arena, uri)) |document| return document;
-    }
-    const document_uri = try uri.toString(arena);
-    const resource = try std.Uri.parse(document_uri);
-    const contents = host.file_service_api.readFile(arena, resource) catch return null;
-    return try markdown_service_workspace.OwnedTextDocument.initOwned(arena, document_uri, "markdown", 0, contents);
-}
-
-fn pasteDropCopyFileConfiguration(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) !markdown_copy_files.CopyFileConfiguration {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const configuration = @import("../vs/platform/configuration/common/configuration.zig");
-    // Resource-scoped lookups take the native path identity the workspace
-    // context and configuration services use.
-    const resource = markdown_uri.nativeFsPath(arena, uri) catch try uri.toString(arena);
-    const overrides: configuration.Overrides = .{ .resource = resource };
-
-    var destinations = std.array_list.Managed(markdown_copy_files.DestinationEntry).init(arena);
-    if (host.configuration_api.getValueWithOverrides("markdown.copyFiles.destination", overrides)) |value| {
-        switch (value.*) {
-            .object => |object| {
-                for (object.keys(), object.values()) |pattern, item| {
-                    switch (item) {
-                        .string => |dest| try destinations.append(.{ .glob = pattern, .dest = dest }),
-                        else => {},
-                    }
-                }
-            },
-            else => {},
-        }
-    }
-
-    var overwrite: markdown_copy_files.OverwriteBehavior = .name_incrementally;
-    if (host.configuration_api.getValueWithOverrides("markdown.copyFiles.overwriteBehavior", overrides)) |value| {
-        switch (value.*) {
-            .string => |text| overwrite = markdown_copy_files.readOverwriteBehavior(text),
-            else => {},
-        }
-    }
-    return .{ .destination = try destinations.toOwnedSlice(), .overwrite_behavior = overwrite };
-}
-
-fn pasteDropConfigFor(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_service_config.LsConfiguration {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    var config = markdown_service_config.LsConfiguration{};
-    const resource = markdown_uri.nativeFsPath(arena, uri) catch uri.toString(arena) catch return config;
-    if (host.configuration_api.getValueWithOverrides("markdown.preferredMdPathExtensionStyle", .{ .resource = resource })) |value| {
-        switch (value.*) {
-            .string => |text| {
-                if (std.mem.eql(u8, text, "includeExtension")) {
-                    config.preferred_md_path_extension_style = .include_extension;
-                } else if (std.mem.eql(u8, text, "removeExtension")) {
-                    config.preferred_md_path_extension_style = .remove_extension;
-                }
-            },
-            else => {},
-        }
-    }
-    return config;
-}
-
-fn pasteDropMediaSnippets(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_paste_drop.MediaSnippets {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    var snippets = markdown_paste_drop.MediaSnippets{};
-    const resource = markdown_uri.nativeFsPath(arena, uri) catch uri.toString(arena) catch return snippets;
-    const overrides: @import("../vs/platform/configuration/common/configuration.zig").Overrides = .{ .resource = resource };
-    if (host.configuration_api.getValueWithOverrides("markdown.editor.filePaste.videoSnippet", overrides)) |value| {
-        switch (value.*) {
-            .string => |text| snippets.video = text,
-            else => {},
-        }
-    }
-    if (host.configuration_api.getValueWithOverrides("markdown.editor.filePaste.audioSnippet", overrides)) |value| {
-        switch (value.*) {
-            .string => |text| snippets.audio = text,
-            else => {},
-        }
-    }
-    return snippets;
-}
-
-fn pasteDropNowMs(context: *anyopaque) i64 {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return @import("../vs/base/common/timeCompat.zig").milliTimestamp(host.io);
-}
-
 fn markdownFileReferencesActiveResource(context: *anyopaque, arena: Allocator) ?[]const u8 {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const tab = host.activeTab() orelse return null;
@@ -8058,45 +7218,8 @@ fn markdownFileReferencesShow(
     locations: []const @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").ReferenceLocation,
 ) !void {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    var arena_state = std.heap.ArenaAllocator.init(host.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const links = try arena.alloc(languages.LocationLink, locations.len);
-    for (locations, 0..) |location, index| {
-        const range = Range.init(
-            location.range.start.line + 1,
-            location.range.start.character + 1,
-            location.range.end.line + 1,
-            location.range.end.character + 1,
-        );
-        links[index] = .{
-            .uri = try arena.dupe(u8, location.uri),
-            .range = range,
-            .target_selection_range = range,
-            .range_utf16 = range,
-            .target_selection_range_utf16 = range,
-        };
-    }
-    var args = go_to_commands.GenericLocationsArgs{
-        .resource = resource,
-        .position = Position.init(1, 1),
-        .locations = links,
-        .multiple = .peek,
-        .open_in_peek = true,
-    };
-    _ = try host.commands.platform.executeWithArgument(
-        "editor.action.showReferences",
-        @import("../vs/platform/commands/common/commands.zig").CommandArgument.from(go_to_commands.GenericLocationsArgs, &args),
-    );
-}
-
-fn copyFilesInsertSetting(config: @import("../vs/platform/configuration/common/configuration.zig").IConfigurationService, key: []const u8) markdown_smart.InsertMarkdownLink {
-    const value = config.getValue(key) orelse return .smart;
-    return switch (value.*) {
-        .bool => |enabled| if (enabled) .smart else .never,
-        .string => |text| markdown_paste_drop.insertMarkdownLinkFromSetting(text, .smart),
-        else => .smart,
-    };
+    const adapter = &(host.markdown_adapter orelse return error.LanguageFeaturesUnavailable);
+    try markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter.showFileReferences(adapter, resource, locations);
 }
 
 fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {

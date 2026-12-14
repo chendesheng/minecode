@@ -1,13 +1,11 @@
-// Host persistence for the platform secret store.
+// Host persistence for the platform secret store (`src/vs/platform/secrets/common/secrets.zig`).
 //
-// The desktop product keeps secrets in the OS keychain. The terminal uses one
-// `0600` file under the profile's global storage directory (documented in
-// `docs/extensions.md`), written atomically so a crash cannot truncate it.
-// This adapter is the only terminal-specific part; the store, scoping and
-// change events live in `src/vs/platform/secrets/common/secrets.zig`.
+// Terminal adaptation: the desktop product encrypts secrets via the OS keychain
+// (`IEncryptionService`). The terminal uses one `0600` file under the profile's
+// global storage directory, written atomically so a crash cannot truncate it.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const secrets = @import("../vs/platform/secrets/common/secrets.zig");
+const secrets = @import("../common/secrets.zig");
 
 const permissions: std.Io.File.Permissions = if (@hasDecl(std.Io.File.Permissions, "fromMode"))
     std.Io.File.Permissions.fromMode(0o600)

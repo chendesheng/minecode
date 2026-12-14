@@ -1,16 +1,18 @@
-// Terminal definitions/references peek. The upstream goto-symbol peek embeds
-// one or more code editors; the terminal surface lists each target with a
-// source-line preview and navigates on click. It uses the shared
-// PeekViewWidget/ZoneWidget chrome, so frame/header colors and closing follow
-// upstream.
+// Port of the terminal definitions/references peek widget from
+// `src/vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.ts`.
+//
+// Terminal adaptation: the upstream goto-symbol peek embeds one or more code
+// editors; the terminal surface lists each target with a source-line preview
+// and navigates on click or Enter. It uses the shared `PeekViewWidget`/
+// `ZoneWidget` chrome, so frame/header colors and closing follow upstream.
 const std = @import("std");
 const ui = @import("ui");
-const View = @import("../vs/editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
-const Position = @import("../vs/editor/common/core/position.zig").Position;
-const Range = @import("../vs/editor/common/core/range.zig").Range;
-const LocationLink = @import("../vs/editor/common/languages.zig").LocationLink;
-const PeekViewWidget = @import("../vs/editor/contrib/peekView/browser/peekView.zig").PeekViewWidget;
-const RenderInfo = @import("../vs/editor/browser/editorBrowser.zig").IViewZone.RenderInfo;
+const std_uri = @import("../../../../../base/common/stdUri.zig");
+const View = @import("../../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+const Position = @import("../../../../common/core/position.zig").Position;
+const LocationLink = @import("../../../../common/languages.zig").LocationLink;
+const PeekViewWidget = @import("../../../peekView/browser/peekView.zig").PeekViewWidget;
+const RenderInfo = @import("../../../../browser/editorBrowser.zig").IViewZone.RenderInfo;
 
 pub const Entry = struct {
     link: LocationLink,
@@ -57,6 +59,41 @@ pub const DefinitionsPeek = struct {
         self.peek.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// Formats `links` against the view's current model (adding same-file
+    /// source line previews) and opens the peek widget at `anchor`.
+    pub fn showLinks(self: *DefinitionsPeek, anchor: Position, title: []const u8, links: []const LocationLink) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        var entries: std.ArrayList(Entry) = .empty;
+        defer entries.deinit(self.allocator);
+        const editor = self.view.editor;
+        for (links) |link| {
+            const parsed = std.Uri.parse(link.uri) catch continue;
+            const path = std_uri.path(parsed, a) catch link.uri;
+            const label = std.fmt.allocPrint(a, "{s}:{d}:{d}", .{
+                std.fs.path.basename(path),
+                link.target_selection_range.startLineNumber,
+                link.target_selection_range.startColumn,
+            }) catch continue;
+            var detail: []const u8 = "";
+            if (editor.hasModel()) {
+                const current = std_uri.resourceKey(a, editor.model.uri()) catch "";
+                if (std.mem.eql(u8, current, link.uri)) {
+                    const line = editor.model.getLineContent(link.target_selection_range.startLineNumber) catch null;
+                    if (line) |content| {
+                        defer content.deinit();
+                        var value = content.items;
+                        while (value.len > 0 and (value[value.len - 1] == '\n' or value[value.len - 1] == '\r')) value = value[0 .. value.len - 1];
+                        detail = std.fmt.allocPrint(a, "{s}", .{value}) catch "";
+                    }
+                }
+            }
+            entries.append(self.allocator, .{ .link = link, .label = label, .detail = detail }) catch break;
+        }
+        try self.show(anchor, title, entries.items);
     }
 
     pub fn show(self: *DefinitionsPeek, anchor: Position, title: []const u8, entries: []const Entry) !void {
@@ -159,7 +196,7 @@ pub const DefinitionsPeek = struct {
     };
 
     fn peekColor(self: *DefinitionsPeek, id: []const u8, fallback: [3]u8) ui.Color {
-        return @import("../vs/editor/common/editorTheme.zig").resolveColor(self.view.themeColors(), id, fallback);
+        return @import("../../../../common/editorTheme.zig").resolveColor(self.view.themeColors(), id, fallback);
     }
 
     fn onEntryFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {

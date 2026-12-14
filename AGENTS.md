@@ -222,14 +222,18 @@ provider decision and compatible-query fallback.
   Focus uses `Document.activeElement`, `Element.focusable` / `tab_index`, and
   `focus`/`blur` plus bubbling `focusin`/`focusout`; Tab is a default action,
   not a global shortcut. Keep these rules in the library, not in `src/tui/`.
-- TUI integration (terminal raw mode/read loop, status) stays in `src/tui/`.
-  `src/tui/editorView.zig` is the editor view on the `ui` tree: it owns the
-  retained line window and retained chrome parts (gutter, scrollbar, widgets,
-  status) and drives the `ui` Surface and box tree. Do not rebuild the whole
-  document per frame; `Document.clear` is only for document creation or reset.
-  A viewport change must resize the `ui.Window` in place and discard only the
-  line window, not the retained chrome. The read-only `--preview` variant is
-  the `runPreview` path in `src/tui/app.zig`.
+- Terminal host primitives (raw mode, console writer, alt screen, SIGWINCH,
+  wake signal, raw clipboard transport, terminal session, host event loop,
+  terminal launcher, and generic hint overlay widget) live in `ui/src/terminal/`
+  and `ui/src/widgets/`. TUI app glue (CLI entrypoint, compositor, pager,
+  standalone `--preview`) stays in `src/tui/`.
+  `src/vs/editor/standalone/browser/terminalEditorView.zig` is the editor view
+  on the `ui` tree: it owns the retained line window and retained chrome parts
+  (gutter, scrollbar, widgets, status) and drives the `ui` Surface and box tree.
+  Do not rebuild the whole document per frame; `Document.clear` is only for
+  document creation or reset. A viewport change must resize the `ui.Window` in
+  place and discard only the line window, not the retained chrome. The read-only
+  `--preview` variant is in `src/tui/preview.zig`.
 - Widgets and view contributions ported from `src/vs/editor/contrib/...` build
   their view on this document; keep their model/state code upstream-shaped and
   put only the terminal DOM adaptation in the widget. Sidebar/preview/read-loop

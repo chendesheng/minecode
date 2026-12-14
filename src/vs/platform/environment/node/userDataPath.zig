@@ -1,31 +1,26 @@
-//! VS Code profile discovery for the terminal workbench.
-//!
-//! The TUI treats the user's VS Code profile as its base configuration and
-//! layers the terminal's own profile on top. Both profiles follow upstream
-//! VS Code's layout:
-//!
-//!   VS Code base profile:  <Code user data dir>/User/settings.json
-//!                          <Code user data dir>/User/keybindings.json
-//!   TUI profile:           <TUI user data dir>/User/settings.json
-//!                          <TUI user data dir>/User/keybindings.json
-//!   extensions:            <extensions dir>   (upstream `extensionsPath`)
-//!   logs:                  <TUI user data dir>/logs
-//!
-//! The TUI user data dir ports `getUserDataPath` from
-//! `src/vs/platform/environment/node/userDataPath.ts`: portable mode
-//! (`MINECODE_PORTABLE`), `VSCODE_APPDATA`, `--user-data-dir`, then the
-//! platform application-data directory. Minecode uses product-specific names
-//! for the portable and extensions overrides to avoid sharing VS Code's data.
-//!
-//! The VS Code base profile is the stable VS Code location on the host. It has
-//! no environment override, matching the fact that VS Code itself has no
-//! environment variable for "read another profile".
+// Port of `getUserDataPath` from `src/vs/platform/environment/node/userDataPath.ts`
+// with Minecode's dual-layer profile discovery.
+//
+// The terminal workbench treats the user's stable VS Code profile (`Code/User`)
+// as its base configuration and layers Minecode's own profile on top:
+//
+//   VS Code base profile:  <Code user data dir>/User/settings.json
+//                          <Code user data dir>/User/keybindings.json
+//   Minecode profile:      <user data dir>/User/settings.json
+//                          <user data dir>/User/keybindings.json
+//   extensions:            <extensions dir>   (upstream `extensionsPath`)
+//   logs:                  <user data dir>/logs
+//
+// Precedence mirrors `userDataPath.ts`: portable mode (`MINECODE_PORTABLE`),
+// `VSCODE_APPDATA`, `--user-data-dir`, then the platform application-data
+// directory. Minecode uses product-specific names for the portable and
+// extensions overrides to avoid sharing VS Code's data.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
-const platform = @import("../vs/base/common/platform.zig");
-const environment_service = @import("../vs/platform/environment/common/environmentService.zig");
+const platform = @import("../../../base/common/platform.zig");
+const environment_service = @import("../common/environmentService.zig");
 
 /// The terminal product's data-folder name, the counterpart of VS Code's
 /// `Code` folder under the platform application-data directory.
@@ -147,8 +142,6 @@ pub fn discover(allocator: Allocator, env: Environment) !Profile {
     profile.keybindings_paths = try keybindings_paths.toOwnedSlice(allocator);
 
     if (env.home != null or env.cli_extensions_dir != null or env.env_extensions != null or env.env_portable != null) {
-        // `extensionsPath` ports the CLI/env/portable precedence upstream uses.
-        // An explicit CLI/env root works even when no home directory exists.
         const environment = environment_service.Environment{
             .user_home = env.home orelse "",
             .cli_extensions_dir = env.cli_extensions_dir,
@@ -227,9 +220,6 @@ fn freePathList(allocator: Allocator, paths: *std.ArrayList([]const u8)) void {
     paths.deinit(allocator);
 }
 
-/// Test roots are spelled the way the host spells an absolute path. The
-/// `Environment.os` field still selects the layout branch under test, but path
-/// construction uses the host separator, matching production `std.fs.path`.
 fn native(posix: []const u8, windows_path: []const u8) []const u8 {
     return if (builtin.os.tag == .windows) windows_path else posix;
 }

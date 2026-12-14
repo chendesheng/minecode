@@ -1,10 +1,15 @@
-// https://viewsourcecode.org/snaptoken/kilo/index.html
+//! OS terminal host primitives: raw mode, Windows console UTF-16 output,
+//! alternate screen, bracketed paste, mouse capture, SIGWINCH resize, job-control
+//! suspend/resume, crash restore, fd/console polling, and controlling tty access.
+//!
+//! Reference: https://viewsourcecode.org/snaptoken/kilo/index.html
+
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
 const Allocator = std.mem.Allocator;
-const fallback_cell_size = @import("ui").image.fallback_cell_size;
+const fallback_cell_size = @import("image.zig").fallback_cell_size;
 
 const is_windows = builtin.os.tag == .windows;
 const windows = std.os.windows;
@@ -65,6 +70,7 @@ const window_buffer_size_event: u16 = 0x0004;
 const menu_event: u16 = 0x0008;
 const focus_event: u16 = 0x0010;
 
+extern "kernel32" fn CreateFileW([*:0]const u16, u32, u32, ?*anyopaque, u32, u32, ?windows.HANDLE) callconv(.winapi) windows.HANDLE;
 extern "kernel32" fn GetStdHandle(std_handle: windows.DWORD) callconv(.winapi) windows.HANDLE;
 extern "kernel32" fn GetConsoleMode(handle: windows.HANDLE, mode: *windows.DWORD) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn SetConsoleMode(handle: windows.HANDLE, mode: windows.DWORD) callconv(.winapi) windows.BOOL;
@@ -91,6 +97,28 @@ extern "kernel32" fn WriteFile(
     bytes_written: ?*windows.DWORD,
     overlapped: ?*anyopaque,
 ) callconv(.winapi) windows.BOOL;
+
+extern "c" fn ttyname_r(fd: c_int, buf: [*]u8, len: usize) c_int;
+extern "c" fn tcgetpgrp(fd: c_int) c_int;
+
+/// Opens the controlling terminal for keyboard input even when stdin is piped
+/// (for example in a pager). On macOS, Darwin `poll(2)` returns `POLLNVAL` on
+/// `/dev/tty`, so the concrete tty device is opened after confirming the
+/// foreground process group matches stdout.
+pub fn openControllingKeyboard(io: Io) !Io.File {
+    if (!is_windows) {
+        const tty = try Io.Dir.openFileAbsolute(io, "/dev/tty", .{ .mode = .read_write });
+        if (builtin.os.tag != .macos) return tty;
+        defer tty.close(io);
+        const output = Io.File.stdout().handle;
+        var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (ttyname_r(output, &path, path.len) != 0 or tcgetpgrp(output) != tcgetpgrp(tty.handle)) return error.NoConsole;
+        return Io.Dir.openFileAbsolute(io, std.mem.sliceTo(&path, 0), .{ .mode = .read_write });
+    }
+    const handle = CreateFileW(std.unicode.utf8ToUtf16LeStringLiteral("CONIN$"), 0xc0000000, 3, null, 3, 0, null);
+    if (handle == windows.INVALID_HANDLE_VALUE) return error.NoConsole;
+    return .{ .handle = handle, .flags = .{ .nonblocking = false } };
+}
 
 /// Platform-specific state saved by `enableRawMode`.
 pub const RawModeState = if (is_windows) WindowsRawMode else struct { input: posix.fd_t, original: posix.termios };
@@ -239,7 +267,7 @@ pub const TerminalWriter = struct {
     }
 };
 
-const WindowsConsoleWriter = struct {
+pub const WindowsConsoleWriter = struct {
     interface: Io.Writer,
     allocator: Allocator,
     handle: windows.HANDLE,
@@ -247,7 +275,7 @@ const WindowsConsoleWriter = struct {
     bytes: std.ArrayList(u8) = .empty,
     wide: std.ArrayList(u16) = .empty,
 
-    fn init(allocator: Allocator, handle: windows.HANDLE, buffer: []u8) WindowsConsoleWriter {
+    pub fn init(allocator: Allocator, handle: windows.HANDLE, buffer: []u8) WindowsConsoleWriter {
         return .{
             .interface = .{ .buffer = buffer, .vtable = &.{ .drain = drain, .flush = flush } },
             .allocator = allocator,
@@ -255,7 +283,7 @@ const WindowsConsoleWriter = struct {
         };
     }
 
-    fn deinit(self: *WindowsConsoleWriter) void {
+    pub fn deinit(self: *WindowsConsoleWriter) void {
         self.bytes.deinit(self.allocator);
         self.wide.deinit(self.allocator);
     }
@@ -295,44 +323,12 @@ const WindowsConsoleWriter = struct {
     }
 };
 
-fn utf8CompletePrefix(bytes: []const u8) usize {
+pub fn utf8CompletePrefix(bytes: []const u8) usize {
     if (bytes.len == 0) return 0;
     var start = bytes.len - 1;
     while (start > 0 and bytes[start] & 0xc0 == 0x80) start -= 1;
     const expected = std.unicode.utf8ByteSequenceLength(bytes[start]) catch return bytes.len;
     return if (bytes.len - start < expected) start else bytes.len;
-}
-
-test "Windows terminal output preserves UTF-8 scalars and ANSI escape sequences" {
-    const text = "\x1b[38;2;191;191;191m╭─你好😀\x1b[0m";
-    const expected = std.unicode.utf8ToUtf16LeStringLiteral(text);
-    for (0..text.len + 1) |split| {
-        const complete = utf8CompletePrefix(text[0..split]);
-        var wide: [text.len]u16 = undefined;
-        const first = try std.unicode.utf8ToUtf16Le(&wide, text[0..complete]);
-        const second = try std.unicode.utf8ToUtf16Le(wide[first..], text[complete..]);
-        try std.testing.expectEqualSlices(u16, expected, wide[0 .. first + second]);
-        try std.testing.expect(split - complete <= 3);
-    }
-}
-
-test "Windows console writer preserves split scalars and buffered ANSI output" {
-    if (!is_windows) return error.SkipZigTest;
-    const text = "\x1b[31m╭─你好😀\x1b[0m";
-    var captured: std.ArrayList(u16) = .empty;
-    defer captured.deinit(std.testing.allocator);
-    var buffer: [3]u8 = undefined;
-    var console = WindowsConsoleWriter.init(std.testing.allocator, @ptrCast(&captured), &buffer);
-    defer console.deinit();
-    console.write_wide = struct {
-        fn write(handle: windows.HANDLE, wide: []const u16) Io.Writer.Error!void {
-            const list: *std.ArrayList(u16) = @ptrCast(@alignCast(handle));
-            list.appendSlice(std.testing.allocator, wide) catch return error.WriteFailed;
-        }
-    }.write;
-    for (text) |byte| try console.interface.writeByte(byte);
-    try console.interface.flush();
-    try std.testing.expectEqualSlices(u16, std.unicode.utf8ToUtf16LeStringLiteral(text), captured.items);
 }
 
 pub fn writeAll(writer: anytype, text: []const u8) !void {
@@ -457,7 +453,7 @@ pub fn rememberOrigTermios(state: RawModeState) void {
     g_orig_state = state;
 }
 
-/// Reverses every terminal mode the TUI enables. The crash paths print the
+/// Reverses every terminal mode the host enables. The crash paths print the
 /// stack trace after this sequence, so it must leave the alternate screen and
 /// restore raw mode before the trace: otherwise the trace is written to the
 /// alternate screen, which the terminal discards when the process dies.
@@ -491,7 +487,7 @@ pub fn restoreTerminalForCrash() void {
 }
 
 /// Leaves the interactive screen for shell job control. Unlike the crash
-/// sequence it writes no newline: the shell's prompt appears where the TUI
+/// sequence it writes no newline: the shell's prompt appears where the host
 /// ended, at the cursor position the alternate screen restored.
 pub const suspend_restore_sequence = "\x1b[0m\x1b[0 q\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1049l\x1b[?7h\x1b[?25h";
 
@@ -516,30 +512,6 @@ pub const panic = std.debug.FullPanic(myPanic);
 pub fn myPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
     restoreTerminalForCrash();
     std.debug.defaultPanic(msg, first_trace_addr);
-}
-
-test "suspend restore sequence returns the terminal to the shell without a newline" {
-    const sequence = suspend_restore_sequence;
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1049l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?2004l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1006l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1003l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?7h") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?25h") != null);
-    // The shell prompt stays on the line the TUI ended.
-    try std.testing.expect(!std.mem.endsWith(u8, sequence, "\r\n"));
-}
-
-test "crash restore sequence leaves the alternate screen and re-enables terminal modes" {
-    const sequence = crash_restore_sequence;
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1049l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?2004l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1006l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?1003l") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?7h") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sequence, "\x1b[?25h") != null);
-    // The trace starts on a fresh line after the restored screen.
-    try std.testing.expect(std.mem.endsWith(u8, sequence, "\r\n"));
 }
 
 var resized = std.atomic.Value(bool).init(false);
@@ -689,8 +661,7 @@ pub const PollResult = struct {
     worker: bool = false,
 };
 
-/// Polls stdin plus an optional extra POSIX fd (the file watcher's
-/// inotify/kqueue handle). The caller drains the extra fd when `extra` is true.
+/// Polls stdin plus an optional extra POSIX fd (for example a watcher handle).
 pub fn pollInputWithFd(extra_fd: ?i32, timeout_ms: i32) !PollResult {
     var fds = [_]posix.pollfd{
         .{ .fd = posix.STDIN_FILENO, .events = posix.POLL.IN, .revents = 0 },
@@ -700,7 +671,7 @@ pub fn pollInputWithFd(extra_fd: ?i32, timeout_ms: i32) !PollResult {
     return .{ .input = fds[0].revents != 0, .extra = fds[1].revents != 0 };
 }
 
-/// Windows variant of `pollInputWithFd`, using the watcher's native handle.
+/// Windows variant of `pollInputWithFd`, using native wait handles.
 pub fn pollInputWithHandles(extra_handle: ?windows.HANDLE, worker_handle: windows.HANDLE, timeout_ms: i32) !PollResult {
     if (!is_windows) return pollInputWithFd(null, timeout_ms);
 

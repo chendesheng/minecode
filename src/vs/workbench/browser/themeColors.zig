@@ -114,6 +114,8 @@ pub const ThemeColors = struct {
         .defines = interfaceDefines,
         .getTokenStyleMetadata = interfaceGetTokenStyleMetadata,
         .resolve_icon = interfaceResolveIcon,
+        .get_raw_color = interfaceGetRawColor,
+        .icon_presenter = interfaceIconPresenter,
     };
 
     fn interfaceGetColor(context: *anyopaque, id: []const u8, use_default: bool) ?base_color.Color {
@@ -137,6 +139,16 @@ pub const ThemeColors = struct {
     fn interfaceResolveIcon(context: *anyopaque, value: icon_presentation.Icon) []const u8 {
         const self: *ThemeColors = @ptrCast(@alignCast(context));
         return self.icon(value);
+    }
+
+    fn interfaceGetRawColor(context: *anyopaque, id: []const u8) ?base_color.Color {
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        return self.rawColor(id);
+    }
+
+    fn interfaceIconPresenter(context: *anyopaque) ?icon_presentation.IIconPresenter {
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        return self.icons;
     }
 
     /// Whether the active theme defines `id`.

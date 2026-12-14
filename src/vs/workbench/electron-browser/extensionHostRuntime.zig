@@ -1,24 +1,46 @@
-// Native local-process lifecycle adapter. The portable Extensions workbench
-// service decides when a host restart suffices and owns the accepted registry.
+// Native local-process extension-host lifecycle controller (counterpart of
+// `NativeExtensionService` in
+// `src/vs/workbench/services/extensions/electron-browser/nativeExtensionService.ts`).
+//
+// Owns `IExtensionService` (`start`/`stop`/`restart`), description-delta
+// reconciliation, and activation-event replay across host restarts. Uses a
+// narrow `RuntimeHost` contract so it has no dependency on the concrete native
+// terminal window.
 const std = @import("std");
-const Extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig").Extensions;
-const abstract = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
-const Service = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
-const dispatch = @import("../vs/base/common/windowDispatch.zig");
-const SignalSubscription = @import("../vs/base/common/event.zig").SignalSubscription;
-const extension_service = @import("../vs/workbench/services/extensions/common/extensions.zig");
-const Emitter = @import("../vs/base/common/event.zig").Emitter;
-const Workbench = @import("workbenchWindow.zig").TerminalWorkbench;
+const Extensions = @import("../api/browser/extensionHostAdapter.zig").Extensions;
+const ExtensionServices = @import("../api/browser/extensionHostServices.zig").Services;
+const abstract = @import("../services/extensions/common/abstractExtensionService.zig");
+const Service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
+const dispatch = @import("../../base/common/windowDispatch.zig");
+const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
+const extension_service = @import("../services/extensions/common/extensions.zig");
+const Emitter = @import("../../base/common/event.zig").Emitter;
+const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
+const INotificationService = @import("../../platform/notification/common/notification.zig").INotificationService;
+const ExtensionsRegistry = @import("../services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry;
+
+pub const RuntimeHost = struct {
+    context: *anyopaque,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    window_events: *dispatch.Queue,
+    services: *ServiceCollection,
+    extension_points: *ExtensionsRegistry,
+    notifications: INotificationService,
+    extension_host_services: *const fn (context: *anyopaque) ExtensionServices,
+    request_frame: *const fn (context: *anyopaque) void,
+    reload_configuration: *const fn (context: *anyopaque) anyerror!void,
+};
 
 pub const ExtensionHostRuntime = struct {
     pub const StatusCallback = *const fn (context: ?*anyopaque, started: bool, err: ?anyerror) void;
 
-    workbench: *Workbench,
+    runtime_host: RuntimeHost,
     service: *Service,
     host: *?*Extensions,
     user_data_dir: []const u8,
     runtime_dir: []const u8,
-    proposal_policy: @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{},
+    proposal_policy: @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{},
     description_listener: ?SignalSubscription = null,
     reconcile_task: dispatch.Task = .{},
     pending_snapshot: ?abstract.RuntimeInventory = null,
@@ -39,12 +61,12 @@ pub const ExtensionHostRuntime = struct {
 
     pub fn attach(self: *ExtensionHostRuntime) !void {
         try self.service.recordRuntime();
-        self.on_will_stop = .init(self.workbench.allocator);
+        self.on_will_stop = .init(self.runtime_host.allocator);
         self.extension_api = self.interface();
-        _ = try self.workbench.services.set(extension_service.extension_service_id, &self.extension_api);
+        _ = try self.runtime_host.services.set(extension_service.extension_service_id, &self.extension_api);
         try self.service.setRuntimeStatusService(if (self.host.*) |host| host.interface() else null);
         self.service.restart_host = .{ .context = self, .restart = restart };
-        self.reconcile_task = .{ .queue = &self.workbench.window_events, .context = self, .run = reconcile };
+        self.reconcile_task = .{ .queue = self.runtime_host.window_events, .context = self, .run = reconcile };
         self.description_listener = try self.service.on_did_change_enabled_descriptions.listenSignal(self, descriptionsChanged);
     }
 
@@ -61,9 +83,9 @@ pub const ExtensionHostRuntime = struct {
         self.on_start_context = callback_context;
         self.on_start = callback;
         self.pending_start = try Extensions.AsyncStart.start(
-            self.workbench.allocator,
-            self.workbench.io,
-            self.workbench.extensionHostServices(),
+            self.runtime_host.allocator,
+            self.runtime_host.io,
+            self.runtime_host.extension_host_services(self.runtime_host.context),
             paths,
             self.user_data_dir,
             self.runtime_dir,
@@ -89,7 +111,7 @@ pub const ExtensionHostRuntime = struct {
                 std.log.info("extension host restarted", .{});
             }
             self.service.setRuntimeStatusService(host.interface()) catch {};
-            self.workbench.requestFrame();
+            self.runtime_host.request_frame(self.runtime_host.context);
             if (self.queued) {
                 self.queued = false;
                 self.reconcile_task.post();
@@ -98,8 +120,8 @@ pub const ExtensionHostRuntime = struct {
         } else {
             if (was_restarting) {
                 self.clearRestartInventory();
-                self.workbench.notification_api.err(.{ .text = "Failed to restart extension host." });
-                self.workbench.requestFrame();
+                self.runtime_host.notifications.err(.{ .text = "Failed to restart extension host." });
+                self.runtime_host.request_frame(self.runtime_host.context);
             }
             if (self.on_start) |cb| cb(self.on_start_context, false, err);
         }
@@ -127,8 +149,8 @@ pub const ExtensionHostRuntime = struct {
         self.clearStopped();
         self.clearRestartInventory();
         var events = self.requested_events.keyIterator();
-        while (events.next()) |event| self.workbench.allocator.free(event.*);
-        self.requested_events.deinit(self.workbench.allocator);
+        while (events.next()) |event| self.runtime_host.allocator.free(event.*);
+        self.requested_events.deinit(self.runtime_host.allocator);
         self.service.setRuntimeStatusService(null) catch {};
         if (self.description_listener) |listener| listener.dispose();
         self.description_listener = null;
@@ -151,8 +173,8 @@ pub const ExtensionHostRuntime = struct {
         const host = self.host.* orelse return false;
         const runtime = self.service.runtime orelse return false;
         if (!runtime.hasChanges(self.service.enabledDescriptions())) return false;
-        const allocator = self.workbench.allocator;
-        const paths = abstract.resolveEnabledPaths(allocator, self.workbench.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
+        const allocator = self.runtime_host.allocator;
+        const paths = abstract.resolveEnabledPaths(allocator, self.runtime_host.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
         defer abstract.freePaths(allocator, paths);
         var snapshot = abstract.RuntimeInventory.init(allocator, self.service.enabledDescriptions()) catch return false;
         const result = host.applyDescriptionDelta(paths, .{ .context = self, .complete = deltaComplete }) catch {
@@ -179,7 +201,7 @@ pub const ExtensionHostRuntime = struct {
     }
 
     fn clearStopped(self: *ExtensionHostRuntime) void {
-        const a = self.workbench.allocator;
+        const a = self.runtime_host.allocator;
         if (self.stopped_paths) |paths| abstract.freePaths(a, paths);
         self.stopped_paths = null;
     }
@@ -200,8 +222,8 @@ pub const ExtensionHostRuntime = struct {
         errdefer self.restarting = false;
         errdefer self.clearStopped();
         errdefer self.clearRestartInventory();
-        const allocator = self.workbench.allocator;
-        const io = self.workbench.io;
+        const allocator = self.runtime_host.allocator;
+        const io = self.runtime_host.io;
         const paths = if (apply_updates)
             try abstract.resolveEnabledPaths(allocator, io, self.service.enabledDescriptions(), self.runtime_dir)
         else if (self.service.runtime) |*runtime|
@@ -245,18 +267,15 @@ pub const ExtensionHostRuntime = struct {
             self.clearRestartInventory();
         }
         if (paths.len > 0) {
-            // The developer action and extension RPCs run inside a window
-            // fiber. Use the same async handshake as initial startup; the
-            // synchronous boot path would recursively dispatch the scheduler.
             try self.startAsync(paths, self.on_start_context, self.on_start);
             return;
         }
-        try abstract.doHandleExtensionPoints(&self.workbench.extension_points, null, &.{});
-        if (self.workbench.configuration) |configuration| try configuration.reload();
+        try abstract.doHandleExtensionPoints(self.runtime_host.extension_points, null, &.{});
+        try self.runtime_host.reload_configuration(self.runtime_host.context);
         self.acceptRestartInventory();
         try self.service.setRuntimeStatusService(null);
         self.restarting = false;
-        self.workbench.requestFrame();
+        self.runtime_host.request_frame(self.runtime_host.context);
         if (self.queued) {
             self.queued = false;
             self.reconcile_task.post();

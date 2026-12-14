@@ -1,45 +1,12 @@
-// Per-workspace state location for the terminal profile adapters.
+// Per-window working-copy backup identity management for native terminal windows.
 //
-// VS Code keeps layout, view and editor-history state in workspace-scoped
-// storage, so opening another folder never restores the previous folder's
-// state. The terminal profile mirrors that with one directory per workspace
-// under `<user-data-dir>/User/workspaceStorage/<id>/`.
+// Unlike desktop VS Code where the Electron main process assigns window backup
+// folders, each live terminal process exclusively owns its backup identity via
+// a directory lock. Recover an unlocked dirty window first; if the primary
+// window is already live, allocate a separate window identity.
 const std = @import("std");
-const storage = @import("../vs/platform/storage/common/storage.zig");
-const WorkspaceFolder = @import("../vs/platform/workspace/common/workspace.zig").WorkspaceFolder;
+const BackupService = @import("../common/workingCopyBackupService.zig").WorkingCopyBackupService;
 
-/// State file for the window's workspace, or null when the window has no
-/// workspace identity. A folder workspace uses the ordered folder resources
-/// as its identity; an empty window uses its `--session` file so a restored
-/// window keeps its own state.
-pub fn statePath(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    profile: []const u8,
-    folders: []const WorkspaceFolder,
-    session: ?[]const u8,
-    filename: []const u8,
-) !?[]u8 {
-    if (folders.len > 0) {
-        const root = try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage" });
-        defer allocator.free(root);
-        return try storage.workspaceFolderStatePath(allocator, root, folders, filename);
-    }
-    const session_path = session orelse return null;
-    const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(absolute);
-    const resolved = try std.fs.path.resolve(allocator, &.{ absolute, session_path });
-    defer allocator.free(resolved);
-    var key: [16]u8 = undefined;
-    const id = try std.fmt.bufPrint(&key, "{x:0>16}", .{std.hash.Wyhash.hash(0, resolved)});
-    return try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage", id, filename });
-}
-
-const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
-
-/// The terminal has no desktop window manager. A live process exclusively
-/// owns its backup identity. Recover an unlocked dirty window first; if the
-/// primary window is already live, allocate a separate window identity.
 pub fn openWindowBackups(a: std.mem.Allocator, io: std.Io, directory: []const u8, previous: ?[]const u8) !BackupService {
     try std.Io.Dir.cwd().createDirPath(io, directory);
     if (previous) |old_root| {
@@ -114,7 +81,7 @@ test "window backup identities isolate simultaneous windows and recover an unloc
     var secondary = try openWindowBackups(a, io, directory, null);
     const second_root = try a.dupe(u8, secondary.disk.?.root);
     defer a.free(second_root);
-    const identifier = @import("../vs/workbench/services/workingCopy/common/workingCopyBackup.zig").WorkingCopyBackupIdentifier{ .resource = "/shared.txt", .type_id = "text" };
+    const identifier = @import("../common/workingCopyBackup.zig").WorkingCopyBackupIdentifier{ .resource = "/shared.txt", .type_id = "text" };
     try primary.backup(identifier, "first window", null);
     try secondary.backup(identifier, "second window", null);
     secondary.deinit();

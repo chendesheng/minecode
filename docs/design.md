@@ -1569,7 +1569,7 @@ in [terminal-ui.md](terminal-ui.md).
   `<appdata>/minecode`, `--user-data-dir <dir>`, then the platform
   application-data directory (`~/Library/Application Support/minecode`,
   `$XDG_CONFIG_HOME/minecode`, `%APPDATA%\minecode`).
-  `src/tui/vscodeProfile.zig` owns the discovery. The TUI watches every user
+  `src/vs/platform/environment/node/userDataPath.zig` owns the discovery. The TUI watches every user
   layer, the workspace file, each folder's `.minecode/settings.json` and the
   keybinding files, and reloads automatically. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
@@ -1676,7 +1676,7 @@ in [terminal-ui.md](terminal-ui.md).
 - Color themes are discovered from the enabled declarative extension catalog:
   the pinned built-ins (including all ten `theme-defaults` themes) followed by
   user extensions in scan order (later scan order wins for duplicate theme
-  ids). `src/tui/vscodeProfile.zig` resolves the extensions path with
+  ids). `src/vs/platform/environment/node/userDataPath.zig` resolves the extensions path with
   upstream's `--extensions-dir`/`MINECODE_EXTENSIONS`/`MINECODE_PORTABLE`
   behavior, and `extensionsScannerService` loads each enabled extension's
   languages, grammars, snippets and `configurationDefaults` as well as its
@@ -2540,7 +2540,7 @@ implementation and records remaining differences.
 
 ### Editor rendering and status bar
 
-- The editor is rendered through the library (`src/tui/editorView.zig`): text,
+- The editor is rendered through the library (`src/vs/editor/standalone/browser/terminalEditorView.zig`): text,
   syntax colors, configured ruler columns (`editor.rulers`), a one-row scroll
   shadow after scrolling, `marginClassName` gutter row tints and marker-cell glyphs for
   the known diff/edit/comment line classes (the marker cell is reserved while
@@ -4088,7 +4088,7 @@ a palette item.
   in application storage, so a granted extension stays granted across restarts
   (product-trusted extensions are merged on read and never written back).
 - `src/vs/platform/secrets/common/secrets.zig` is the platform secret store.
-  The terminal backend (`src/tui/secretStorage.zig`) writes one `0600`
+  The file backend (`src/vs/platform/secrets/node/fileSecretBackend.zig`) writes one `0600`
   `secrets.json` under the profile's global storage directory with an atomic
   replace; `mainThreadSecretState.zig` maps `context.secrets` to
   `extension:<id>` scopes. Values are zeroed on removal. The file backend is a

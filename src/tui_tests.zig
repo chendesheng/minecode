@@ -18,33 +18,25 @@ comptime {
     _ = @import("./extensions/git/src/test/git.test.zig");
     _ = @import("./extensions/git/src/test/staging.test.zig");
     _ = @import("./extensions/git/src/test/util.test.zig");
-    _ = @import("./tui/vscodeProfile.zig");
-    _ = @import("./tui/workspaceStorage.zig");
     _ = @import("./tui/benchmark.zig");
-    _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("./tui/workbench.test.zig");
-    _ = @import("./tui/hintOverlay.zig");
-    _ = @import("./tui/hints.test.zig");
-    _ = @import("./tui/extensionHostRuntime.test.zig");
-    _ = @import("./tui/pasteDropHost.test.zig");
-    _ = @import("./tui/tasks.test.zig");
+    _ = @import("./vs/workbench/contrib/hints/test/browser/hints.test.zig").Tests(@import("./tui/workbench.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+    _ = @import("./vs/workbench/test/electron-browser/extensionHostRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench);
+    _ = @import("./vs/workbench/contrib/tasks/test/browser/terminalTaskSystem.integration.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./markdown_extension_tests.zig");
-    _ = @import("./tui/clipboardService.zig");
     _ = @import("./tui/app.zig");
+    _ = @import("./tui/app.test.zig");
+    _ = @import("./tui/preview.zig");
     _ = @import("./tui/pager.zig");
     _ = @import("./tui/pagerDiff.zig");
-    _ = @import("./tui/tui.zig");
-    _ = @import("./tui/editorView.zig");
-    _ = @import("./tui/editorView.test.zig");
-    _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("extensions/helix/test/helixExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("extensions/helix/test/helixRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("extensions/helix/test/helixWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
 }
 comptime {
-    _ = @import("extensions/vim/test/vimExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("extensions/vim/test/vimWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("extensions/vim/test/vimRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./tui/extensionStateStorage.zig");
-    _ = @import("./tui/secretStorage.zig");
+    _ = @import("extensions/vim/test/vimExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("extensions/vim/test/vimWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("extensions/vim/test/vimRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
 }

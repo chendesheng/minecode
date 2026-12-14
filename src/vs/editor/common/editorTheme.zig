@@ -4,6 +4,7 @@ const IColorTheme = themeService.IColorTheme;
 const ITokenStyle = themeService.ITokenStyle;
 const Color = @import("../../base/common/color.zig").Color;
 const ColorScheme = @import("../../platform/theme/common/theme.zig").ColorScheme;
+const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 
 /// Terminal editor color lookups over the platform theme contract. A missing
@@ -22,6 +23,42 @@ pub fn optionalColor(theme: IColorTheme, id: []const u8) ?ui.Color {
 
 pub fn resolveColorOr(theme: ?IColorTheme, id: []const u8, fallback: ui.Color) ui.Color {
     return resolveColor(theme, id, .{ fallback.r, fallback.g, fallback.b });
+}
+
+pub fn compositeOver(value: Color, background: ui.Color) ui.Color {
+    if (value.a >= 0.999) return .{ .r = value.r, .g = value.g, .b = value.b };
+    const a = std.math.clamp(value.a, 0.0, 1.0);
+    return .{
+        .r = @intFromFloat(@round(@as(f32, @floatFromInt(value.r)) * a + @as(f32, @floatFromInt(background.r)) * (1 - a))),
+        .g = @intFromFloat(@round(@as(f32, @floatFromInt(value.g)) * a + @as(f32, @floatFromInt(background.g)) * (1 - a))),
+        .b = @intFromFloat(@round(@as(f32, @floatFromInt(value.b)) * a + @as(f32, @floatFromInt(background.b)) * (1 - a))),
+    };
+}
+
+pub fn resolveColorOver(theme: ?IColorTheme, id: []const u8, fallback: [3]u8, background: ui.Color) ui.Color {
+    const value = theme orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    const raw = value.getRawColor(id) orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    return compositeOver(raw, background);
+}
+
+pub fn resolveOpaqueColor(theme: ?IColorTheme, id: []const u8) ?ui.Color {
+    const value = theme orelse return null;
+    const raw = value.getRawColor(id) orelse return null;
+    if (raw.a <= 0.001) return null;
+    return compositeOver(raw, resolveBackground(theme));
+}
+
+pub fn flashColors(theme: ?IColorTheme) ui.SelectionFlash.Colors {
+    const defaults: ui.SelectionFlash.Colors = .{};
+    if (theme == null) return defaults;
+    return .{
+        .background = resolveColorOr(theme, "editor.copyHighlightBackground", defaults.background),
+        .foreground = resolveColorOr(theme, "editor.copyHighlightForeground", defaults.foreground),
+    };
+}
+
+pub fn treeTwistie(theme: ?IColorTheme, expanded: bool) []const u8 {
+    return icon_presentation.disclosureGlyph(if (theme) |t| t.iconPresenter() else null, expanded);
 }
 
 pub fn hoverTheme(theme: ?IColorTheme) @import("../../base/browser/ui/hover/hoverWidget.zig").Theme {

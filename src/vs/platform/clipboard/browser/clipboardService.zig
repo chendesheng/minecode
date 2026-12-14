@@ -1,17 +1,20 @@
-// Terminal adapter for IClipboardService. OSC 52 delivers user-invoked text
-// copies to the outer terminal's clipboard; the in-memory value retains the
-// copied bytes for terminals that do not support clipboard escape sequences.
-// Reading the system clipboard is intentionally not emulated with OSC queries.
+// Port of `src/vs/platform/clipboard/browser/clipboardService.ts` adapted to
+// the terminal `ui.clipboard` transport.
+//
+// OSC 52 delivers user-invoked text copies to the outer terminal's clipboard;
+// the in-memory value retains the copied bytes for terminals that do not
+// support clipboard escape sequences. Reading the system clipboard delegates
+// to `ui.clipboard.readSystemText` and falls back to the in-memory copy.
 //
 // Terminal adaptation: a terminal clipboard carries `text/plain` only. VS Code
 // writes additional in-memory formats (`application/vnd.code.copymetadata` and
 // provider copy metadata) into the native clipboard and reads them back from
-// the paste event's `DataTransfer`. The TUI cannot round-trip those formats
-// through OSC 52, so they are retained here and handed to the in-process paste
-// boundary. `metadataFor` only exposes formats for the text they were written
-// with, matching `InMemoryClipboardMetadataManager.get`.
+// the paste event's `DataTransfer`. Those formats are retained in-memory here
+// and exposed by `metadataFor` only while the pasted text matches the text
+// they were written with, matching `InMemoryClipboardMetadataManager.get`.
 const std = @import("std");
-const clipboard = @import("../vs/platform/clipboard/common/clipboardService.zig");
+const ui = @import("ui");
+const clipboard = @import("../common/clipboardService.zig");
 const IClipboardService = clipboard.IClipboardService;
 
 pub const ClipboardService = struct {
@@ -45,18 +48,7 @@ pub const ClipboardService = struct {
     fn readText(context: *anyopaque, a: std.mem.Allocator) ![]u8 {
         const self: *ClipboardService = @ptrCast(@alignCast(context));
         if (self.native_io) |io| {
-            const commands: []const []const []const u8 = switch (@import("builtin").os.tag) {
-                .macos => &.{&.{"pbpaste"}},
-                .windows => &.{&.{ "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))" }},
-                .linux, .freebsd => &.{ &.{ "wl-paste", "--no-newline" }, &.{ "xclip", "-selection", "clipboard", "-out" } },
-                else => &.{},
-            };
-            for (commands) |argv| {
-                const result = std.process.run(a, io, .{ .argv = argv }) catch continue;
-                defer a.free(result.stderr);
-                if (result.term == .exited and result.term.exited == 0) return result.stdout;
-                a.free(result.stdout);
-            }
+            if (ui.clipboard.readSystemText(a, io)) |text| return text;
         }
         return a.dupe(u8, self.text orelse "");
     }
@@ -93,12 +85,7 @@ pub const ClipboardService = struct {
             initialized += 1;
         }
         if (self.output) |writer| {
-            const encoder = std.base64.standard.Encoder;
-            const encoded = try self.allocator.alloc(u8, encoder.calcSize(copy.len));
-            defer self.allocator.free(encoded);
-            _ = encoder.encode(encoded, copy);
-            try writer.print("\x1b]52;c;{s}\x1b\\", .{encoded});
-            try writer.flush();
+            try ui.clipboard.writeOsc52(self.allocator, writer, copy);
         }
         self.clear();
         self.text = copy;
@@ -162,9 +149,7 @@ test "clipboardService: in-memory formats follow the copied text" {
     try service.interface().writeText("copied");
     try service.writeMetadata("application/vnd.code.copymetadata", "{\"id\":\"x\"}");
     try std.testing.expectEqualStrings("{\"id\":\"x\"}", service.metadataFor("copied", "application/vnd.code.copymetadata").?);
-    // A different paste (external clipboard contents) must not receive them.
     try std.testing.expect(service.metadataFor("other", "application/vnd.code.copymetadata") == null);
-    // The next copy replaces the formats.
     try service.interface().writeText("next");
     try std.testing.expect(service.metadataFor("next", "application/vnd.code.copymetadata") == null);
 }

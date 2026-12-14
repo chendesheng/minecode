@@ -6,7 +6,7 @@ const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
-const tui = @import("tui.zig");
+const tui = ui.tty;
 const terminal_input = @import("../vs/workbench/contrib/terminal/browser/terminalInput.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const shell = @import("workbenchWindow.zig");
@@ -41,35 +41,28 @@ pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usi
     document.setRoot(try document.createElement(.div));
 }
 
-const WakeSignal = @import("wakeSignal.zig").Signal;
-
 pub const TerminalHostLoop = struct {
-    keyboard: std.Io.File,
-    worker_wake: *WakeSignal,
+    loop: ui.HostLoop,
     workbench: *Workbench,
     output: *std.Io.Writer,
-    input_buffer: std.ArrayList(u8),
-    awaiting_continuation: bool = false,
     failure: ?anyerror = null,
-    watched: std.MultiArrayList(Watch) = .empty,
+    extra_fds: std.ArrayList(ui.host_loop.ExtraFd) = .empty,
+    extra_sources: std.ArrayList(ExtraSource) = .empty,
 
-    const Watch = struct {
-        descriptor: if (builtin.os.tag == .windows) void else std.posix.pollfd,
-        source: union(enum) { input, worker_completion, terminal_output: usize, terminal_exit: usize, pty_host },
-    };
+    const ExtraSource = union(enum) { terminal_output: usize, terminal_exit: usize, pty_host };
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
-        var buffer = try std.ArrayList(u8).initCapacity(workbench.allocator, 4096);
-        errdefer buffer.deinit(workbench.allocator);
-        if (border_probe_bytes) |bytes| try buffer.appendSlice(workbench.allocator, bytes);
-        if (image_probe_bytes) |bytes| try buffer.appendSlice(workbench.allocator, bytes);
-        const wake = try workbench.allocator.create(WakeSignal);
-        errdefer workbench.allocator.destroy(wake);
-        wake.* = try WakeSignal.init();
-        workbench.window_events.setWake(.{ .context = wake, .signal = WakeSignal.notify });
+        var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
+        errdefer loop.deinit();
+        if (image_probe_bytes) |bytes| try loop.appendInitialBytes(bytes);
+        workbench.window_events.setWake(.{ .context = loop.worker_wake, .signal = ui.WakeSignal.notify });
         workbench.clipboard_service.native_io = workbench.io;
         workbench.clipboard_service.attachOutput(output);
-        return .{ .keyboard = .stdin(), .worker_wake = wake, .workbench = workbench, .output = output, .input_buffer = buffer };
+        return .{ .loop = loop, .workbench = workbench, .output = output };
+    }
+
+    pub fn setKeyboard(self: *TerminalHostLoop, keyboard: std.Io.File) void {
+        self.loop.keyboard = keyboard;
     }
 
     pub fn scheduleFrames(self: *TerminalHostLoop, needs_render: *bool) void {
@@ -85,15 +78,14 @@ pub const TerminalHostLoop = struct {
         self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
-        self.worker_wake.deinit();
-        self.workbench.allocator.destroy(self.worker_wake);
         self.workbench.frame_scheduler = null;
-        self.watched.deinit(self.workbench.allocator);
-        self.input_buffer.deinit(self.workbench.allocator);
+        self.extra_fds.deinit(self.workbench.allocator);
+        self.extra_sources.deinit(self.workbench.allocator);
+        self.loop.deinit();
     }
 
     pub fn hasBufferedInput(self: *const TerminalHostLoop) bool {
-        return self.input_buffer.items.len != 0 and !self.awaiting_continuation;
+        return self.loop.hasBufferedInput();
     }
 
     const Readiness = struct { input: bool = false, redraw: bool = false };
@@ -109,15 +101,12 @@ pub const TerminalHostLoop = struct {
         if (builtin.os.tag == .windows) {
             // `WaitForMultipleObjects` reports a connected named-pipe client
             // handle as signaled even when the host has not queued a frame.
-            // Including it made every turn call `poll` and block in
-            // `readValue` waiting for a frame, freezing the window as soon as
-            // the pty host started. Peek in `pumpPtyHost` instead, and keep a
-            // short deadline while terminal work is outstanding so that
-            // output is still picked up promptly.
+            // Peek in `pumpPtyHost` instead, and keep a short deadline while
+            // terminal work is outstanding so output is picked up promptly.
             const effective = if (self.hostPollingRequired()) @min(timeout, pty_host_poll_timeout_ms) else timeout;
-            const polled = try tui.pollConsole(self.keyboard.handle, null, self.worker_wake.handles, effective);
-            result.input = polled.input;
-            if (polled.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
+            const waited = try self.loop.wait(effective, &.{});
+            result.input = waited.input;
+            if (waited.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
             self.pumpPtyHost();
         } else {
             try self.waitPosix(timeout, &result);
@@ -135,31 +124,27 @@ pub const TerminalHostLoop = struct {
     fn waitPosix(self: *TerminalHostLoop, timeout: i32, result: *Readiness) !void {
         const posix = std.posix;
         const workbench = self.workbench;
-        self.watched.len = 0;
-        try self.watch(self.keyboard.handle, posix.POLL.IN, .input);
-        try self.watch(self.worker_wake.handles[0], posix.POLL.IN, .worker_completion);
+        self.extra_fds.clearRetainingCapacity();
+        self.extra_sources.clearRetainingCapacity();
         if (workbench.terminal_service) |service| {
-            if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watch(host_fd, posix.POLL.IN, .pty_host);
+            if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watchExtra(host_fd, posix.POLL.IN, .pty_host);
             for (0..service.instanceCount()) |index| {
                 const instance = service.instanceAt(index).?;
                 if (instance.fd()) |fd| {
                     const events: i16 = if (instance.hasPendingWrite()) posix.POLL.IN | posix.POLL.OUT else posix.POLL.IN;
-                    try self.watch(fd, events, .{ .terminal_output = instance.id });
+                    try self.watchExtra(fd, events, .{ .terminal_output = instance.id });
                 }
-                if (instance.nativeExitFd()) |exit_fd| try self.watch(exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
+                if (instance.nativeExitFd()) |exit_fd| try self.watchExtra(exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
             }
         }
-        const descriptors = self.watched.items(.descriptor);
-        if (try posix.poll(descriptors, timeout) == 0) return;
-        for (descriptors, self.watched.items(.source)) |descriptor, source| {
-            if (descriptor.revents == 0) continue;
-            switch (source) {
-                .input => result.input = true,
-                .worker_completion => {
-                    self.worker_wake.drain();
-                    if (try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
-                },
-                .terminal_output => |id| try workbench.window_events.dispatchEvent(terminalOutput, .{ self, id, descriptor.revents }),
+        const waited = try self.loop.wait(timeout, self.extra_fds.items);
+        if (waited.input) result.input = true;
+        if (waited.worker) {
+            if (try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
+        }
+        for (waited.ready_extra) |ready| {
+            switch (self.extra_sources.items[ready.tag]) {
+                .terminal_output => |id| try workbench.window_events.dispatchEvent(terminalOutput, .{ self, id, ready.revents }),
                 .terminal_exit => |id| try workbench.window_events.dispatchEvent(terminalExit, .{ self, id }),
                 .pty_host => self.pumpPtyHost(),
             }
@@ -223,11 +208,10 @@ pub const TerminalHostLoop = struct {
         self.workbench.requestFrame();
     }
 
-    fn watch(self: *TerminalHostLoop, fd: std.posix.fd_t, events: i16, source: @FieldType(Watch, "source")) !void {
-        try self.watched.append(self.workbench.allocator, .{
-            .descriptor = .{ .fd = fd, .events = events, .revents = 0 },
-            .source = source,
-        });
+    fn watchExtra(self: *TerminalHostLoop, fd: std.posix.fd_t, events: i16, source: ExtraSource) !void {
+        const tag = self.extra_sources.items.len;
+        try self.extra_sources.append(self.workbench.allocator, source);
+        try self.extra_fds.append(self.workbench.allocator, .{ .fd = fd, .events = events, .tag = tag });
     }
 
     pub fn resize(self: *TerminalHostLoop, size: tui.Size) void {
@@ -245,10 +229,10 @@ pub const TerminalHostLoop = struct {
 
     pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !ui.input.DecodeResult {
         const w = self.workbench;
-        if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.allocator, w.io, self.keyboard.handle, &self.input_buffer);
+        _ = try self.loop.readInput(w.io, input_ready);
         if (w.terminalAcceptsPaste()) {
             while (true) {
-                switch (try terminal_input.takePaste(w.allocator, &self.input_buffer)) {
+                switch (try terminal_input.takePaste(w.allocator, &self.loop.input_buffer)) {
                     .taken => |bytes| {
                         errdefer w.allocator.free(bytes);
                         try w.window_events.dispatchEvent(paste, .{ self, bytes });
@@ -258,7 +242,7 @@ pub const TerminalHostLoop = struct {
                 }
             }
         }
-        return ui.input.decodeWithRemainder(w.allocator, self.input_buffer.items);
+        return self.loop.decode();
     }
 
     fn paste(self: *TerminalHostLoop, bytes: []u8) void {
@@ -271,10 +255,7 @@ pub const TerminalHostLoop = struct {
 
     /// Decoded events may borrow input bytes until dispatch finishes.
     pub fn consume(self: *TerminalHostLoop, count: usize) void {
-        const remaining = self.input_buffer.items[count..];
-        std.mem.copyForwards(u8, self.input_buffer.items[0..remaining.len], remaining);
-        self.input_buffer.shrinkRetainingCapacity(remaining.len);
-        self.awaiting_continuation = remaining.len != 0;
+        self.loop.consume(count);
     }
 
     pub fn render(self: *TerminalHostLoop) !void {
@@ -367,7 +348,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     if (image_output) try writer.writeAll("\x1b[?2026l");
 }
 
-pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
+pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
     if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
@@ -399,7 +380,7 @@ pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
 }
 
 /// Caret cell for the `/` title-row input.
-fn listSearchCursor(workbench: *Workbench) ?@import("editorView.zig").Cell {
+fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
     const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
     if (title.floatH() == 0) return null;
     const x = title.x.snap();

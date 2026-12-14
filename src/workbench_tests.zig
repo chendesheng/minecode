@@ -88,7 +88,7 @@ comptime {
     _ = @import("./vs/workbench/browser/parts/editor/textDiffEditor.zig");
 }
 comptime {
-    _ = @import("./vs/workbench/test/browser/parts/editor/textDiffEditor.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/workbench/test/browser/parts/editor/textDiffEditor.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/workbench/test/browser/parts/editor/breadcrumbModel.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/breadcrumbsControl.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/breadcrumbsPicker.test.zig");
@@ -118,6 +118,10 @@ comptime {
     _ = @import("./vs/workbench/browser/parts/views/viewPaneContainer.zig");
     _ = @import("./vs/workbench/test/browser/parts/views/viewPaneContainer.test.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewContainerModel.test.zig");
+    _ = @import("./vs/workbench/services/workingCopy/electron-browser/windowBackups.zig");
+    _ = @import("./vs/workbench/services/storage/browser/extensionStateStorage.zig");
+    _ = @import("./vs/workbench/test/browser/pasteDropHost.test.zig");
+    _ = @import("./vs/workbench/test/browser/editorView.test.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewDescriptorService.test.zig");
     _ = @import("./vs/workbench/contrib/git/common/gitService.zig");
     _ = @import("./vs/workbench/contrib/git/browser/gitService.zig");
@@ -260,8 +264,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/scmMultiDiffSourceResolver.test.zig");
     _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorConfiguration.test.zig");
     _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/actions.test.zig");
-    _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/actions.test.zig").Tests(@import("./tui/editorView.zig").View);
-    _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorWithFileList.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/actions.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
+    _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorWithFileList.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorLayoutDebug.test.zig");
     _ = @import("./vs/workbench/services/keybinding/browser/keybindingService.zig");
     _ = @import("./vs/workbench/contrib/quickaccess/browser/commandsQuickAccess.zig");
@@ -371,4 +375,5 @@ comptime {
     _ = @import("./vs/workbench/services/themes/test/browser/iconPresentation.test.zig");
     _ = @import("./vs/workbench/services/editor/test/browser/editorResolverService.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/editorTypePicker.test.zig");
+    _ = @import("./vs/workbench/test/browser/editorShortcuts.test.zig");
 }

@@ -1,0 +1,1020 @@
+// Terminal application integration tests: CLI path classification, startup
+// rendering, modal runtimes, shutdown/reload lifecycle, external editor mode,
+// and pager integration.
+const std = @import("std");
+const Io = std.Io;
+const ui = @import("ui");
+const input = ui.input;
+const app = @import("app.zig");
+const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
+const pager = @import("pager.zig");
+const terminal_workbench = @import("workbench.zig");
+const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
+const Workbench = terminal_workbench.TerminalWorkbench;
+const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(
+    Workbench,
+    @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle,
+);
+const desktop = @import("../vs/workbench/electron-browser/desktop.contribution.zig");
+const desktop_main = @import("../vs/workbench/electron-browser/desktop.main.zig");
+const native_window = @import("../vs/workbench/electron-browser/window.zig");
+const cli_mod = @import("../vs/code/node/cli.zig");
+const log_module = @import("../vs/platform/log/common/log.zig");
+const time_compat = @import("../vs/base/common/timeCompat.zig");
+const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
+const Position = @import("../vs/editor/common/core/position.zig").Position;
+const Range = @import("../vs/editor/common/core/range.zig").Range;
+const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
+const languages = @import("../vs/editor/common/languages.zig");
+const session = @import("../vs/workbench/browser/parts/editor/editorSession.zig");
+const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
+const EditorFactoryRegistry = @import("../vs/workbench/common/editor/editorFactory.zig").EditorFactoryRegistry;
+const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
+const WillShutdownEvent = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig").WillShutdownEvent;
+const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
+const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
+const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+
+const reload_status = desktop_main.reload_status;
+const ReloadState = desktop_main.ReloadState;
+const ShutdownExit = desktop_main.ShutdownExit;
+const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
+const appendDefaultPath = desktop_main.appendDefaultPath;
+const classifyPaths = desktop_main.classifyPaths;
+const renderFirstFrame = app.renderFirstFrame;
+const handleQuickInputOrInlineCompletionKey = app.handleQuickInputOrInlineCompletionKey;
+const dispatchExtensionKey = app.dispatchExtensionKey;
+const logStd = app.logStd;
+const disableHelixForVim = app.disableHelixForVim;
+const disableVimForHelix = app.disableVimForHelix;
+
+test "app: a path-less command line opens the current directory" {
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
+
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
+    try std.testing.expectEqualStrings(".", paths.items[0]);
+
+    // An explicit path is never replaced.
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
+
+    // `--session` supplies its own editor group even without a path.
+    var session_paths: std.ArrayList([]const u8) = .empty;
+    defer session_paths.deinit(std.testing.allocator);
+    try appendDefaultPath(std.testing.allocator, &session_paths, "session.json");
+    try std.testing.expectEqual(@as(usize, 0), session_paths.items.len);
+}
+
+test "app: a path-less command line resolves the current directory as a folder" {
+    const io = std.testing.io;
+    var cwd_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
+    const cwd_path = cwd_buffer[0..cwd_len];
+    try std.testing.expect(cwd_len != 0);
+
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+
+    var folders: std.ArrayList([]u8) = .empty;
+    defer {
+        for (folders.items) |folder| std.testing.allocator.free(folder);
+        folders.deinit(std.testing.allocator);
+    }
+    var files: std.ArrayList([]const u8) = .empty;
+    defer files.deinit(std.testing.allocator);
+
+    try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, &folders, &files);
+    try std.testing.expectEqual(@as(usize, 1), folders.items.len);
+    try std.testing.expectEqual(@as(usize, 0), files.items.len);
+    try std.testing.expect(std.fs.path.isAbsolute(folders.items[0]));
+}
+
+test "app: first frame renders an SVG image preview without a mounted text view" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "badge.svg",
+        .data = "<svg width='24' height='16'><rect width='24' height='16' fill='green'/></svg>",
+    });
+    var path: [Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "badge.svg", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
+    terminal_workbench.setCellPixelSize(workbench, 8, 16);
+    try std.testing.expect(workbench.activeTab().?.isImage());
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
+    defer host.deinit();
+    try renderFirstFrame(&host);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
+}
+
+const TestHoverProvider = struct {
+    fn provide(_: *anyopaque, _: @import("../vs/editor/common/model.zig").ITextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+        return .{ .range = Range.init(1, 7, 1, 12), .contents = &.{.{ .value = "**value**" }} };
+    }
+};
+
+test "app: quick input owns keyboard focus with an empty editor and extension host" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    workbench.focusEditor();
+    try std.testing.expectEqual(.editor, workbench.focus);
+    try std.testing.expect(workbench.activeTab() == null);
+
+    const InlineCompletions = struct {
+        dismissals: usize = 0,
+        accepts: usize = 0,
+
+        pub fn hasSuggestion(_: *@This()) bool {
+            return true;
+        }
+
+        pub fn handleTab(self: *@This()) !bool {
+            self.accepts += 1;
+            return true;
+        }
+
+        pub fn dismiss(self: *@This()) void {
+            self.dismissals += 1;
+        }
+    };
+    var completions = InlineCompletions{};
+    const host: ?*InlineCompletions = &completions;
+    var needs_render = false;
+
+    // A file picker is opened from the watermark/empty editor group. Merely
+    // having a live extension host must not swallow typed characters.
+    var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    try std.testing.expect(workbench.isQuickAccessOpen());
+    for ("tests") |ch| {
+        var typed = ui.KeyEvent{ .key = .{ .char = ch } };
+        try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
+    }
+    try std.testing.expectEqualStrings("tests", workbench.quick_access.controller.pickerRef().value.items);
+
+    var tab = ui.KeyEvent{ .key = .tab };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expect(!workbench.isQuickAccessOpen());
+
+    // Without an editor, neither ordinary keys nor editor-only keys are
+    // consumed by the inline suggestion handler.
+    var typed = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expectEqual(@as(usize, 0), completions.accepts);
+    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+
+    // A real editor has focus again. While the picker owns focus, Escape
+    // closes it rather than rejecting a pending inline suggestion.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "inline.txt", .data = "sample" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "inline.txt", &path_buffer);
+    try workbench.openPath(path_buffer[0..path_len]);
+    workbench.focusEditor();
+    const editor_tab = workbench.activeTab().?;
+    try std.testing.expect(editor_tab.view.isFocused());
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    try std.testing.expect(!editor_tab.view.isFocused());
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expect(!workbench.isQuickAccessOpen());
+    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+    try std.testing.expect(editor_tab.view.isFocused());
+
+    // With the editor focused and no overlay, the existing Escape behavior
+    // still rejects the session's pending inline suggestion.
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expectEqual(@as(usize, 1), completions.dismissals);
+}
+
+test "app: vim motions reach the hover before the extension key handler" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "hover-vim.txt", .data = "const value = 1;\n" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "hover-vim.txt", &path_buffer);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 20);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    const tab = workbench.activeTab().?;
+    try workbench.enableLanguageFeatures();
+    var context: u8 = 0;
+    const registration = try workbench.language_features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_hover = TestHoverProvider.provide });
+    defer registration.dispose();
+    try tab.editor.setCursorPosition(Position.init(1, 7));
+    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
+
+    const FakeHost = struct {
+        calls: usize = 0,
+
+        pub fn dispatchKey(self: *@This(), event: *ui.KeyEvent) bool {
+            self.calls += 1;
+            return switch (event.key) {
+                .char => |char| char == 'j',
+                else => false,
+            };
+        }
+    };
+    var host = FakeHost{};
+    var motion = ui.KeyEvent{ .key = .{ .char = 'j' } };
+
+    // `gh` opened this hover from the keyboard. The motion key reaches the
+    // hover contribution before Vim, so the popup disappears while Vim still
+    // receives the key and moves the cursor.
+    try std.testing.expect(dispatchExtensionKey(workbench, &host, &motion));
+    try std.testing.expectEqual(@as(usize, 1), host.calls);
+    try std.testing.expect(!tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
+
+    // A focused hover owns the keyboard: the extension handler is skipped and
+    // the normal view dispatch gives the key to the hover box.
+    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isFocused());
+    host.calls = 0;
+    try std.testing.expect(!dispatchExtensionKey(workbench, &host, &motion));
+    try std.testing.expectEqual(@as(usize, 0), host.calls);
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
+}
+
+test "app: std.log routes engine diagnostics to the log file" {
+    const allocator = std.testing.allocator;
+    const buffer_log = @import("../vs/platform/log/common/bufferLog.zig");
+    var sink: buffer_log.BufferLogger = undefined;
+    sink.init(allocator, .debug);
+    defer sink.deinit();
+
+    const previous = app.std_log_sink;
+    defer app.std_log_sink = previous;
+    app.std_log_sink = sink.interface();
+
+    logStd(.warn, .osc_iterm2, "unimplemented OSC 1337: {s}", .{"RemoteHost"});
+
+    try std.testing.expectEqual(@as(usize, 1), sink.buffer.items.len);
+    try std.testing.expectEqual(log_module.LogLevel.warning, sink.buffer.items[0].level);
+    try std.testing.expectEqualStrings("osc_iterm2: unimplemented OSC 1337: RemoteHost", sink.buffer.items[0].message);
+}
+
+test "app: Helix mouse reset keeps wrapped sticky header and body click targets" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    // Keep the sticky parent on line 81. The body fits in 50 model lines
+    // but overflows the viewport once its indented calls wrap at 60 columns.
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(allocator);
+    for (0..80) |_| try source.appendSlice(allocator, "// preceding code\n");
+    try source.appendSlice(allocator, "function buildHost() {\n");
+    for (0..32) |_| try source.appendSlice(allocator, "    bundle.add('extensions/language-features/client/dist/node/extension.js');\n");
+    try source.appendSlice(allocator, "}\n");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "build.js", .data = source.items });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "build.js", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 92, 53);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const tab = workbench.activeTab().?;
+    const editor = tab.editor;
+    const view = View.nativeView(tab.view);
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    editor.setWordWrapOverride(.on);
+    editor.setViewport(60, 50);
+    // This test pins the wrapped-row sticky targets; scroll-beyond would let
+    // the viewport start past the last sticky parent.
+    editor.viewLayout().configure(false, 0, 0, 0);
+
+    const Sticky = @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
+    const sticky = editor.getContribution(Sticky).?;
+    sticky.getStickyScrollCandidateProvider().default_model = .indentation_model;
+    try sticky.getStickyScrollCandidateProvider().update();
+
+    // External cursor change, then wheel scroll away from that old caret.
+    try editor.setPosition(Position.init(1, 12));
+    _ = editor.setTopViewLine(editor.viewLineCount());
+    try view.refresh();
+    try view.paint();
+    try std.testing.expectEqual(@as(usize, 81), sticky.widget.getLineNumberAt(0).?);
+    const top = editor.scrollTop();
+    // Same modal reset that app invokes before the mouse-down is delivered.
+    helix.host.?.resetKeyInput();
+    try std.testing.expectEqual(top, editor.scrollTop());
+    const x = editor.gutterWidth() + 12;
+    var down = ui.MouseEvent{ .kind = .down, .x = x, .y = 0, .button = .left };
+    _ = try view.dispatchMouse(&down);
+    var up = ui.MouseEvent{ .kind = .up, .x = x, .y = 0, .button = .left };
+    _ = try view.dispatchMouse(&up);
+    try std.testing.expectEqual(@as(usize, 81), editor.modelCursorPosition().lineNumber);
+
+    // Repeat after sticky navigation: body selection must resolve the visible
+    // wrapped row and keep the viewport at the same scroll offset.
+    _ = editor.setTopViewLine(editor.viewLineCount());
+    try view.refresh();
+    try view.paint();
+    const body_y = sticky.getStickyScrollWidgetHeight() + 3;
+    const target = try view.mouseTargetAt(x, body_y);
+    const expected = target.position.?;
+    const body_top = editor.scrollTop();
+    helix.host.?.resetKeyInput();
+    try std.testing.expectEqual(body_top, editor.scrollTop());
+    down = .{ .kind = .down, .x = x, .y = body_y, .button = .left };
+    _ = try view.dispatchMouse(&down);
+    up = .{ .kind = .up, .x = x, .y = body_y, .button = .left };
+    _ = try view.dispatchMouse(&up);
+    try std.testing.expectEqual(expected, editor.modelCursorPosition());
+    try std.testing.expectEqual(body_top, editor.scrollTop());
+}
+
+test "app: registering an activity preserves Vim prompt focus between frames" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "modal.txt", .data = "ModalText\n" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "modal.txt", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 140, 40);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const vim = try VimRuntime.init(allocator, workbench.builtin_host);
+    defer vim.deinit();
+    try vim.enable();
+    const host = vim.host.?;
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    var keys = try input.decodeKeys(allocator, ":e 猫x\x1b[D\x7f");
+    defer keys.deinit(allocator);
+    const backspace = keys.items.len - 1;
+    for (keys.items[0..backspace]) |*key| try std.testing.expect(host.dispatchKey(key));
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    const box = workbench.statusbar.main_part.activeInput() orelse return error.MissingPrompt;
+    const node = box.currentNode() orelse return error.MissingPromptNode;
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+    try std.testing.expectEqualStrings("e 猫x", box.getValue());
+
+    // The extension host can contribute a view after the prompt is painted
+    // and before the next key. No intervening render should be necessary.
+    try workbench.activity_bar_part.addActivity(.{ .id = "test.view", .name = "Test View" });
+    try std.testing.expect(host.dispatchKey(&keys.items[backspace]));
+    try std.testing.expectEqualStrings("e x", box.getValue());
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+}
+
+test "app: Helix pattern prompts mount an editable status input and release focus" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "prompt.txt", .data = "hello world" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPathFile(io, "prompt.txt", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..len]}, 92, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    const host = helix.host.?;
+    const part = workbench.statusbar.main_part;
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    for ("/?sS", [_][]const u8{ "NOR search:", "NOR search:", "NOR select:", "NOR split:" }) |key, label| {
+        try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = key } }));
+        try terminal_workbench.renderFrame(workbench, &out.writer);
+        const box = part.activeInput() orelse return error.MissingPrompt;
+        const node = box.currentNode() orelse return error.MissingPromptNode;
+        try std.testing.expect(node.ownerDocument().focusedElement() == node);
+        try std.testing.expectEqualStrings(label, part.model.findEntry("helix.status").?.item.text());
+        try std.testing.expect(box.isEmpty());
+        try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "h猫" } }));
+        try std.testing.expect(host.dispatchKey(&.{ .key = .left }));
+        try std.testing.expect(host.dispatchKey(&.{ .key = .delete }));
+        try terminal_workbench.renderFrame(workbench, &out.writer);
+        try std.testing.expectEqualStrings("h", box.getValue());
+        try std.testing.expect(box.focused);
+        try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+        try std.testing.expect(part.activeInput() == null);
+    }
+}
+
+test "app: Helix and Vim modal runtimes disable each other" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "modal.txt", .data = "hello\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const relative_len = try tmp.dir.realPathFile(io, "modal.txt", &path_buffer);
+    const relative = path_buffer[0..relative_len];
+    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const settings_len = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
+    const settings_path = settings_buffer[0..settings_len];
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+
+    const vim = try VimRuntime.init(allocator, workbench.builtin_host);
+    defer vim.deinit();
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    vim.setOnEnable(.{ .context = helix, .on_enable = disableHelixForVim });
+    helix.setOnEnable(.{ .context = vim, .on_enable = disableVimForHelix });
+
+    const Persistence = struct {
+        fn wait(wb: *Workbench) !void {
+            const service = wb.configuration orelse return error.ConfigurationUnavailable;
+            for (0..5000) |_| {
+                if (service.update_group.token.load(.acquire) == null) return;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            return error.ConfigurationUpdateTimedOut;
+        }
+    };
+    const part = workbench.statusbar.main_part;
+    const selection_id = "status.editor.selection";
+    const handle = part.model.findHandle(selection_id) orelse return error.MissingSelection;
+    try workbench.commands.execute("vim.enable");
+    try std.testing.expect(vim.isEnabled());
+    try std.testing.expect(!helix.isEnabled());
+
+    try workbench.commands.execute("helix.enable");
+    try std.testing.expect(helix.isEnabled());
+    try std.testing.expect(!vim.isEnabled());
+    try Persistence.wait(workbench);
+    try std.testing.expect(!workbench.configuration.?.getBool("vim.enabled", true));
+    try std.testing.expectEqualStrings("1 sel  Ln 1, Col 1", part.model.findByHandle(handle).?.item.text());
+
+    // Disabling the extension while a prompt is mounted must release DOM
+    // focus and restore the existing editor entry without a cursor motion.
+    var open = ui.KeyEvent{ .key = .{ .char = ':' } };
+    try std.testing.expect(helix.host.?.dispatchKey(&open));
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    const box = part.activeInput() orelse return error.MissingPrompt;
+    const node = box.currentNode() orelse return error.MissingPromptNode;
+    try std.testing.expect(node.ownerDocument().focusedElement() == node);
+    var paste = ui.KeyEvent{ .key = .{ .text = "e 猫x" } };
+    try std.testing.expect(helix.host.?.dispatchKey(&paste));
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    try std.testing.expectEqualStrings("e 猫x", box.getValue());
+    const rect = box.currentNode().?.boundingRect();
+    try std.testing.expect(terminal_workbench.handleStatusbarMouse(workbench, &.{
+        .kind = .down,
+        .button = .left,
+        .x = rect.x.snap() + 2,
+        .y = rect.y.snap(),
+    }));
+    try std.testing.expectEqual(2, box.cursor);
+
+    try workbench.commands.execute("vim.enable");
+    try std.testing.expect(vim.isEnabled());
+    try std.testing.expect(!helix.isEnabled());
+    try Persistence.wait(workbench);
+    try std.testing.expect(!workbench.configuration.?.getBool("helix.enabled", true));
+    try std.testing.expect(part.activeInput() == null);
+    try std.testing.expect(part.model.findEntry("helix.pending") == null);
+    try std.testing.expectEqualStrings("Ln 1, Col 1", part.model.findByHandle(handle).?.item.text());
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+    try std.testing.expect(workbench.frame.prev.text_cursor == null);
+}
+
+test "app: shutdown writes the current editor groups before didShutdown" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "one.txt", .data = "one" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "two.txt", .data = "two" });
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+    const one = try std.fs.path.join(allocator, &.{ root, "one.txt" });
+    defer allocator.free(one);
+    const two = try std.fs.path.join(allocator, &.{ root, "two.txt" });
+    defer allocator.free(two);
+    const path = try std.fs.path.join(allocator, &.{ root, "session.json" });
+    defer allocator.free(path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{one}, 60, 20);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    var serializers = EditorFactoryRegistry.init(allocator);
+    defer serializers.deinit();
+    var file = workbench.createFileSerializer();
+    defer file.deinit();
+    try serializers.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
+    var writer = SessionOnShutdown{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &serializers, .path = path, .log = null };
+    _ = try workbench.core.on_will_shutdown.listen(&writer, SessionOnShutdown.save);
+    const DidShutdown = struct {
+        writer: *SessionOnShutdown,
+        will_calls: u8 = 0,
+        calls: u8 = 0,
+        fn will(event: WillShutdownEvent, self: *@This()) !void {
+            try std.testing.expectEqual(.quit, event.reason);
+            self.will_calls += 1;
+        }
+        fn check(_: void, self: *@This()) !void {
+            try std.testing.expectEqual(@as(u8, 1), self.will_calls);
+            var restored = (try session.loadPart(self.writer.allocator, self.writer.io, self.writer.path)).?;
+            defer restored.deinit(self.writer.allocator);
+            try std.testing.expectEqual(@as(usize, 2), restored.groups[0].editors.len);
+            self.calls += 1;
+        }
+    };
+    var did = DidShutdown{ .writer = &writer };
+    _ = try workbench.core.on_will_shutdown.listen(&did, DidShutdown.will);
+    _ = try workbench.core.on_did_shutdown.listen(&did, DidShutdown.check);
+    try workbench.openPath(two);
+    try std.testing.expect((try session.loadPart(allocator, io, path)) == null);
+    workbench.lifecycle.shutdown(.quit);
+    workbench.lifecycle.shutdown(.quit);
+    try std.testing.expectEqual(@as(u8, 1), did.calls);
+}
+
+test "app: shutdown completion exits the host after Save All" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "quit.txt", .data = "alpha" });
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const path = try std.fs.path.join(allocator, &.{ root_buffer[0..root_len], "quit.txt" });
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.activeTab().?.ensureControllers();
+    try workbench.activeTab().?.editor.insertText("x");
+
+    var exit = ShutdownExit{};
+    _ = try workbench.core.on_did_shutdown.listen(&exit, ShutdownExit.onDidShutdown);
+
+    // The lifecycle veto accepts Save All; the dialog closes before the save
+    // completes on the worker, so the host only sees the shutdown after the
+    // completion is dispatched.
+    try workbench.commands.execute(desktop.quit_id);
+    try std.testing.expect(workbench.isDialogOpen());
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (!exit.requested) {
+        if (time_compat.milliTimestamp(io) >= deadline) return error.QuitTimeout;
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    // Upstream closes the window, not the editors.
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expect(!workbench.activeTab().?.editor.isDirty());
+}
+
+test "app: reload flushes dirty file and untitled backups and restores both editors" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "original\r\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "reload.txt", a);
+    defer a.free(path);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    var file = FileEditorSerializer.init(a, io, 70, 20);
+    defer file.deinit();
+    file.backups = &backups;
+    var untitled: @import("../vs/workbench/common/editor/textResourceEditorInput.zig").UntitledSerializer = .{ .allocator = a, .backups = &backups };
+    var registry = EditorFactoryRegistry.init(a);
+    defer registry.deinit();
+    try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
+    try registry.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled, .create = @TypeOf(untitled).create });
+
+    var reload_state: ReloadState = .{};
+    defer reload_state.deinit(a);
+    {
+        const window = try TestWindow.initWithOptions(a, io, &.{path}, 70, 20, .{ .working_copy_backups = &backups }, .{ .registry = &registry });
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.activeTab().?.editor.insertText("dirty ");
+        try wb.commands.execute("workbench.action.files.newUntitledFile");
+        try wb.activeTab().?.editor.insertText("untitled backup");
+        try wb.commands.execute("workbench.action.reloadWindow");
+        try std.testing.expectEqual(.reload, wb.lifecycle.shutdown_reason);
+        try std.testing.expect(wb.lifecycle.will_shutdown);
+        try std.testing.expect(!wb.isDialogOpen());
+        try std.testing.expectEqual(@as(usize, 2), backups.backupCount());
+        try std.testing.expectEqual(reload_status, try desktop_main.finishWindow(wb.lifecycle.shutdown_reason, wb.workspace, wb.working_copy_backups, wb.layout, wb.part, &registry, &reload_state, a));
+    }
+    // An external change while the old window was closed must not become
+    // the saved version of the restored dirty buffer.
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "externally changed\r\n" });
+    // The factory is window-bound. Rebuild it just as the host does on reload.
+    var restored_registry = EditorFactoryRegistry.init(a);
+    defer restored_registry.deinit();
+    try restored_registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
+    try restored_registry.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled, .create = @TypeOf(untitled).create });
+    const window = try TestWindow.initWithOptions(a, io, &.{}, 70, 20, .{ .working_copy_backups = &backups }, .{ .registry = &restored_registry, .data = reload_state.part });
+    defer window.deinit();
+    file.clearResolvedDocuments();
+    const wb = window.workbench;
+    try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
+    try std.testing.expect(wb.activeTab().?.editor.document.isDirty());
+    var content = try wb.activeTab().?.editor.model.getValue(.TextDefined, true);
+    defer content.deinit();
+    try std.testing.expectEqualStrings("untitled backup", content.items);
+    const input_file = wb.findOpenInput(path) orelse return error.FileNotRestored;
+    try std.testing.expect(input_file.document.isDirty());
+    var file_content = try input_file.document.model.getValue(.TextDefined, true);
+    defer file_content.deinit();
+    try std.testing.expectEqualStrings("dirty original\r\n", file_content.items);
+    try std.testing.expectError(error.FileModifiedSince, input_file.document.save());
+    try std.testing.expect(input_file.document.isDirty());
+    const on_disk = try tmp.dir.readFileAlloc(io, "reload.txt", a, .unlimited);
+    defer a.free(on_disk);
+    try std.testing.expectEqualStrings("externally changed\r\n", on_disk);
+}
+
+test "app: reload with Hot Exit disabled can be cancelled" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "original" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"files.hotExit\":\"off\"}" });
+    const path = try tmp.dir.realPathFileAlloc(io, "reload.txt", a);
+    defer a.free(path);
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
+    defer window.deinit();
+    const wb = window.workbench;
+    wb.ensureConfigurationReady();
+    try wb.activeTab().?.editor.insertText("dirty ");
+    try wb.commands.execute("workbench.action.reloadWindow");
+    try std.testing.expect(wb.isDialogOpen());
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try std.testing.expect(wb.activeTab().?.editor.isDirty());
+    // Let the scheduled background backup complete before explicitly discarding.
+    for (0..100) |_| {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io) + 2000);
+        if (backups.backupCount() == 1) break;
+    }
+    try std.testing.expectEqual(@as(usize, 1), backups.backupCount());
+    try wb.commands.execute("workbench.action.reloadWindow");
+    var down = ui.KeyEvent{ .key = .down };
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    try std.testing.expect(wb.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 0), backups.backupCount());
+}
+
+test "app: reload joins configured autosave before taking backups" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "auto.txt", .data = "original" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"files.autoSave\":\"afterDelay\"}" });
+    const path = try tmp.dir.realPathFileAlloc(io, "auto.txt", a);
+    defer a.free(path);
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
+    defer window.deinit();
+    const wb = window.workbench;
+    wb.ensureConfigurationReady();
+    try wb.activeTab().?.editor.insertText("saved ");
+    try wb.commands.execute("workbench.action.reloadWindow");
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (!wb.lifecycle.will_shutdown) {
+        if (time_compat.milliTimestamp(io) >= deadline) return error.ReloadTimedOut;
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expectEqual(@as(usize, 0), backups.backupCount());
+    try std.testing.expect(!wb.activeTab().?.editor.isDirty());
+    const contents = try tmp.dir.readFileAlloc(io, "auto.txt", a, .unlimited);
+    defer a.free(contents);
+    try std.testing.expectEqualStrings("saved original", contents);
+}
+
+test "app: external editor flags preserve literal filenames and reject incompatible launches" {
+    const a = std.testing.allocator;
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    const streams = cli_mod.Streams{ .stdout = &writer, .stderr = &writer };
+    const result = try cli_mod.dispatch(a, std.testing.io, &.{ "--editor", "--zen", "--", "a b", "--diff" }, .{}, streams, true);
+    var args = result.launch;
+    defer args.deinit();
+    try std.testing.expect(args.editor and args.zen and !args.diff);
+    try std.testing.expectEqual(@as(usize, 2), args.positionals.len);
+    try std.testing.expectEqualStrings("a b", args.positionals[0]);
+    try std.testing.expectEqualStrings("--diff", args.positionals[1]);
+    var zen = (try cli_mod.dispatch(a, std.testing.io, &.{"--zen"}, .{}, streams, true)).launch;
+    defer zen.deinit();
+    try std.testing.expect(zen.zen and !zen.editor);
+    for ([_][]const []const u8{
+        &.{"--editor"},
+        &.{ "--editor", "--preview", "file" },
+        &.{ "--editor", "--session", "state", "file" },
+        &.{ "--editor", "--diff", "a", "b" },
+        &.{ "--editor", "--merge", "a", "b", "c", "d" },
+        &.{ "--zen", "--preview", "file" },
+    }) |invalid| {
+        const rejected = try cli_mod.dispatch(a, std.testing.io, invalid, .{}, streams, true);
+        try std.testing.expectEqual(@as(u8, 1), rejected.handled);
+    }
+}
+
+fn expectExternalEditorShutdown(wb: *Workbench) !void {
+    var exit = ShutdownExit{};
+    const listener = try wb.core.on_did_shutdown.listenDisposable(&exit, ShutdownExit.onDidShutdown);
+    defer listener.dispose();
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (!exit.requested) {
+        const now = time_compat.milliTimestamp(std.testing.io);
+        if (now >= deadline) return error.QuitTimeout;
+        _ = try wb.window_events.dispatchChecked(now);
+        if (!exit.requested) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
+test "app: external editor waits for all requested files and remembers discard after cancel" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "one" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "two" });
+    const first = try tmp.dir.realPathFileAlloc(io, "first.txt", a);
+    defer a.free(first);
+    const second = try tmp.dir.realPathFileAlloc(io, "second.txt", a);
+    defer a.free(second);
+    const paths = &[_][]const u8{ first, second };
+    const window = try TestWindow.init(a, io, paths, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    var invocation = try native_window.EditorInvocation.init(a, paths);
+    defer invocation.deinit(a);
+    var wait: native_window.WaitWindow = undefined;
+    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+    defer wait.deinit();
+    try wb.activeTab().?.editor.insertText("extra");
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wb.isDialogOpen());
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    try std.testing.expect(!invocation.discarded and wb.tabCount() == 2);
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    var down = ui.KeyEvent{ .key = .down };
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+    try std.testing.expect(invocation.discarded and !wb.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wait.shutdown.at != null);
+    try expectExternalEditorShutdown(wb);
+    try std.testing.expectEqual(@as(u8, 1), invocation.exitStatus());
+}
+
+test "app: external editor waits for a dirty working copy after its tab closes" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "pending.txt", .data = "old" });
+    const path = try tmp.dir.realPathFileAlloc(io, "pending.txt", a);
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.insertText("new");
+    var invocation = try native_window.EditorInvocation.init(a, &.{path});
+    defer invocation.deinit(a);
+    // Model the interval after the last close but before auto-save completes.
+    invocation.resources[0].closed = true;
+    var wait: native_window.WaitWindow = undefined;
+    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+    defer wait.deinit();
+    try std.testing.expect(wait.shutdown.at == null);
+    try editor.save();
+    try std.testing.expect(wait.shutdown.at != null);
+    try expectExternalEditorShutdown(wb);
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expectEqual(@as(u8, 0), invocation.exitStatus());
+}
+
+test "app: pager takes stdin exclusively" {
+    const a = std.testing.allocator;
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    const streams = cli_mod.Streams{ .stdout = &writer, .stderr = &writer };
+    var args = (try cli_mod.dispatch(a, std.testing.io, &.{"--pager"}, .{}, streams, true)).launch;
+    defer args.deinit();
+    try std.testing.expect(args.pager);
+    for ([_][]const []const u8{
+        &.{ "--pager", "file" },
+        &.{ "--pager", "--preview" },
+        &.{ "--pager", "--editor" },
+        &.{ "--pager", "--zen" },
+        &.{ "--pager", "--diff", "a", "b" },
+        &.{ "--pager", "--session", "state" },
+        &.{ "--pager", "--list-extensions" },
+    }) |invalid| {
+        const rejected = try cli_mod.dispatch(a, std.testing.io, invalid, .{}, streams, true);
+        try std.testing.expectEqual(@as(u8, 1), rejected.handled);
+    }
+}
+
+test "app: pager opens a focused read-only workbench editor with modal cursor motions" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    inline for (.{ HelixRuntime, VimRuntime }) |Runtime| {
+        const window = try TestWindow.init(a, io, &.{}, 100, 22);
+        defer window.deinit();
+        const wb = window.workbench;
+        var bytes = "first\nsecond\nthird\nfourth".*;
+        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        const runtime = try Runtime.init(a, wb.builtin_host);
+        defer runtime.deinit();
+        try runtime.enable();
+        try wb.layout_api.toggleZenMode();
+        var wait: native_window.WaitWindow = undefined;
+        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+        defer wait.deinit();
+        const tab = wb.activeTab().?;
+        try std.testing.expect(tab.input.isReadonly() and tab.editor.isReadOnly());
+        try std.testing.expectEqualStrings("minecode-pager", tab.editor.languageId());
+        try std.testing.expect(wb.focus == .editor);
+        var out: Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+        for ([_][]const u8{ "2", "j" }) |key| {
+            var event = ui.KeyEvent{ .key = .{ .text = key } };
+            try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &event));
+        }
+        try std.testing.expectEqual(3, tab.editor.modelCursorPosition().lineNumber);
+        try std.testing.expectError(error.ReadOnly, tab.editor.insertText("X"));
+        try page.input.document.appendGeneratedContents("\nfifth");
+        try std.testing.expectEqual(5, tab.editor.model.getLineCount());
+        try std.testing.expect(!tab.editor.isDirty());
+        try terminal_workbench.renderFrame(wb, &out.writer);
+        const moved = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+        try std.testing.expectEqual(start.row + 2, moved.row);
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try std.testing.expect(!wb.isDialogOpen());
+        try expectExternalEditorShutdown(wb);
+    }
+}
+
+test "app: pager opens streamed git diff and git show in the native read-only comparison and closes with it" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"zenMode.hideLineNumbers\":false}" });
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
+    const first = "git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    const second = "diff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+added\n";
+    const show = "aeeaa5717f7ded56fde6641de802f9d1b1e70148\x1b[m\nAuthor: Example\nDate:   today\n\n    subject\n\ndiff --" ++ first ++
+        "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n";
+    for ([_][]const u8{ first, first ++ second, show, show ++ second }) |data| {
+        const commit = std.mem.startsWith(u8, data, "aeeaa57");
+        const multiple = std.mem.endsWith(u8, data, second);
+        try tmp.dir.writeFile(io, .{ .sub_path = "patch", .data = data });
+        const stream = try tmp.dir.openFile(io, "patch", .{});
+        defer stream.close(io);
+        const window = try TestWindow.init(a, io, &.{}, 120, 25);
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.setUserSettingsPaths(&.{settings});
+        var bytes = if (commit) "commit ".* else "diff --".*;
+        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        try wb.layout_api.toggleZenMode();
+        var wait: native_window.WaitWindow = undefined;
+        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
+        defer wait.deinit();
+        var failure: ?anyerror = null;
+        try page.start(stream, &wb.window_events, &failure);
+        defer page.stop();
+        const deadline = time_compat.milliTimestamp(io) + 6000;
+        while (true) {
+            const now = time_compat.milliTimestamp(io);
+            if (now >= deadline) return error.ComparisonTimeout;
+            _ = try wb.window_events.dispatchChecked(now);
+            if (failure) |err| return err;
+            if (wb.activeTab()) |tab| {
+                if (wb.tabCount() == @as(usize, if (commit) 2 else 1)) {
+                    if (multiple) {
+                        if (multi_diff.fromTab(tab)) |multi| {
+                            if (multi.widget.getViewModel()) |vm| {
+                                if (!vm.isLoading()) break;
+                            }
+                        }
+                    } else if (tab.isDiff()) break;
+                }
+            }
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        const tab = wb.activeTab().?;
+        if (multiple) {
+            const multi = multi_diff.fromTab(tab).?;
+            try std.testing.expectEqual(2, multi.widget.getViewModel().?.items().len);
+            const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
+            try std.testing.expect(control.original_editor.isReadOnly() and control.modified_editor.isReadOnly());
+            var out: Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            var loop = try terminal_workbench.TerminalHostLoop.init(wb, &out.writer, null, null);
+            defer loop.deinit();
+            try loop.render();
+            try std.testing.expect(std.mem.endsWith(u8, out.written(), "\x1b[?25h"));
+            const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+            var arrow = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(tab.handleDiffKey(&arrow));
+            try terminal_workbench.renderFrame(wb, &out.writer);
+            const moved = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+            try std.testing.expectEqual(start.col + 1, moved.col);
+            try std.testing.expect(control.modified_editor.gutterNumberWidth() > 0);
+            inline for (.{ HelixRuntime, VimRuntime }) |Runtime| {
+                const runtime = try Runtime.init(a, wb.builtin_host);
+                defer runtime.deinit();
+                try runtime.enable();
+                try control.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+                var motion = ui.KeyEvent{ .key = .{ .text = "l" } };
+                try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &motion));
+                try loop.render();
+                const after = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
+                try std.testing.expectEqual(start.col + 1, after.col);
+            }
+        } else {
+            const widget = tab.diff.?.widget;
+            try std.testing.expect(widget.original_editor.isReadOnly() and widget.modified_editor.isReadOnly());
+            const original = try widget.original_editor.model.getLineContent(1);
+            defer original.deinit();
+            const modified = try widget.modified_editor.model.getLineContent(1);
+            defer modified.deinit();
+            try std.testing.expectEqualStrings("old", original.items);
+            try std.testing.expectEqualStrings("new", modified.items);
+        }
+        if (commit) {
+            try wb.commands.execute("workbench.action.previousEditor");
+            try std.testing.expect(wb.editor_api.activeEditor() == page.input.interface());
+            const stream_text = try page.input.document.model.getValue(.LF, false);
+            defer stream_text.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "    subject") != null);
+            try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "rename to new") != null);
+            try wb.commands.execute("workbench.action.nextEditor");
+            try std.testing.expect(wb.editor_api.activeEditor() != page.input.interface());
+        }
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try std.testing.expect(!wb.isDialogOpen());
+        try expectExternalEditorShutdown(wb);
+    }
+}

@@ -1,14 +1,8 @@
-// Native profile storage for extension enablement.
-//
-// The workbench's profile storage is upstream's SQLite-backed storage
-// database; the terminal has no profile storage service, so each native state
-// owner persists its own JSON file. This file is the projection of upstream's
-// profile value for `extensionsIdentifiers/disabled`
-// (`[{ "id": "publisher.name" }]`), used by `ExtensionEnablementService`.
+// Profile storage adapter for extension enablement (`extensionsIdentifiers/disabled`).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const storage = @import("../vs/platform/storage/common/storage.zig");
-const enablement = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig");
+const storage = @import("../../../../platform/storage/common/storage.zig");
+const enablement = @import("../../extensionManagement/browser/extensionEnablementService.zig");
 
 pub const ExtensionStateStorage = struct {
     allocator: Allocator,
@@ -63,7 +57,6 @@ test "extension state storage round-trips and treats a missing file as empty" {
     defer allocator.free(loaded);
     try std.testing.expectEqualStrings("[{\"id\":\"example.extension\"}]", loaded);
 
-    // The state file lives under the profile's globalStorage directory.
     const expected = try std.fs.path.join(allocator, &.{ root, "User", "globalStorage", "extensions.state.json" });
     defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, adapter.path);

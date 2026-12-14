@@ -1,8 +1,9 @@
 const std = @import("std");
+const ui = @import("ui");
 const app = @import("./tui/app.zig");
-const tui = @import("./tui/tui.zig");
+const tty = ui.tty;
 
-pub const panic = tui.panic;
+pub const panic = tty.panic;
 
 /// The standard library calls `root.debug.handleSegfault` for SIGSEGV, SIGBUS,
 /// SIGILL and SIGFPE. A crash signal does not go through `panic`, so without
@@ -10,7 +11,7 @@ pub const panic = tui.panic;
 /// alternate screen and raw mode; the terminal would discard it on exit.
 pub const debug = struct {
     pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: anytype) noreturn {
-        tui.restoreTerminalForCrash();
+        tty.restoreTerminalForCrash();
         std.debug.defaultHandleSegfault(addr, name, opt_ctx);
     }
 };

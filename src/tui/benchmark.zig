@@ -226,7 +226,7 @@ fn openOnce(allocator: Allocator, io: Io, path: []const u8, stages: *[6]Stage) !
     t0 = nowUs(io);
     const input = try FileEditorInput.init(allocator, editor.document);
     errdefer input.deinit();
-    const tab = try Tab.initFromInput(@import("./editorView.zig").View.createHandle, allocator, input, editor);
+    const tab = try Tab.initFromInput(@import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle, allocator, input, editor);
     stages[1] = .{ .name = "view", .us = nowUs(io) - t0 };
 
     t0 = nowUs(io);
@@ -274,7 +274,7 @@ test "benchmark: open file" {
             "total={d}us renders={d} wraps={d} last_visible={d} tokens_accurate_first_paint={}",
             .{
                 total_us,
-                @import("./editorView.zig").View.nativeView(tab.view).renderCount(),
+                @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount(),
                 tab.editor.view_lines.rebuildAllCount(),
                 last_visible,
                 accurate,
@@ -333,7 +333,7 @@ test "benchmark: edit frame" {
             after_paint - after_refresh,
         });
     }
-    const edit_perf = @import("./editorView.zig").View.nativeView(tab.view).perfCounters();
+    const edit_perf = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).perfCounters();
     std.debug.print(
         "[bench] edit frame {s}: best={d}us last={d}us avg_edit={d}us avg_refresh={d}us avg_paint={d}us wraps_delta={d} chrome_renders={d} chrome_ops=+{d}/~{d}/>{d}/-{d} syncs={d}\n",
         .{
@@ -406,7 +406,7 @@ test "benchmark: scroll frame" {
         wheel_best = @min(wheel_best, nowUs(io) - start);
     }
 
-    const scroll_perf = @import("./editorView.zig").View.nativeView(tab.view).perfCounters();
+    const scroll_perf = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).perfCounters();
     std.debug.print(
         "[bench] scroll frame {s}: line_best={d}us avg_refresh={d}us avg_paint={d}us page_best={d}us wheel_best={d}us renders={d} chrome_renders={d} chrome_ops=+{d}/~{d}/>{d}/-{d} syncs={d}\n",
         .{
@@ -416,7 +416,7 @@ test "benchmark: scroll frame" {
             @divTrunc(line_paint, @as(i64, @intCast(line_iterations))),
             page_best,
             wheel_best,
-            @import("./editorView.zig").View.nativeView(tab.view).renderCount(),
+            @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount(),
             scroll_perf.chrome_rebuilds,
             scroll_perf.chrome_subtrees_added,
             scroll_perf.chrome_subtrees_rebuilt,
@@ -585,7 +585,7 @@ test "benchmark: workbench scroll frame" {
         best = @min(best, nowUs(io) - frame_start);
     }
 
-    const workbench_perf = @import("./editorView.zig").View.nativeView(tab.view).perfCounters();
+    const workbench_perf = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).perfCounters();
     std.debug.print(
         "[bench] workbench scroll {s}: best={d}us avg_scroll={d}us avg_refresh={d}us avg_render={d}us chrome_renders={d} chrome_ops=+{d}/~{d}/>{d}/-{d} syncs={d}\n",
         .{
@@ -653,7 +653,7 @@ test "benchmark: explorer sidebar scroll" {
 // workbench ANSI frame. Timings are diagnostics rather than platform gates.
 const BenchPattern = enum { identical, one, many, insert_all, delete_all };
 const BenchCase = struct { path: []const u8, lines: usize, pattern: BenchPattern };
-const BenchWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_workbench.TerminalWorkbench, @import("./editorView.zig").View.createWorkbenchHandle);
+const BenchWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_workbench.TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const BenchSnapshotSource = @import("../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
 
 const BenchAllocation = struct {
@@ -814,7 +814,7 @@ fn benchPercentile(samples: []i64, p: usize) i64 {
 
 fn benchNativeDiffInteractions(wb: *terminal_workbench.TerminalWorkbench, tab: *Tab, io: Io, out: *std.Io.Writer.Allocating, requested_hunks: usize) !void {
     const widget = tab.diff.?.widget;
-    const view_type = @import("./editorView.zig").View;
+    const view_type = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
     const original_view = view_type.nativeView(widget.original_view);
     const modified_view = view_type.nativeView(widget.modified_view);
     const original_before = original_view.renderCount();
@@ -1198,7 +1198,7 @@ test "benchmark: helix multi-cursor" {
 test "benchmark: helix 1000-cursor" {
     if (!enabled()) return error.SkipZigTest;
     const helix = @import("../vs/editor/contrib/helix/test/browser/helixTestHarness.zig");
-    const EditorView = @import("./editorView.zig").View;
+    const EditorView = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
     const io = std.testing.io;
 
     var backing: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }) = .{};

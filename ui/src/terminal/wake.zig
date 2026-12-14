@@ -1,5 +1,7 @@
-// Native wakeup for callbacks queued from worker threads while the terminal
-// is waiting for input. Multiple notifications may share one wakeup.
+//! Native cross-thread wakeup signal for callbacks queued from worker threads
+//! while the terminal event loop is waiting for input. Multiple notifications
+//! may coalesce into a single wakeup.
+
 const std = @import("std");
 const windows = std.os.windows;
 const posix = std.posix;

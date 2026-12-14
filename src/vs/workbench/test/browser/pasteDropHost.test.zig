@@ -5,50 +5,50 @@
 // clipboard metadata round trip that `updatePastedLinks` needs, the media/file
 // workspace copies (through the shared bulk file-edit path), the
 // update-pasted-links workspace adapter and the quick-pick variant picker.
-const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
-const editor_all = @import("../vs/editor/editor.all.zig");
+const ITextModel = @import("../../../editor/common/model.zig").ITextModel;
+const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
-const paste_drop_host = @import("pasteDropHost.zig");
+const paste_drop_host = @import("../../../editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const PasteDropHost = paste_drop_host.PasteDropHost;
-const ClipboardService = @import("clipboardService.zig").ClipboardService;
-const editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const ClipboardService = @import("../../../platform/clipboard/browser/clipboardService.zig").ClipboardService;
+const editor_mod = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
 const EditorDocument = editor_mod.EditorDocument;
-const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
-const model_mod = @import("../vs/editor/common/model.zig");
-const String = @import("../vs/base/common/strings.zig").String;
-const Position = @import("../vs/editor/common/core/position.zig").Position;
-const Range = @import("../vs/editor/common/core/range.zig").Range;
-const languages = @import("../vs/editor/common/languages.zig");
-const language_features_service = @import("../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
-const data_transfer = @import("../vs/base/common/dataTransfer.zig");
-const bulk_edit = @import("../vs/editor/browser/services/bulkEditService.zig");
-const std_uri = @import("../vs/base/common/stdUri.zig");
-const snippet_parser = @import("../vs/editor/contrib/snippet/browser/snippetParser.zig");
-const cancellation = @import("../vs/base/common/cancellation.zig");
-const IDisposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
-const HierarchicalKind = @import("../vs/base/common/hierarchicalKind.zig").HierarchicalKind;
+const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
+const model_mod = @import("../../../editor/common/model.zig");
+const String = @import("../../../base/common/strings.zig").String;
+const Position = @import("../../../editor/common/core/position.zig").Position;
+const Range = @import("../../../editor/common/core/range.zig").Range;
+const languages = @import("../../../editor/common/languages.zig");
+const language_features_service = @import("../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const data_transfer = @import("../../../base/common/dataTransfer.zig");
+const bulk_edit = @import("../../../editor/browser/services/bulkEditService.zig");
+const std_uri = @import("../../../base/common/stdUri.zig");
+const snippet_parser = @import("../../../editor/contrib/snippet/browser/snippetParser.zig");
+const cancellation = @import("../../../base/common/cancellation.zig");
+const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
+const HierarchicalKind = @import("../../../base/common/hierarchicalKind.zig").HierarchicalKind;
 
-const file_service_mod = @import("../vs/platform/files/common/fileService.zig");
-const memory_provider_mod = @import("../vs/platform/files/common/inMemoryFilesystemProvider.zig");
-const working_copy_file_service = @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig");
-const undo_mod = @import("../vs/platform/undoRedo/common/undoRedo.zig");
-const undo_service_mod = @import("../vs/platform/undoRedo/common/undoRedoService.zig");
-const bulk_file_edits = @import("../vs/workbench/contrib/bulkEdit/browser/bulkFileEdits.zig");
+const file_service_mod = @import("../../../platform/files/common/fileService.zig");
+const memory_provider_mod = @import("../../../platform/files/common/inMemoryFilesystemProvider.zig");
+const working_copy_file_service = @import("../../services/workingCopy/common/workingCopyFileService.zig");
+const undo_mod = @import("../../../platform/undoRedo/common/undoRedo.zig");
+const undo_service_mod = @import("../../../platform/undoRedo/common/undoRedoService.zig");
+const bulk_file_edits = @import("../../contrib/bulkEdit/browser/bulkFileEdits.zig");
 
-const quick_input_service_mod = @import("../vs/platform/quickinput/browser/quickInputService.zig");
-const quick_input_common = @import("../vs/platform/quickinput/common/quickInput.zig");
+const quick_input_service_mod = @import("../../../platform/quickinput/browser/quickInputService.zig");
+const quick_input_common = @import("../../../platform/quickinput/common/quickInput.zig");
 
-const paste_drop_providers = @import("../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
-const markdown_uri = @import("../extensions/markdown-language-features/src/util/uri.zig");
-const copy_files = @import("../extensions/markdown-language-features/src/languageFeatures/copyFiles/copyFiles.zig");
+const paste_drop_providers = @import("../../../../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
+const markdown_uri = @import("../../../../extensions/markdown-language-features/src/util/uri.zig");
+const copy_files = @import("../../../../extensions/markdown-language-features/src/languageFeatures/copyFiles/copyFiles.zig");
 const markdown_service_config = @import("markdown_language_server").config;
 const markdown_service_workspace = @import("markdown_language_server").workspace;
 
-const markdown_selector: @import("../vs/editor/common/languageSelector.zig").Selector = .{
+const markdown_selector: @import("../../../editor/common/languageSelector.zig").Selector = .{
     .list = &.{.{ .filter = .{ .language = "markdown" } }},
 };
 
@@ -295,8 +295,8 @@ const Fixture = struct {
     registrations: paste_drop_providers.Registrations,
     host: *PasteDropHost,
     quick_input: *quick_input_service_mod.QuickInputService,
-    quick_show: @import("../vs/base/common/event.zig").Emitter(void),
-    quick_hide: @import("../vs/base/common/event.zig").Emitter(void),
+    quick_show: @import("../../../base/common/event.zig").Emitter(void),
+    quick_hide: @import("../../../base/common/event.zig").Emitter(void),
 
     /// Workspace/resources used by the injected Markdown workspace adapter.
     workspace_folders: []const []const u8 = &.{"/workspace"},
@@ -480,7 +480,7 @@ fn hostHideStatus(context: *anyopaque) void {
     self.status_hidden += 1;
 }
 
-fn quickInputShow(context: *anyopaque, picker: *@import("../vs/platform/quickinput/browser/quickInput.zig").QuickPick) !void {
+fn quickInputShow(context: *anyopaque, picker: *@import("../../../platform/quickinput/browser/quickInput.zig").QuickPick) !void {
     _ = context;
     _ = picker;
 }
@@ -786,7 +786,7 @@ test "paste/drop host: media paste creates the destination file and link edit" {
     var transfer = data_transfer.VSDataTransfer.init(allocator);
     defer transfer.deinit();
     try appendImage(&transfer, "image/png", "pasted.png", &payload);
-    var event = @import("../vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").ClipboardPasteEvent{ .data_transfer = &transfer };
+    var event = @import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").ClipboardPasteEvent{ .data_transfer = &transfer };
     fixture.host.findBinding(editor).?.paste_controller.handlePaste(&event);
     try testing.expect(event.handled);
     try expectValue(editor, "![alt text](pasted.png)");

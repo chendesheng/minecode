@@ -168,7 +168,7 @@ comptime {
     _ = @import("./vs/editor/contrib/find/browser/findController.zig");
     _ = @import("./vs/editor/contrib/find/test/browser/replacePattern.test.zig");
     _ = @import("./vs/editor/contrib/find/test/browser/findModel.test.zig");
-    _ = @import("./vs/editor/contrib/find/test/browser/findController.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/editor/contrib/find/test/browser/findController.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/contrib/lineSelection/browser/lineSelection.zig");
     _ = @import("./vs/editor/contrib/caretOperations/browser/moveCaretCommand.zig");
     _ = @import("./vs/editor/contrib/caretOperations/browser/caretOperations.zig");
@@ -185,7 +185,7 @@ comptime {
     _ = @import("./vs/editor/contrib/folding/test/browser/indentRangeProvider.test.zig");
     _ = @import("./vs/editor/contrib/folding/test/browser/syntaxFold.test.zig");
     _ = @import("./vs/editor/contrib/folding/test/browser/hiddenRangeModel.test.zig");
-    _ = @import("./vs/editor/contrib/stickyScroll/test/browser/stickyScroll.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/editor/contrib/stickyScroll/test/browser/stickyScroll.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/browser/viewParts/margin/foldingDecorations.zig");
     _ = @import("./vs/editor/contrib/insertFinalNewLine/browser/insertFinalNewLineCommand.zig");
     _ = @import("./vs/editor/contrib/linesOperations/browser/copyLinesCommand.zig");
@@ -252,7 +252,7 @@ comptime {
     _ = @import("./vs/editor/contrib/suggest/browser/suggestModel.zig");
     _ = @import("./vs/editor/contrib/suggest/browser/suggestWidget.zig");
     _ = @import("./vs/editor/contrib/suggest/browser/suggestController.zig");
-    _ = @import("./vs/editor/contrib/suggest/test/browser/suggest.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/editor/contrib/suggest/test/browser/suggest.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/contrib/suggest/test/browser/suggestOvertypingCapturer.test.zig");
     _ = @import("./vs/editor/contrib/snippet/test/browser/snippetParser.test.zig");
     _ = @import("./vs/editor/contrib/snippet/test/browser/snippetSession.test.zig");
@@ -312,11 +312,11 @@ comptime {
     _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/test/browser/widget/codeEditorWidget.test.zig");
-    _ = @import("./vs/editor/test/browser/widget/diffEditorWidget.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/editor/test/browser/widget/diffEditorWidget.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/test/browser/widget/compressedVirtualizedScrollLayout.test.zig");
     _ = @import("./vs/editor/test/browser/widget/virtualizedItemManager.test.zig");
     _ = @import("./vs/editor/test/browser/widget/multiDiffEditorWidget.test.zig");
-    _ = @import("./vs/editor/test/browser/widget/multiDiffEditorWidget.test.zig").Tests(@import("./tui/editorView.zig").View);
+    _ = @import("./vs/editor/test/browser/widget/multiDiffEditorWidget.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/browser/viewParts/linesDecorations/linesDecorations.zig");
     _ = @import("./vs/editor/browser/viewParts/marginDecorations/marginDecorations.zig");
     _ = @import("./vs/editor/browser/viewParts/blockDecorations/blockDecorations.zig");

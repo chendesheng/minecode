@@ -1,13 +1,12 @@
 // Terminal-only stdin pager. Git supplies the text, including all patch
 // metadata. The controlling terminal is exclusively for UI input.
 const std = @import("std");
+const ui = @import("ui");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const patch = @import("pagerDiff.zig");
 const ModelReference = @import("../vs/editor/common/services/resolverService.zig").ModelReference;
 const EditorInput = @import("../vs/workbench/common/editor/editorInput.zig").EditorInput;
-const windows = std.os.windows;
-const is_windows = @import("builtin").os.tag == .windows;
 const TextResourceEditorInput = @import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 const ITextModelService = @import("../vs/editor/common/services/resolverService.zig").ITextModelService;
 const IEditorService = @import("../vs/workbench/services/editor/common/editorService.zig").IEditorService;
@@ -15,28 +14,6 @@ const EditorInvocation = @import("../vs/workbench/electron-browser/window.zig").
 const dispatch = @import("../vs/base/common/windowDispatch.zig");
 const strings = @import("../vs/base/common/strings.zig");
 const tokenizer = @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
-
-extern "kernel32" fn CreateFileW([*:0]const u16, u32, u32, ?*anyopaque, u32, u32, ?windows.HANDLE) callconv(.winapi) windows.HANDLE;
-
-extern "c" fn ttyname_r(fd: c_int, buf: [*]u8, len: usize) c_int;
-extern "c" fn tcgetpgrp(fd: c_int) c_int;
-
-fn openKeyboard(io: Io) !Io.File {
-    if (!is_windows) {
-        const tty = try Io.Dir.openFileAbsolute(io, "/dev/tty", .{ .mode = .read_write });
-        if (@import("builtin").os.tag != .macos) return tty;
-        // Darwin poll(2) returns POLLNVAL on the /dev/tty alias. Reopen
-        // the actual terminal after verifying it is the controlling one.
-        defer tty.close(io);
-        const output = Io.File.stdout().handle;
-        var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        if (ttyname_r(output, &path, path.len) != 0 or tcgetpgrp(output) != tcgetpgrp(tty.handle)) return error.NoConsole;
-        return Io.Dir.openFileAbsolute(io, std.mem.sliceTo(&path, 0), .{ .mode = .read_write });
-    }
-    const handle = CreateFileW(std.unicode.utf8ToUtf16LeStringLiteral("CONIN$"), 0xc0000000, 3, null, 3, 0, null);
-    if (handle == windows.INVALID_HANDLE_VALUE) return error.NoConsole;
-    return .{ .handle = handle, .flags = .{ .nonblocking = false } };
-}
 
 fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
     return stream.readStreaming(io, &.{buffer}) catch |err| switch (err) {
@@ -58,7 +35,7 @@ pub const Input = struct {
         var count = try read(io, .stdin(), buffer);
         if (count == 0) return null;
         if (try Io.File.stdout().isTty(io)) {
-            if (openKeyboard(io)) |keyboard| {
+            if (ui.tty.openControllingKeyboard(io)) |keyboard| {
                 owned = false;
                 return .{ .keyboard = keyboard, .buffer = buffer, .first = count };
             } else |_| {}

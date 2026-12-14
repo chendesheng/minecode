@@ -27,6 +27,33 @@ pub fn workspaceFolderStatePath(allocator: Allocator, root: []const u8, folders:
     return std.fs.path.join(allocator, &.{ root, id, filename });
 }
 
+/// State file for a window's workspace, or null when the window has no
+/// workspace identity. A folder workspace uses the ordered folder resources as
+/// its identity; an empty window uses its `--session` file so a restored window
+/// keeps its own state under `<user-data-dir>/User/workspaceStorage/<id>/`.
+pub fn workspaceStatePath(
+    allocator: Allocator,
+    io: std.Io,
+    profile: []const u8,
+    folders: []const @import("../../workspace/common/workspace.zig").WorkspaceFolder,
+    session: ?[]const u8,
+    filename: []const u8,
+) !?[]u8 {
+    if (folders.len > 0) {
+        const root = try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage" });
+        defer allocator.free(root);
+        return try workspaceFolderStatePath(allocator, root, folders, filename);
+    }
+    const session_path = session orelse return null;
+    const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(absolute);
+    const resolved = try std.fs.path.resolve(allocator, &.{ absolute, session_path });
+    defer allocator.free(resolved);
+    var key: [16]u8 = undefined;
+    const id = try std.fmt.bufPrint(&key, "{x:0>16}", .{std.hash.Wyhash.hash(0, resolved)});
+    return try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage", id, filename });
+}
+
 /// Native file adapter for machine-local workspace and profile state.
 pub fn readStateFile(comptime T: type, allocator: Allocator, io: std.Io, path: []const u8) !?std.json.Parsed(T) {
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch |err| switch (err) {

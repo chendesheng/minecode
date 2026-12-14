@@ -8998,11 +8998,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const definition = try repositorySourcePosition(opened.model, "pub fn init(line:");
             try std.testing.expectEqual(definition.lineNumber, opened.modelCursorPosition().lineNumber);
 
-            // The reported real-world crash used wakeSignal.zig while ZLS
-            // updated semantic tokens and inlay hints. Mount and paint before
-            // those requests complete, then keep painting the retained view
-            // as callbacks arrive and change wrapping/visible rows.
-            const wake_path = try std.fs.path.join(a, &.{ repo, "src/tui/wakeSignal.zig" });
+            // The reported real-world crash used wake.zig (formerly
+            // src/tui/wakeSignal.zig) while ZLS updated semantic tokens and
+            // inlay hints. Mount and paint before those requests complete,
+            // then keep painting the retained view as callbacks arrive and
+            // change wrapping/visible rows.
+            const wake_path = try std.fs.path.join(a, &.{ repo, "ui/src/terminal/wake.zig" });
             const original_wake = try std.Io.Dir.cwd().readFileAlloc(io, wake_path, a, .limited(1024 * 1024));
             try workbench.openPath(wake_path);
             const wake_editor = workbench.activeTab().?.editor;

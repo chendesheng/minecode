@@ -7,7 +7,7 @@ Status: proposed design.
 The native host in `src/tui/workbench.zig` preserves partial input sequences
 across reads, waits on terminal and worker-completion handles, composites the
 editor, sidebar, panel, status bar and overlays, and flushes completed frames.
-On Windows, `src/tui/tui.zig` enables virtual-terminal processing and saves
+On Windows, `ui/src/terminal/tty.zig` enables virtual-terminal processing and saves
 and selects UTF-8 console code pages. For actual console handles it writes
 the ANSI stream with `WriteConsoleW`, converting UTF-8 to UTF-16 without
 splitting a scalar at a writer buffer boundary. Redirected output remains
@@ -26,7 +26,7 @@ the status-bar bell in lieu of the browser title bar. Notification deadlines use
 there is no notification-state poll. The terminal routes tab, sash and quick
 input hit testing and terminal pixel/capability changes in `src/tui/workbench.zig`.
 The editor pane accepts an explicit view factory and an IEditorView handle;
-the native renderer remains in src/tui/editorView.zig. No portable source
+the terminal renderer lives in `src/vs/editor/standalone/browser/terminalEditorView.zig`. No portable source
 imports src/tui.
 [Workbench port audit](workbench-audit.md)
 
@@ -35,7 +35,7 @@ imports src/tui.
 This repository is a Zig 0.17 port of VS Code editor internals. The model,
 commands and contributions are ported; `src/tui/` contains the terminal
 frontend. The editor is now rendered through the standalone `ui` library
-(`src/tui/editorView.zig`); the read-only `--preview` mode shares the same renderer.
+(`src/vs/editor/standalone/browser/terminalEditorView.zig`); the read-only `--preview` mode (`src/tui/preview.zig`) shares the same renderer.
 The next step is to port the browser-facing editor UI (`viewParts`, widgets,
 and the contributions in `src/vs/editor/contrib`) while keeping the code close
 to upstream.

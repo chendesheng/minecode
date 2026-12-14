@@ -127,4 +127,7 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
     _ = @import("./vs/platform/instantiation/test/common/instantiationService.test.zig");
     _ = @import("./vs/platform/theme/test/common/iconRegistry.test.zig");
+    _ = @import("./vs/platform/environment/node/userDataPath.zig");
+    _ = @import("./vs/platform/secrets/node/fileSecretBackend.zig");
+    _ = @import("./vs/platform/clipboard/browser/clipboardService.zig");
 }

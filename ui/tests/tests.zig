@@ -15,6 +15,7 @@ comptime {
     _ = @import("frame.zig");
     _ = @import("grapheme.zig");
     _ = @import("harness.zig");
+    _ = @import("hint_overlay.zig");
     _ = @import("image.zig");
     _ = @import("http_cache.zig");
     _ = @import("image_loader.zig");
@@ -40,6 +41,7 @@ comptime {
     _ = @import("stress.zig");
     _ = @import("style.zig");
     _ = @import("surface.zig");
+    _ = @import("terminal_host.zig");
     _ = @import("text.zig");
     _ = @import("text_layout.zig");
     _ = @import("worker_io.zig");

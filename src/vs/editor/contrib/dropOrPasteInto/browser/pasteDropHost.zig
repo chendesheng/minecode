@@ -33,29 +33,29 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const clipboard_mod = @import("clipboardService.zig");
+const clipboard_mod = @import("../../../../platform/clipboard/browser/clipboardService.zig");
 const ClipboardService = clipboard_mod.ClipboardService;
-const configuration = @import("../vs/platform/configuration/common/configuration.zig");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const IConfigurationService = configuration.IConfigurationService;
-const bulk_edit = @import("../vs/editor/browser/services/bulkEditService.zig");
-const lifecycle = @import("../vs/base/common/lifecycle.zig");
+const bulk_edit = @import("../../../browser/services/bulkEditService.zig");
+const lifecycle = @import("../../../../base/common/lifecycle.zig");
 const IDisposable = lifecycle.IDisposable;
-const data_transfer = @import("../vs/base/common/dataTransfer.zig");
-const mime = @import("../vs/base/common/mime.zig");
-const languages = @import("../vs/editor/common/languages.zig");
-const features = @import("../vs/editor/common/services/languageFeatures.zig");
-const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
-const Position = @import("../vs/editor/common/core/position.zig").Position;
-const Range = @import("../vs/editor/common/core/range.zig").Range;
-const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
-const cursor_events = @import("../vs/editor/common/cursorEvents.zig");
-const model_events = @import("../vs/editor/common/textModelEvents.zig");
-const editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const data_transfer = @import("../../../../base/common/dataTransfer.zig");
+const mime = @import("../../../../base/common/mime.zig");
+const languages = @import("../../../common/languages.zig");
+const features = @import("../../../common/services/languageFeatures.zig");
+const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const Position = @import("../../../common/core/position.zig").Position;
+const Range = @import("../../../common/core/range.zig").Range;
+const Selection = @import("../../../common/core/selection.zig").Selection;
+const cursor_events = @import("../../../common/cursorEvents.zig");
+const model_events = @import("../../../common/textModelEvents.zig");
+const editor_mod = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
-const controller_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
-const drop_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
-const post_edit = @import("../vs/editor/contrib/dropOrPasteInto/browser/postEditWidget.zig");
-const quick_input_mod = @import("../vs/platform/quickinput/common/quickInput.zig");
+const controller_mod = @import("./copyPasteController.zig");
+const drop_mod = @import("./dropIntoEditorController.zig");
+const post_edit = @import("./postEditWidget.zig");
+const quick_input_mod = @import("../../../../platform/quickinput/common/quickInput.zig");
 
 /// Workbench services the host binds to. `bulk_edit` applies provider
 /// workspace edits; `configuration` supplies the `editor.pasteAs.*`,
@@ -659,7 +659,7 @@ pub const Binding = struct {
     fn applyWorkspaceEditCallback(
         context: *anyopaque,
         edit: languages.WorkspaceEdit,
-        token: @import("../vs/base/common/cancellation.zig").CancellationToken,
+        token: @import("../../../../base/common/cancellation.zig").CancellationToken,
         callback: post_edit.ApplyCallback,
     ) anyerror!?IDisposable {
         const self: *Binding = @ptrCast(@alignCast(context));

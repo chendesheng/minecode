@@ -47,6 +47,8 @@ pub const IColorTheme = struct {
             modelLanguage: []const u8,
         ) ?ITokenStyle,
         resolve_icon: ?*const fn (context: *anyopaque, value: icon_presentation.Icon) []const u8 = null,
+        get_raw_color: ?*const fn (context: *anyopaque, color: ColorIdentifier) ?Color = null,
+        icon_presenter: ?*const fn (context: *anyopaque) ?icon_presentation.IIconPresenter = null,
     };
 
     pub fn init(
@@ -76,6 +78,18 @@ pub const IColorTheme = struct {
     pub fn icon(self: *const IColorTheme, value: icon_presentation.Icon) []const u8 {
         const resolve = self.vtable.resolve_icon orelse return value.fallback;
         return resolve(self.context, value);
+    }
+
+    /// Raw un-composited theme color (preserving alpha) when supported by the
+    /// implementation; falls back to `getColor(color, false)`.
+    pub fn getRawColor(self: *const IColorTheme, color: ColorIdentifier) ?Color {
+        if (self.vtable.get_raw_color) |get_raw| return get_raw(self.context, color);
+        return self.getColor(color, false);
+    }
+
+    pub fn iconPresenter(self: *const IColorTheme) ?icon_presentation.IIconPresenter {
+        const get_presenter = self.vtable.icon_presenter orelse return null;
+        return get_presenter(self.context);
     }
 
     pub fn getTokenColor(self: *const IColorTheme, index: u32) ?Color {
