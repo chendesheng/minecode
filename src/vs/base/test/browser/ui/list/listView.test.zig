@@ -236,6 +236,69 @@ fn anchorFailureCallback(_: *anyopaque) anyerror!void {
     return error.AnchorFailure;
 }
 
+const AnchorRerenderContext = struct {
+    view: *ListView,
+};
+
+fn anchorRerenderCallback(context: *anyopaque) anyerror!void {
+    const rerender: *AnchorRerenderContext = @ptrCast(@alignCast(context));
+    try rerender.view.rerender();
+}
+
+const HiddenTemplate = struct {
+    content: *ui.Node,
+    bound: bool = false,
+};
+
+const HiddenRenderContext = struct {
+    allocator: std.mem.Allocator,
+    renders: usize = 0,
+
+    fn renderer(self: *HiddenRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = hiddenTemplate,
+            .render_element = hiddenRenderElement,
+            .dispose_template = hiddenDisposeTemplate,
+        };
+    }
+};
+
+fn hiddenTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *HiddenRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(HiddenTemplate);
+    errdefer self.allocator.destroy(template);
+    const content = try container.ownerDocument().createElement(.div);
+    _ = try container.appendChild(content);
+    template.* = .{ .content = content };
+    return @ptrCast(template);
+}
+
+fn hiddenRenderElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *HiddenRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    const hidden: *HiddenTemplate = @ptrCast(@alignCast(template));
+    if (!hidden.bound) {
+        hidden.bound = true;
+        self.renders += 1;
+    }
+    var style = hidden.content.style();
+    style.height = .{ .cells = @floatCast(item.height) };
+    try hidden.content.setStyle(style);
+}
+
+fn hiddenDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *HiddenRenderContext = @ptrCast(@alignCast(context));
+    const hidden: *HiddenTemplate = @ptrCast(@alignCast(template));
+    self.allocator.destroy(hidden);
+}
+
 fn expectAnchorSnapshot(
     context: *AnchorRenderContext,
     view: *ListView,
@@ -856,6 +919,94 @@ test "ListView: renders the bottom when an anchored replacement ends at the prev
     try testing.expectEqual(@as(f64, 300), view.scroll_top);
     try testing.expectEqual(@as(f32, -300), view.dom_host.?.scroll_view.content.style().translate_y);
     try expectDomRowText(&view, allocator, 0, "2");
+}
+
+const HiddenListHide = enum { display_none, detached };
+
+fn runHiddenListMeasurementCase(allocator: std.mem.Allocator, hide: HiddenListHide) !void {
+    var render_context = HiddenRenderContext{ .allocator = allocator };
+    var delegate = list.CachedListVirtualDelegate.init(
+        allocator,
+        @ptrCast(&render_context),
+        estimateDynamicHeight,
+        anchorTemplateId,
+    );
+    defer delegate.deinit();
+    var interface = delegate.interface();
+    interface.has_dynamic_height = alwaysDynamicHeight;
+    var view = ListView.init(allocator, interface);
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 1000);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    const doc = fixture.window.document();
+    const rect = ui.Rect.fromFloats(0, 0, 20, 1000);
+    const container = try doc.createElement(.div);
+    try container.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1000 },
+    });
+    _ = try fixture.root.appendChild(container);
+    const visible_style = container.style();
+
+    try view.renderDom(doc, container, rect, null);
+    try fixture.window.paintFrame();
+
+    var elements: [1000]AnchorItem = undefined;
+    for (&elements, 0..) |*item, i| item.* = .{ .id = i, .height = 100 };
+    var refs: [elements.len]list.Element = undefined;
+    for (&elements, &refs) |*item, *ref| ref.* = @ptrCast(item);
+    var open = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 0, .elements = &refs };
+    try view.withScrollAnchorAtBottom(&open, anchorSpliceCallback);
+    view.setScrollTop(view.range_map.size());
+    try testing.expectEqual(@as(f64, 99000), view.scroll_top);
+
+    if (hide == .display_none) {
+        var hidden_style = container.style();
+        hidden_style.display = .none;
+        try container.setStyle(hidden_style);
+    } else {
+        _ = container.retain();
+        container.remove();
+    }
+
+    render_context.renders = 0;
+    var replacement = [_]AnchorItem{.{ .id = 999, .height = 300 }};
+    var replacement_refs = [_]list.Element{@ptrCast(&replacement[0])};
+    var update = AnchorSpliceContext{ .view = &view, .index = 999, .delete_count = 1, .elements = &replacement_refs };
+    try view.withScrollAnchorAtBottom(&update, anchorSpliceCallback);
+    view.setScrollTop(view.range_map.size());
+    try testing.expectEqual(@as(usize, 1), render_context.renders);
+    try testing.expectEqual(@as(f64, 100000), view.range_map.size());
+
+    if (hide == .display_none) {
+        try container.setStyle(visible_style);
+    } else {
+        _ = try fixture.root.appendChild(container);
+        container.release();
+    }
+
+    var rerender = AnchorRerenderContext{ .view = &view };
+    try view.withScrollAnchorAtBottom(&rerender, anchorRerenderCallback);
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(f64, 100200), view.range_map.size());
+    try testing.expectEqual(@as(f64, 99200), view.scroll_top);
+    try testing.expectEqual(@as(f64, 300), view.elementHeight(999));
+}
+
+test "ListView: measures rows only once a hidden list is shown again (display:none)" {
+    try runHiddenListMeasurementCase(testing.allocator, .display_none);
+}
+
+test "ListView: measures rows only once a hidden list is shown again (detached)" {
+    try runHiddenListMeasurementCase(testing.allocator, .detached);
 }
 
 test "ListView: splice replaces and deletes rows" {

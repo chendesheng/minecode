@@ -12,8 +12,9 @@
 // `getDynamicHeight` values probe the render range, and rendered rows with
 // `hasDynamicHeight` have their row height cleared, measured through the
 // terminal box tree, and published via `setDynamicHeight`. Bulk offscreen
-// measurement rows retained across renders and hidden-list measurement are not
-// part of this slice.
+// measurement rows retained across renders are not part of this slice.
+// Rendered-row probing is deferred while the row host is detached or hidden
+// with `display: none`, matching upstream `canMeasureRows`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -602,6 +603,21 @@ pub const ListView = struct {
         return null;
     }
 
+    /// Terminal equivalent of `ListView.canMeasureRows`: the row host must be
+    /// connected to the document and neither it nor an ancestor may be
+    /// `display: none`.
+    fn canMeasureRows(self: *const ListView) bool {
+        const host = if (self.dom_host) |*mounted| mounted else return false;
+        const root = host.root orelse return false;
+        const doc_root = host.doc.root orelse return false;
+        var node: ?*ui.Node = root;
+        while (node) |current| : (node = current.parent) {
+            if (current.declaredDisplay() == .none) return false;
+            if (current == doc_root) return true;
+        }
+        return false;
+    }
+
     fn shouldProbeDynamicHeight(self: *const ListView, index: usize) bool {
         const entry = self.items.items[index];
         if (!entry.has_dynamic_height) return false;
@@ -671,6 +687,7 @@ pub const ListView = struct {
         if (!self.shouldProbeDynamicHeight(index)) return 0;
         const host = if (self.dom_host) |*mounted| mounted else return 0;
         const window = host.doc.defaultView() orelse return 0;
+        if (!self.canMeasureRows()) return 0;
         try window.ensureLayout();
 
         var measured: f64 = 0;
@@ -706,6 +723,7 @@ pub const ListView = struct {
         const window = doc.defaultView() orelse return false;
         const range = self.renderRange(self.scroll_top, self.viewport_height);
         if (range.start >= range.end) return false;
+        const can_measure_rows = self.canMeasureRows();
 
         var measurements: std.array_list.Managed(DynamicHeightMeasurement) = .init(self.allocator);
         defer measurements.deinit();
@@ -730,6 +748,7 @@ pub const ListView = struct {
             }
 
             if (!self.shouldProbeDynamicHeight(index)) continue;
+            if (!can_measure_rows) continue;
             const node = self.renderedRow(index, element) orelse continue;
             const previous_size = self.range_map.sizeAt(@intCast(index));
             var style = node.style();
