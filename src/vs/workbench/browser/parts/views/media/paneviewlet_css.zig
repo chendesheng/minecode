@@ -1,7 +1,7 @@
 // Cell layout of paneview.css and paneviewlet.css from the pinned VS Code tree.
 const ui = @import("ui");
 
-pub const base: u16 = 0x0250;
+pub const base: u16 = 0x0270;
 pub const Class = enum(u16) { pane_header = base, twisty, title, actions, action_item, action_icon, action_name };
 
 pub const styles = [_]ui.Style{

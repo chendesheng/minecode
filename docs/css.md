@@ -189,15 +189,14 @@ Rules:
   | Workbench `modalEditorPart.css` | `0x0200` | One-row header, clipped bold title and actions. The full-window modal block stacks at 2540 and uses cell dimming for the translucent background. Shadows, radii and transitions are omitted. |
   | Diff editor `components/accessibleDiffViewer.css` | `0x0210` | Review rows, summary, line numbers, change markers and close action. Positioned cell rows replace the CSS table. The terminal omits browser text selection, shadows, icon font metrics and selectors. |
   | Suggest `contrib/suggest/browser/media/suggest.css` | `0x0220`–`0x024a` | List rows, label matches, inline details, hover chevron, status actions and details overlay. Explicit classes replace selectors and pseudo-elements. Pixel padding maps to cells. Sub-cell borders, opacity, shadows and radii are omitted. |
-  | Workbench `paneviewlet.css` | `0x0250`–`0x0256` | Pane headers, twisties, title and actions. One-row flex layout uses terminal cell widths. |
-  | Workbench `editordroptarget.css` | `0x0260` | The viewport drop preview and drag image share z-index 10000 and inherited `pointer-events: none` so their labels cannot intercept a drop. Cell geometry replaces percentage sizing, transitions and opacity. |
-
   | `placeholderText.css` | `0x0250` | Empty editor overlay with one line of text. |
   | `middleScroll.css` | `0x0251` | One-cell scroll origin. |
   | `dnd.css` | `0x0252` | Dotted insertion indicator in one cell. |
   | `floatingMenu.css` | `0x0253`–`0x0256` | EditorContent actions in a single row, with a primary action and optional shortcut labels. |
   | `bannerController.css` | `0x0257`–`0x0258` | Unicode warning, disable action and close control. |
   | `colorPicker.css` | `0x0260`–`0x0268` | Header, swatches, close action, grid, strips and insert button. Cell backgrounds replace canvas gradients. |
+  | Workbench `paneviewlet.css` | `0x0270`–`0x0276` | Pane headers, twisties, title and actions. One-row flex layout uses terminal cell widths. |
+  | Workbench `editordroptarget.css` | `0x0280` | The viewport drop preview and drag image share z-index 10000 and inherited `pointer-events: none` so their labels cannot intercept a drop. Cell geometry replaces percentage sizing, transitions and opacity. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream
