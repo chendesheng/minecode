@@ -131,6 +131,42 @@ test "ObjectTree: setChildren renders through AbstractTree" {
     try testing.expectEqual(@as(usize, 2), tree.count());
 }
 
+test "ObjectTree: reports the flattened visible render count" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{
+            .element = 0,
+            .collapsible = true,
+            .collapsed = false,
+            .children = &.{
+                .{ .element = 10 },
+                .{ .element = 11 },
+            },
+        },
+        .{
+            .element = 1,
+            .collapsible = true,
+            .collapsed = true,
+            .children = &.{
+                .{ .element = 20 },
+            },
+        },
+        .{ .element = 2 },
+    });
+
+    const expanded_root = try tree.getListRenderCount(null);
+    const expanded_subtree = try tree.getListRenderCount(0);
+    _ = try tree.setCollapsed(0, true, false);
+
+    try testing.expectEqual(@as(usize, 5), expanded_root);
+    try testing.expectEqual(@as(usize, 3), expanded_subtree);
+    try testing.expectEqual(@as(usize, 3), try tree.getListRenderCount(null));
+    try testing.expectEqual(@as(usize, 1), try tree.getListRenderCount(0));
+}
+
 test "ObjectTree: DOM templates reuse rows and keep sticky rows in the row host" {
     const allocator = testing.allocator;
     var window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 5 });
@@ -490,6 +526,53 @@ test "ObjectTree: evaluates a custom sticky source range once per scroll update"
     try testing.expectEqual(@as(f64, 0), calls.last_default_start);
     try testing.expectEqual(@as(f64, 1), calls.last_default_end);
     try expectRowStartsWith(&fixture, allocator, 0, "0");
+}
+
+test "ObjectTree: shrinks a sticky node to its final pixel before the next root" {
+    // Terminal adaptation: upstream rows are 20px tall, so its 1px, 59px and
+    // 60px scroll offsets map to 0.05, 2.95 and 3 whole-cell rows. Sticky
+    // positions and heights are therefore asserted in rows, with the final
+    // visible sliver being 0.05 of a row (upstream's 1px).
+    const allocator = testing.allocator;
+    const tree = try initStickyTree(allocator, .{
+        .enable_sticky_scroll = true,
+        .sticky_scroll_max_item_count = 1,
+    });
+
+    try tree.setChildren(null, &.{
+        .{ .element = 100, .children = &.{
+            .{ .element = 1 },
+            .{ .element = 10 },
+        } },
+        .{ .element = 2 },
+        .{ .element = 3 },
+        .{ .element = 4 },
+        .{ .element = 5 },
+        .{ .element = 6 },
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
+
+    tree.view.widget.view.setScrollTop(0.05);
+    try renderTreeRows(tree, &fixture, 5);
+    tree.view.widget.view.setScrollTop(2.95);
+    try renderTreeRows(tree, &fixture, 5);
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+    const sticky_before_boundary = tree.view.stickyScrollNodes()[0];
+    try testing.expectApproxEqAbs(@as(f64, -0.95), sticky_before_boundary.position, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 1.0), sticky_before_boundary.height, 1e-9);
+    try testing.expectApproxEqAbs(
+        @as(f64, 0.05),
+        sticky_before_boundary.position + sticky_before_boundary.height,
+        1e-9,
+    );
+
+    tree.view.widget.view.setScrollTop(3.0);
+    try renderTreeRows(tree, &fixture, 5);
+    try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
 }
 
 test "ObjectTree: sticky selection reveal reserves the sticky widget rows" {
