@@ -56,6 +56,12 @@ const ItemState = struct {
     last_dynamic_height_width: ?usize = null,
 };
 
+/// Partial port of `IListViewOptionsUpdate` with the option currently
+/// represented by the terminal list view.
+pub const OptionsUpdate = struct {
+    padding_bottom: ?f64 = null,
+};
+
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
@@ -63,6 +69,7 @@ pub const ListView = struct {
     range_map: RangeMap,
     scroll_top: f64 = 0,
     viewport_height: f64 = 0,
+    padding_bottom: f64 = 0,
     /// Mirrors upstream `supportDynamicHeights`. When enabled, rendered rows
     /// are measured and `get_dynamic_height` results update row geometry.
     support_dynamic_heights: bool = false,
@@ -167,7 +174,7 @@ pub const ListView = struct {
             self.range_map.setUniformCount(0);
             self.clampScroll();
             self.dom_placements.clearRetainingCapacity();
-            if (self.dom_host) |*host| try host.render(self.range_map.size(), 0, &.{}, .{});
+            if (self.dom_host) |*host| try host.render(self.scrollHeight(), 0, &.{}, .{});
             return;
         }
         // The terminal tree delegate reports unit rows. Keep the item array and
@@ -250,8 +257,13 @@ pub const ListView = struct {
         self.clampScroll();
     }
 
+    /// Port of `ListView.scrollHeight`: content height plus bottom padding.
+    pub fn scrollHeight(self: *const ListView) f64 {
+        return self.range_map.size() + self.padding_bottom;
+    }
+
     pub fn maxScroll(self: *const ListView) f64 {
-        return @max(0, self.range_map.size() - self.viewport_height);
+        return @max(0, self.scrollHeight() - self.viewport_height);
     }
 
     pub fn clampScroll(self: *ListView) void {
@@ -269,6 +281,10 @@ pub const ListView = struct {
     /// The index whose row contains `position` in list coordinates.
     pub fn indexAt(self: *const ListView, position: f64) i64 {
         return self.range_map.indexAt(position);
+    }
+
+    pub fn firstVisibleIndex(self: *const ListView) usize {
+        return self.renderRange(self.scroll_top, self.viewport_height).start;
     }
 
     pub fn elementAt(self: *const ListView, index: usize) ?Element {
@@ -333,6 +349,15 @@ pub const ListView = struct {
         try self.refreshDom();
     }
 
+    /// Partial port of `ListView.updateOptions` for `paddingBottom`.
+    pub fn updateOptions(self: *ListView, options: OptionsUpdate) !void {
+        if (options.padding_bottom) |padding_bottom| {
+            self.padding_bottom = padding_bottom;
+            self.clampScroll();
+            try self.refreshDom();
+        }
+    }
+
     /// Port of `ListView.withScrollAnchorAtBottom`: keeps the viewport at the
     /// bottom while dynamic row heights are updated or measured.
     pub fn withScrollAnchorAtBottom(
@@ -347,7 +372,7 @@ pub const ListView = struct {
     }
 
     fn bottomScrollTop(self: *const ListView, render_height: f64) f64 {
-        return @max(0, self.range_map.size() - render_height);
+        return @max(0, self.scrollHeight() - render_height);
     }
 
     pub fn setSelection(self: *ListView, index: ?usize) void {
@@ -465,7 +490,7 @@ pub const ListView = struct {
             self.setViewportHeight(0);
             if (self.dom_host) |*host| {
                 host.options.height = 0;
-                try host.render(self.range_map.size(), ui.cell.snap(self.scroll_top), &.{}, .{
+                try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), &.{}, .{
                     .selected = self.selected,
                     .focused = self.focused,
                     .hovered = self.hovered,
@@ -507,7 +532,7 @@ pub const ListView = struct {
                 .top = @floatFromInt(mount_y),
                 .width = width,
                 .height = height,
-                .content_height = self.range_map.size(),
+                .content_height = self.scrollHeight(),
                 .initial_scroll = ui.cell.snap(self.scroll_top),
                 .row_class = @backingInt(list_css.Class.monaco_list_row),
                 .background = background,
@@ -533,7 +558,7 @@ pub const ListView = struct {
 
         try self.updateDomPlacements(height);
         while (true) {
-            try host.render(self.range_map.size(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
+            try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
                 .selected = self.selected,
                 .focused = self.focused,
                 .hovered = self.hovered,
@@ -791,7 +816,7 @@ pub const ListView = struct {
     }
 
     fn domRowsMatchPlacements(self: *const ListView, host: *const ui.RowHost) bool {
-        if (host.content_height != self.range_map.size()) return false;
+        if (host.content_height != self.scrollHeight()) return false;
         if (host.rows.items.len != self.dom_placements.items.len) return false;
         for (self.dom_placements.items) |placement| {
             var found = false;

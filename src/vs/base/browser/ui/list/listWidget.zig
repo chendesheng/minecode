@@ -12,6 +12,7 @@ const list_view_mod = @import("./listView.zig");
 pub const Element = list.Element;
 pub const VirtualDelegate = list.VirtualDelegate;
 pub const ListView = list_view_mod.ListView;
+pub const OptionsUpdate = list_view_mod.OptionsUpdate;
 
 pub const ListWidget = struct {
     view: ListView,
@@ -54,6 +55,10 @@ pub const ListWidget = struct {
 
     pub fn rerender(self: *ListWidget) !void {
         try self.view.rerender();
+    }
+
+    pub fn updateOptions(self: *ListWidget, options: OptionsUpdate) !void {
+        try self.view.updateOptions(options);
     }
 
     pub fn withScrollAnchorAtBottom(

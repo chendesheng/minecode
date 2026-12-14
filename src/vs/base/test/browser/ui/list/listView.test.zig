@@ -232,6 +232,16 @@ fn anchorUpdateCallback(context: *anyopaque) anyerror!void {
     try update.view.updateElementHeight(update.index, update.size, update.anchor_index);
 }
 
+const AnchorUpdateOptionsContext = struct {
+    view: *ListView,
+    padding_bottom: f64,
+};
+
+fn anchorUpdateOptionsCallback(context: *anyopaque) anyerror!void {
+    const update: *AnchorUpdateOptionsContext = @ptrCast(@alignCast(context));
+    try update.view.updateOptions(.{ .padding_bottom = update.padding_bottom });
+}
+
 fn anchorFailureCallback(_: *anyopaque) anyerror!void {
     return error.AnchorFailure;
 }
@@ -919,6 +929,33 @@ test "ListView: renders the bottom when an anchored replacement ends at the prev
     try testing.expectEqual(@as(f64, 300), view.scroll_top);
     try testing.expectEqual(@as(f32, -300), view.dom_host.?.scroll_view.content.style().translate_y);
     try expectDomRowText(&view, allocator, 0, "2");
+}
+
+test "ListView: keeps a list without dynamic heights rendered at its scroll position while anchored" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    view.setDomRenderer(itemRenderer());
+
+    var items: [50]Item = undefined;
+    for (&items) |*item| item.* = .{ .label = 'x', .height = 20 };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    view.setScrollTop(view.scrollHeight());
+    try testing.expectEqual(@as(f64, 900), view.scroll_top);
+    var update = AnchorUpdateOptionsContext{ .view = &view, .padding_bottom = 20 };
+    try view.withScrollAnchorAtBottom(&update, anchorUpdateOptionsCallback);
+    try testing.expectEqual(@as(f64, 900), view.scroll_top);
+    try testing.expectEqual(@as(f32, -900), view.dom_host.?.scroll_view.content.style().translate_y);
+    try testing.expectEqual(@as(usize, 45), view.firstVisibleIndex());
+    try testing.expectEqual(@as(f64, 1020), view.scrollHeight());
 }
 
 const HiddenListHide = enum { display_none, detached };
