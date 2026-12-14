@@ -154,6 +154,13 @@ pub const ListWidget = struct {
     /// move to the last row of the next page, otherwise scroll one page and
     /// focus its bottom row.
     fn focusNextPage(self: *ListWidget) void {
+        if (self.view.viewport_height <= 0) {
+            // Headless callers can navigate before a layout pass. Keep a
+            // one-row page instead of treating the empty viewport as a wall.
+            const current = self.view.selection() orelse 0;
+            self.setSelection(@min(current + 1, self.view.count() - 1));
+            return;
+        }
         const last_index = self.view.indexAt(self.view.scroll_top + self.view.viewport_height);
         const last_page_index: usize = if (last_index <= 0) 0 else @intCast(last_index - 1);
         const current = self.view.selection();
@@ -180,6 +187,11 @@ pub const ListWidget = struct {
     /// Upstream `ListWidget.focusPreviousPage`, including the sticky-scroll
     /// top padding used by trees.
     fn focusPreviousPage(self: *ListWidget, padding_top: f64) void {
+        if (self.view.viewport_height <= 0) {
+            const current = self.view.selection() orelse 0;
+            self.setSelection(current -| 1);
+            return;
+        }
         const scroll_top = self.view.scroll_top + padding_top;
         const first_index = if (scroll_top == 0)
             self.view.indexAt(0)
