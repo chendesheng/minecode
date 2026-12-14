@@ -53,8 +53,19 @@ pub const TerminalTabbedView = struct {
             self.list_focus = null;
         }
         const focus = if (self.list_focus) |*value| value else unreachable;
-        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
         if (self.tab_list.focused) self.list_focus.?.setFocused(true);
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return false;
+        return service.count() > 0;
     }
 
     pub fn setProfileStorage(self: *TerminalTabbedView, allocator: std.mem.Allocator, io: std.Io, user_data_dir: []const u8) !void {

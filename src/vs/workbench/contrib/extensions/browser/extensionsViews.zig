@@ -153,12 +153,29 @@ pub const ExtensionsListView = struct {
             .selected_id = .empty,
         };
         errdefer self.deinitContents();
+        self.list.selection_context = self;
+        self.list.on_selection = onListSelection;
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
-        if (options.lists) |lists| try lists.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        if (options.lists) |lists| try lists.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
         return self;
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return self.list.selection() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
 
     pub fn deinit(self: *ExtensionsListView) void {

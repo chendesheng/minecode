@@ -40,10 +40,16 @@ pub const ListFocus = struct {
     focused: bool = false,
     on_did_focus: Emitter(void),
     on_did_change: Emitter(void),
+    on_did_change_selection: Emitter(void),
     on_did_dispose: Emitter(void),
 
     pub fn init(allocator: std.mem.Allocator) ListFocus {
-        return .{ .on_did_focus = .init(allocator), .on_did_change = .init(allocator), .on_did_dispose = .init(allocator) };
+        return .{
+            .on_did_focus = .init(allocator),
+            .on_did_change = .init(allocator),
+            .on_did_change_selection = .init(allocator),
+            .on_did_dispose = .init(allocator),
+        };
     }
 
     pub fn setFocused(self: *ListFocus, focused: bool) void {
@@ -53,10 +59,18 @@ pub const ListFocus = struct {
         self.on_did_change.fire({}) catch {};
     }
 
+    /// Upstream `WorkbenchList` also re-evaluates `listHasSelectionOrFocus`
+    /// from `onDidChangeSelection`. The terminal list owners report their
+    /// single-selection changes through the focus handle they already own.
+    pub fn notifySelectionChanged(self: *ListFocus) void {
+        self.on_did_change_selection.fire({}) catch {};
+    }
+
     pub fn deinit(self: *ListFocus) void {
         self.on_did_dispose.fire({}) catch {};
         self.on_did_focus.deinit();
         self.on_did_change.deinit();
+        self.on_did_change_selection.deinit();
         self.on_did_dispose.deinit();
     }
 };
@@ -68,6 +82,10 @@ pub const WorkbenchListWidget = struct {
     /// Optional type-navigation support. The terminal host owns the `/` input,
     /// matching and input row; the focused widget supplies its visible rows.
     type_navigation: ?ListTypeNavigation = null,
+    /// Whether this widget's single-selection model currently has a
+    /// selection. Upstream binds `listHasSelectionOrFocus` to
+    /// `selection.length > 0 || focus.length > 0`.
+    has_selection: ?*const fn (context: *anyopaque) bool = null,
 };
 
 /// The visible-row access a list exposes to the terminal's type-navigation
@@ -108,12 +126,14 @@ pub const ListService = struct {
     lists: std.ArrayList(*Registration) = .empty,
     last_focused_widget: ?*Registration = null,
     on_did_change_focus: Emitter(void),
+    on_did_change_selection: Emitter(void),
 
     const Registration = struct {
         service: *ListService,
         widget: WorkbenchListWidget,
         focus_listener: usize,
         focus_change_listener: usize,
+        selection_listener: usize,
         dispose_listener: usize,
 
         fn onFocus(_: void, self: *Registration) !void {
@@ -124,19 +144,28 @@ pub const ListService = struct {
             self.service.on_did_change_focus.fire({}) catch {};
         }
 
+        fn onSelectionChange(_: void, self: *Registration) !void {
+            self.service.on_did_change_selection.fire({}) catch {};
+        }
+
         fn onDispose(_: void, self: *Registration) !void {
             self.service.unregister(self);
         }
     };
 
     pub fn init(allocator: std.mem.Allocator) ListService {
-        return .{ .allocator = allocator, .on_did_change_focus = .init(allocator) };
+        return .{
+            .allocator = allocator,
+            .on_did_change_focus = .init(allocator),
+            .on_did_change_selection = .init(allocator),
+        };
     }
 
     pub fn deinit(self: *ListService) void {
         while (self.lists.items.len != 0) self.unregister(self.lists.items[self.lists.items.len - 1]);
         self.lists.deinit(self.allocator);
         self.on_did_change_focus.deinit();
+        self.on_did_change_selection.deinit();
     }
 
     pub fn interface(self: *ListService) IListService {
@@ -148,8 +177,19 @@ pub const ListService = struct {
         return self.lastFocusedList();
     }
 
-    pub fn lastFocusedList(self: *ListService) ?WorkbenchListWidget {
+    pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {
         return if (self.last_focused_widget) |registration| registration.widget else null;
+    }
+
+    /// Port of the value WorkbenchList/WorkbenchTree assign to
+    /// `WorkbenchListHasSelectionOrFocus`: a selection exists, or the list
+    /// itself has focus. The single-selection model has no separate focus
+    /// row, so `ListFocus.focused` is the terminal counterpart of
+    /// `getFocus().length > 0`.
+    pub fn hasSelectionOrFocus(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return false;
+        if (widget.focus.focused) return true;
+        return if (widget.has_selection) |has_selection| has_selection(widget.context) else false;
     }
 
     /// The native widget lifetime owns the registration; its dispose event
@@ -165,11 +205,14 @@ pub const ListService = struct {
             .widget = widget,
             .focus_listener = try widget.focus.on_did_focus.listen(entry, Registration.onFocus),
             .focus_change_listener = undefined,
+            .selection_listener = undefined,
             .dispose_listener = undefined,
         };
         errdefer widget.focus.on_did_focus.unlisten(entry.focus_listener);
         entry.focus_change_listener = try widget.focus.on_did_change.listen(entry, Registration.onFocusChange);
         errdefer widget.focus.on_did_change.unlisten(entry.focus_change_listener);
+        entry.selection_listener = try widget.focus.on_did_change_selection.listen(entry, Registration.onSelectionChange);
+        errdefer widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         try self.lists.append(self.allocator, entry);
@@ -182,6 +225,7 @@ pub const ListService = struct {
         if (self.last_focused_widget == entry) self.last_focused_widget = null;
         entry.widget.focus.on_did_focus.unlisten(entry.focus_listener);
         entry.widget.focus.on_did_change.unlisten(entry.focus_change_listener);
+        entry.widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         self.allocator.destroy(entry);
     }

@@ -52,6 +52,9 @@ pub const WindowContextState = struct {
     /// still owns it. The list owner updates this from its ListFocus handle,
     /// including when an input inside the same view takes focus.
     list_focused: bool = false,
+    /// Upstream `listHasSelectionOrFocus` on the last focused list's scoped
+    /// context key service.
+    list_has_selection_or_focus: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -128,6 +131,7 @@ const WindowContextKeys = struct {
     active_custom_editor_id: contextkeys.IContextKey,
     input_focus: contextkeys.IContextKey,
     list_focus: contextkeys.IContextKey,
+    list_has_selection_or_focus: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
     focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
@@ -213,6 +217,7 @@ const WindowContextKeys = struct {
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
             .input_focus = try service.createKey("inputFocus", .{ .boolean = false }),
             .list_focus = try service.createKey("listFocus", .{ .boolean = false }),
+            .list_has_selection_or_focus = try service.createKey("listHasSelectionOrFocus", .{ .boolean = false }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
@@ -384,6 +389,7 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.list_focus.set(.{ .boolean = state.list_focused });
+        keys.list_has_selection_or_focus.set(.{ .boolean = state.list_has_selection_or_focus });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"

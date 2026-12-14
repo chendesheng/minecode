@@ -92,7 +92,11 @@ pub const ListWidget = struct {
     /// Restores a selection without scrolling the viewport, like the
     /// selection rewrite a list splice performs upstream.
     pub fn selectOnly(self: *ListWidget, index: ?usize) void {
+        const previous = self.view.selection();
         self.view.selectOnly(index);
+        if (previous != index) {
+            if (self.on_selection) |callback| callback(self.selection_context, index);
+        }
     }
 
     pub fn clearHover(self: *ListWidget) void {

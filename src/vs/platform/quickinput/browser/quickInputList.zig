@@ -177,8 +177,24 @@ pub const QuickPickWidget = struct {
             self.list_focus = null;
         }
         const focus = if (self.list_focus) |*value| value else unreachable;
-        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
         if (self.list_focused) focus.setFocused(true);
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context));
+        const picker = self.active_picker orelse return false;
+        return picker.activeItem() != null;
+    }
+
+    fn notifySelectionChangedIfNeeded(self: *QuickPickWidget, picker: *const QuickPick, had_selection: bool) void {
+        if (had_selection == (picker.activeItem() != null)) return;
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
 
     fn setListFocused(self: *QuickPickWidget, focused: bool) void {
@@ -1036,6 +1052,8 @@ pub const QuickPickWidget = struct {
 
     /// Handles one key. Returns true when the picker consumed it.
     pub fn handleKey(self: *QuickPickWidget, picker: *QuickPick, event: *ui.KeyEvent) bool {
+        const had_selection = picker.activeItem() != null;
+        defer self.notifySelectionChangedIfNeeded(picker, had_selection);
         self.description_hover.hide();
         self.active_picker = picker;
         self.syncInput(picker);
@@ -1176,6 +1194,8 @@ pub const QuickPickWidget = struct {
         picker: *QuickPick,
         event: *ui.MouseEvent,
     ) bool {
+        const had_selection = picker.activeItem() != null;
+        defer self.notifySelectionChangedIfNeeded(picker, had_selection);
         self.active_picker = picker;
         if (!picker.enabled) return true;
         const full = self.layout.content();

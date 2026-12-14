@@ -995,7 +995,36 @@ pub const Picker = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .has_selection = hasListSelection,
         });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.selectedPath() != null;
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.selectedLabel() != null;
+        }
+        return false;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *Picker = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn bindFileListHandle(self: *Picker) void {
+        const list_widget = &self.file.?.tree.tree.view.widget;
+        list_widget.selection_context = self;
+        list_widget.on_selection = onListSelection;
+    }
+
+    fn bindOutlineListHandle(self: *Picker) void {
+        const list_widget = &self.outline.?.tree.tree.view.widget;
+        list_widget.selection_context = self;
+        list_widget.on_selection = onListSelection;
     }
 
     /// Mirrors the tree visibility into the list focus registration so the
@@ -1041,6 +1070,7 @@ pub const Picker = struct {
             self.file = try FilePicker.init(self.allocator, self.file_host);
             self.file.?.setThemeColors(self.theme);
         }
+        self.bindFileListHandle();
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showWorkspace(folders, focus_path);
@@ -1053,6 +1083,7 @@ pub const Picker = struct {
             self.file = try FilePicker.init(self.allocator, self.file_host);
             self.file.?.setThemeColors(self.theme);
         }
+        self.bindFileListHandle();
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showDirectory(directory, focus_path);
@@ -1065,6 +1096,7 @@ pub const Picker = struct {
             self.outline = try OutlinePicker.init(self.allocator, self.outline_host);
             self.outline.?.setThemeColors(self.theme);
         }
+        self.bindOutlineListHandle();
         self.outline.?.anchor = anchor;
         self.outline.?.anchor_y = anchor_y;
         try self.outline.?.show(outline, element);

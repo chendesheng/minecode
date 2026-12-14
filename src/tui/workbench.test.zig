@@ -10886,6 +10886,47 @@ test "Workbench: list commands follow last focused list without a render or acti
     try std.testing.expect(wb.lists.lastFocusedList() == null);
 }
 
+test "Workbench: listHasSelectionOrFocus follows list selection and focus events" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "list-selection.txt", "alpha");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const keys = (try wb.ensureContextKeys()).interface();
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+
+    // A focused list with no selection still satisfies the focus half of
+    // upstream's `selection.length > 0 || focus.length > 0`.
+    explorer.tree.setSelectionElement(null);
+    try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+    wb.focusEditor();
+    try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+
+    wb.focusSidebar();
+    try wb.commands.execute("list.focusLast");
+    try std.testing.expect(explorer.selectedNode() != null);
+    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+    wb.focusEditor();
+    try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+
+    // A selection change notifies the registered list and updates the
+    // context key without waiting for focus movement or a render pass.
+    explorer.tree.setSelectionElement(null);
+    try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+}
+
 test "Workbench: panel positions, alignment and orthogonal sash sizes follow Layout" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

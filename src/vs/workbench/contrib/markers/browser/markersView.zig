@@ -138,7 +138,17 @@ pub const MarkersView = struct {
             self.list_focus = null;
         }
         const focus = if (self.list_focus) |*value| value else unreachable;
-        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        return self.selectedMarker() != null;
     }
 
     pub fn setListFocused(self: *MarkersView, focused: bool) void {
@@ -206,7 +216,7 @@ pub const MarkersView = struct {
         try self.rebuildRows();
         self.restoreSelection(fingerprint);
         self.clampSelection();
-        try self.on_did_change.fire({});
+        self.notifyChanged();
     }
 
     fn rebuildRows(self: *MarkersView) !void {
@@ -241,6 +251,11 @@ pub const MarkersView = struct {
                 });
             }
         }
+    }
+
+    fn notifyChanged(self: *MarkersView) void {
+        self.on_did_change.fire({}) catch {};
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
 
     fn captureSelection(self: *MarkersView) ?Fingerprint {
@@ -343,7 +358,7 @@ pub const MarkersView = struct {
         const next = offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
         if (next == self.selection) return false;
         self.selection = next;
-        self.on_did_change.fire({}) catch {};
+        self.notifyChanged();
         return true;
     }
 
@@ -351,7 +366,7 @@ pub const MarkersView = struct {
         if (index >= self.marker_rows.items.len) return false;
         if (index == self.selection) return false;
         self.selection = index;
-        self.on_did_change.fire({}) catch {};
+        self.notifyChanged();
         return true;
     }
 

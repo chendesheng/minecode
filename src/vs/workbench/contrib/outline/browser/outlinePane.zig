@@ -200,10 +200,14 @@ pub const OutlinePane = struct {
     }
 
     pub fn registerList(self: *OutlinePane, service: *list_service.ListService) !void {
+        const list = &self.tree.tree.view.widget;
+        list.selection_context = self;
+        list.on_selection = onListSelection;
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .has_selection = hasListSelection,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -212,6 +216,16 @@ pub const OutlinePane = struct {
                 .select_index = typeNavigationSelect,
             },
         });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        return self.tree.tree.selection() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
 
     fn typeNavigationCount(context: *anyopaque) usize {

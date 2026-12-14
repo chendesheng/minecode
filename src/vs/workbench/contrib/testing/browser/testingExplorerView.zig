@@ -81,6 +81,8 @@ pub const TestingExplorerView = struct {
         }
         self.tree.view.setActivateHandler(self, activate);
         self.tree.setDomRenderer(testingExplorerDomRenderer(self));
+        self.tree.view.widget.selection_context = self;
+        self.tree.view.widget.on_selection = onListSelection;
         self.collection_listener = try service.collection.on_did_change.listenSignal(self, collectionChanged);
         errdefer self.collection_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
@@ -135,7 +137,22 @@ pub const TestingExplorerView = struct {
     }
 
     pub fn registerList(self: *TestingExplorerView, service: *list_service.ListService) !void {
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        return self.tree.selection() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {

@@ -163,11 +163,28 @@ pub const MultiDiffEditorFileList = struct {
         }
         tree.setActivateHandler(self, onActivate);
         self.tree.setDomRenderer(self.fileListDomRenderer());
+        self.tree.view.widget.selection_context = self;
+        self.tree.view.widget.on_selection = onListSelection;
         self.layout_listener = try widget.on_did_change_layout.listenDisposable(self, onLayout);
         if (workspace) |service| self.workspace_listener = try service.on_did_add_folder.listenDisposable(self, onWorkspaceFolder);
-        if (lists) |service| try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        if (lists) |service| try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
         try self.setModel(widget.getViewModel());
         return self;
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.tree.selectionElement() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
     fn detachListeners(self: *Self) void {
         if (self.model_listener) |listener| listener.destroy();

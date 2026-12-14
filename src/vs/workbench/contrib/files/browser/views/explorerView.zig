@@ -337,10 +337,14 @@ pub const Sidebar = struct {
 
     pub fn registerList(self: *Sidebar, service: *list_service.ListService, editors: *const IEditorService) !void {
         self.list_editors = editors;
+        const list_widget = &self.tree.tree.view.widget;
+        list_widget.selection_context = self;
+        list_widget.on_selection = onListSelection;
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .has_selection = hasListSelection,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -349,6 +353,16 @@ pub const Sidebar = struct {
                 .select_index = typeNavigationSelect,
             },
         });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.tree.selectionElement() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
 
     fn typeNavigationCount(context: *anyopaque) usize {

@@ -620,6 +620,7 @@ pub const SCMViewPane = struct {
         }
         self.activeChanged();
         self.restoreSelection(previous);
+        self.notifySelectionChanged();
         self.clampScroll();
     }
 
@@ -1143,6 +1144,7 @@ pub const SCMViewPane = struct {
             self.selection = if (delta >= 0) 0 else self.rows.items.len - 1;
         }
         self.ensureSelectionVisible();
+        self.notifySelectionChanged();
         return true;
     }
 
@@ -1150,6 +1152,7 @@ pub const SCMViewPane = struct {
         if (self.rows.items.len == 0) return false;
         self.selection = 0;
         self.ensureSelectionVisible();
+        self.notifySelectionChanged();
         return true;
     }
 
@@ -1157,7 +1160,12 @@ pub const SCMViewPane = struct {
         if (self.rows.items.len == 0) return false;
         self.selection = self.rows.items.len - 1;
         self.ensureSelectionVisible();
+        self.notifySelectionChanged();
         return true;
+    }
+
+    fn notifySelectionChanged(self: *SCMViewPane) void {
+        self.list_focus.notifySelectionChanged();
     }
 
     fn ensureSelectionVisible(self: *SCMViewPane) void {
@@ -1222,7 +1230,17 @@ pub const SCMViewPane = struct {
     // ------------------------------------------------------------------
 
     pub fn registerList(self: *SCMViewPane, service: *list_service.ListService) !void {
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        return self.selectedRowIndex() != null;
     }
 
     pub fn setPaneFocused(self: *SCMViewPane, focused: bool) void {
@@ -1352,6 +1370,7 @@ pub const SCMViewPane = struct {
             if (self.rows.items[parent].depth < row.depth) {
                 self.selection = parent;
                 self.ensureSelectionVisible();
+                self.notifySelectionChanged();
                 return true;
             }
         }
@@ -1369,6 +1388,7 @@ pub const SCMViewPane = struct {
         if (index + 1 < self.rows.items.len and self.rows.items[index + 1].depth > row.depth) {
             self.selection = index + 1;
             self.ensureSelectionVisible();
+            self.notifySelectionChanged();
             return true;
         }
         return false;
@@ -1434,6 +1454,7 @@ pub const SCMViewPane = struct {
                 const row_index = self.resourceRowAt(row) orelse {
                     const changed = self.selection != null;
                     self.selection = null;
+                    if (changed) self.notifySelectionChanged();
                     return changed;
                 };
                 if (self.groupActionColumn(row_index, list_width)) |start| {
@@ -1445,12 +1466,14 @@ pub const SCMViewPane = struct {
                 if (self.inlineActions(row_index, list_width).hit(col)) |action| {
                     if (resolveResource(&self.rows.items[row_index])) |resource| {
                         self.selection = row_index;
+                        self.notifySelectionChanged();
                         defer self.focusSelection();
                         if (self.host.resource_action) |run| try run(self.host.context, action, resource);
                         return true;
                     }
                 }
                 self.selection = row_index;
+                self.notifySelectionChanged();
                 defer self.focusSelection();
                 const resource_row = self.rows.items[row_index];
                 if (resource_row.collapsible) {

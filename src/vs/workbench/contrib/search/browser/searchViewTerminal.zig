@@ -428,7 +428,25 @@ pub const SearchView = struct {
     }
 
     pub fn registerList(self: *SearchView, service: *list_service.ListService) !void {
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        const list = &self.tree.tree.view.widget;
+        list.selection_context = self;
+        list.on_selection = onListSelection;
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return self.selectedRow() != null;
+    }
+
+    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *SearchView = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
@@ -867,8 +885,8 @@ pub const SearchView = struct {
     }
 
     fn syncTreeSelection(self: *SearchView) void {
-        const list_view = &self.tree.tree.view.widget.view;
-        list_view.selectOnly(if (self.rows.items.len == 0)
+        const list = &self.tree.tree.view.widget;
+        list.selectOnly(if (self.rows.items.len == 0)
             null
         else
             @min(self.selected, self.rows.items.len - 1));

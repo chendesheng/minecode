@@ -825,6 +825,7 @@ pub const SCMHistoryViewPane = struct {
         self.refresh(.reload) catch {};
         self.selection = 0;
         self.scroll = 0;
+        self.notifySelectionChanged();
     }
 
     fn resolveFilter(
@@ -1036,12 +1037,18 @@ pub const SCMHistoryViewPane = struct {
         if (self.rows.items.len == 0) {
             self.selection = 0;
             self.scroll = 0;
+            self.notifySelectionChanged();
             return;
         }
         if (self.selection >= self.rows.items.len) self.selection = self.rows.items.len - 1;
         // Upstream tree.updateChildren updates scroll dimensions without
         // revealing the selection. Wheel scrolling can leave it offscreen.
         self.clampScroll();
+        self.notifySelectionChanged();
+    }
+
+    fn notifySelectionChanged(self: *SCMHistoryViewPane) void {
+        self.list_focus.notifySelectionChanged();
     }
 
     fn ensureSelectionVisible(self: *SCMHistoryViewPane) void {
@@ -1105,6 +1112,7 @@ pub const SCMHistoryViewPane = struct {
             self.selection = index;
             self.ensureSelectionVisible();
             self.revision += 1;
+            self.notifySelectionChanged();
             return;
         }
         self.load_more = .{ .cursor = revision };
@@ -1114,6 +1122,7 @@ pub const SCMHistoryViewPane = struct {
             self.selection = index;
             self.ensureSelectionVisible();
             self.revision += 1;
+            self.notifySelectionChanged();
             return;
         }
     }
@@ -1137,7 +1146,17 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn registerList(self: *SCMHistoryViewPane, service: *list_service.ListService) !void {
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .has_selection = hasListSelection,
+        });
+    }
+
+    fn hasListSelection(context: *anyopaque) bool {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        return self.selection_active and self.rows.items.len > 0;
     }
 
     pub fn setPaneFocused(self: *SCMHistoryViewPane, focused: bool) void {
@@ -1206,6 +1225,7 @@ pub const SCMHistoryViewPane = struct {
                 if (ch == ' ') {
                     self.selection_active = true;
                     try self.toggleSelected();
+                    self.notifySelectionChanged();
                     return true;
                 }
                 if (ch == 'r' or ch == 'R') {
@@ -1219,6 +1239,7 @@ pub const SCMHistoryViewPane = struct {
         self.selection_active = true;
         self.ensureSelectionVisible();
         self.revision += 1;
+        self.notifySelectionChanged();
         return true;
     }
 
@@ -1227,18 +1248,21 @@ pub const SCMHistoryViewPane = struct {
         self.selection = offsetClamped(self.selection, delta, self.rows.items.len - 1);
         self.ensureSelectionVisible();
         self.revision += 1;
+        self.notifySelectionChanged();
     }
 
     fn selectFirst(self: *SCMHistoryViewPane) void {
         self.selection = 0;
         self.ensureSelectionVisible();
         self.revision += 1;
+        self.notifySelectionChanged();
     }
 
     fn selectLast(self: *SCMHistoryViewPane) void {
         if (self.rows.items.len > 0) self.selection = self.rows.items.len - 1;
         self.ensureSelectionVisible();
         self.revision += 1;
+        self.notifySelectionChanged();
     }
 
     pub fn handleMouse(self: *SCMHistoryViewPane, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
@@ -1306,6 +1330,7 @@ pub const SCMHistoryViewPane = struct {
             self.selection_active = true;
             self.selection = row_index;
             self.revision += 1;
+            self.notifySelectionChanged();
             if (std.meta.activeTag(self.rows.items[row_index]) == .change) {
                 const change = self.rows.items[row_index].change;
                 try self.host.open_change(self.host.context, &self.view_models[change.vm].history_item, change.change);

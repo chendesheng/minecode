@@ -581,6 +581,7 @@ pub const TerminalWorkbench = struct {
     focus_hints: ?hint_overlay.Overlay = null,
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
     list_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
+    list_selection_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
@@ -716,6 +717,7 @@ pub const TerminalWorkbench = struct {
         self.terminal_focus_subscription = null;
         self.focus_subscriptions = .{ null, null, null, null, null };
         self.list_focus_subscription = null;
+        self.list_selection_subscription = null;
         self.activity_bar_subscription = null;
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
@@ -1880,6 +1882,7 @@ pub const TerminalWorkbench = struct {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
+        self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
         try self.terminal_tabbed_view.attachList(&self.lists);
         self.list_search = .{};
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
@@ -2136,6 +2139,8 @@ pub const TerminalWorkbench = struct {
         self.deinitBulkEditPreview();
         if (self.list_focus_subscription) |subscription| subscription.dispose();
         self.list_focus_subscription = null;
+        if (self.list_selection_subscription) |subscription| subscription.dispose();
+        self.list_selection_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
         // Unregister before the panel and Problems views are disposed: later
@@ -5597,6 +5602,7 @@ pub const TerminalWorkbench = struct {
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
             .list_focused = if (self.lists.lastFocusedList()) |widget| widget.focus.focused else false,
+            .list_has_selection_or_focus = self.lists.hasSelectionOrFocus(),
             .list_search_active = self.list_search.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
@@ -6199,6 +6205,10 @@ pub const TerminalWorkbench = struct {
         self.updatePartFocus() catch {};
     }
 
+    fn onListSelectionChanged(self: *TerminalWorkbench) !void {
+        self.updateContextKeys();
+    }
+
     fn onActivityBarChanged(self: *TerminalWorkbench) !void {
         // Registering a view can change the active container without moving
         // DOM focus. Only an explicit focus request should focus the editor.
@@ -6775,6 +6785,7 @@ fn problemsOpenEditor(context: *anyopaque, marker: *const markers_mod.Marker, pr
 fn problemsSelectionChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateProblemsHighlight();
+    self.updateContextKeys();
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {
