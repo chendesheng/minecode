@@ -70,6 +70,12 @@ pub const View = struct {
     is_focused: bool = false,
     handler: ViewEventHandler = .{},
     should_render: bool = true,
+    /// Upstream `_scheduleRender` clears its animation-frame token as soon as
+    /// `prepareRenderText` returns. An event raised by the render stages after
+    /// that point must therefore schedule another frame instead of being
+    /// cleared by the current frame's `onDidRender`.
+    event_epoch: u64 = 0,
+    render_epoch: u64 = 0,
 
     pub fn init(self: *View, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
@@ -353,8 +359,9 @@ pub const View = struct {
     /// Port of upstream `View.handleEvents`: dispatch the events to the view
     /// handler and mark the view dirty so the host schedules a render.
     pub fn handleEvents(self: *View, events: []const ViewEvent) void {
+        // Every upstream `View` handler schedules a render in `handleEvents`;
+        // the callback table below mirrors that for every event type.
         self.handler.handleEvents(events);
-        self.should_render = true;
     }
 
     /// Port of upstream `ViewEventHandler.shouldRender`.
@@ -364,11 +371,12 @@ pub const View = struct {
 
     pub fn forceRender(self: *View) void {
         self.should_render = true;
+        self.event_epoch +%= 1;
     }
 
     /// Called by the host after a frame has been presented.
     pub fn onDidRender(self: *View) void {
-        self.should_render = false;
+        self.should_render = self.event_epoch != self.render_epoch;
     }
 
     /// Upstream coordinated-rendering stage 1: notify every dirty part before
@@ -378,6 +386,9 @@ pub const View = struct {
         for (self.view_parts.items) |part| {
             if (part.handler.shouldRender()) part.onBeforeRender(viewport);
         }
+        // This is where upstream's scheduled-render token is released; later
+        // events in the same frame see no pending frame and request another.
+        self.render_epoch = self.event_epoch;
     }
 
     /// Upstream coordinated-rendering stage 2: render the text lines and
@@ -428,17 +439,23 @@ pub const View = struct {
     /// port uses the callback table and marks the view dirty on every event.
     fn handlerCallbacks() view_event_handler.EventHandlerCallbacks {
         return .{
+            .onCompositionStart = markDirtyCompositionStart,
+            .onCompositionEnd = markDirtyCompositionEnd,
             .onConfigurationChanged = markDirtyConfiguration,
             .onCursorStateChanged = markDirtyCursor,
             .onDecorationsChanged = markDirtyDecorations,
             .onFlushed = markDirtyFlushed,
             .onFocusChanged = markDirtyFocus,
+            .onLanguageConfigurationChanged = markDirtyLanguageConfiguration,
+            .onLineMappingChanged = markDirtyLineMapping,
             .onLinesChanged = markDirtyLines,
             .onLinesDeleted = markDirtyLinesDeleted,
             .onLinesInserted = markDirtyLinesInserted,
+            .onRevealRangeRequest = markDirtyRevealRange,
             .onScrollChanged = markDirtyScroll,
             .onThemeChanged = markDirtyTheme,
             .onTokensChanged = markDirtyTokens,
+            .onTokensColorsChanged = markDirtyTokensColors,
             .onZonesChanged = markDirtyZones,
         };
     }
@@ -446,9 +463,18 @@ pub const View = struct {
     fn markDirty(context: *anyopaque) *View {
         const view: *View = @ptrCast(@alignCast(context));
         view.should_render = true;
+        view.event_epoch +%= 1;
         return view;
     }
 
+    fn markDirtyCompositionStart(context: *anyopaque, _: *const view_events.ViewCompositionStartEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
+    fn markDirtyCompositionEnd(context: *anyopaque, _: *const view_events.ViewCompositionEndEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
     fn markDirtyConfiguration(context: *anyopaque, _: *const view_events.ViewConfigurationChangedEvent) bool {
         _ = markDirty(context);
         return false;
@@ -470,6 +496,14 @@ pub const View = struct {
         view.is_focused = event.isFocused;
         return false;
     }
+    fn markDirtyLanguageConfiguration(context: *anyopaque, _: *const view_events.ViewLanguageConfigurationEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
+    fn markDirtyLineMapping(context: *anyopaque, _: *const view_events.ViewLineMappingChangedEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
     fn markDirtyLines(context: *anyopaque, _: *const view_events.ViewLinesChangedEvent) bool {
         _ = markDirty(context);
         return false;
@@ -479,6 +513,10 @@ pub const View = struct {
         return false;
     }
     fn markDirtyLinesInserted(context: *anyopaque, _: *const view_events.ViewLinesInsertedEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
+    fn markDirtyRevealRange(context: *anyopaque, _: *const view_events.ViewRevealRangeRequestEvent) bool {
         _ = markDirty(context);
         return false;
     }
@@ -492,6 +530,10 @@ pub const View = struct {
         return false;
     }
     fn markDirtyTokens(context: *anyopaque, _: *const view_events.ViewTokensChangedEvent) bool {
+        _ = markDirty(context);
+        return false;
+    }
+    fn markDirtyTokensColors(context: *anyopaque, _: *const view_events.ViewTokensColorsChangedEvent) bool {
         _ = markDirty(context);
         return false;
     }
@@ -763,4 +805,42 @@ test "view is a view event handler and schedules render on events" {
     });
     try testing.expect(view.shouldRender());
     try testing.expect(view.hasFocus());
+}
+
+test "view keeps an event raised during rendering for the next frame" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, "x");
+    defer fixture.deinit();
+
+    var view: View = undefined;
+    view.init(allocator, &fixture.context);
+    defer view.deinit();
+
+    var sb = try StringBuilder.init(allocator, 16);
+    defer sb.deinit();
+    view.prepareRenderText(&fixture.viewport);
+    try view.renderTextLines(&fixture.viewport, &sb);
+    // A render stage may emit a view event after upstream has released the
+    // current frame's scheduling token (for example a deferred horizontal
+    // reveal changing the scroll position). The current frame's onDidRender
+    // must not discard that request.
+    // This is the handler the view-model dispatcher calls. Composition events
+    // have no View state to update, but upstream `View.handleEvents` still
+    // schedules a render for them.
+    view.handler.handleEvents(&[_]ViewEvent{
+        .{ .ViewCompositionStart = .{} },
+    });
+    view.prepareRender(&fixture.viewport);
+    view.renderParts(&fixture.viewport);
+    view.onDidRender();
+    try testing.expect(view.shouldRender());
+
+    // The next frame consumes the request and clears the token normally.
+    view.prepareRenderText(&fixture.viewport);
+    try view.renderTextLines(&fixture.viewport, &sb);
+    view.prepareRender(&fixture.viewport);
+    view.renderParts(&fixture.viewport);
+    view.onDidRender();
+    try testing.expect(!view.shouldRender());
 }

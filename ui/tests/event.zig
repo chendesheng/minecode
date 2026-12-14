@@ -1645,8 +1645,27 @@ test "mouse capture targets an element across viewport boundaries and releases o
     const child = try root.appendChild(try doc.createElement(.div));
     _ = child.retain();
     defer child.release();
+    const drop_target = try root.appendChild(try doc.createElement(.div));
+    try drop_target.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 2 },
+        .top = .{ .cells = 1 },
+        .width = .{ .cells = 5 },
+        .height = .{ .cells = 2 },
+    });
     try child.setPointerCapture();
     try std.testing.expect(child.hasPointerCapture());
+    // Capture retargets the mouse event, not hit testing. A listener can still
+    // find the drop target under the pointer and motion outside the viewport
+    // must not change that.
+    try std.testing.expectEqual(drop_target, (try window.elementFromPoint(3, 2)).?);
+    var captured: MouseEvent = .{ .kind = .move, .x = 3, .y = 2 };
+    _ = try window.dispatchMouseAt(&captured);
+    try std.testing.expect(captured.target == child);
+    try std.testing.expectEqual(drop_target, (try window.elementFromPoint(3, 2)).?);
+    try window.paintFrame();
+    try std.testing.expect(child.hasPointerCapture());
+    try std.testing.expectEqual(drop_target, (try window.elementFromPoint(3, 2)).?);
     root.releasePointerCapture();
     var move: MouseEvent = .{ .kind = .move, .x = 200, .y = 30 };
     _ = try window.dispatchMouseAt(&move);

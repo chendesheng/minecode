@@ -2163,6 +2163,9 @@ test "View: deferred horizontal reveal waits for rendering and cancels on extern
     try std.testing.expectEqual(@as(usize, 0), editor.scrollLeft());
     try view.refresh();
     try std.testing.expect(editor.scrollLeft() > 0);
+    // The deferred reveal scrolls after the lines rendered, like upstream's
+    // render-stage event scheduling another animation frame.
+    try std.testing.expect(view.needsRender());
     var second = event;
     second.ViewRevealRangeRequest.range = Range.init(1, 1, 1, 1);
     editor.emitViewEvent(second);
