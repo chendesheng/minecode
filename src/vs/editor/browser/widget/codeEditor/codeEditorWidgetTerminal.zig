@@ -350,6 +350,7 @@ pub const Editor = struct {
     markers_navigation_visible: bool = false,
     find_widget_visible: bool = false,
     reference_search_visible: bool = false,
+    linked_editing_visible: bool = false,
     selection_has_diagnostics: bool = false,
     in_reference_search_editor: bool = false,
     snippet_state: SnippetState = .{},
@@ -441,6 +442,7 @@ pub const Editor = struct {
     on_did_paste: Emitter(@import("../../editorBrowser.zig").IPasteEvent),
     on_did_change_paste_drop_boundary: Emitter(void),
     on_did_change_marker_service: Emitter(void),
+    on_did_change_linked_editing: Emitter(bool),
     on_did_change_selection_diagnostics: Emitter(bool),
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
     on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
@@ -736,6 +738,7 @@ pub const Editor = struct {
             .on_did_paste = .init(allocator),
             .on_did_change_paste_drop_boundary = .init(allocator),
             .on_did_change_marker_service = .init(allocator),
+            .on_did_change_linked_editing = .init(allocator),
             .on_did_change_selection_diagnostics = .init(allocator),
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
@@ -810,6 +813,7 @@ pub const Editor = struct {
             if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = target.snippet_state.has_next_tabstop };
             if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
             if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
+            if (std.mem.eql(u8, key, "LinkedEditingInputVisible")) return .{ .boolean = target.linked_editing_visible };
             if (std.mem.eql(u8, key, "editorSelectionHasDiagnostics")) return .{ .boolean = target.selection_has_diagnostics };
             if (std.mem.eql(u8, key, "inReferenceSearchEditor") and target.in_reference_search_editor) return .{ .boolean = true };
             if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = target.in_diff_editor };
@@ -1778,6 +1782,7 @@ pub const Editor = struct {
         self.on_did_paste.deinit();
         self.on_did_change_paste_drop_boundary.deinit();
         self.on_did_change_marker_service.deinit();
+        self.on_did_change_linked_editing.deinit();
         self.on_did_change_selection_diagnostics.deinit();
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();
@@ -4849,6 +4854,18 @@ pub const Editor = struct {
         self.closeTypingGroup();
         var command = ReplaceCommandCommand.init(range, text, false);
         try self.executeCommands(&[_]?ICommand{command.interface()});
+    }
+
+    /// CodeEditorWidget.executeEdits without a cursor state computer. The
+    /// model event recovers the selection from markers, including shifts from
+    /// edits before the cursor. A single terminal view normally has no markers.
+    pub fn executeEdits(self: *Editor, edits: []const TextEdit) !void {
+        if (self.read_only) return self.readOnlyEdit();
+        if (!self.hasModel() or edits.len == 0) return;
+        const was_tracking = self.cursor_tracking;
+        self.startTrackingCursorSelections();
+        defer if (!was_tracking) self.stopTrackingCursorSelections();
+        try self.pushTextEdits(edits, .{ .undo_stop_before = false });
     }
 
     fn pushTextEdits(self: *Editor, edits: []const TextEdit, options: TextEditApplyOptions) !void {

@@ -5,6 +5,7 @@
 //! benchmarks that still need one monolithic test binary.
 
 comptime {
+    _ = @import("./vs/editor/contrib/linkedEditing/test/browser/linkedEditing.test.zig");
     _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");
     _ = @import("./vs/editor/test/browser/defaultKeybindings.test.zig");
     _ = @import("./vs/editor/test/common/services/modelService.test.zig");

@@ -827,6 +827,7 @@ pub const DecorationKind = enum {
     find_scope,
     bracket_match,
     hover_highlight,
+    linked_editing,
     definition_link,
     selection_highlight,
     word_highlight_text,

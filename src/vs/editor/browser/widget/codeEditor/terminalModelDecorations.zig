@@ -32,6 +32,11 @@ const find_scope_options = makeDecorationOptions("findScope", null, null, 0, nul
 const bracket_options = makeDecorationOptions("bracket-match", .Right, overview_bracket_color, 0, "editorOverviewRuler.bracketMatchForeground");
 const bracket_inline_options = makeDecorationOptions("bracket-match", null, null, 0, null);
 const definition_options = scoped(makeDecorationOptions("goto-definition-link", null, null, 0, null));
+const linked_options = blk: {
+    var options = scoped(makeDecorationOptions("linked-editing-decoration", null, null, 0, null));
+    options.stickiness = .AlwaysGrowsWhenTypingAtEdges;
+    break :blk options;
+};
 const selection_options = scoped(makeDecorationOptions("selectionHighlight", .Center, overview_word_color, 0, "editorOverviewRuler.selectionHighlightForeground"));
 const selection_inline_options = scoped(makeDecorationOptions("selectionHighlight", null, null, 0, null));
 const word_text_options = makeDecorationOptions("wordHighlightText", .Center, overview_word_color, 0, "editorOverviewRuler.wordHighlightTextForeground");
@@ -71,6 +76,7 @@ pub fn decorationOptions(kind: editorBrowser.DecorationKind, show_in_overview: b
         .find_scope => &find_scope_options,
         .bracket_match => if (show_in_overview) &bracket_options else &bracket_inline_options,
         .hover_highlight => &hover_options,
+        .linked_editing => &linked_options,
         .definition_link => &definition_options,
         .selection_highlight => if (show_in_overview) &selection_options else &selection_inline_options,
         .word_highlight_text => &word_text_options,

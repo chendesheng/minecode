@@ -2271,6 +2271,7 @@ pub const View = struct {
         // survives a highlight.
         if (part.decoration_class) |classes| {
             applyBracketHighlightPaint(&value, classes, self);
+            @import("../../contrib/linkedEditing/browser/linkedEditing_css.zig").applyPaint(&value, classes, self.theme_colors, editor_theme.resolveBackground(self.theme_colors));
             @import("../../contrib/inlayHints/browser/inlayHintsContribution.zig").applyPaint(&value, classes, @import("../../contrib/inlayHints/browser/inlayHintsContribution.zig").resolveTheme(self.themeColors()));
         }
         // `viewLines.css` gives `mtkw` its own color with `!important`: uniform

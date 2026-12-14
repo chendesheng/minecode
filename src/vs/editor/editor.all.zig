@@ -83,6 +83,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/placeholderText/browser/placeholderTextContribution.zig").PlaceholderTextContribution, .eager);
     try editor.registerEditorContribution(@import("contrib/middleScroll/browser/middleScrollController.zig").MiddleScrollController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/dnd/browser/dnd.zig").DragAndDropController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/linkedEditing/browser/linkedEditing.zig").LinkedEditingContribution, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/floatingMenu/browser/floatingMenu.zig").FloatingEditorToolbar, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/sectionHeaders/browser/sectionHeaders.zig").SectionHeaderDetector, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").UnicodeHighlighter, .after_first_render);
@@ -260,7 +261,9 @@ pub fn registerActions(registrar: ActionRegistrar) !void {
     for (@import("contrib/indentation/browser/indentation.zig").reindent_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/folding/browser/folding.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (sticky_actions.editor_actions) |action| try registrar.registerEditorAction(action);
+    try registrar.registerAction(@import("contrib/linkedEditing/browser/linkedEditing.zig").execute_provider_action);
     for (@import("contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").editor_actions) |action| try registrar.registerAction(action);
+    for (@import("contrib/linkedEditing/browser/linkedEditing.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/anchorSelect/browser/anchorSelect.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     try registrar.registerEditorAction(@import("contrib/codelens/browser/codelensController.zig").show_lenses_action);
     try registrar.registerAction(@import("contrib/codelens/browser/codelens.zig").execute_provider_action);

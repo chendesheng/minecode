@@ -103,6 +103,7 @@ const WindowContextKeys = struct {
     markers_navigation_visible: contextkeys.IContextKey,
     find_widget_visible: contextkeys.IContextKey,
     reference_search_visible: contextkeys.IContextKey,
+    linked_editing_visible: contextkeys.IContextKey,
     selection_has_diagnostics: contextkeys.IContextKey,
     in_reference_search_editor: contextkeys.IContextKey,
     in_snippet_mode: contextkeys.IContextKey,
@@ -181,6 +182,7 @@ const WindowContextKeys = struct {
             .markers_navigation_visible = try service.createKey("markersNavigationVisible", .{ .boolean = false }),
             .find_widget_visible = try service.createKey("findWidgetVisible", .{ .boolean = false }),
             .reference_search_visible = try service.createKey("referenceSearchVisible", .{ .boolean = false }),
+            .linked_editing_visible = try service.createKey("LinkedEditingInputVisible", .{ .boolean = false }),
             .selection_has_diagnostics = try service.createKey("editorSelectionHasDiagnostics", .{ .boolean = false }),
             .in_reference_search_editor = try service.createKey("inReferenceSearchEditor", .{ .boolean = false }),
             .in_snippet_mode = try service.createKey("inSnippetMode", .{ .boolean = false }),
@@ -246,6 +248,7 @@ pub const WorkbenchContextKeysHandler = struct {
     markers_navigation_listener: ?usize = null,
     find_widget_listener: ?usize = null,
     reference_search_listener: ?usize = null,
+    linked_editing_listener: ?usize = null,
     diagnostics_listener: ?usize = null,
     snippet_state_listener: ?usize = null,
     inline_message_listener: ?usize = null,
@@ -420,6 +423,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer active.on_did_change_hover_state.unlisten(self.hover_state_listener.?);
         self.reference_search_listener = try active.on_did_change_reference_search_visible.listen(self, onReferenceSearchChanged);
         errdefer active.on_did_change_reference_search_visible.unlisten(self.reference_search_listener.?);
+        self.linked_editing_listener = try active.on_did_change_linked_editing.listen(self, onLinkedEditingChanged);
+        errdefer active.on_did_change_linked_editing.unlisten(self.linked_editing_listener.?);
         self.diagnostics_listener = try active.on_did_change_selection_diagnostics.listen(self, onDiagnosticsChanged);
         errdefer active.on_did_change_selection_diagnostics.unlisten(self.diagnostics_listener.?);
         self.find_widget_listener = try active.on_did_change_find_widget_visible.listen(self, onFindWidgetChanged);
@@ -445,6 +450,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.window_keys.markers_navigation_visible.set(.{ .boolean = active.markers_navigation_visible });
         self.window_keys.find_widget_visible.set(.{ .boolean = active.find_widget_visible });
         self.window_keys.reference_search_visible.set(.{ .boolean = active.reference_search_visible });
+        self.window_keys.linked_editing_visible.set(.{ .boolean = active.linked_editing_visible });
         self.window_keys.selection_has_diagnostics.set(.{ .boolean = active.selection_has_diagnostics });
         self.window_keys.in_reference_search_editor.set(.{ .boolean = active.in_reference_search_editor });
         self.updateSnippetState(active.snippet_state);
@@ -478,10 +484,13 @@ pub const WorkbenchContextKeysHandler = struct {
         self.find_widget_listener = null;
         self.window_keys.find_widget_visible.set(.{ .boolean = false });
         if (self.reference_search_listener) |listener| editor.on_did_change_reference_search_visible.unlisten(listener);
+        if (self.linked_editing_listener) |listener| editor.on_did_change_linked_editing.unlisten(listener);
         if (self.diagnostics_listener) |listener| editor.on_did_change_selection_diagnostics.unlisten(listener);
         self.reference_search_listener = null;
+        self.linked_editing_listener = null;
         self.diagnostics_listener = null;
         self.window_keys.reference_search_visible.set(.{ .boolean = false });
+        self.window_keys.linked_editing_visible.set(.{ .boolean = false });
         self.window_keys.selection_has_diagnostics.set(.{ .boolean = false });
         self.window_keys.in_reference_search_editor.set(.{ .boolean = false });
         if (self.snippet_state_listener) |listener| editor.on_did_change_snippet_state.unlisten(listener);
@@ -583,6 +592,9 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updateSnippetState(state);
     }
 
+    fn onLinkedEditingChanged(value: bool, self: *@This()) !void {
+        self.window_keys.linked_editing_visible.set(.{ .boolean = value });
+    }
     fn onDiagnosticsChanged(value: bool, self: *@This()) !void {
         self.window_keys.selection_has_diagnostics.set(.{ .boolean = value });
     }

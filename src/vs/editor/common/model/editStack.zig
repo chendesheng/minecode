@@ -624,10 +624,10 @@ pub const SingleModelEditStackElement = struct {
 
     pub fn open(self: *SingleModelEditStackElement) !void {
         switch (self._data) {
-            .serialized => |data| {
+            .serialized => |*data| {
                 const allocator = self.allocator;
                 const unserialized = try SingleModelEditStackDataUnserialized.deserialize(allocator, data.items);
-                data.deinit();
+                data.deinit(allocator);
                 self._data = .{ .unserialized = unserialized };
             },
             .unserialized => {},
