@@ -184,9 +184,16 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
         .icon = .{},
     };
     widget.revealLast();
+    try std.testing.expect(widget.pending_reveal != null);
+    try std.testing.expectEqual(@as(usize, 2), widget.pending_reveal.?.index);
+    try std.testing.expect(!widget.pending_reveal.?.minimal);
     widget.reveal(0);
+    try std.testing.expectEqual(@as(usize, 0), widget.pending_reveal.?.index);
+    try std.testing.expect(!widget.pending_reveal.?.minimal);
     widget.setFocused(2); // cancels the previous deferred reveal
+    try std.testing.expect(widget.pending_reveal.?.minimal);
     try widget.drawDom(doc, root, 0, 12, style, true);
+    try std.testing.expect(widget.pending_reveal == null);
     try surface.paintFrame();
     try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
     const heading_start = widget.hitStart(2).?;
