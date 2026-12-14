@@ -5559,7 +5559,9 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindContextKeys(service.interface());
         try self.action_widget_service.bindContextKeys(service.interface());
         if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
-        try self.testing_contribution.bindContextKeys(service.interface());
+        try self.testing_service.bindContextKeys(service.interface());
+        errdefer self.testing_service.disposeContextKeys();
+        try self.testing_service.results.bindContextKeys(service.interface());
         self.context_keys = service;
         self.workbench_context_bound = true;
         self.commands.context_keys = service.interface();

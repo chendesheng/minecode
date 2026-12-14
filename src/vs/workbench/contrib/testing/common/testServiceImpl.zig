@@ -16,6 +16,26 @@ const cancellation = @import("../../../../base/common/cancellation.zig");
 const Value = types.Value;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const platformObservable = @import("../../../../platform/observable/common/platformObservableUtils.zig");
+
+const CapabilityContext = struct {
+    service: *TestService,
+    mask: i64,
+    fn compute(self: @This(), reader: *@import("../../../../base/common/observableInternal/base.zig").IReader) anyerror!keys.ContextKeyValue {
+        const observable = try self.service.controllerCapabilitiesObservable();
+        return .{ .boolean = (reader.read(i64, observable) & self.mask) != 0 };
+    }
+};
+
+const ProviderCountContext = struct {
+    service: *TestService,
+    fn compute(self: @This(), reader: *@import("../../../../base/common/observableInternal/base.zig").IReader) anyerror!keys.ContextKeyValue {
+        const observable = try self.service.controllerCountObservable();
+        return .{ .number = @floatFromInt(reader.read(usize, observable)) };
+    }
+};
+
 pub const TestService = struct {
     allocator: Allocator,
     collection: Collection,
@@ -35,6 +55,11 @@ pub const TestService = struct {
     refresh_window: ?*Window = null,
     refreshing_count: usize = 0,
     on_did_change_refreshing: Emitter(void),
+    provider_count_binding: ?*platformObservable.BoundContextKey(ProviderCountContext) = null,
+    can_refresh_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
+    can_related_code_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
+    can_related_test_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
+    refreshing: ?keys.IContextKey = null,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -61,10 +86,47 @@ pub const TestService = struct {
         };
     }
 
+    pub fn bindContextKeys(self: *TestService, service: keys.IContextKeyService) !void {
+        self.disposeContextKeys();
+        errdefer self.disposeContextKeys();
+        self.provider_count_binding = try platformObservable.bindContextKey(
+            self.allocator,
+            service,
+            "testing.providerCount",
+            .{ .number = 0 },
+            ProviderCountContext{ .service = self },
+            ProviderCountContext.compute,
+        );
+        const bindCapability = struct {
+            fn bind(allocator: std.mem.Allocator, context_service: keys.IContextKeyService, key: []const u8, test_service: *TestService, mask: i64) !*platformObservable.BoundContextKey(CapabilityContext) {
+                return platformObservable.bindContextKey(allocator, context_service, key, .{ .boolean = false }, CapabilityContext{ .service = test_service, .mask = mask }, CapabilityContext.compute);
+            }
+        }.bind;
+        self.can_refresh_binding = try bindCapability(self.allocator, service, "testing.canRefresh", self, 1 << 1);
+        self.can_related_code_binding = try bindCapability(self.allocator, service, "testing.canGoToRelatedCode", self, 1 << 2);
+        self.can_related_test_binding = try bindCapability(self.allocator, service, "testing.canGoToRelatedTest", self, 1 << 3);
+        self.refreshing = try service.createKey("testing.isRefreshing", .{ .boolean = false });
+        self.refreshing.?.set(.{ .boolean = self.refreshing_count > 0 });
+    }
+
+    pub fn disposeContextKeys(self: *TestService) void {
+        if (self.provider_count_binding) |binding| binding.destroy();
+        if (self.can_refresh_binding) |binding| binding.destroy();
+        if (self.can_related_code_binding) |binding| binding.destroy();
+        if (self.can_related_test_binding) |binding| binding.destroy();
+        if (self.refreshing) |key| key.dispose();
+        self.provider_count_binding = null;
+        self.can_refresh_binding = null;
+        self.can_related_code_binding = null;
+        self.can_related_test_binding = null;
+        self.refreshing = null;
+    }
+
     pub fn deinit(self: *TestService) void {
         self.cancelScheduledRuns();
         self.cancelRefreshTests();
         self.ui_running_tests.deinit(self.allocator);
+        self.disposeContextKeys();
         self.on_did_change_refreshing.deinit();
         if (self.controller_count_observable) |count| count.destroy();
         if (self.controller_capabilities_observable) |capabilities| capabilities.destroy();
@@ -230,6 +292,7 @@ pub const TestService = struct {
         request.controller = try request.arena.allocator().dupe(u8, controller);
         self.refresh_window = window;
         self.refreshing_count += 1;
+        if (self.refreshing) |key| key.set(.{ .boolean = self.refreshing_count > 0 });
         self.on_did_change_refreshing.fire({}) catch {};
         errdefer self.finishRefresh();
         try self.refresh_requests.concurrent(window.io, RefreshRequest.run, .{request});
@@ -242,6 +305,7 @@ pub const TestService = struct {
 
     fn finishRefresh(self: *TestService) void {
         self.refreshing_count -= 1;
+        if (self.refreshing) |key| key.set(.{ .boolean = self.refreshing_count > 0 });
         self.on_did_change_refreshing.fire({}) catch {};
     }
 

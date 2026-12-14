@@ -8,7 +8,11 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Allocator = std.mem.Allocator;
 const Value = types.Value;
 
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+
 pub const TestResultService = struct {
+    has_results: ?keys.IContextKey = null,
+    running: ?keys.IContextKey = null,
     allocator: Allocator,
     io: std.Io,
     runs: std.StringArrayHashMapUnmanaged(*LiveTestResult) = .empty,
@@ -19,7 +23,32 @@ pub const TestResultService = struct {
         return .{ .allocator = a, .io = io, .on_did_change = .init(a), .on_completed = .init(a) };
     }
 
+    pub fn bindContextKeys(self: *TestResultService, service: keys.IContextKeyService) !void {
+        self.disposeContextKeys();
+        errdefer self.disposeContextKeys();
+        self.running = try service.createKey("testing.isRunning", .{ .boolean = false });
+        self.has_results = try service.createKey("testing.hasAnyResults", .{ .boolean = false });
+        self.has_results.?.set(.{ .boolean = self.runs.count() > 0 });
+        self.updateIsRunning();
+    }
+
+    fn updateIsRunning(self: *TestResultService) void {
+        const key = self.running orelse return;
+        for (self.runs.values()) |run| {
+            if (run.completed_at == null) return key.set(.{ .boolean = true });
+        }
+        key.set(.{ .boolean = false });
+    }
+
+    fn disposeContextKeys(self: *TestResultService) void {
+        if (self.running) |key| key.dispose();
+        if (self.has_results) |key| key.dispose();
+        self.running = null;
+        self.has_results = null;
+    }
+
     pub fn deinit(self: *TestResultService) void {
+        self.disposeContextKeys();
         for (self.runs.values()) |run| {
             run.deinit();
             self.allocator.destroy(run);
@@ -40,6 +69,8 @@ pub const TestResultService = struct {
         run.* = try LiveTestResult.init(self.allocator, id, request, persist);
         errdefer run.deinit();
         try self.runs.put(self.allocator, run.id, run);
+        if (self.has_results) |key| key.set(.{ .boolean = true });
+        if (self.running) |key| key.set(.{ .boolean = true });
         self.changed();
         return run;
     }
@@ -85,6 +116,7 @@ pub const TestResultService = struct {
     pub fn complete(self: *TestResultService, run: *LiveTestResult) !void {
         if (run.completed_at != null) return;
         try run.complete(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.io));
+        self.updateIsRunning();
         try self.on_completed.fire(run);
         self.changed();
     }
