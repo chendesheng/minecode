@@ -369,15 +369,18 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 2 };
     _ = try ui_window.dispatchMouseAt(&click);
     try testing.expectEqualStrings("changed", view.selectedMarker().?.message);
+    try testing.expectEqual(@as(usize, 1), host.previews);
     var click_first = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 1 };
     _ = try ui_window.dispatchMouseAt(&click_first);
     try testing.expectEqualStrings("first", view.selectedMarker().?.message);
+    try testing.expectEqual(@as(usize, 2), host.previews);
 
     // A gap row has no indexed row target and leaves the selection alone.
     const selected_before_gap = view.selection;
     var gap = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 5 };
     _ = try ui_window.dispatchMouseAt(&gap);
     try testing.expectEqual(selected_before_gap, view.selection);
+    try testing.expectEqual(@as(usize, 2), host.previews);
 
     // An indexed ancestor outside the scrollable rows must not resolve as a
     // list row, matching ListView.getItemIndexFromEventTarget.
@@ -387,6 +390,14 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var outside_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 2, .target = outside };
     try testing.expect(!(try view.handleMouse(&outside_click, rect, .{ .show_header = false })));
     try testing.expectEqual(selected_before_gap, view.selection);
+
+    // A focused key dispatched through the mounted body reaches the same
+    // selection/preview path as the pointer without calling handleKey directly.
+    var down_key = ui.KeyEvent{ .key = .down };
+    try testing.expect(view.body.dispatchKey(&down_key));
+    try testing.expectEqual(@as(?*ui.Node, view.body.element.?), ui_window.document().focusedElement());
+    try testing.expectEqualStrings("changed", view.selectedMarker().?.message);
+    try testing.expectEqual(@as(usize, 3), host.previews);
 }
 
 test "problemsView: host detach and remount rebuilds the retained row host" {

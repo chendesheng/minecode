@@ -163,3 +163,43 @@ test "repl: no-session shell draws the prompt and focused placeholder" {
     try std.testing.expectEqual(placeholder_span, prompt_span.nextSibling().?);
     try std.testing.expect(placeholder_span.style().display != .none);
 }
+
+test "repl: mounted listener consumes text input but leaves workbench chords" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 60 },
+        .height = .{ .cells = 4 },
+    });
+    doc.setRoot(root);
+
+    var repl = Repl{};
+    defer repl.deinit();
+    try repl.mount(root);
+    repl.render(ui.Rect.fromFloats(0, 0, 60, 4), true, null);
+    try window.paintFrame();
+
+    const body = repl.body.element.?;
+    // The host routes keys through ViewBody.dispatchKeyTo, which focuses the
+    // mounted body before dispatching to its delegated listener.
+    var text: ui.KeyEvent = .{ .key = .{ .char = 'a' } };
+    try std.testing.expect(repl.body.dispatchKey(&text));
+    try std.testing.expectEqual(@as(?*ui.Node, body), doc.focusedElement());
+
+    const focused_text = doc.dispatchKey(.{ .char = 'b' }, .{});
+    try std.testing.expectEqual(@as(?*ui.Node, body), focused_text.target);
+    try std.testing.expect(focused_text.default_prevented and focused_text.propagation_stopped);
+
+    // Workbench chords and Escape are not claimed by the focused shell.
+    const control = doc.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+    try std.testing.expect(!control.default_prevented and !control.propagation_stopped);
+    const escape = doc.dispatchKey(.escape, .{});
+    try std.testing.expect(!escape.default_prevented and !escape.propagation_stopped);
+    try std.testing.expectEqual(@as(?*ui.Node, body), doc.focusedElement());
+}

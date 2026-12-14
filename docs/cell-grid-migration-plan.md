@@ -327,7 +327,7 @@ directory. Each row requires its own upstream comparison and regression.
   cell renderer, grid-taking tree methods and the cell sticky-scroll painter.
 - [x] Check the whole window after hiding or replacing a view. Verify that
   old rows, input cursors and hit targets disappear when the owner detaches.
-- [ ] Dispatch through mounted nodes for Problems, Output, REPL and Bulk
+- [x] Dispatch through mounted nodes for Problems, Output, REPL and Bulk
   Edit. For Apply and Discard, press one button and release over the other
   to verify cancellation. For Explorer, verify folder and sticky-row clicks,
   file preview opening and focus preservation after a row is recycled.

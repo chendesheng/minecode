@@ -2971,6 +2971,78 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(!workbench.range_highlights.?.highlighted);
 }
 
+test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "output-target.txt", .data = "target" });
+    const path = try tmp.dir.realPathFileAlloc(io, "output-target.txt", allocator);
+    defer allocator.free(path);
+
+    var content: std.ArrayList(u8) = .empty;
+    defer content.deinit(allocator);
+    for (0..24) |index| {
+        var line: [64]u8 = undefined;
+        try content.appendSlice(allocator, try std.fmt.bufPrint(&line, "line {d}\n", .{index}));
+    }
+    const link_line = try std.fmt.allocPrint(allocator, "{s}:1:2: error", .{path});
+    defer allocator.free(link_line);
+    try content.appendSlice(allocator, link_line);
+    try content.append(allocator, '\n');
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 200, 24);
+    defer workbench_window.deinit();
+    const workbench = workbench_window.workbench;
+    _ = try workbench.output_service.registerChannel(.{ .id = "links", .label = "Links" });
+    _ = try workbench.output_service.showChannel("links");
+    try workbench.output_service.append("links", content.items);
+    try workbench.showOutputChannel("links", true);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    const view = &workbench.output_view.?;
+    try std.testing.expect(view.body.element != null);
+    try std.testing.expect(workbench.geometry().panelShown());
+
+    // The host only forwards the wheel event into the mounted view. The view
+    // listener owns the one scroll and the host must not add a second.
+    const body_bounds = view.body.element.?.boundingRect();
+    var wheel = ui.MouseEvent{
+        .kind = .wheel,
+        .x = body_bounds.x.snap() + 2,
+        .y = body_bounds.y.snap() + 2,
+        .delta_y = -1,
+    };
+    try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &wheel));
+    try std.testing.expectEqual(@as(usize, 1), view.scroll);
+    try std.testing.expect(!view.auto_scroll);
+    try renderFrame(workbench, &out.writer);
+
+    const grid = workbench_window.ui_window.grid();
+    var link_row: ?usize = null;
+    for (0..grid.rows) |row| {
+        const text = try grid.rowText(allocator, row);
+        defer allocator.free(text);
+        if (std.mem.indexOf(u8, text, "output-target.txt") != null) {
+            link_row = row;
+            break;
+        }
+    }
+    const y = link_row orelse return error.ExpectedOutputLinkRow;
+    const hit = (try workbench_window.ui_window.elementFromPoint(3, y)) orelse return error.ExpectedOutputLinkTarget;
+    try std.testing.expect(hit != view.body.element.?);
+    try std.testing.expect(hit.getAttribute("data-index") != null);
+    try std.testing.expect(hit.firstChild() != null and !hit.firstChild().?.isElement());
+
+    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = y };
+    _ = try workbench_window.ui_window.dispatchMouseAt(&click);
+    pumpOpenForTests(workbench);
+    const tab = workbench.activeTab() orelse return error.ExpectedOutputTargetTab;
+    try std.testing.expectEqualStrings("output-target.txt", tab.input.getName());
+    try std.testing.expect(click.default_prevented);
+}
+
 test "Workbench: panel composite bar hosts Problems beside the Terminal" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
@@ -9126,6 +9198,120 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     // A second Escape leaves the side bar for the editor, as before.
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &escape));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
+}
+
+test "Workbench: Explorer window hit dispatch toggles folders, opens previews and keeps focus across recycle" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "aaa/bbb/ccc");
+    var file_a = try tmp.dir.createFile(io, "aaa/a.txt", .{});
+    try file_a.writeStreamingAll(io, "a");
+    file_a.close(io);
+    var file_b = try tmp.dir.createFile(io, "aaa/bbb/b.txt", .{});
+    try file_b.writeStreamingAll(io, "b");
+    file_b.close(io);
+    for (0..12) |index| {
+        var name_buffer: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buffer, "aaa/bbb/ccc/f{d:0>2}.txt", .{index});
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 14);
+    defer workbench_window.deinit();
+    const workbench = workbench_window.workbench;
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    workbench.focusSidebar();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const sidebar = workbench.sidebar orelse return error.ExpectedExplorerSidebar;
+    const ExplorerItem = @import("../vs/workbench/contrib/files/common/explorerModel.zig").ExplorerItem;
+    const Row = struct {
+        fn locate(sidebar_: *Sidebar, item: *ExplorerItem) ?usize {
+            for (0..sidebar_.count()) |index| {
+                if (sidebar_.renderedItem(index) == item) return index;
+            }
+            return null;
+        }
+    };
+    const body = workbench.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const body_x = body.x.snap();
+    const body_y = body.y.snap();
+
+    // The folder twistie is a mounted row node. Expanding it must go through
+    // the window hit target and leave the list focused.
+    const aaa = sidebar.model.roots.items[0].getChild("aaa") orelse return error.ExpectedFolder;
+    try std.testing.expect(!sidebar.isExpanded(aaa));
+    const toggle_x = body_x + 2;
+    const toggle_y = body_y + (Row.locate(sidebar, aaa) orelse return error.ExpectedFolderRow);
+    try std.testing.expect((try workbench.ui_window.elementFromPoint(toggle_x, toggle_y)) != null);
+    var toggle: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = toggle_x, .y = toggle_y };
+    _ = try workbench.ui_window.dispatchMouseAt(&toggle);
+    pumpSidebarForTests(workbench);
+    try std.testing.expect(sidebar.isExpanded(aaa));
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(sidebar.tree.focused());
+
+    // A single click on the file label opens the preview while focus remains
+    // on the Explorer list.
+    const file = aaa.getChild("a.txt") orelse return error.ExpectedExplorerFile;
+    const file_x = body_x + 10;
+    const file_y = body_y + (Row.locate(sidebar, file) orelse return error.ExpectedFileRow);
+    try std.testing.expect((try workbench.ui_window.elementFromPoint(file_x, file_y)) != null);
+    var file_click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = file_x, .y = file_y };
+    _ = try workbench.ui_window.dispatchMouseAt(&file_click);
+    pumpOpenForTests(workbench);
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
+    try std.testing.expect(sidebar.tree.focused());
+
+    // Revealing a deep file scrolls old row nodes out of the viewport and
+    // materializes the sticky widget. Focus stays on the list, and a sticky
+    // row click goes through its mounted data-sticky-index target.
+    const deep = try std.fmt.allocPrint(allocator, "{s}/aaa/bbb/ccc/f11.txt", .{root});
+    defer allocator.free(deep);
+    const scroll_before_reveal = sidebar.tree.scrollTop();
+    try sidebar.revealPath(deep);
+    pumpSidebarForTests(workbench);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqualStrings("f11.txt", sidebar.selectedNode().?.name);
+    try std.testing.expect(sidebar.tree.scrollTop() > scroll_before_reveal);
+    try std.testing.expectEqual(@as(usize, 3), sidebar.tree.stickyScrollNodes().len);
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
+    try std.testing.expect(sidebar.tree.focused());
+
+    const sticky_x = body_x + 10;
+    const sticky_y = body_y + 1;
+    try std.testing.expect((try workbench.ui_window.elementFromPoint(sticky_x, sticky_y)) != null);
+    var sticky_click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = sticky_x, .y = sticky_y };
+    _ = try workbench.ui_window.dispatchMouseAt(&sticky_click);
+    try std.testing.expectEqualStrings("bbb", sidebar.selectedNode().?.name);
+    try std.testing.expect(!sidebar.tree.stickyScrollFocused());
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
+    try std.testing.expect(sidebar.tree.focused());
+
+    // A later reveal recycles the sticky-clicked row and the newly revealed
+    // rows. The focused list still receives keyboard navigation afterwards.
+    try sidebar.revealPath(deep);
+    pumpSidebarForTests(workbench);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqualStrings("f11.txt", sidebar.selectedNode().?.name);
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
+    try std.testing.expect(sidebar.tree.focused());
+    var up = ui.KeyEvent{ .key = .up };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &up));
+    try std.testing.expect(!std.mem.eql(u8, "f11.txt", sidebar.selectedNode().?.name));
 }
 
 test "Workbench: right click on a tab neither closes nor activates it" {

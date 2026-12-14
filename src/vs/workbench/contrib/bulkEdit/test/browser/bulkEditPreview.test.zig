@@ -479,6 +479,146 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
     try std.testing.expect(std.mem.indexOf(u8, row, "Discard") == null);
 }
 
+test "BulkEditPreview: mounted Apply and Discard cancel on mismatched release" {
+    const BulkEditPane = @import("../../browser/preview/bulkEditPane.zig").BulkEditPane;
+    const Resolver = @import("../../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Queue = @import("../../../../../base/common/windowDispatch.zig").Queue;
+    const bulk = @import("../../../../../editor/browser/services/bulkEditService.zig");
+    const Completion = struct {
+        calls: usize = 0,
+        edit_count: usize = 0,
+        failure: ?anyerror = null,
+
+        fn complete(context: *anyopaque, reply: anyerror![]const ResourceEdit) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            if (reply) |edits| {
+                self.edit_count = edits.len;
+            } else |err| {
+                self.failure = err;
+            }
+        }
+    };
+    const Host = struct {
+        finished_count: usize = 0,
+
+        fn onFinished(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.finished_count += 1;
+        }
+        fn onChanged(_: *anyopaque) void {}
+    };
+
+    var queue: Queue = .{ .io = std.testing.io };
+    defer queue.deinitWindowEvents();
+    var files = FileService.init(a);
+    defer files.deinit();
+    var resolver = Resolver.init(a, std.testing.io, &queue);
+    defer resolver.deinit();
+    const target = uri("inmemory:/preview.txt");
+    var reference = try resolver.createResolvedModelReference(target, "preview.txt", "old", false);
+    defer reference.dispose();
+    const edits = [_]ResourceEdit{
+        .{ .text = .{ .resource = target, .range = Range.init(1, 1, 1, 2), .text = "b" } },
+        .{ .text = .{ .resource = target, .range = Range.init(1, 2, 1, 3), .text = "a" } },
+    };
+
+    var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 8 });
+    defer ui_window.deinit();
+    const root = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(root);
+    var completion: Completion = .{};
+    var host: Host = .{};
+    var pane = BulkEditPane.init(a, .{
+        .files = files.interface(),
+        .models = resolver.modelService(),
+        .text = resolver.interface(),
+        .editors = undefined,
+        .window = &queue,
+        .dialogs = undefined,
+        .menus = undefined,
+        .context_menu = undefined,
+    }, .{ .context = &host, .changed = Host.onChanged, .finished = Host.onFinished });
+    defer pane.deinit();
+    const listener: bulk.PreviewListener = .{ .context = &completion, .complete = Completion.complete };
+
+    try pane.mount(root);
+    const rect = ui.Rect.fromFloats(0, 0, 48, 8);
+
+    _ = try pane.setInput(&edits, listener);
+    for (0..64) |_| _ = queue.dispatch(std.math.maxInt(i64));
+    try std.testing.expect(pane.hasInput());
+    try std.testing.expect(pane.session.?.tree_view != null);
+    pane.render(rect, true, null);
+    try ui_window.paintFrame();
+
+    const apply = domElementById(root, "refactorPreview.apply") orelse return error.ExpectedApplyButton;
+    const discard = domElementById(root, "refactorPreview.discard") orelse return error.ExpectedDiscardButton;
+    const apply_bounds = apply.boundingRect();
+    const discard_bounds = discard.boundingRect();
+    const y = apply_bounds.y.snap();
+    const apply_x = apply_bounds.x.snap() + 1;
+    const discard_x = discard_bounds.x.snap() + 1;
+    const hit = (try ui_window.elementFromPoint(apply_x, y)) orelse return error.ExpectedMountedButtonText;
+    try std.testing.expectEqual(@as(?*ui.Node, apply), hit);
+    try std.testing.expect(apply.firstChild() != null and !apply.firstChild().?.isElement());
+
+    // Press Apply and release over Discard. The redraw between the two events
+    // replaces the button nodes, but the reserved activation id still cancels.
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = apply_x, .y = y };
+    _ = try ui_window.dispatchMouseAt(&press);
+    pane.render(rect, true, null);
+    try ui_window.paintFrame();
+    try std.testing.expect(pane.hasInput());
+    var release_other: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = discard_x, .y = y };
+    _ = try ui_window.dispatchMouseAt(&release_other);
+    try std.testing.expect(pane.hasInput());
+    try std.testing.expectEqual(@as(usize, 0), completion.calls);
+
+    // A complete matching click on Discard discards the still-live session.
+    var discard_down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = discard_x, .y = y };
+    _ = try ui_window.dispatchMouseAt(&discard_down);
+    var discard_up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = discard_x, .y = y };
+    _ = try ui_window.dispatchMouseAt(&discard_up);
+    try std.testing.expect(!pane.hasInput());
+    try std.testing.expectEqual(@as(usize, 1), completion.calls);
+    try std.testing.expectEqual(@as(usize, 0), completion.edit_count);
+    try std.testing.expect(completion.failure == null);
+
+    completion = .{};
+    _ = try pane.setInput(&edits, listener);
+    for (0..64) |_| _ = queue.dispatch(std.math.maxInt(i64));
+    try std.testing.expect(pane.session.?.tree_view != null);
+    pane.render(rect, true, null);
+    try ui_window.paintFrame();
+    const apply_again = domElementById(root, "refactorPreview.apply") orelse return error.ExpectedApplyButton;
+    const discard_again = domElementById(root, "refactorPreview.discard") orelse return error.ExpectedDiscardButton;
+    const apply_again_bounds = apply_again.boundingRect();
+    const discard_again_bounds = discard_again.boundingRect();
+    const row_y = apply_again_bounds.y.snap();
+    const apply_again_x = apply_again_bounds.x.snap() + 1;
+    const discard_again_x = discard_again_bounds.x.snap() + 1;
+
+    // The reverse mismatch: press Discard and release over Apply.
+    var discard_press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = discard_again_x, .y = row_y };
+    _ = try ui_window.dispatchMouseAt(&discard_press);
+    var apply_release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = apply_again_x, .y = row_y };
+    _ = try ui_window.dispatchMouseAt(&apply_release);
+    try std.testing.expect(pane.hasInput());
+    try std.testing.expectEqual(@as(usize, 0), completion.calls);
+
+    // Only the complete matching Apply down/up pair accepts the session.
+    var apply_down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = apply_again_x, .y = row_y };
+    _ = try ui_window.dispatchMouseAt(&apply_down);
+    var apply_up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = apply_again_x, .y = row_y };
+    _ = try ui_window.dispatchMouseAt(&apply_up);
+    try std.testing.expect(!pane.hasInput());
+    try std.testing.expectEqual(@as(usize, 1), completion.calls);
+    try std.testing.expectEqual(@as(usize, 2), completion.edit_count);
+    try std.testing.expect(completion.failure == null);
+    try std.testing.expectEqual(@as(usize, 2), host.finished_count);
+}
+
 test "Refactor Preview icon resolves through the registry in both font modes" {
     const views = @import("../../../../common/views.zig");
     const bulk_edit_contribution = @import("../../browser/preview/bulkEdit.contribution.zig");
@@ -520,4 +660,15 @@ test "Refactor Preview icon resolves through the registry in both font modes" {
         null,
     );
     try std.testing.expectEqualStrings("\u{ea61}", presentation.resolve(presentation_mod.Icon.init(code_action_lightbulb, "◉")));
+}
+
+fn domElementById(root: *ui.Node, id: []const u8) ?*ui.Node {
+    if (root.isElement()) {
+        if (root.getAttribute("id")) |value| if (std.mem.eql(u8, value, id)) return root;
+    }
+    var children = ui.dom.children(root);
+    while (children.next()) |child| {
+        if (domElementById(child, id)) |found| return found;
+    }
+    return null;
 }

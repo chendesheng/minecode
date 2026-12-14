@@ -541,3 +541,77 @@ test "View: output body builds the title, lines and no-channel message" {
     try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
     try std.testing.expect(first_line.style().display != .none);
 }
+
+test "View: mounted output link and wheel dispatch use the mounted row nodes" {
+    const allocator = std.testing.allocator;
+    const file_service = @import("../../../../platform/files/common/fileService.zig");
+    const FileLoggerService = @import("../../../../platform/log/common/fileLog.zig").FileLoggerService;
+    const Host = struct {
+        opens: usize = 0,
+        changes: usize = 0,
+        last: ?[]const u8 = null,
+
+        fn changed(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.changes += 1;
+        }
+        fn open(context: *anyopaque, path: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.opens += 1;
+            self.last = path;
+        }
+    };
+
+    var files = file_service.ProviderFileService.init(allocator);
+    defer files.deinit();
+    var loggers = FileLoggerService.init(allocator, std.testing.io, files.interface());
+    defer loggers.deinit();
+    var output_service = OutputService.init(allocator, files.interface(), &loggers);
+    defer output_service.deinit();
+    _ = try output_service.registerChannel(.{ .id = "links", .label = "Links" });
+    try output_service.append("links", "first\nsecond\nthird\nfourth\nsrc/app.zig:3:4: error\n");
+
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 5 });
+    defer window.deinit();
+    const root = try window.document().createElement(.div);
+    window.document().setRoot(root);
+    var host = Host{};
+    var view = OutputViewPane{
+        .service = &output_service,
+        .views = undefined,
+        .pane = undefined,
+        .layout = undefined,
+        .host = .{ .context = &host, .changed = Host.changed, .open_path = Host.open },
+    };
+    defer view.deinit();
+    try view.mount(root);
+    const rect = ui.Rect.fromFloats(0, 0, 40, 5);
+    view.render(rect, true, null);
+    try window.paintFrame();
+
+    // The link line is the last visible row. Hit testing retargets its text
+    // box to the nested line span, not the owning body container.
+    const target = (try window.elementFromPoint(3, 3)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(target != view.body.element.?);
+    try std.testing.expect(target.isElement() and target.tag() == .span);
+    try std.testing.expect(std.mem.indexOf(u8, target.firstChild().?.textData(), "src/app.zig:3:4: error") != null);
+    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = 3 };
+    _ = try window.dispatchMouseAt(&click);
+    try std.testing.expectEqual(@as(usize, 1), host.opens);
+    try std.testing.expectEqualStrings("src/app.zig", host.last.?);
+    try std.testing.expect(click.default_prevented);
+
+    // One wheel event through the mounted listener scrolls one row and calls
+    // the ownership callback once; it does not depend on a host-side scroll.
+    const changes_before_wheel = host.changes;
+    var wheel: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
+    _ = try window.dispatchMouseAt(&wheel);
+    try std.testing.expectEqual(@as(usize, 1), view.scroll);
+    try std.testing.expect(!view.auto_scroll);
+    try std.testing.expectEqual(changes_before_wheel + 1, host.changes);
+    try std.testing.expect(wheel.default_prevented);
+    var wheel_again: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
+    _ = try window.dispatchMouseAt(&wheel_again);
+    try std.testing.expectEqual(@as(usize, 2), view.scroll);
+    try std.testing.expectEqual(changes_before_wheel + 2, host.changes);
+}
