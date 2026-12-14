@@ -2,7 +2,7 @@ comptime {
     _ = @import("./vs/workbench/services/language/common/markdownLanguageClient.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageClient.test.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageFeatures.zig");
-    _ = @import("./vs/workbench/contrib/markdown/common/markdownConfiguration.zig");
+    _ = @import("extensions/markdown-language-features/src/markdownConfiguration.zig");
     _ = @import("./vs/workbench/services/language/common/markdownLanguageFeatures.test.zig");
 }
 

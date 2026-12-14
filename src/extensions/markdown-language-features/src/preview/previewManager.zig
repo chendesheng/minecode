@@ -6,7 +6,7 @@
 // active-document/configuration events. Browser webview serialization and
 // locked preview settings are not implemented by this terminal adapter.
 const std = @import("std");
-const terminal_markdown_preview = @import("../../../../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const terminal_markdown_preview = @import("previewTerminal.zig");
 const editor_pane = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig");
 const Tab = editor_pane.Tab;
 const GroupPane = @import("../../../../vs/workbench/browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
@@ -16,7 +16,7 @@ const EditorInput = @import("../../../../vs/workbench/common/editor/editorInput.
 const FileEditorInput = @import("../../../../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const ConfigurationService = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 const ThemeColors = @import("../../../../vs/workbench/browser/themeColors.zig").ThemeColors;
-const MarkdownPreviewConfig = @import("../../../../vs/workbench/contrib/markdown/browser/markdownPreviewConfig.zig").MarkdownPreviewConfig;
+const MarkdownPreviewConfig = @import("previewConfig.zig").MarkdownPreviewConfig;
 const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
 const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
 const resolver_common = @import("../../../../vs/workbench/services/editor/common/editorResolverService.zig");

@@ -12,7 +12,7 @@
 //! layer mounts the visible rows under the preview tab; the
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
-//! `src/vs/workbench/contrib/markdown`. Displayable images are published as
+//! `src/extensions/markdown-language-features`. Displayable images are published as
 //! `ui` `img` elements inside that tab, so the ui layout/paint pipeline
 //! owns their placeholder cells and alt-text fallback.
 
@@ -21,14 +21,14 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const ui = @import("ui");
-const theme_colors_mod = @import("../../../browser/themeColors.zig");
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const Position = @import("../../../../editor/common/core/position.zig").Position;
-const time_compat = @import("../../../../base/common/timeCompat.zig");
-const dispatch = @import("../../../../base/common/windowDispatch.zig");
-const editor_input = @import("../../../common/editor/editorInput.zig");
-const WebviewInput = @import("../../webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
-const DeadlineTimer = @import("../../../../base/common/deadlineTimer.zig").DeadlineTimer;
+const theme_colors_mod = @import("../../../../vs/workbench/browser/themeColors.zig");
+const Editor = @import("../../../../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Position = @import("../../../../vs/editor/common/core/position.zig").Position;
+const time_compat = @import("../../../../vs/base/common/timeCompat.zig");
+const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
+const editor_input = @import("../../../../vs/workbench/common/editor/editorInput.zig");
+const WebviewInput = @import("../../../../vs/workbench/contrib/webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
+const DeadlineTimer = @import("../../../../vs/base/common/deadlineTimer.zig").DeadlineTimer;
 /// Type-erased editor input for a dynamic preview tab. The workbench tab
 /// stores only the common input contract and the lifecycle callbacks.
 pub const PanelInput = struct {
@@ -61,21 +61,21 @@ fn setPanelTitle(context: *anyopaque, title: []const u8) anyerror!void {
     try input.setWebviewTitle(title);
 }
 
-const ModelContentChanged = @import("../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
-const viewEvents = @import("../../../../editor/common/viewEvents.zig");
-const ViewEventHandler = @import("../../../../editor/common/viewEventHandler.zig").ViewEventHandler;
-const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
-const mermaid_renderer = @import("mermaidRenderer.zig");
-const app_theme = @import("../../../../platform/theme/common/theme.zig");
-const preview_doc = @import("markdownPreviewDocument.zig");
-const scroll_sync = @import("scrollSync.zig");
+const ModelContentChanged = @import("../../../../vs/editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
+const viewEvents = @import("../../../../vs/editor/common/viewEvents.zig");
+const ViewEventHandler = @import("../../../../vs/editor/common/viewEventHandler.zig").ViewEventHandler;
+const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
+const mermaid_renderer = @import("../../../mermaid-markdown-features/preview-src/markdown/index.zig");
+const app_theme = @import("../../../../vs/platform/theme/common/theme.zig");
+const preview_doc = @import("documentRenderer.zig");
+const scroll_sync = @import("../../preview-src/scroll-sync.zig");
 const topmost = @import("topmostLineMonitor.zig");
 const scrolling = @import("scrolling.zig");
-const preview_config = @import("markdownPreviewConfig.zig");
-const text_mate = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
-const TokenizationRegistry = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
-const TokenizationSupportChangedEvent = @import("../../../../editor/common/languages.zig").TokenizationSupportChangedEvent;
-const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
+const preview_config = @import("previewConfig.zig");
+const text_mate = @import("../../../../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
+const TokenizationRegistry = @import("../../../../vs/editor/common/tokenizationRegistry.zig").TokenizationRegistry;
+const TokenizationSupportChangedEvent = @import("../../../../vs/editor/common/languages.zig").TokenizationSupportChangedEvent;
+const RequestService = @import("../../../../vs/platform/request/node/requestService.zig").RequestService;
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const base_preview_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -85,11 +85,11 @@ const base_scrollbar_track = ui.Color{ .r = 30, .g = 32, .b = 40 };
 const base_scrollbar_thumb = ui.Color{ .r = 105, .g = 108, .b = 122 };
 const base_divider_color = ui.Color{ .r = 70, .g = 70, .b = 70 };
 
-const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+const EditorDocument = @import("../../../../vs/editor/common/services/editorDocument.zig").EditorDocument;
 pub const Click = union(enum) { show_source: usize, open_link: []const u8 };
 
 pub const MarkdownPreview = struct {
-    pending_link: ?@import("../../../../base/common/lifecycle.zig").IDisposable = null,
+    pending_link: ?@import("../../../../vs/base/common/lifecycle.zig").IDisposable = null,
     mermaid: mermaid_renderer.Renderer,
     math: @import("markdownRenderWorker.zig").Renderer,
     allocator: Allocator,
@@ -109,7 +109,7 @@ pub const MarkdownPreview = struct {
     /// window thread and the store's completion rebuilds the row projection.
     window: ?*dispatch.Queue = null,
     image_changed: bool = false,
-    body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
+    body: @import("../../../../vs/base/browser/ui/viewBody.zig").ViewBody = .{},
     images: *ui.ImageStore,
     content: ?markdown.Content = null,
     document: ?preview_doc.Document = null,
@@ -279,7 +279,7 @@ pub const MarkdownPreview = struct {
     ) anyerror!ui.HttpResponse {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         const service = if (self.request_service) |*value| value else return error.NoRequestService;
-        const request_types = @import("../../../../base/parts/request/common/request.zig");
+        const request_types = @import("../../../../vs/base/parts/request/common/request.zig");
         var headers = request_types.IHeaders.init(allocator);
         defer headers.deinit();
         for (request.headers) |header| try headers.append(header.name, header.value);
@@ -525,7 +525,7 @@ pub const MarkdownPreview = struct {
     }
 
     /// Native webviews scroll the focused document with navigation keys.
-    pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
+    pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
         if (self.document) |*document| {
             if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
         }
@@ -1276,12 +1276,12 @@ const async_png_1x1 = [_]u8{
     0x44, 0xAE, 0x42, 0x60, 0x82,
 };
 
-const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
+const pane_mod = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig");
 const Tab = pane_mod.Tab;
 const EditorViewFactory = pane_mod.EditorViewFactory;
-const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const FileEditorInput = @import("../../../../vs/workbench/common/editor.zig").IFileEditorInput;
 const MarkdownPreviewConfig = preview_config.MarkdownPreviewConfig;
-const groups = @import("../../../services/editor/common/editorGroupsService.zig");
+const groups = @import("../../../../vs/workbench/services/editor/common/editorGroupsService.zig");
 
 pub fn fromTab(tab: *const Tab) ?*MarkdownPreview {
     const surface = tab.markdown_preview orelse return null;
@@ -1295,7 +1295,7 @@ fn resolveMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
     return palette.colorOptional(id);
 }
 
-pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
+pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../vs/base/common/windowDispatch.zig").Queue) !*Tab {
     const self = try allocator.create(Tab);
     errdefer allocator.destroy(self);
     const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});

@@ -14,9 +14,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const processes = @import("../../../../base/node/processes.zig");
-const dispatch = @import("../../../../base/common/windowDispatch.zig");
-const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+const processes = @import("../../../../vs/base/node/processes.zig");
+const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
+const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

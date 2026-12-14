@@ -6,7 +6,7 @@
 //! current scroll row as `scroll_y`, so the same arithmetic is preserved.
 
 const std = @import("std");
-const preview = @import("./markdownPreviewDocument.zig");
+const preview = @import("../src/preview/documentRenderer.zig");
 const Document = preview.Document;
 const Element = preview.Element;
 
@@ -167,7 +167,7 @@ pub fn getLineElementForFragment(document: *Document, fragment: []const u8) ?*co
 }
 
 test "scrollSync: source line mapping uses block boundaries" {
-    var content = try @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
+    var content = try @import("../../../vs/editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
         std.testing.allocator,
         std.testing.io,
         "# one\n\ntwo\n\n### three",
@@ -185,7 +185,7 @@ test "scrollSync: source line mapping uses block boundaries" {
 }
 
 test "scrollSync: anchors and multi-line code blocks map" {
-    var content = try @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
+    var content = try @import("../../../vs/editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
         std.testing.allocator,
         std.testing.io,
         "# One\n\n```zig\nconst a = 1;\nconst b = 2;\n```\n\n## Two",
@@ -208,7 +208,7 @@ test "scrollSync: anchors and multi-line code blocks map" {
 }
 
 test "scrollSync: page offset maps back to a fractional line" {
-    var content = try @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
+    var content = try @import("../../../vs/editor/common/markdown/markdownTerminalRenderer.zig").parseDocument(
         std.testing.allocator,
         std.testing.io,
         "# one\n\nparagraph\n\n## two",

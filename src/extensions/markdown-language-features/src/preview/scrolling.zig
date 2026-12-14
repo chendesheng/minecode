@@ -6,8 +6,8 @@
 //! visible view line.
 
 const std = @import("std");
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const Position = @import("../../../../editor/common/core/position.zig").Position;
+const Editor = @import("../../../../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Position = @import("../../../../vs/editor/common/core/position.zig").Position;
 
 pub const StartingScrollLine = struct { line: f64 };
 pub const StartingScrollFragment = struct { fragment: []const u8 };

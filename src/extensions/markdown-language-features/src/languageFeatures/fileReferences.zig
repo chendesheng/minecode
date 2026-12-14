@@ -23,21 +23,21 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-const actions = @import("../../../../platform/actions/common/actions.zig");
+const actions = @import("../../../../vs/platform/actions/common/actions.zig");
 const Action2 = actions.Action2;
-const commands = @import("../../../../platform/commands/common/commands.zig");
+const commands = @import("../../../../vs/platform/commands/common/commands.zig");
 const CommandArgument = commands.CommandArgument;
-const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const contextkey = @import("../../../../vs/platform/contextkey/common/contextkey.zig");
 const Expr = contextkey.Expr;
-const notification = @import("../../../../platform/notification/common/notification.zig");
+const notification = @import("../../../../vs/platform/notification/common/notification.zig");
 const INotificationService = notification.INotificationService;
 const IStatusHandle = notification.IStatusHandle;
-const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const ServicesAccessor = @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
 
-const features_mod = @import("../../../services/language/common/markdownLanguageFeatures.zig");
+const features_mod = @import("../../../../vs/workbench/services/language/common/markdownLanguageFeatures.zig");
 const MarkdownLanguageFeatures = features_mod.MarkdownLanguageFeatures;
-const markdown_language = @import("../../../services/language/common/markdownLanguageClient.zig");
+const markdown_language = @import("../../../../vs/workbench/services/language/common/markdownLanguageClient.zig");
 const ReferenceLocation = markdown_language.ReferenceLocation;
 
 pub const id = "markdown.findAllFileReferences";

@@ -28,18 +28,18 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-const files = @import("../../../../platform/files/common/files.zig");
-const working = @import("../../../services/workingCopy/common/workingCopyFileService.zig");
-const bulk = @import("../../../../editor/browser/services/bulkEditService.zig");
-const languages = @import("../../../../editor/common/languages.zig");
-const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
-const configuration = @import("../../../../platform/configuration/common/configuration.zig");
-const model_service = @import("../../../../editor/common/services/modelService.zig");
-const std_uri = @import("../../../../base/common/stdUri.zig");
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-const Range = @import("../../../../editor/common/core/range.zig").Range;
+const files = @import("../../../../vs/platform/files/common/files.zig");
+const working = @import("../../../../vs/workbench/services/workingCopy/common/workingCopyFileService.zig");
+const bulk = @import("../../../../vs/editor/browser/services/bulkEditService.zig");
+const languages = @import("../../../../vs/editor/common/languages.zig");
+const dialogs = @import("../../../../vs/platform/dialogs/common/dialogs.zig");
+const configuration = @import("../../../../vs/platform/configuration/common/configuration.zig");
+const model_service = @import("../../../../vs/editor/common/services/modelService.zig");
+const std_uri = @import("../../../../vs/base/common/stdUri.zig");
+const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
+const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
 const ServiceRange = @import("markdown_language_server").range.Range;
-const markdown_language = @import("../../../services/language/common/markdownLanguageClient.zig");
+const markdown_language = @import("../../../../vs/workbench/services/language/common/markdownLanguageClient.zig");
 const file_rename = @import("markdown_language_server").fileRename;
 const service_uri = @import("markdown_language_server").uri;
 
@@ -523,7 +523,7 @@ fn rangeToEditor(range: ServiceRange) Range {
 
 /// Adapts `MarkdownLanguageFeatures` to `EditsProvider`.
 pub const FeaturesEditsProvider = struct {
-    features: *@import("../../../services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures,
+    features: *@import("../../../../vs/workbench/services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures,
 
     pub fn interface(self: *FeaturesEditsProvider) EditsProvider {
         return .{ .context = self, .request = request };
@@ -543,8 +543,8 @@ pub const FeaturesEditsProvider = struct {
 // ─── Focused lifecycle tests ────────────────────────────────────────────────
 
 const testing = std.testing;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
-const cancellation = @import("../../../../base/common/cancellation.zig");
+const Emitter = @import("../../../../vs/base/common/event.zig").Emitter;
+const cancellation = @import("../../../../vs/base/common/cancellation.zig");
 const edit_builder = @import("markdown_language_server").editBuilder;
 const service_uri_mod = @import("markdown_language_server").uri;
 
@@ -780,8 +780,8 @@ const FakeDialogs = struct {
 };
 
 const FakeModels = struct {
-    added: Emitter(@import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel),
-    removed: Emitter(@import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel),
+    added: Emitter(@import("../../../../vs/editor/common/services/resolverService.zig").IResolvedTextEditorModel),
+    removed: Emitter(@import("../../../../vs/editor/common/services/resolverService.zig").IResolvedTextEditorModel),
 
     fn init(allocator: Allocator) FakeModels {
         return .{ .added = .init(allocator), .removed = .init(allocator) };
@@ -799,11 +799,11 @@ const FakeModels = struct {
             .on_model_removed = &self.removed,
         };
     }
-    fn getModel(_: *anyopaque, _: std.Uri) ?@import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel {
+    fn getModel(_: *anyopaque, _: std.Uri) ?@import("../../../../vs/editor/common/services/resolverService.zig").IResolvedTextEditorModel {
         return null;
     }
-    fn getModels(_: *anyopaque, allocator: Allocator) anyerror![]@import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel {
-        return allocator.alloc(@import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, 0);
+    fn getModels(_: *anyopaque, allocator: Allocator) anyerror![]@import("../../../../vs/editor/common/services/resolverService.zig").IResolvedTextEditorModel {
+        return allocator.alloc(@import("../../../../vs/editor/common/services/resolverService.zig").IResolvedTextEditorModel, 0);
     }
 };
 

@@ -34,7 +34,7 @@ const BackupService = @import("../vs/workbench/services/workingCopy/common/worki
 const WillShutdownEvent = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig").WillShutdownEvent;
 const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
 const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
-const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 
 const reload_status = desktop_main.reload_status;
 const ReloadState = desktop_main.ReloadState;

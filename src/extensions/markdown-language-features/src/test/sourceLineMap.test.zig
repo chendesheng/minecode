@@ -2,7 +2,7 @@
 //! `vscode/extensions/markdown-language-features/src/test/sourceLineMap.test.ts`.
 
 const std = @import("std");
-const sourceLineMap = @import("../../browser/sourceLineMap.zig");
+const sourceLineMap = @import("../util/sourceLineMap.zig");
 const SourceLineMap = sourceLineMap.SourceLineMap;
 
 const LineElement = struct {

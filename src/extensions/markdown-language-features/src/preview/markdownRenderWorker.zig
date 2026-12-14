@@ -1,10 +1,10 @@
 // Renders Markdown preview content in a worker. Cached text belongs to one
 // document version. Each renderer has its own job and executable.
 const std = @import("std");
-const processes = @import("../../../../base/node/processes.zig");
+const processes = @import("../../../../vs/base/node/processes.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
 
 pub const Renderer = struct {
     allocator: Allocator,
@@ -15,7 +15,7 @@ pub const Renderer = struct {
     version: ?u32 = null,
     cache: std.StringHashMapUnmanaged(?[]u8) = .empty,
     job: ?*Job = null,
-    delivery: ?*@import("../../../../base/common/windowDispatch.zig").Task = null,
+    delivery: ?*@import("../../../../vs/base/common/windowDispatch.zig").Task = null,
 
     const Job = struct {
         source: []u8,
@@ -23,7 +23,7 @@ pub const Renderer = struct {
         allocator: Allocator,
         io: Io,
         done: std.atomic.Value(bool) = .init(false),
-        delivery: ?*@import("../../../../base/common/windowDispatch.zig").Task = null,
+        delivery: ?*@import("../../../../vs/base/common/windowDispatch.zig").Task = null,
         future: Io.Future(?[]u8) = undefined,
     };
 

@@ -140,7 +140,7 @@ mirrored `vscode-markdown-languageservice/src/` tree.
    language by the current bundled catalog; the other selectors remain ready
    for the corresponding language contributions.
 10. **Settings and workspace support are resource-scoped.** Markdown settings
-    are registered in `contrib/markdown/common/markdownConfiguration.zig` and
+    are registered in `src/extensions/markdown-language-features/src/markdownConfiguration.zig` and
     read through the shared configuration service. Cross-file features use the
     persistent workspace cache with watcher-driven per-resource invalidation;
     diagnostics reuse the manager stat/link state. The extension-host revives

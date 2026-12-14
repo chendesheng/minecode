@@ -3,7 +3,7 @@
 //! and writes completed frames.
 const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 const std = @import("std");
-const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;

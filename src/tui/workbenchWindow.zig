@@ -37,7 +37,7 @@ const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const editor_contrib_css = @import("../vs/editor/contrib/editorContribCss.zig");
 const std = @import("std");
-const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const editor_resolver_common = @import("../vs/workbench/services/editor/common/editorResolverService.zig");
 const editor_resolver_impl = @import("../vs/workbench/services/editor/browser/editorResolverService.zig");
 const builtin = @import("builtin");
@@ -54,7 +54,8 @@ const editor_drop_target = @import("../vs/workbench/browser/parts/editor/editorD
 const paste_drop_host_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const copy_paste_controller_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
 const drop_into_editor_controller_mod = @import("../vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
-const markdown_workbench_adapter_mod = @import("../vs/workbench/contrib/markdown/browser/markdownWorkbenchAdapter.zig");
+const markdown_extension = @import("../extensions/markdown-language-features/src/extension.shared.zig");
+const markdown_workbench_adapter_mod = @import("../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
 const json_language_runtime_mod = @import("../vs/workbench/electron-browser/jsonLanguageRuntime.zig");
 const links_contrib_mod = @import("../vs/editor/contrib/links/browser/links.zig");
 const editor_group_view = @import("../vs/workbench/browser/parts/editor/editorGroupView.zig");
@@ -564,11 +565,7 @@ pub const TerminalWorkbench = struct {
     json_runtime: ?json_language_runtime_mod.JsonLanguageRuntime = null,
     markdown_features: ?*@import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures = null,
     markdown_adapter: ?markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter = null,
-    markdown_file_references: ?*@import("../vs/workbench/contrib/markdown/browser/fileReferences.zig").Command = null,
-    markdown_link_updater: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").UpdateLinksOnFileRenameHandler = null,
-    markdown_link_updater_edits: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider = null,
-    markdown_workspace_symbols: ?*@import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider = null,
-    markdown_workspace_symbols_registration: ?IDisposable = null,
+    markdown_registration: ?markdown_extension.Registration = null,
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
@@ -847,11 +844,7 @@ pub const TerminalWorkbench = struct {
         self.json_runtime = null;
         self.markdown_features = null;
         self.markdown_adapter = null;
-        self.markdown_file_references = null;
-        self.markdown_link_updater = null;
-        self.markdown_link_updater_edits = null;
-        self.markdown_workspace_symbols = null;
-        self.markdown_workspace_symbols_registration = null;
+        self.markdown_registration = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.paste_drop = null;
         self.clipboard_copy_fallback = null;
@@ -2601,10 +2594,8 @@ pub const TerminalWorkbench = struct {
         if (self.document_semantic_tokens) |feature| feature.shutdown();
         if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
         if (self.theme_service) |service| service.deinit();
-        if (self.markdown_workspace_symbols_registration) |registration| registration.dispose();
-        self.markdown_workspace_symbols_registration = null;
-        if (self.markdown_workspace_symbols) |provider| provider.deinit();
-        self.markdown_workspace_symbols = null;
+        if (self.markdown_registration) |*registration| registration.deinit();
+        self.markdown_registration = null;
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
@@ -2630,12 +2621,6 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
-        if (self.markdown_link_updater) |handler| handler.deinit();
-        self.markdown_link_updater = null;
-        if (self.markdown_link_updater_edits) |provider| self.allocator.destroy(provider);
-        self.markdown_link_updater_edits = null;
-        if (self.markdown_file_references) |command| command.deinit();
-        self.markdown_file_references = null;
         if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
@@ -2939,7 +2924,12 @@ pub const TerminalWorkbench = struct {
             .{
                 .registry = self.configuration_registry,
                 .user_settings_paths = self.user_settings_paths,
-                .register_configuration = @import("../vs/workbench/workbench.common.main.zig").registerConfigurations,
+                .register_configuration = struct {
+                    fn register(registry: *@import("../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
+                        try @import("../vs/workbench/workbench.common.main.zig").registerConfigurations(registry);
+                        try markdown_extension.registerConfiguration(registry);
+                    }
+                }.register,
                 .defaults_json = &.{
                     search_configuration.defaults_json,
                     terminal_configuration.defaults_json,
@@ -4123,10 +4113,6 @@ pub const TerminalWorkbench = struct {
         };
         errdefer self.markdown_adapter = null;
         self.markdown_adapter.?.attach();
-        const workspace_symbols = try @import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider.create(self.allocator, markdown_features);
-        errdefer workspace_symbols.deinit();
-        self.markdown_workspace_symbols_registration = try self.quick_access.workspace_symbols.register(workspace_symbols.interface());
-        self.markdown_workspace_symbols = workspace_symbols;
         self.code_lens_cache = try self.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
         const DocumentSemanticTokensFeature = @import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
         self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_service) |service| service.getActiveTheme().interface() else null);
@@ -4145,21 +4131,6 @@ pub const TerminalWorkbench = struct {
         self.syncMarkdownConfiguration();
         self.paste_drop = paste_drop;
         errdefer self.paste_drop = null;
-        const link_edits = try self.allocator.create(@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider);
-        errdefer self.allocator.destroy(link_edits);
-        link_edits.* = .{ .features = markdown_features };
-        const link_updater = try @import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").UpdateLinksOnFileRenameHandler.create(self.allocator, .{
-            .working_copy_file = self.working_copy_file_api,
-            .files = self.file_service_api,
-            .bulk_edit = self.bulk_edit_api,
-            .dialogs = self.dialog_api,
-            .configuration = self.configuration_api,
-            .models = self.model_service_api,
-            .edits = link_edits.interface(),
-        });
-        errdefer link_updater.deinit();
-        self.markdown_link_updater = link_updater;
-        self.markdown_link_updater_edits = link_edits;
         self.marker_navigation = .{ .allocator = self.allocator, .markers = marker_service, .configuration = self.configuration_api };
         self.marker_navigation_api = self.marker_navigation.?.interface();
         _ = try self.services.set(@import("../vs/editor/contrib/gotoError/browser/markerNavigationService.zig").marker_navigation_service_id, &self.marker_navigation_api.?);
@@ -4195,19 +4166,19 @@ pub const TerminalWorkbench = struct {
             }
         }
 
-        const file_references = try @import("../vs/workbench/contrib/markdown/browser/fileReferences.zig").Command.create(
-            self.allocator,
-            markdown_features,
-            self.notification_api,
-            .{
-                .context = self,
-                .active_resource = markdownFileReferencesActiveResource,
-                .show_references = markdownFileReferencesShow,
-            },
-        );
-        errdefer file_references.deinit();
-        try self.commands.registerEditorAction(self.instantiation, file_references.actionDescriptor());
-        self.markdown_file_references = file_references;
+        self.markdown_registration = @as(markdown_extension.Registration, undefined);
+        errdefer self.markdown_registration = null;
+        try self.markdown_registration.?.registerMarkdownLanguageFeatures(&self.markdown_adapter.?, .{
+            .symbols = &self.quick_access.workspace_symbols,
+            .notifications = self.notification_api,
+            .working_copy_file = self.working_copy_file_api,
+            .bulk_edit = self.bulk_edit_api,
+            .dialogs = self.dialog_api,
+            .models = self.model_service_api,
+            .commands = &self.commands,
+            .instantiation = self.instantiation,
+            .references = .{ .context = self, .active_resource = markdownFileReferencesActiveResource, .show_references = markdownFileReferencesShow },
+        });
     }
 
     fn providerCommandHost(self: *TerminalWorkbench) @import("../vs/editor/common/languages.zig").CommandHost {

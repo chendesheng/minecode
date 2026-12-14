@@ -6,14 +6,14 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const search = @import("../../../contrib/search/common/search.zig");
-const features_mod = @import("../../../services/language/common/markdownLanguageFeatures.zig");
+const search = @import("../../../../vs/workbench/contrib/search/common/search.zig");
+const features_mod = @import("../../../../vs/workbench/services/language/common/markdownLanguageFeatures.zig");
 const MarkdownLanguageFeatures = features_mod.MarkdownLanguageFeatures;
-const markdown_language = @import("../../../services/language/common/markdownLanguageClient.zig");
+const markdown_language = @import("../../../../vs/workbench/services/language/common/markdownLanguageClient.zig");
 const document_symbol = @import("markdown_language_server").documentSymbol;
 const workspace_symbols = @import("markdown_language_server").workspaceSymbols;
-const Range = @import("../../../../editor/common/core/range.zig").Range;
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
+const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
 
 pub const Provider = struct {
     allocator: Allocator,

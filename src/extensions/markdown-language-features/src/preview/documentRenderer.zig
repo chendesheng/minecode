@@ -14,12 +14,12 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const ui = @import("ui");
-const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
 const Span = markdown.Span;
 const Line = markdown.Line;
 const BlockInfo = markdown.BlockInfo;
 const BlockKind = markdown.BlockKind;
-const SourceLineMap = @import("./sourceLineMap.zig").SourceLineMap;
+const SourceLineMap = @import("../util/sourceLineMap.zig").SourceLineMap;
 
 pub const Row = struct {
     table_row: ?ui.dom.TableRow = null,

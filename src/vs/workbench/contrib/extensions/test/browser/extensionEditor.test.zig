@@ -124,7 +124,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     const markdown = @import("../../../../../editor/common/markdown/markdownTerminalRenderer.zig");
     var content = try markdown.parseDocument(allocator, std.testing.io, "# Heading\n\n---\n\nBody text", .{});
     defer content.deinit();
-    var layout = try @import("../../../markdown/browser/markdownPreviewDocument.zig").build(allocator, &content, 24, .{});
+    var layout = try @import("../../../../../../extensions/markdown-language-features/src/preview/documentRenderer.zig").build(allocator, &content, 24, .{});
     defer layout.deinit();
 
     var surface = try ui.Window.init(allocator, .{ .cols = 24, .rows = 10 });

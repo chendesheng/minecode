@@ -40,7 +40,7 @@ const Editor = tui_editor_mod.Editor;
 const std = @import("std");
 const RegisteredFind = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
 
-const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -20984,7 +20984,7 @@ test "Workbench: markdown find file references command shows workspace reference
     try workbench.setWorkspaceFolders(&.{root});
     try workbench.enableLanguageFeatures();
 
-    const file_references = @import("../vs/workbench/contrib/markdown/browser/fileReferences.zig");
+    const file_references = @import("../extensions/markdown-language-features/src/languageFeatures/fileReferences.zig");
     try std.testing.expect(workbench.commands.get(file_references.id) != null);
     const registration = workbench.commands.getRegistration(file_references.id).?;
     try std.testing.expectEqualStrings("Find File References", registration.descriptor.title);

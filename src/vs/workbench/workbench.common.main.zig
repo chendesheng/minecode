@@ -101,7 +101,6 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("git", &@import("contrib/scm/browser/scm.contribution.zig").git_properties);
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").settings_editor_properties);
     try registry.registerConfiguration("workbench", &@import("services/editor/common/editorResolverService.zig").properties);
-    try registry.registerConfiguration("markdown", &@import("contrib/markdown/common/markdownConfiguration.zig").properties);
     try registry.registerConfiguration("task", &@import("contrib/tasks/browser/task.contribution.zig").properties);
 }
 

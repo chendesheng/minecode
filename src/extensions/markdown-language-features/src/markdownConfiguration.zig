@@ -4,7 +4,7 @@
 // per-resource configuration service behave identically.
 
 const std = @import("std");
-const schema = @import("../../../../platform/configuration/common/configurationRegistry.zig");
+const schema = @import("../../../vs/platform/configuration/common/configurationRegistry.zig");
 
 fn propertyForKey(key: []const u8) ?schema.PropertySchema {
     for (properties) |property| {
@@ -262,7 +262,7 @@ test "markdown configuration: copyFiles and editor paste/drop defaults" {
     try std.testing.expectEqual(@as(usize, 3), header_completions.enum_values.?.len);
     try std.testing.expectEqualStrings("onSingleOrDoubleHash", header_completions.enum_values.?[2].string);
     try std.testing.expectEqual(
-        @import("../../../../platform/configuration/common/configurationRegistry.zig").ConfigurationScope.RESOURCE,
+        @import("../../../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationScope.RESOURCE,
         header_completions.scope,
     );
 }

@@ -6,7 +6,7 @@
 //! timer adapter, not a feature polling loop.
 
 const std = @import("std");
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Editor = @import("../../../../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 pub const TopmostLineMonitor = struct {
     throttle_ms: i64 = 50,

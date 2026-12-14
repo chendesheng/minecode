@@ -6,7 +6,7 @@
 //! scroll-sync behavior.
 
 const std = @import("std");
-const ConfigurationService = @import("../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const ConfigurationService = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 
 pub const MarkdownPreviewConfig = struct {
     scroll_preview_with_editor: bool = true,

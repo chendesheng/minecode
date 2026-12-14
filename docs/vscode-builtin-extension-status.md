@@ -167,7 +167,7 @@ When coverage changes, update the row and status count together. Record the test
 [ts-tests]: ../src/vs/workbench/api/browser/extensionHostAdapter.zig
 [json-client]: ../src/vs/workbench/services/language/common/jsonLanguageClient.zig
 [git-port]: ../src/extensions/git/src/repository.zig
-[preview]: ../src/vs/workbench/contrib/markdown/browser/markdownPreviewDocument.zig
+[preview]: ../src/extensions/markdown-language-features/src/preview/documentRenderer.zig
 [copilot]: https://github.com/microsoft/vscode/blob/e31c2e52f563620846caab877103f630ea361b9c/extensions/copilot/src/extension/completions/vscode-node/completionsCoreContribution.ts#L44
 [browser]: https://github.com/microsoft/vscode/blob/e31c2e52f563620846caab877103f630ea361b9c/extensions/simple-browser/src/extension.ts
 [icons]: ../src/vs/workbench/services/themes/browser/fileIconThemeData.zig
