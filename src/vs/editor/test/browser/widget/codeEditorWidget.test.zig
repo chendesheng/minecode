@@ -1853,6 +1853,34 @@ test "CodeEditorWidget: editor contribution registrations use the upstream phase
     const completions = @import("../../../contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
     try std.testing.expect(editor.getInstantiatedContribution(copy) != null);
     try std.testing.expect(editor.getInstantiatedContribution(peek) != null);
+    inline for (.{
+        @import("../../../contrib/unusualLineTerminators/browser/unusualLineTerminators.zig").UnusualLineTerminatorsDetector,
+        @import("../../../contrib/linkedEditing/browser/linkedEditing.zig").LinkedEditingContribution,
+        @import("../../../contrib/floatingMenu/browser/floatingMenu.zig").FloatingEditorToolbar,
+        @import("../../../contrib/sectionHeaders/browser/sectionHeaders.zig").SectionHeaderDetector,
+        @import("../../../contrib/unicodeHighlighter/browser/unicodeHighlighter.zig").UnicodeHighlighter,
+        @import("../../../contrib/colorPicker/browser/colorDetector.zig").ColorDetector,
+        @import("../../../contrib/colorPicker/browser/standaloneColorPicker/standaloneColorPickerController.zig").StandaloneColorPickerController,
+    }) |T| {
+        try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(T.ID).?.instantiation);
+        try std.testing.expect(editor.getContribution(T) != null);
+    }
+    inline for (.{
+        @import("../../../contrib/longLinesHelper/browser/longLinesHelper.zig").LongLinesHelper,
+        @import("../../../contrib/readOnlyMessage/browser/contribution.zig").ReadOnlyMessageController,
+        @import("../../../contrib/middleScroll/browser/middleScrollController.zig").MiddleScrollController,
+        @import("../../../contrib/dnd/browser/dnd.zig").DragAndDropController,
+        @import("../../../contrib/colorPicker/browser/hoverColorPicker/hoverColorPickerContribution.zig").HoverColorPickerContribution,
+    }) |T| {
+        try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(T.ID).?.instantiation);
+        try std.testing.expect(editor.getContribution(T) != null);
+    }
+    inline for (.{
+        @import("../../../contrib/placeholderText/browser/placeholderTextContribution.zig").PlaceholderTextContribution,
+    }) |T| {
+        try std.testing.expect(editor.getInstantiatedContribution(T) != null);
+        try std.testing.expect(editor.getContribution(T) != null);
+    }
     try std.testing.expect(!editor.in_reference_search_editor);
     inline for (.{ drop, menu, definition, format, indent }) |T| try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(T.ID).?.instantiation);
     inline for (.{ selection, marker }) |T| try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(T.ID).?.instantiation);
