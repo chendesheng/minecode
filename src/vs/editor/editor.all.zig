@@ -79,6 +79,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/longLinesHelper/browser/longLinesHelper.zig").LongLinesHelper, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/readOnlyMessage/browser/contribution.zig").ReadOnlyMessageController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/placeholderText/browser/placeholderTextContribution.zig").PlaceholderTextContribution, .eager);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 

@@ -22,6 +22,7 @@ pub const goto_error = @import("gotoError/browser/media/gotoErrorWidget_css.zig"
 /// Registers every contribution sheet. Safe to call once per document and
 /// alongside `editorCss.register`.
 pub fn register(doc: *ui.Document) !void {
+    _ = try doc.registerSheet(@import("placeholderText/browser/placeholderText_css.zig").sheet);
     _ = try doc.registerSheet(suggest.sheet);
     _ = try doc.registerSheet(codelens.sheet);
     _ = try doc.registerSheet(zone_widget.sheet);
@@ -41,6 +42,7 @@ test "editor contrib css: sheets register into disjoint class ranges" {
 
     try register(&doc);
 
+    try std.testing.expect(doc.classStyle(@import("placeholderText/browser/placeholderText_css.zig").base) != null);
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(suggest.Class.suggest_widget)).?.display.?);
     try std.testing.expectEqual(ui.Visibility.hidden, doc.classStyle(@backingInt(suggest.Class.read_more)).?.visibility.?);
     try std.testing.expect(codelens.base < zone_widget.base and zone_widget.base < peek_view.base);
