@@ -119,3 +119,63 @@ test "QuickInputService pick resolves acceptance, cancellation and disposal exac
     try std.testing.expectEqual(@as(usize, 1), state.accepted);
     try std.testing.expectEqual(@as(usize, 2), state.cancelled);
 }
+
+test "quickinput: setting value notifies change listeners" {
+    const State = struct {
+        changes: usize = 0,
+        fn changed(context: *anyopaque) void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.changes += 1;
+        }
+    };
+    var state = State{};
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    picker.on_change_context = &state;
+    picker.on_change = State.changed;
+    try picker.setValue("changed");
+    try std.testing.expectEqual(@as(usize, 1), state.changes);
+    try std.testing.expectEqualStrings("changed", picker.value.items);
+    try picker.setValue("changed");
+    try std.testing.expectEqual(@as(usize, 1), state.changes);
+}
+
+test "quickinput: setting items notifies the active-item listener" {
+    const State = struct {
+        changes: usize = 0,
+        fn changed(context: *anyopaque) void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.changes += 1;
+        }
+    };
+    var state = State{};
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    picker.on_active_context = &state;
+    picker.on_active = State.changed;
+    const values = items();
+    try picker.setItems(&values);
+    try std.testing.expectEqual(@as(usize, 1), state.changes);
+    try std.testing.expectEqualStrings("a", picker.activeItem().?.id);
+}
+
+test "quickinput: input service resolves the typed value on accept" {
+    const QuickInputService = @import("../../browser/quickInputService.zig").QuickInputService;
+    const State = struct {
+        accepted: usize = 0,
+        fn show(_: *anyopaque, _: *QuickPick) !void {}
+        fn hide(_: *anyopaque) void {}
+        fn result(context: *anyopaque, value: ?[]const u8) !void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            try std.testing.expectEqualStrings("foo", value.?);
+            state.accepted += 1;
+        }
+    };
+    var state = State{};
+    const service = try QuickInputService.init(std.testing.allocator, std.testing.io, .{ .context = &state, .show = State.show, .hide = State.hide });
+    defer service.deinit();
+    try service.input("", State.result, &state);
+    try service.pickerRef().setValue("foo");
+    service.pickerRef().accept();
+    try std.testing.expectEqual(@as(usize, 1), state.accepted);
+}
