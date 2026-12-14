@@ -283,3 +283,35 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     try testing.expectEqual(@as(usize, 5), counter.templates);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
 }
+
+test "ListView: all rows get disposed" {
+    const allocator = testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 10 });
+    defer doc.deinit();
+    const container = try doc.createElement(.div);
+    doc.setRoot(container);
+
+    var counter = DomCounter{};
+    var items: [100]Item = @splat(.{ .label = 'a' });
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = item;
+    {
+        var view = makeView(allocator);
+        defer view.deinit();
+        view.setDomRenderer(.{
+            .context = &counter,
+            .render_template = domTemplate,
+            .render_element = domElement,
+            .dispose_template = domDisposeTemplate,
+            .dispose_element = domDisposeElement,
+        });
+        try testing.expectEqual(@as(usize, 0), counter.templates);
+        try view.splice(0, 0, &refs);
+        try view.renderDom(&doc, container, ui.Rect.fromFloats(0, 0, 20, 10), null);
+        try testing.expectEqual(@as(usize, 10), counter.templates);
+        try testing.expect(container.firstChild() != null);
+    }
+    try testing.expectEqual(counter.templates, counter.disposed_elements);
+    try testing.expectEqual(counter.templates, counter.disposed);
+    try testing.expect(container.firstChild() == null);
+}

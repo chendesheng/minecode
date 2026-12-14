@@ -37,9 +37,6 @@ pub const ListView = struct {
     mouse_inside: bool = false,
     dom_renderer: ?list.DomRenderer = null,
     dom_host: ?ui.RowHost = null,
-    dom_document: ?*ui.Document = null,
-    dom_parent: ?*ui.Node = null,
-    dom_sheet_registered: bool = false,
     dom_placements: std.array_list.Managed(ui.RowPlacement),
 
     pub fn init(
@@ -57,24 +54,16 @@ pub const ListView = struct {
         };
     }
 
+    /// Like ListView.dispose, release row templates and detach the list
+    /// from its container while the owning document is still alive.
     pub fn deinit(self: *ListView) void {
-        self.resetDom(false);
+        if (self.dom_host) |*host| {
+            host.destroy();
+            host.deinit();
+        }
         self.dom_placements.deinit();
         self.range_map.deinit();
         self.items.deinit();
-    }
-
-    /// Drops the retained DOM window. `destroy_nodes` is false when the
-    /// document was cleared externally and its nodes are already gone.
-    fn resetDom(self: *ListView, destroy_nodes: bool) void {
-        if (self.dom_host) |*host| {
-            if (destroy_nodes) host.destroy();
-            host.deinit();
-            self.dom_host = null;
-        }
-        self.dom_document = null;
-        self.dom_parent = null;
-        self.dom_sheet_registered = false;
     }
 
     /// Number of materialized DOM row nodes, or zero for cell-only lists.
@@ -120,6 +109,16 @@ pub const ListView = struct {
         delete_count: usize,
         elements: []const Element,
     ) !void {
+        // A list can be hidden immediately after the splice. Release the
+        // deleted rows now, even when no further paint is scheduled.
+        if (index == 0 and delete_count == self.count() and elements.len == 0) {
+            self.items.clearRetainingCapacity();
+            self.range_map.setUniformCount(0);
+            self.clampScroll();
+            self.dom_placements.clearRetainingCapacity();
+            if (self.dom_host) |*host| try host.render(self.range_map.size(), 0, &.{}, .{});
+            return;
+        }
         // The terminal tree delegate reports unit rows. Keep the item array and
         // a single range group in place instead of rebuilding both structures.
         if (self.range_map.paddingTop() == 0 and
@@ -250,15 +249,15 @@ pub const ListView = struct {
         if (width == 0 or height == 0) return;
         self.setViewportHeight(@floatFromInt(height));
 
-        if (self.dom_host == null or self.dom_document != doc or self.dom_parent != parent) {
-            const same_doc = self.dom_document == doc and self.dom_host != null;
-            self.resetDom(same_doc);
-            self.dom_document = doc;
-            self.dom_parent = parent;
-            if (!self.dom_sheet_registered) {
-                _ = try doc.registerSheet(list_css.sheet);
-                self.dom_sheet_registered = true;
+        if (self.dom_host) |*mounted| {
+            if (mounted.doc != doc or mounted.parent != parent) {
+                if (mounted.doc == doc) mounted.destroy();
+                mounted.deinit();
+                self.dom_host = null;
             }
+        }
+        if (self.dom_host == null) {
+            _ = try doc.registerSheet(list_css.sheet);
             self.dom_host = try ui.RowHost.init(self.allocator, doc, parent, renderer, .{
                 .left = @floatFromInt(x),
                 .top = @floatFromInt(y),
