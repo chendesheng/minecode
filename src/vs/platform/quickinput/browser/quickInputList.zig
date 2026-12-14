@@ -588,6 +588,7 @@ pub const QuickPickWidget = struct {
         // action bar share one flex row.
         const entry_node = try doc.createElement(.div);
         try entry_node.addClass(css.Class.entry);
+        if (entry.id.len > 0) try entry_node.setAttribute("data-quick-input-id", entry.id);
         _ = try row.appendChild(entry_node);
 
         const label_node = try doc.createElement(.div);
@@ -2141,6 +2142,61 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const unchecked = try findPart(root, "checkbox").?.textContentAlloc(allocator);
     defer allocator.free(unchecked);
     try std.testing.expectEqualStrings("☐ ", unchecked);
+}
+
+test "QuickPickWidget: exposes item id metadata and clears it when absent" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8 });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const with_id = [_]model.QuickPickItem{.{ .item = .{ .id = "item-id", .label = "item with id" } }};
+    try picker.setItems(&with_id);
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    const entry = findClass(window.document().root.?, css.Class.entry).?;
+    try std.testing.expectEqualStrings("item-id", entry.getAttribute("data-quick-input-id").?);
+    const without_id = [_]model.QuickPickItem{.{ .item = .{ .label = "item without id" } }};
+    try picker.setItems(&without_id);
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    const recycled = findClass(window.document().root.?, css.Class.entry).?;
+    try std.testing.expect(recycled.getAttribute("data-quick-input-id") == null);
+}
+
+test "QuickPickWidget: title bar is hidden when empty" {
+    const allocator = std.testing.allocator;
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    try std.testing.expectEqual(@as(usize, 0), widget.computeLayout(&picker, 40, 10).header_rows);
+    picker.title = "Title";
+    try std.testing.expectEqual(@as(usize, 1), widget.computeLayout(&picker, 40, 10).header_rows);
+    picker.title = "";
+    picker.buttons = &.{.{ .handle = 1, .tooltip = "Back" }};
+    try std.testing.expectEqual(@as(usize, 1), widget.computeLayout(&picker, 40, 10).header_rows);
+    picker.buttons = &.{};
+    try std.testing.expectEqual(@as(usize, 0), widget.computeLayout(&picker, 40, 10).header_rows);
+}
+
+test "QuickPickWidget: removes its widget from the container when disposed" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer window.deinit();
+    const root = try window.document().createElement(.div);
+    window.document().setRoot(root);
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const widget = try QuickPickWidget.init(allocator);
+    var disposed = false;
+    defer if (!disposed) widget.deinit();
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    try std.testing.expect(findClass(root, css.Class.widget) != null);
+    widget.deinit();
+    disposed = true;
+    try std.testing.expect(findClass(root, css.Class.widget) == null);
 }
 
 test "QuickPickWidget: file rows use the supplied icon presentation and full labels" {
