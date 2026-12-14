@@ -25,6 +25,8 @@ CONTENT
 sh "dotnet sln ProbeTests.sln add ProbeTests.csproj && dotnet restore ProbeTests.sln --ignore-failed-sources"
 launch ProbeTests.cs --cols 180 --rows 48
 expect extension-host() ready
+# Roslyn needs the solution's project context to run a test at the cursor.
+expect log("muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 1 project(s)" --timeout 180
 click .editor, text="Passing"
 file result.json ""
 file request.json <<JSON
