@@ -4,7 +4,7 @@ const std = @import("std");
 const api = @import("../../../vs/workbench/api/common/extensionApi.zig");
 const workspace = @import("../../../vs/workbench/services/workspaces/common/workspaceContextService.zig");
 const trust = @import("../../../vs/workbench/services/workspaces/common/workspaceTrust.zig");
-const TrustHandler = @import("../../../vs/workbench/contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
+
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const files = @import("../../../vs/platform/files/common/files.zig");
 const editor = @import("../../../vs/workbench/services/editor/common/editorService.zig");
@@ -21,6 +21,7 @@ pub const GitExtension = struct {
     provider: *FileSystem,
     workspace: *workspace.WorkspaceContextService,
     trust: trust.WorkspaceTrustManagementService,
+    trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     editors: editor.IEditorService,
     file_service: files.IFileService,
     open_documents: FileSystem.OpenDocuments,
@@ -116,10 +117,6 @@ pub const GitExtension = struct {
         fn complete(context: *anyopaque, choice: ?usize) void {
             const self: *Prompt = @ptrCast(@alignCast(context));
             if (choice != 0 or !self.owner.enabled) return;
-            self.owner.trust.grantTrust(self.arena.allocator(), self.folder) catch {
-                if (self.owner.options.notifications) |notifications| notifications.err(.{ .text = "Could not save folder trust." });
-                return;
-            };
             for (self.roots.items) |root| self.owner.openTrusted(root) catch {};
         }
 
@@ -159,9 +156,8 @@ pub const GitExtension = struct {
             try prompt.addRoot(root);
             try self.prompts.put(a, prompt.folder, prompt);
             errdefer _ = self.prompts.remove(prompt.folder);
-            const handler = TrustHandler{ .dialog = self.commands.dialogs.* };
             const message = "You are opening a repository from a location that is not trusted. Do you trust the authors of the files in the repository you are opening?";
-            prompt.handle = try handler.prompt(prompt.arena.allocator(), prompt.folder, message, .{ .context = prompt, .complete = Prompt.complete, .dispose = Prompt.dispose });
+            prompt.handle = try self.trust_requests.requestResourcesTrust(prompt.folder, message, .{ .context = prompt, .complete = Prompt.complete, .dispose = Prompt.dispose });
         } else if (request.init_branch != null) {
             self.commands.host.report_status(self.commands.host.context, "Git initialization failed");
         } else if (request.disabled_reason != null) {

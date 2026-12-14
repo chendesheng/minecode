@@ -95,11 +95,9 @@ pub fn workspaceTrusted(io: std.Io, context: *WorkspaceContextService) bool {
 /// canonical path share a dialog and settle together, including cancellation.
 pub const ResourceTrustRequests = struct {
     allocator: std.mem.Allocator,
-    handler: @import("../../contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler,
+    service: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     pending: std.StringHashMapUnmanaged(*Request) = .empty,
     trust: WorkspaceTrust,
-    notifications: @import("../../../platform/notification/common/notification.zig").INotificationService,
-
     pub fn deinit(self: *@This()) void {
         while (self.pending.count() > 0) {
             var entries = self.pending.valueIterator();
@@ -139,7 +137,7 @@ pub const ResourceTrustRequests = struct {
                 return;
             };
             if (self.handle != null) return;
-            self.handle = self.owner.handler.prompt(self.arena.allocator(), self.path, self.message, .{ .context = self, .complete = complete, .dispose = dispose }) catch {
+            self.handle = self.owner.service.requestResourcesTrust(self.path, self.message, .{ .context = self, .complete = complete, .dispose = dispose }) catch {
                 complete(self, null);
                 dispose(self);
                 return;
@@ -148,12 +146,11 @@ pub const ResourceTrustRequests = struct {
 
         fn complete(context: *anyopaque, selected: ?usize) void {
             const self: *Request = @ptrCast(@alignCast(context));
-            const accepted = selected == 0;
-            if (accepted) self.owner.trust.grantTrust(self.arena.allocator(), self.path) catch {
+            if (selected == null) {
                 for (self.ids.items) |id| self.channel.sendReply(id, .empty);
-                self.owner.notifications.err(.{ .text = "Could not save folder trust." });
                 return;
-            };
+            }
+            const accepted = selected == 0;
             for (self.ids.items) |id| self.channel.sendReply(id, .{ .json = .{ .bool = accepted } });
         }
 

@@ -159,3 +159,97 @@ test "Workspace trust: only selected canonical roots and descendants are trusted
     try std.testing.expect(!(try service.getUriTrustInfo(a, .{ .scheme = "file", .path = .{ .raw = sibling } })));
     try std.testing.expect((try service.requestResourcesTrust(a, .{ .scheme = "file", .path = .{ .raw = sibling } })) == null);
 }
+
+const api = @import("../../../../platform/workspace/common/workspaceTrust.zig");
+const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
+
+pub const WorkspaceTrustRequestService = struct {
+    allocator: std.mem.Allocator,
+    management: WorkspaceTrustManagementService,
+    notifications: @import("../../../../platform/notification/common/notification.zig").INotificationService,
+    on_did_initiate_resources_trust_request: Emitter(*api.ResourceTrustRequestOptions),
+    pending: std.StringHashMapUnmanaged(*Pending) = .empty,
+    next_id: usize = 0,
+
+    const Subscriber = struct {
+        id: usize,
+        handler: dialogs.PromptHandler,
+        fn dispose(self: Subscriber) void {
+            if (self.handler.dispose) |release| release(self.handler.context);
+        }
+    };
+    const Pending = struct {
+        owner: *WorkspaceTrustRequestService,
+        arena: std.heap.ArenaAllocator,
+        path: []const u8,
+        subscribers: std.ArrayList(Subscriber) = .empty,
+        handle: dialogs.IDialogHandle = undefined,
+
+        fn cancel(context: *anyopaque, id: usize) void {
+            const self: *Pending = @ptrCast(@alignCast(context));
+            for (self.subscribers.items, 0..) |sub, i| if (sub.id == id) {
+                _ = self.subscribers.orderedRemove(i);
+                if (self.subscribers.items.len == 0) self.handle.cancel();
+                sub.dispose();
+                return;
+            };
+        }
+        fn completeResourcesTrustRequest(context: *anyopaque, choice: ?usize) void {
+            const self: *Pending = @ptrCast(@alignCast(context));
+            var result = choice;
+            if (choice == 0) self.owner.management.grantTrust(self.arena.allocator(), self.path) catch {
+                result = null;
+                self.owner.notifications.err(.{ .text = "Could not save folder trust." });
+            };
+            while (self.subscribers.items.len > 0) {
+                const sub = self.subscribers.orderedRemove(0);
+                sub.handler.complete(sub.handler.context, result);
+                sub.dispose();
+            }
+        }
+        fn dispose(context: *anyopaque) void {
+            const self: *Pending = @ptrCast(@alignCast(context));
+            _ = self.owner.pending.remove(self.path);
+            for (self.subscribers.items) |sub| sub.dispose();
+            self.arena.deinit();
+            self.owner.allocator.destroy(self);
+        }
+    };
+
+    pub fn interface(self: *WorkspaceTrustRequestService) api.IWorkspaceTrustRequestService {
+        return .{ .context = self, .on_did_initiate_resources_trust_request = &self.on_did_initiate_resources_trust_request, .request = requestResourcesTrust };
+    }
+
+    pub fn deinit(self: *WorkspaceTrustRequestService) void {
+        while (self.pending.count() > 0) {
+            var it = self.pending.valueIterator();
+            it.next().?.*.handle.cancel();
+        }
+        self.pending.deinit(self.allocator);
+        self.on_did_initiate_resources_trust_request.deinit();
+    }
+
+    fn requestResourcesTrust(context: *anyopaque, path: []const u8, message: ?[]const u8, handler: dialogs.PromptHandler) !dialogs.IDialogHandle {
+        const self: *WorkspaceTrustRequestService = @ptrCast(@alignCast(context));
+        self.next_id += 1;
+        const sub = Subscriber{ .id = self.next_id, .handler = handler };
+        if (self.pending.get(path)) |existing| {
+            try existing.subscribers.append(existing.arena.allocator(), sub);
+            return .{ .id = sub.id, .context = existing, .cancel_fn = Pending.cancel };
+        }
+        const entry = try self.allocator.create(Pending);
+        errdefer self.allocator.destroy(entry);
+        entry.* = .{ .owner = self, .arena = .init(self.allocator), .path = undefined };
+        errdefer entry.arena.deinit();
+        const a = entry.arena.allocator();
+        entry.path = try a.dupe(u8, path);
+        try entry.subscribers.append(a, sub);
+        try self.pending.put(self.allocator, entry.path, entry);
+        errdefer _ = self.pending.remove(entry.path);
+        var options = api.ResourceTrustRequestOptions{ .allocator = a, .path = entry.path, .message = message, .handler = .{ .context = entry, .complete = Pending.completeResourcesTrustRequest, .dispose = Pending.dispose } };
+        try self.on_did_initiate_resources_trust_request.fire(&options);
+        entry.handle = options.handle orelse return error.NoWorkspaceTrustRequestHandler;
+        return .{ .id = sub.id, .context = entry, .cancel_fn = Pending.cancel };
+    }
+};

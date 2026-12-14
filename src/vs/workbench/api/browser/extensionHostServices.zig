@@ -59,6 +59,7 @@ pub const Services = struct {
     show_terminal: *const fn (*anyopaque, usize, bool) anyerror!void,
     hide_terminal: *const fn (*anyopaque, usize) void,
     dispose_terminal: *const fn (*anyopaque, usize) anyerror!void,
+    trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     focused_terminal: *const fn (*anyopaque) ?*TerminalInstance,
     has_editor_focus: *const fn (*anyopaque) bool,
     close_path: *const fn (*anyopaque, []const u8) anyerror!bool,

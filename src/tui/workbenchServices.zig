@@ -293,6 +293,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .show_terminal = Adapter.showTerminal,
         .hide_terminal = Adapter.hideTerminal,
         .dispose_terminal = Adapter.disposeTerminal,
+        .trust_requests = host.trust_request_api,
         .focused_terminal = Adapter.focusedTerminal,
         .has_editor_focus = Adapter.hasEditorFocus,
         .close_path = Adapter.closePath,

@@ -718,9 +718,8 @@ pub const Extensions = struct {
         self.secret_state.secrets = services.secrets;
         self.trust_requests = .{
             .allocator = allocator,
-            .handler = .{ .dialog = services.dialog },
+            .service = services.trust_requests,
             .trust = .{ .io = self.io, .workspace = services.workspace, .storage = services.storage },
-            .notifications = services.notification,
         };
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();

@@ -614,6 +614,8 @@ pub const TerminalWorkbench = struct {
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
     git_base_extension: @import("../extensions/git-base/src/extension.zig").GitBaseExtension = undefined,
+    trust_requests: @import("../vs/workbench/services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
+    trust_request_api: @import("../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../extensions/git/src/main.zig").GitExtension = undefined,
     git_file_provider: @import("../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider,
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
@@ -875,6 +877,10 @@ pub const TerminalWorkbench = struct {
         else
             try WorkspaceContextService.initEmpty(allocator, "workspace");
         errdefer self.workspace.deinit();
+        self.storage_api = self.notification_storage.interface();
+        self.trust_requests = .{ .allocator = self.allocator, .management = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_api }, .notifications = self.notification_api, .on_did_initiate_resources_trust_request = .init(self.allocator) };
+        errdefer self.trust_requests.deinit();
+        self.trust_request_api = self.trust_requests.interface();
         for (options.initial_workspace_names, 0..) |name, index| {
             if (index >= self.workspace.workspace.folders.items.len) break;
             const folder = &self.workspace.workspace.folders.items[index];
@@ -1821,7 +1827,7 @@ pub const TerminalWorkbench = struct {
         self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../vs/workbench/services/history/browser/historyService.zig").history_service_id, &self.history);
-        self.storage_api = self.notification_storage.interface();
+        _ = try self.services.set(@import("../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         if (self.task_service) |service| service.loadRecentTasks();
         self.panel_part.attachWindow(&self.window_events);
         self.panel_part.attachStorage(self.storage_api);
@@ -2647,6 +2653,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_previews.deinit();
         self.service.deinit();
         if (self.settings_watcher) |watcher| watcher.deinit();
+        self.trust_requests.deinit();
         self.contributions.deinit();
         self.lifecycle.deinit();
         self.configuration_migrations.deinit();
@@ -4643,7 +4650,8 @@ pub const TerminalWorkbench = struct {
         self.git_extension = .{
             .model = &self.git_model,
             .commands = &self.git_commands,
-            .trust = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_api },
+            .trust = self.trust_requests.management,
+            .trust_requests = self.trust_request_api,
             .provider = &self.git_file_provider,
             .workspace = self.workspace,
             .editors = self.editor_api,
