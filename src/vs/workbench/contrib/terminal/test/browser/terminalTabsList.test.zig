@@ -4,6 +4,7 @@ const TerminalTabbedView = @import("../../browser/terminalTabbedView.zig").Termi
 const TerminalTabList = @import("../../browser/terminalTabsList.zig").TerminalTabList;
 const tabs_mod = @import("../../browser/terminalTabsList.zig");
 const ui = @import("ui");
+const list_service = @import("../../../../../platform/list/browser/listService.zig");
 
 test "terminal tabs live beside the terminal and hide for a single instance by default" {
     const view: TerminalTabbedView = .{};
@@ -22,6 +23,20 @@ test "terminal tabs live beside the terminal and hide for a single instance by d
     try std.testing.expectEqual(ui.Rect.fromFloats(3, 9, 16, 8), left.tabs);
     try std.testing.expectEqual(ui.Rect.fromFloats(20, 9, 53, 8), left.terminal);
     try std.testing.expectEqual(@as(?usize, 19), left.sash_x);
+}
+
+test "terminal tabs register their list focus with IListService" {
+    var lists = list_service.ListService.init(std.testing.allocator);
+    defer lists.deinit();
+    var view: TerminalTabbedView = .{};
+    defer view.deinit(std.testing.allocator);
+    try view.attachList(&lists);
+    view.setListFocused(true);
+    try std.testing.expect(lists.lastFocusedList() != null);
+    try std.testing.expect(lists.lastFocusedList().?.focus == &view.list_focus.?);
+    try std.testing.expect(lists.lastFocusedList().?.focus.focused);
+    view.setListFocused(false);
+    try std.testing.expect(!lists.lastFocusedList().?.focus.focused);
 }
 
 test "terminal tabs apply the configured hide condition to groups and instances" {

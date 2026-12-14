@@ -1877,6 +1877,7 @@ pub const TerminalWorkbench = struct {
     fn initShellModels(self: *TerminalWorkbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
+        try self.terminal_tabbed_view.attachList(&self.lists);
         self.list_search = .{};
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();

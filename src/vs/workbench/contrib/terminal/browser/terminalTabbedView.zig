@@ -14,6 +14,7 @@ const Config = @import("../common/terminalConfiguration.zig").Config;
 const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
 const tabs = @import("./terminalTabsList.zig");
 const terminal_view = @import("./terminalRenderer.zig");
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 pub const TerminalTabbedView = struct {
     const Capture = @import("../../../../base/browser/ui/sash/sash.zig").MouseEventFactory;
@@ -22,6 +23,7 @@ pub const TerminalTabbedView = struct {
     service: ?*TerminalService = null,
     panel_rect: ui.Rect = .{},
     tab_list: tabs.TerminalTabList = .{},
+    list_focus: ?list_service.ListFocus = null,
     width_storage_path: ?[]u8 = null,
     on_list_focus: ?struct { context: *anyopaque, changed: *const fn (*anyopaque) void } = null,
 
@@ -34,12 +36,25 @@ pub const TerminalTabbedView = struct {
     pub fn setListFocused(self: *TerminalTabbedView, focused: bool) void {
         if (self.tab_list.focused == focused) return;
         self.tab_list.focused = focused;
+        if (self.list_focus) |*focus| focus.setFocused(focused);
         if (focused) {
             if (self.body.element) |node| _ = node.focus();
         } else if (self.body.element) |node| {
             if (node.contains(node.ownerDocument().focusedElement())) node.blur();
         }
         if (self.on_list_focus) |listener| listener.changed(listener.context);
+    }
+
+    pub fn attachList(self: *TerminalTabbedView, service: *list_service.ListService) !void {
+        if (self.list_focus != null) return;
+        self.list_focus = .init(service.allocator);
+        errdefer {
+            self.list_focus.?.deinit();
+            self.list_focus = null;
+        }
+        const focus = if (self.list_focus) |*value| value else unreachable;
+        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+        if (self.tab_list.focused) self.list_focus.?.setFocused(true);
     }
 
     pub fn setProfileStorage(self: *TerminalTabbedView, allocator: std.mem.Allocator, io: std.Io, user_data_dir: []const u8) !void {
@@ -68,6 +83,8 @@ pub const TerminalTabbedView = struct {
 
     pub fn deinit(self: *TerminalTabbedView, allocator: std.mem.Allocator) void {
         if (self.width_storage_path) |path| allocator.free(path);
+        if (self.list_focus) |*focus| focus.deinit();
+        self.list_focus = null;
         self.unmount();
     }
 
@@ -400,6 +417,24 @@ pub const TerminalTabbedView = struct {
         const index = if (next) @min(service.count() - 1, service.group.active + 1) else service.group.active -| 1;
         service.group.selectTab(index, null, false);
         self.revealActive(service, rect);
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        const count = service.count();
+        switch (operation) {
+            .focus_previous => self.focusListRow(service, self.panel_rect, false),
+            .focus_next => self.focusListRow(service, self.panel_rect, true),
+            .focus_first, .focus_last => {
+                if (count == 0) return;
+                const index = if (operation == .focus_first) 0 else count - 1;
+                service.group.selectTab(index, null, false);
+                self.revealActive(service, self.panel_rect);
+            },
+            .select => self.setListFocused(false),
+            else => {},
+        }
     }
 
     pub fn focusPane(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, next: bool) bool {
