@@ -433,7 +433,6 @@ pub const TerminalWorkbench = struct {
     markers_status: ?*MarkersStatusBar = null,
     problems_view: ?MarkersView = null,
     bulk_edit_preview: ?BulkEditPane = null,
-    bulk_edit_preview_contribution: ?BulkEditPreviewContribution = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     range_highlights: ?*RangeHighlightDecorations = null,
     workspace: *WorkspaceContextService,
@@ -702,7 +701,6 @@ pub const TerminalWorkbench = struct {
         self.markers_status = null;
         self.problems_view = null;
         self.bulk_edit_preview = null;
-        self.bulk_edit_preview_contribution = null;
         self.marker_listener = null;
         self.view_state_storage = null;
         self.sidebar_action_anchor = null;
@@ -1836,14 +1834,12 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/workbench/services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(storage_mod.storage_service_id, &self.storage_api);
         _ = try self.services.set(@import("../vs/platform/label/common/label.zig").label_service_id, &self.label_api);
-        self.bulk_edit_preview_contribution = .{ .allocator = self.allocator, .views_service = self.views_api, .panes = self.pane_composite_api, .layout = self.layout_api, .editors = self.editor_api, .dialogs = self.dialog_api };
         self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_api, .menus = &self.menu_service, .context_menu = self.context_menu_api }, .{ .context = self, .changed = requestWorkbenchFrame, .finished = struct {
             fn finish(context: *anyopaque) void {
                 const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                if (host.bulk_edit_preview_contribution) |*contribution| contribution.onPaneFinished();
+                if (host.contributions.getIfCreated(BulkEditPreviewContribution)) |contribution| contribution.onPaneFinished();
             }
         }.finish });
-        try self.bulk_edit_preview_contribution.?.register(self.bulk_edit_api);
         self.terminal_action_services = @import("workbenchServices.zig").terminalActionServices(self);
         self.github_publish = .{
             .allocator = self.allocator,
@@ -1906,7 +1902,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_handler.destroy();
         self.problems_view = null;
         self.bulk_edit_preview = null;
-        self.bulk_edit_preview_contribution = null;
         self.marker_listener = null;
         self.markers_status = null;
         self.range_highlights = null;
@@ -2139,8 +2134,6 @@ pub const TerminalWorkbench = struct {
     fn deinitBulkEditPreview(self: *TerminalWorkbench) void {
         if (self.bulk_edit_preview) |*pane| pane.deinit();
         self.bulk_edit_preview = null;
-        if (self.bulk_edit_preview_contribution) |*contribution| contribution.deinit();
-        self.bulk_edit_preview_contribution = null;
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {

@@ -21,6 +21,7 @@ const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig")
 const TaskStatus = @import("contrib/tasks/browser/task.contribution.zig").TaskStatusBar;
 const RunAutomaticTasks = @import("contrib/tasks/browser/runAutomaticTasks.zig").RunAutomaticTasks;
 const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
+const BulkPreview = @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").BulkEditPreviewContribution;
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
@@ -29,6 +30,7 @@ pub const WorkbenchRegistration = struct {
 
 pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
     try registry.registerWorkbenchContribution2(TrustHandler.ID, TrustHandler.createContribution, registry.allocator, .{ .phase = .block_restore });
+    try registry.registerWorkbenchContribution2(BulkPreview.ID, BulkPreview.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });

@@ -40,6 +40,17 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry, icons: *ic
 }
 
 pub const BulkEditPreviewContribution = struct {
+    pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, a: *std.mem.Allocator) !Disposable {
+        const self = try a.create(BulkEditPreviewContribution);
+        errdefer a.destroy(self);
+        self.* = .{ .allocator = a.*, .views_service = (try accessor.get(views_service.views_service_id)).*, .panes = (try accessor.get(panes.pane_composite_part_service_id)).*, .layout = (try accessor.get(layout.layout_service_id)).*, .editors = (try accessor.get(editor_service.editor_service_id)).*, .dialogs = (try accessor.get(dialogs.dialog_service_id)).* };
+        try self.register((try accessor.get(bulk.bulk_edit_service_id)).*);
+        return .from(BulkEditPreviewContribution, self, destroy);
+    }
+    fn destroy(self: *BulkEditPreviewContribution) void {
+        self.deinit();
+        self.allocator.destroy(self);
+    }
     pub const ID = "workbench.contrib.bulkEditPreview";
     allocator: std.mem.Allocator,
     views_service: views_service.IViewsService,
