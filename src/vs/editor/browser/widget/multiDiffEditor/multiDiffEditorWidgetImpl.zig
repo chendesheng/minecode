@@ -1054,12 +1054,21 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const bg = if (self.config.theme) |theme| editor_theme.resolveColor(theme, "multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
         const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         _ = try self.body.layout(x, y, width, height, null);
-        const root = try self.background.update(x, y, width, height, bg);
+        const root = try self.background.layout(x, y, width, height, bg);
         const doc = root.ownerDocument();
+        const placeholder = root.firstChild() orelse blk: {
+            const node = try doc.createElement(.div);
+            _ = try root.appendChild(node);
+            break :blk node;
+        };
+        const scrollbar = placeholder.nextSibling() orelse blk: {
+            const node = try doc.createElement(.div);
+            _ = try root.appendChild(node);
+            break :blk node;
+        };
         if (self.manager.items.len == 0) {
             const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
-            const node = try doc.createElement(.div);
-            try node.setStyle(.{
+            try placeholder.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt((width -| message.len) / 2) },
                 .top = .{ .cells = @floatFromInt(height / 2) },
@@ -1068,25 +1077,35 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 .white_space = .pre,
                 .color = fg,
             });
-            _ = try node.appendChild(try doc.createText(message));
-            _ = try root.appendChild(node);
+            if (placeholder.firstChild()) |text| {
+                try text.setTextContent(message);
+            } else {
+                _ = try placeholder.appendChild(try doc.createText(message));
+            }
+            scrollbar.setStyle(.{ .display = .none }) catch {};
         } else {
-            try self.paintScrollbarDom(root, self.scroll_view.width, height);
+            placeholder.setStyle(.{ .display = .none }) catch {};
+            try self.paintScrollbarDom(scrollbar, self.scroll_view.width, height);
         }
         if (self.manager.items.len == 0) return;
         for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(x, y);
     }
 
-    fn paintScrollbarDom(self: *Self, root: *ui.Node, x: usize, height: usize) !void {
-        if (self.scroll_view.width + 1 > self.config.width or height == 0) return;
+    fn paintScrollbarDom(self: *Self, node: *ui.Node, x: usize, height: usize) !void {
+        if (self.scroll_view.width + 1 > self.config.width or height == 0) {
+            node.setStyle(.{ .display = .none }) catch {};
+            return;
+        }
         const content_height = self.scroll_view.layout.scrollHeight;
         const view_height = self.scroll_view.height;
-        if (content_height <= view_height or view_height == 0) return;
+        if (content_height <= view_height or view_height == 0) {
+            node.setStyle(.{ .display = .none }) catch {};
+            return;
+        }
         const thumb_height = @max(1, view_height * view_height / content_height);
         const max_top = content_height - view_height;
         const thumb_top = @min(view_height -| thumb_height, self.scroll_view.layout.scrollTop * (view_height -| thumb_height) / @max(max_top, 1));
         const theme_color = editor_theme.resolveColor(self.config.theme, "scrollbarSlider.background", .{ 108, 108, 108 });
-        const node = try root.ownerDocument().createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
@@ -1095,6 +1114,5 @@ pub const MultiDiffEditorWidgetImpl = struct {
             .height = .{ .cells = @floatFromInt(thumb_height) },
             .background = theme_color,
         });
-        _ = try root.appendChild(node);
     }
 };
