@@ -875,6 +875,8 @@ pub const MainThreadLanguageFeatures = struct {
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerCodeActionSupport")) return self.registerCodeAction(args, arena);
+        if (std.mem.eql(u8, method, "$registerLinkedEditingRangeProvider")) return self.registerLinkedEditingRangeProvider(args, arena);
+        if (std.mem.eql(u8, method, "$registerDocumentColorProvider")) return self.registerDocumentColorProvider(args, arena);
         if (std.mem.eql(u8, method, "$registerDocumentLinkProvider")) return self.registerDocumentLink(args, arena);
         if (std.mem.eql(u8, method, "$registerDocumentFormattingSupport")) return self.registerDocumentFormatting(args, arena);
         if (std.mem.eql(u8, method, "$registerRangeFormattingSupport")) return self.registerRangeFormatting(args, arena);
@@ -1291,6 +1293,100 @@ pub const MainThreadLanguageFeatures = struct {
             .request_resolve_code_action = if (state.supports_resolve) requestResolveCodeAction else null,
         });
         return .empty;
+    }
+
+    fn registerLinkedEditingRangeProvider(self: *MainThreadLanguageFeatures, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        const handle = handleArg(args) orelse return error.InvalidArguments;
+        const selector = try parseSelector(arena, jsonArg(args, 1) orelse return error.InvalidArguments);
+        const reg = try self.createRegistration(arena, handle);
+        errdefer {
+            _ = self.registrations.remove(handle);
+            self.destroyRegistration(reg);
+        }
+        reg.disposable = try self.features.linked_editing_range_provider.register(selector, .{ .context = reg, .provide_linked_editing_ranges = provideLinkedEditingRanges });
+        return .empty;
+    }
+
+    fn provideLinkedEditingRanges(ctx: *anyopaque, a: Allocator, model: ITextModel, position: Position, token: CancellationToken) !?languages.LinkedEditingRanges {
+        const reg: *Registration = @ptrCast(@alignCast(ctx));
+        const args = [_]rpc.Arg{ .{ .json = .{ .integer = reg.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) }, .{ .json = try positionJson(a, model, position) } };
+        const reply = try reg.owner.call(a, "$provideLinkedEditingRanges", &args, token, timeout_default_ms);
+        if (reply != .object) return null;
+        const items = reply.object.get("ranges") orelse return null;
+        if (items != .array) return null;
+        var ranges: std.ArrayList(Range) = .empty;
+        for (items.array.items) |v| try ranges.append(a, rangeFromJson(model, v) orelse continue);
+        var result = languages.LinkedEditingRanges{ .ranges = ranges.items };
+        if (reply.object.get("wordPattern")) |pattern| if (pattern == .object) {
+            if (pattern.object.get("pattern") orelse pattern.object.get("source")) |source| if (source == .string) {
+                result.word_pattern = source.string;
+            };
+            if (pattern.object.get("flags")) |flags| if (flags == .string) {
+                result.ignore_case = std.mem.indexOfScalar(u8, flags.string, 'i') != null;
+            };
+        };
+        return result;
+    }
+    fn registerDocumentColorProvider(self: *MainThreadLanguageFeatures, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        const handle = handleArg(args) orelse return error.InvalidArguments;
+        const selector = try parseSelector(arena, jsonArg(args, 1) orelse return error.InvalidArguments);
+        const reg = try self.createRegistration(arena, handle);
+        errdefer {
+            _ = self.registrations.remove(handle);
+            self.destroyRegistration(reg);
+        }
+        reg.disposable = try self.features.color_provider.register(selector, .{ .context = reg, .provide_document_colors = provideDocumentColors, .provide_color_presentations = provideColorPresentations });
+        return .empty;
+    }
+    fn provideDocumentColors(ctx: *anyopaque, a: Allocator, model: ITextModel, token: CancellationToken) !?[]const languages.IColorInformation {
+        const reg: *Registration = @ptrCast(@alignCast(ctx));
+        const args = [_]rpc.Arg{ .{ .json = .{ .integer = reg.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) } };
+        const reply = try reg.owner.call(a, "$provideDocumentColors", &args, token, timeout_default_ms);
+        if (reply != .array) return null;
+        var colors: std.ArrayList(languages.IColorInformation) = .empty;
+        outer: for (reply.array.items) |item| {
+            if (item != .object) continue;
+            const range = rangeFromJson(model, item.object.get("range") orelse continue) orelse continue;
+            const color = item.object.get("color") orelse continue;
+            if (color != .array or color.array.items.len != 4) continue;
+            var channels: [4]f32 = undefined;
+            for (color.array.items, &channels) |v, *channel| channel.* = switch (v) {
+                .float => |n| @floatCast(n),
+                .integer => |n| @floatFromInt(n),
+                else => continue :outer,
+            };
+            try colors.append(a, .{ .range = range, .color = .{ .red = channels[0], .green = channels[1], .blue = channels[2], .alpha = channels[3] } });
+        }
+        return colors.items;
+    }
+    fn colorTextEdit(model: ITextModel, obj: std.json.Value) ?languages.TextEdit {
+        if (obj != .object) return null;
+        const text = obj.object.get("text") orelse return null;
+        if (text != .string) return null;
+        return .{ .range = rangeFromJson(model, obj.object.get("range") orelse return null) orelse return null, .text = text.string };
+    }
+    fn provideColorPresentations(ctx: *anyopaque, a: Allocator, model: ITextModel, info: languages.IColorInformation, token: CancellationToken) !?[]const languages.IColorPresentation {
+        const reg: *Registration = @ptrCast(@alignCast(ctx));
+        var dto: std.json.ObjectMap = .empty;
+        var values = std.json.Array.init(a);
+        for ([_]f32{ info.color.red, info.color.green, info.color.blue, info.color.alpha }) |n| try values.append(.{ .float = n });
+        try dto.put(a, "color", .{ .array = values });
+        try dto.put(a, "range", try rangeJson(a, model, info.range));
+        const args = [_]rpc.Arg{ .{ .json = .{ .integer = reg.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) }, .{ .json = .{ .object = dto } } };
+        const reply = try reg.owner.call(a, "$provideColorPresentations", &args, token, timeout_default_ms);
+        if (reply != .array) return null;
+        var results: std.ArrayList(languages.IColorPresentation) = .empty;
+        for (reply.array.items) |item| {
+            if (item != .object) continue;
+            const label = item.object.get("label") orelse continue;
+            if (label != .string) continue;
+            var extra: std.ArrayList(languages.TextEdit) = .empty;
+            if (item.object.get("additionalTextEdits")) |edits| if (edits == .array) {
+                for (edits.array.items) |edit| try extra.append(a, colorTextEdit(model, edit) orelse continue);
+            };
+            try results.append(a, .{ .label = label.string, .text_edit = if (item.object.get("textEdit")) |edit| colorTextEdit(model, edit) else null, .additional_text_edits = extra.items });
+        }
+        return results.items;
     }
 
     fn registerDocumentLink(self: *MainThreadLanguageFeatures, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {

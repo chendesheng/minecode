@@ -4,7 +4,7 @@
 // The window owns the underlying registries and registers this interface
 // for contributions resolved through its instantiation service.
 //
-// Deferred registries from upstream (colors, call/type hierarchy and the
+// Deferred registries from upstream (call/type hierarchy and the
 // remaining language-feature registries) are not present.
 
 const registry = @import("../languageFeatureRegistry.zig");
@@ -30,6 +30,8 @@ pub const ILanguageFeaturesService = struct {
     document_symbol_provider: *registry.LanguageFeatureRegistry(languages.DocumentSymbolProvider),
     document_paste_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentPasteEditProvider),
     document_drop_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentDropEditProvider),
+    linked_editing_range_provider: *registry.LanguageFeatureRegistry(languages.LinkedEditingRangeProvider),
+    color_provider: *registry.LanguageFeatureRegistry(languages.DocumentColorProvider),
     link_provider: *registry.LanguageFeatureRegistry(languages.LinkProvider),
     document_highlight_provider: *registry.LanguageFeatureRegistry(languages.DocumentHighlightProvider),
     multi_document_highlight_provider: *registry.LanguageFeatureRegistry(languages.MultiDocumentHighlightProvider),

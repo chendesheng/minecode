@@ -1268,3 +1268,25 @@ test "IColorInformation: holds a range and a color" {
     try std.testing.expectEqual(@as(usize, 6), information.range.endColumn - information.range.startColumn);
     try std.testing.expectEqual(@as(f32, 0.5), information.color.green);
 }
+
+// The caller supplies a request arena, including for text edits and patterns.
+pub const LinkedEditingRanges = struct {
+    ranges: []const Range,
+    word_pattern: ?[]const u8 = null,
+    ignore_case: bool = false,
+};
+pub const LinkedEditingRangeProvider = struct {
+    context: *anyopaque,
+    provide_linked_editing_ranges: *const fn (*anyopaque, Allocator, ITextModel, Position, CancellationToken) anyerror!?LinkedEditingRanges,
+};
+pub const IColorPresentation = struct {
+    label: []const u8,
+    text_edit: ?TextEdit = null,
+    additional_text_edits: []const TextEdit = &.{},
+};
+pub const DocumentColorProvider = struct {
+    context: *anyopaque,
+    is_default: bool = false,
+    provide_document_colors: *const fn (*anyopaque, Allocator, ITextModel, CancellationToken) anyerror!?[]const IColorInformation,
+    provide_color_presentations: *const fn (*anyopaque, Allocator, ITextModel, IColorInformation, CancellationToken) anyerror!?[]const IColorPresentation,
+};

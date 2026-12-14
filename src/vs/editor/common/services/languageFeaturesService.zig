@@ -32,6 +32,8 @@ pub const LanguageFeaturesService = struct {
     document_symbol_provider: registry.LanguageFeatureRegistry(languages.DocumentSymbolProvider),
     document_paste_edit_provider: registry.LanguageFeatureRegistry(languages.DocumentPasteEditProvider),
     document_drop_edit_provider: registry.LanguageFeatureRegistry(languages.DocumentDropEditProvider),
+    linked_editing_range_provider: registry.LanguageFeatureRegistry(languages.LinkedEditingRangeProvider),
+    color_provider: registry.LanguageFeatureRegistry(languages.DocumentColorProvider),
     link_provider: registry.LanguageFeatureRegistry(languages.LinkProvider),
     document_highlight_provider: registry.LanguageFeatureRegistry(languages.DocumentHighlightProvider),
     multi_document_highlight_provider: registry.LanguageFeatureRegistry(languages.MultiDocumentHighlightProvider),
@@ -62,6 +64,8 @@ pub const LanguageFeaturesService = struct {
             .document_symbol_provider = registry.LanguageFeatureRegistry(languages.DocumentSymbolProvider).init(allocator),
             .document_paste_edit_provider = registry.LanguageFeatureRegistry(languages.DocumentPasteEditProvider).init(allocator),
             .document_drop_edit_provider = registry.LanguageFeatureRegistry(languages.DocumentDropEditProvider).init(allocator),
+            .linked_editing_range_provider = registry.LanguageFeatureRegistry(languages.LinkedEditingRangeProvider).init(allocator),
+            .color_provider = registry.LanguageFeatureRegistry(languages.DocumentColorProvider).init(allocator),
             .link_provider = registry.LanguageFeatureRegistry(languages.LinkProvider).init(allocator),
             .document_highlight_provider = registry.LanguageFeatureRegistry(languages.DocumentHighlightProvider).init(allocator),
             .multi_document_highlight_provider = registry.LanguageFeatureRegistry(languages.MultiDocumentHighlightProvider).init(allocator),
@@ -92,6 +96,8 @@ pub const LanguageFeaturesService = struct {
         self.document_symbol_provider.deinit();
         self.document_paste_edit_provider.deinit();
         self.document_drop_edit_provider.deinit();
+        self.linked_editing_range_provider.deinit();
+        self.color_provider.deinit();
         self.link_provider.deinit();
         self.document_highlight_provider.deinit();
         self.multi_document_highlight_provider.deinit();
@@ -122,6 +128,8 @@ pub const LanguageFeaturesService = struct {
             .document_symbol_provider = &self.document_symbol_provider,
             .document_paste_edit_provider = &self.document_paste_edit_provider,
             .document_drop_edit_provider = &self.document_drop_edit_provider,
+            .linked_editing_range_provider = &self.linked_editing_range_provider,
+            .color_provider = &self.color_provider,
             .link_provider = &self.link_provider,
             .document_highlight_provider = &self.document_highlight_provider,
             .multi_document_highlight_provider = &self.multi_document_highlight_provider,

@@ -690,3 +690,58 @@ test "mainThreadLanguageFeatures: document links provide, async request, resolve
     _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 81 } }}, null, scratch);
     try std.testing.expect(!features.link_provider.has(model.model));
 }
+
+test "mainThreadLanguageFeatures: linked ranges and color edits round-trip UTF-16 columns" {
+    const Proxy = struct {
+        fn request(_: *anyopaque, a: std.mem.Allocator, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../../base/common/cancellation.zig").CancellationToken, _: u32) anyerror!std.json.Value {
+            if (std.mem.eql(u8, method, "$provideLinkedEditingRanges")) {
+                try std.testing.expectEqual(70, args[0].json.integer);
+                try std.testing.expectEqual(3, args[2].json.object.get("column").?.integer);
+                return std.json.parseFromSliceLeaky(std.json.Value, a,
+                    \\{"ranges":[{"startLineNumber":1,"startColumn":3,"endLineNumber":1,"endColumn":10}],"wordPattern":{"pattern":"[a-f]+","flags":"i"}}
+                , .{});
+            }
+            try std.testing.expectEqual(71, args[0].json.integer);
+            if (std.mem.eql(u8, method, "$provideDocumentColors")) {
+                return std.json.parseFromSliceLeaky(std.json.Value, a,
+                    \\[{"color":[1,0,0,0.5],"range":{"startLineNumber":1,"startColumn":3,"endLineNumber":1,"endColumn":10}}]
+                , .{});
+            }
+            try std.testing.expectEqualStrings("$provideColorPresentations", method);
+            try std.testing.expectEqual(0.5, args[2].json.object.get("color").?.array.items[3].float);
+            try std.testing.expectEqual(10, args[2].json.object.get("range").?.object.get("endColumn").?.integer);
+            return std.json.parseFromSliceLeaky(std.json.Value, a,
+                \\[{"label":"#f00","textEdit":{"range":{"startLineNumber":1,"startColumn":3,"endLineNumber":1,"endColumn":10},"text":"#f00"},
+                \\  "additionalTextEdits":[{"range":{"startLineNumber":1,"startColumn":10,"endLineNumber":1,"endColumn":10},"text":";"}]}]
+            , .{});
+        }
+        fn notify(_: *anyopaque, _: []const u8, _: []const rpc.Arg) anyerror!void {}
+    };
+    const a = std.testing.allocator;
+    var model = try TestModel.init(a, "😀#ff0000", "typescript");
+    defer model.deinit();
+    var features = LanguageFeaturesService.init(a);
+    defer features.deinit();
+    var proxy: Proxy = .{};
+    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify });
+    defer actor.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const selector = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "[{\"language\":\"typescript\"}]", .{});
+    _ = try actor.invoke("$registerLinkedEditingRangeProvider", &.{ .{ .json = .{ .integer = 70 } }, .{ .json = selector } }, null, scratch);
+    _ = try actor.invoke("$registerDocumentColorProvider", &.{ .{ .json = .{ .integer = 71 } }, .{ .json = selector } }, null, scratch);
+    const linked = (try features.linked_editing_range_provider.ordered(scratch, model.model, false))[0];
+    const ranges = (try linked.provide_linked_editing_ranges(linked.context, scratch, model.model.interface(), .init(1, 5), .None)).?;
+    try std.testing.expectEqual(5, ranges.ranges[0].startColumn);
+    try std.testing.expectEqual(12, ranges.ranges[0].endColumn);
+    try std.testing.expectEqualStrings("[a-f]+", ranges.word_pattern.?);
+    try std.testing.expect(ranges.ignore_case);
+    const provider = (try features.color_provider.ordered(scratch, model.model, false))[0];
+    const info = (try provider.provide_document_colors(provider.context, scratch, model.model.interface(), .None)).?[0];
+    try std.testing.expectEqual(ranges.ranges[0], info.range);
+    const presentation = (try provider.provide_color_presentations(provider.context, scratch, model.model.interface(), info, .None)).?[0];
+    try std.testing.expectEqualStrings("#f00", presentation.text_edit.?.text);
+    try std.testing.expectEqual(info.range, presentation.text_edit.?.range);
+    try std.testing.expectEqual(12, presentation.additional_text_edits[0].range.startColumn);
+}
