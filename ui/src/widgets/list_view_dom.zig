@@ -51,6 +51,9 @@ pub const RowDetails = struct {
 pub const Renderer = struct {
     context: *anyopaque,
     template_id: usize = 0,
+    /// Optional class added to every row created by this renderer. Upstream
+    /// `IListRenderer.rowClassName`; terminal classes are style-table ids.
+    row_class: ?u16 = null,
     render_template: *const fn (context: *anyopaque, container: *dom.Node) anyerror!*anyopaque,
     render_element: *const fn (
         context: *anyopaque,
@@ -402,6 +405,7 @@ pub const RowHost = struct {
             } else {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
+                if (renderer.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
                 template = try renderer.render_template(renderer.context, row_node);
                 try self.rows.append(.{
@@ -500,6 +504,7 @@ pub const RowHost = struct {
             } else {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
+                if (renderer.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(wanted.top, wanted.height, self.scroll_view.viewportWidth()));
                 template = try renderer.render_template(renderer.context, row_node);
                 try self.sticky_rows.append(.{

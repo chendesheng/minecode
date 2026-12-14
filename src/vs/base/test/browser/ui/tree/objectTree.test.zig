@@ -7,6 +7,7 @@ const ui = @import("ui");
 const list = @import("../../../../browser/ui/list/list.zig");
 const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 const tree_contract = @import("../../../../browser/ui/tree/tree.zig");
+const tree_css = @import("../../../../browser/ui/tree/media/tree_css.zig");
 
 const Tree = object_tree.ObjectTree(i32);
 const Element = object_tree.ObjectTreeElement(i32);
@@ -136,6 +137,27 @@ test "ObjectTree: setChildren renders through AbstractTree" {
 
     try testing.expect(try tree.setCollapsed(1, true, false));
     try testing.expectEqual(@as(usize, 2), tree.count());
+}
+
+test "ObjectTree: applies renderer row class names" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    var renderer = objectDomRenderer();
+    renderer.row_class = @backingInt(tree_css.Class.monaco_tl_row);
+    tree.setDomRenderer(renderer);
+    try tree.setChildren(null, &.{ .{ .element = 0 }, .{ .element = 1 } });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 2);
+    defer fixture.deinit();
+    defer tree.deinit();
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 10, 2));
+    const host = tree.view.widget.view.dom_host orelse return error.MissingRowHost;
+    var matching: usize = 0;
+    for (host.rows.items) |row| {
+        if (row.node.hasClass(@backingInt(tree_css.Class.monaco_tl_row))) matching += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), matching);
 }
 
 test "ObjectTree: reports the flattened visible render count" {
