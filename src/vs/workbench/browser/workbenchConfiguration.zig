@@ -123,6 +123,85 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     },
     .{ .key = "workbench.tree.enableStickyScroll", .value_type = "boolean", .description = "Controls whether sticky scroll is enabled in trees.", .default = .{ .bool = true }, .scope = .WINDOW },
     .{ .key = "workbench.tree.stickyScrollMaxItemCount", .value_type = "number", .description = "Controls the maximum number of sticky scroll items in a tree.", .default = .{ .integer = 7 }, .scope = .WINDOW },
+    .{
+        .key = "workbench.list.multiSelectModifier",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "ctrlCmd" }, .{ .string = "alt" } },
+        .markdown_enum_descriptions = &.{
+            "Maps to `Control` on Windows and Linux and to `Command` on macOS.",
+            "Maps to `Alt` on Windows and Linux and to `Option` on macOS.",
+        },
+        .description = "The modifier to be used to add an item in trees and lists to a multi-selection with the mouse. The 'Open to Side' mouse gestures - if supported - will adapt such that they do not conflict with the multiselect modifier.",
+        .default = .{ .string = "ctrlCmd" },
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "workbench.list.openMode",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "singleClick" }, .{ .string = "doubleClick" } },
+        .description = "Controls how to open items in trees and lists using the mouse (if supported). Note that some trees and lists might choose to ignore this setting if it is not applicable.",
+        .default = .{ .string = "singleClick" },
+        .scope = .WINDOW,
+    },
+    .{ .key = "workbench.list.horizontalScrolling", .value_type = "boolean", .description = "Controls whether lists and trees support horizontal scrolling in the workbench. Warning: turning on this setting has a performance implication.", .default = .{ .bool = false }, .scope = .WINDOW },
+    .{ .key = "workbench.list.scrollByPage", .value_type = "boolean", .description = "Controls whether clicks in the scrollbar scroll page by page.", .default = .{ .bool = false }, .scope = .WINDOW },
+    .{ .key = "workbench.list.smoothScrolling", .value_type = "boolean", .description = "Controls whether lists and trees have smooth scrolling.", .default = .{ .bool = false }, .scope = .WINDOW },
+    .{ .key = "workbench.list.mouseWheelScrollSensitivity", .value_type = "number", .markdown_description = "A multiplier to be used on the `deltaX` and `deltaY` of mouse wheel scroll events.", .default = .{ .integer = 1 }, .scope = .WINDOW },
+    .{ .key = "workbench.list.fastScrollSensitivity", .value_type = "number", .markdown_description = "Scrolling speed multiplier when pressing `Alt`.", .default = .{ .integer = 5 }, .scope = .WINDOW },
+    .{
+        .key = "workbench.list.defaultFindMode",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "highlight" }, .{ .string = "filter" } },
+        .enum_descriptions = &.{
+            "Highlight elements when searching. Further up and down navigation will traverse only the highlighted elements.",
+            "Filter elements when searching.",
+        },
+        .description = "Controls the default find mode for lists and trees in the workbench.",
+        .default = .{ .string = "highlight" },
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "workbench.list.keyboardNavigation",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "simple" }, .{ .string = "highlight" }, .{ .string = "filter" } },
+        .enum_descriptions = &.{
+            "Simple keyboard navigation focuses elements which match the keyboard input. Matching is done only on prefixes.",
+            "Highlight keyboard navigation highlights elements which match the keyboard input. Further up and down navigation will traverse only the highlighted elements.",
+            "Filter keyboard navigation will filter out and hide all the elements which do not match the keyboard input.",
+        },
+        .description = "Controls the keyboard navigation style for lists and trees in the workbench. Can be simple, highlight and filter.",
+        .default = .{ .string = "highlight" },
+        .deprecation_message = "Please use 'workbench.list.defaultFindMode' and 'workbench.list.typeNavigationMode' instead.",
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "workbench.list.defaultFindMatchType",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "fuzzy" }, .{ .string = "contiguous" } },
+        .enum_descriptions = &.{
+            "Use fuzzy matching when searching.",
+            "Use contiguous matching when searching.",
+        },
+        .description = "Controls the type of matching used when searching lists and trees in the workbench.",
+        .default = .{ .string = "fuzzy" },
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "workbench.tree.expandMode",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "singleClick" }, .{ .string = "doubleClick" } },
+        .description = "Controls how tree folders are expanded when clicking the folder names. Note that some trees and lists might choose to ignore this setting if it is not applicable.",
+        .default = .{ .string = "singleClick" },
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "workbench.list.typeNavigationMode",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "automatic" }, .{ .string = "trigger" } },
+        .markdown_description = "Controls how type navigation works in lists and trees in the workbench. When set to `trigger`, type navigation begins once the `list.triggerTypeNavigation` command is run.",
+        .default = .{ .string = "automatic" },
+        .scope = .WINDOW,
+    },
 };
 
 pub const layout_properties = [_]@import("../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
@@ -254,3 +333,33 @@ pub const defaults_json =
     \\  }
     \\}
 ;
+
+test "workbench configuration: list settings match the upstream defaults" {
+    const std = @import("std");
+    const expected = [_]struct { key: []const u8, default: std.json.Value }{
+        .{ .key = "workbench.list.multiSelectModifier", .default = .{ .string = "ctrlCmd" } },
+        .{ .key = "workbench.list.openMode", .default = .{ .string = "singleClick" } },
+        .{ .key = "workbench.list.horizontalScrolling", .default = .{ .bool = false } },
+        .{ .key = "workbench.list.scrollByPage", .default = .{ .bool = false } },
+        .{ .key = "workbench.list.smoothScrolling", .default = .{ .bool = false } },
+        .{ .key = "workbench.list.mouseWheelScrollSensitivity", .default = .{ .integer = 1 } },
+        .{ .key = "workbench.list.fastScrollSensitivity", .default = .{ .integer = 5 } },
+        .{ .key = "workbench.list.defaultFindMode", .default = .{ .string = "highlight" } },
+        .{ .key = "workbench.list.keyboardNavigation", .default = .{ .string = "highlight" } },
+        .{ .key = "workbench.list.defaultFindMatchType", .default = .{ .string = "fuzzy" } },
+        .{ .key = "workbench.tree.expandMode", .default = .{ .string = "singleClick" } },
+        .{ .key = "workbench.list.typeNavigationMode", .default = .{ .string = "automatic" } },
+    };
+    for (expected) |item| {
+        const schema = for (editor_layout_properties) |schema| {
+            if (std.mem.eql(u8, schema.key, item.key)) break schema;
+        } else return error.MissingListSetting;
+        try std.testing.expect(schema.default != null);
+        switch (item.default) {
+            .string => |expected_text| try std.testing.expectEqualStrings(expected_text, schema.default.?.string),
+            .bool => |expected_bool| try std.testing.expectEqual(expected_bool, schema.default.?.bool),
+            .integer => |expected_int| try std.testing.expectEqual(expected_int, schema.default.?.integer),
+            else => return error.UnexpectedListSettingDefault,
+        }
+    }
+}
