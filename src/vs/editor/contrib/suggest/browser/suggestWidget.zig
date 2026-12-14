@@ -1,291 +1,269 @@
-// Port of the terminal subset of
-// `src/vs/editor/contrib/suggest/browser/suggestWidget.ts`.
-//
-// Terminal adaptation: a content widget anchored below/above the caret. It
-// draws a windowed list of rows with a one-cell scrollbar, selection
-// background and mouse listeners, plus a plain-text documentation pane.
-
-const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
+// Port of `src/vs/editor/contrib/suggest/browser/suggestWidget.ts`.
+// Pixel measurements use character cells (430px is about 51 columns).
+// Thin outlines, shadows and rounded corners do not occupy grid cells.
+// Content and overlay widget callbacks replace browser layout observation.
+// The terminal creates the element on first placement and can replace the
+// owning document. The list lives with that element, including when hidden.
 const std = @import("std");
-const codicons = @import("../../../../base/common/codicons.zig");
-const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
-const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const Position = @import("../../../common/core/position.zig").Position;
-const editorBrowser = @import("../../../browser/editorBrowser.zig");
-const completion = @import("../../../common/languages/completion.zig");
-const SuggestModel = @import("./suggestModel.zig").SuggestModel;
-
-const background = ui.Color{ .r = 30, .g = 31, .b = 38 };
-const foreground = ui.Color{ .r = 220, .g = 220, .b = 220 };
-const dim_foreground = ui.Color{ .r = 140, .g = 142, .b = 150 };
-const selected_background = ui.Color{ .r = 58, .g = 62, .b = 82 };
-const selected_foreground = ui.Color{ .r = 255, .g = 255, .b = 255 };
-const scrollbar_foreground = ui.Color{ .r = 160, .g = 160, .b = 170 };
-
-/// Upstream `SuggestWidget` shows at most 12 items by default and then clamps
-/// to the available editor height.
-const max_visible_rows: usize = 12;
-const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
-const filters = @import("../../../../base/common/filters.zig");
-const border_cells: usize = 1;
-const min_width: usize = 20;
-const max_width: usize = 72;
+const browser = @import("../../../browser/editorBrowser.zig");
+const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
+const milliTimestamp = @import("../../../../base/common/timeCompat.zig").milliTimestamp;
+const list = @import("../../../../base/browser/ui/list/listWidget.zig");
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const storage = @import("../../../../platform/storage/common/storage.zig");
+const CompletionModel = @import("completionModel.zig").CompletionModel;
+const SuggestModel = @import("suggestModel.zig").SuggestModel;
+const ItemRenderer = @import("suggestWidgetRenderer.zig").ItemRenderer;
+const details_api = @import("suggestWidgetDetails.zig");
+const SuggestWidgetStatus = @import("suggestWidgetStatus.zig").SuggestWidgetStatus;
+const css = @import("media/suggest_css.zig");
+pub const Theme = css.Theme;
 
 pub const SuggestWidgetHost = struct {
     context: *anyopaque,
-    text_height: *const fn (context: *anyopaque) usize,
-    visible_row_of: *const fn (context: *anyopaque, position: Position) ?usize,
-    request_frame: *const fn (context: *anyopaque) void,
+    text_height: *const fn (*anyopaque) usize,
+    visible_row_of: *const fn (*anyopaque, Position) ?usize,
+    request_frame: *const fn (*anyopaque) void,
+    accept: *const fn (*anyopaque) void,
+    focus_editor: *const fn (*anyopaque) void,
     io: std.Io,
 };
 
-const RowHit = struct {
-    widget: *SuggestWidget,
-    index: usize,
-};
-
-pub const Theme = struct {
-    background: ui.Color = .{ .r = 30, .g = 31, .b = 38 },
-    foreground: ui.Color = .{ .r = 220, .g = 220, .b = 220 },
-    dim_foreground: ui.Color = .{ .r = 140, .g = 142, .b = 150 },
-    selected_background: ui.Color = .{ .r = 58, .g = 62, .b = 82 },
-    selected_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
-    scrollbar_foreground: ui.Color = .{ .r = 160, .g = 160, .b = 170 },
-    icons: ?icon_presentation.IIconPresenter = null,
-    border: ui.Color = .{ .r = 69, .g = 69, .b = 69 },
-    focus_border: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
-    selected_icon: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
-    status_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
-    highlight: ui.Color = .{ .r = 140, .g = 142, .b = 150 },
-    focus_highlight: ui.Color = .{ .r = 140, .g = 142, .b = 150 },
-};
-
 pub const SuggestWidget = struct {
-    allocator: Allocator,
+    allocator: std.mem.Allocator,
     model: *SuggestModel,
     host: SuggestWidgetHost,
-    show_status_bar: bool = true,
-    /// Rows reserved for the details panel when it moves below the list.
-    details_below_rows: usize = 0,
+    storage_service: ?storage.IStorageService = null,
+    show_status_bar: bool = false,
+    show_inline_details: bool = true,
+    show_icons: bool = true,
+    fit_width_to_details: bool = false,
     anchor: ?Position = null,
-    focused: bool = false,
-    details_visible: bool = true,
-    details_focused: bool = false,
-    details_node: ?*ui.Node = null,
-    scroll_top: usize = 0,
-    root: ?*ui.Node = null,
+    details_visible: bool = false,
+    loading_timeout: window_dispatch.Task = .{},
+    details_timeout: window_dispatch.Task = .{},
+    loading: bool = false,
+    details: details_api.SuggestDetailsOverlay,
+    status: SuggestWidgetStatus,
+    renderer: ItemRenderer,
+    element: ?Element = null,
     theme: Theme = .{},
-    on_did_show: @import("../../../../base/common/event.zig").Emitter(*SuggestWidget),
-    on_did_hide: @import("../../../../base/common/event.zig").Emitter(*SuggestWidget),
+    on_did_show: Emitter(*SuggestWidget),
+    on_did_hide: Emitter(*SuggestWidget),
 
-    pub fn init(allocator: Allocator, model: *SuggestModel, host: SuggestWidgetHost) !*SuggestWidget {
+    const Element = struct {
+        root: *ui.Node,
+        message: *ui.Node,
+        tree: *ui.Node,
+        list_node: *ui.Node,
+        status_node: *ui.Node,
+        suggestions: list.ListWidget,
+    };
+
+    pub fn init(allocator: std.mem.Allocator, model: *SuggestModel, host: SuggestWidgetHost) !*SuggestWidget {
         const self = try allocator.create(SuggestWidget);
-        self.* = .{ .allocator = allocator, .model = model, .host = host, .on_did_show = .init(allocator), .on_did_hide = .init(allocator) };
+        self.* = .{
+            .allocator = allocator,
+            .model = model,
+            .host = host,
+            .on_did_show = .init(allocator),
+            .on_did_hide = .init(allocator),
+            .renderer = .{ .widget = self },
+            .details = .{ .owner = self },
+            .status = .{ .owner = self },
+        };
         return self;
     }
 
+    fn rowHeight(_: *anyopaque, _: list.Element) f64 {
+        return 1;
+    }
+    fn templateId(_: *anyopaque, _: list.Element) usize {
+        return 0;
+    }
+
+    pub fn attachWindow(self: *SuggestWidget, queue: *window_dispatch.Queue) void {
+        if (self.loading_timeout.queue == queue) return;
+        self.loading_timeout.cancel();
+        self.details_timeout.cancel();
+        self.loading_timeout = .{ .context = self, .queue = queue, .run = onLoadingTimeout };
+        self.details_timeout = .{ .context = self, .queue = queue, .run = onDetailsTimeout };
+    }
+
     pub fn deinit(self: *SuggestWidget) void {
+        self.loading_timeout.cancel();
+        self.details_timeout.cancel();
+        self.details.hide();
+        self.status.hide();
+        beforeNodeRemoved(self);
         self.on_did_show.deinit();
         self.on_did_hide.deinit();
         self.allocator.destroy(self);
     }
 
-    pub fn interface(self: *SuggestWidget) editorBrowser.IContentWidget {
-        return .{
-            .context = self,
-            .get_id = getId,
-            .get_position = getPosition,
-            .width = width,
-            .height = height,
-            .build = build,
-            .update = update,
-            .focus_node = focusNode,
-            .is_focused = isFocused,
-            .on_before_node_removed = beforeNodeRemoved,
-        };
+    pub fn interface(self: *SuggestWidget) browser.IContentWidget {
+        return .{ .context = self, .get_id = getId, .get_position = getPosition, .width = width, .height = height, .build = build, .update = update, .focus_node = focusNode, .is_focused = isFocused, .allow_editor_overflow = true, .after_render = afterRender, .on_before_node_removed = beforeNodeRemoved };
+    }
+
+    // Automatic requests remain hidden while pending. An explicit request
+    // displays the loading message only if the provider takes over 50 ms.
+    fn showTriggered(self: *SuggestWidget, auto: bool, delay: i64) void {
+        if (auto or self.loading or self.loading_timeout.at != null) return;
+        self.loading_timeout.schedule(milliTimestamp(self.host.io) + delay);
+    }
+
+    fn onLoadingTimeout(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        if (!self.model.isLoading() or self.suggestionCount() != 0) return false;
+        self.loading = true;
+        self.host.request_frame(self.host.context);
+        return true;
+    }
+
+    fn onDetailsTimeout(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        if (!self.details_visible or self.model.resolving == null) return false;
+        self.details.showLoading();
+        self.host.request_frame(self.host.context);
+        return true;
     }
 
     pub fn show(self: *SuggestWidget, anchor: Position) void {
         const was_visible = self.anchor != null;
         self.anchor = anchor;
-        if (self.root) |root| root.clearTextSelection();
-        self.focused = false;
-        if (!was_visible) self.on_did_show.fire(self) catch {};
+        if (!was_visible) {
+            if (self.storage_service) |service| self.details_visible = std.mem.eql(u8, service.get("expandSuggestionDocs", .profile, "false") orelse "false", "true");
+            self.on_did_show.fire(self) catch {};
+        }
+        self.showSuggestions() catch self.hide();
+    }
+
+    fn suggestionCount(self: *const SuggestWidget) usize {
+        const model = self.model.completionModel() orelse return 0;
+        return model.count();
+    }
+
+    fn spliceSuggestions(self: *SuggestWidget, suggestions: *list.ListWidget, model: *const CompletionModel) !void {
+        const elements = try self.allocator.alloc(list.Element, model.count());
+        defer self.allocator.free(elements);
+        for (model.filtered.items, elements) |item, *element| element.* = item;
+        try suggestions.splice(0, suggestions.count(), elements);
+        suggestions.view.setViewportHeight(@floatFromInt(self.visibleRows()));
+        suggestions.setSelection(if (model.selected() != null) model.selection else null);
+    }
+
+    fn showSuggestions(self: *SuggestWidget) !void {
+        const model = self.model.completionModel() orelse return;
+        if (self.element) |*element| try self.spliceSuggestions(&element.suggestions, model);
+        if (model.isEmpty() and self.model.isLoading()) {
+            self.showTriggered(self.model.trigger != .explicit, 50);
+        } else {
+            self.loading_timeout.cancel();
+            self.loading = false;
+        }
+        try self.onListFocus();
+    }
+
+    fn onListFocus(self: *SuggestWidget) !void {
+        const started = self.model.resolveSelected() catch false;
+        if (self.model.resolving == null) {
+            self.details_timeout.cancel();
+            if (self.details_visible) self.details.show() else self.details.hide();
+        } else if (started) {
+            self.details.hide();
+            self.details_timeout.schedule(milliTimestamp(self.host.io) + 250);
+        }
+        if (self.statusBarHeight() != 0) try self.status.show() else self.status.hide();
+    }
+
+    pub fn select(self: *SuggestWidget, index: usize) void {
+        if (self.model.select(index)) self.host.accept(self.host.context);
     }
 
     pub fn hide(self: *SuggestWidget) void {
         const was_visible = self.anchor != null;
         self.anchor = null;
-        if (self.root) |root| root.clearTextSelection();
-        self.focused = false;
-        self.details_focused = false;
-        self.details_node = null;
-        self.scroll_top = 0;
-        self.root = null;
+        self.loading_timeout.cancel();
+        self.details_timeout.cancel();
+        self.loading = false;
+        self.details.hide();
+        self.details.placeAtAnchor(null);
+        self.status.hide();
+        if (self.element) |*element| {
+            const suggestions = &element.suggestions;
+            suggestions.splice(0, suggestions.count(), &.{}) catch {};
+        }
         if (was_visible) self.on_did_hide.fire(self) catch {};
     }
 
     pub fn setTheme(self: *SuggestWidget, theme: Theme) void {
         self.theme = theme;
+        if (self.element) |element| css.registerTheme(element.root.ownerDocument(), theme) catch {};
     }
 
     pub fn scrollBy(self: *SuggestWidget, delta: isize) void {
-        const count = self.itemCount();
-        const visible = self.visibleRows();
-        const max_top = count -| visible;
-        self.scroll_top = offsetClamped(self.scroll_top, delta, max_top);
+        const element = if (self.element) |*value| value else return;
+        element.suggestions.view.scrollBy(@floatFromInt(delta));
         self.host.request_frame(self.host.context);
     }
 
-    fn itemCount(self: *const SuggestWidget) usize {
-        const model = self.model.completionModel() orelse return 0;
-        return model.count();
+    fn statusBarHeight(self: *const SuggestWidget) usize {
+        return @intFromBool(self.show_status_bar and self.suggestionCount() > 0);
     }
 
     pub fn visibleRows(self: *const SuggestWidget) usize {
-        const count = self.itemCount();
-        if (count == 0) return if (self.model.isExplicitEmpty() or self.model.isLoading()) 1 else 0;
-        const available = self.host.text_height(self.host.context) -| border_cells * 2;
-        return @min(@min(count, max_visible_rows), @max(available, 1));
-    }
-
-    fn ensureSelectionVisible(self: *SuggestWidget) void {
-        const visible = self.visibleRows();
-        if (visible == 0) {
-            self.scroll_top = 0;
-            return;
-        }
-        const selection = if (self.model.completionModel()) |model| model.selection else 0;
-        if (selection < self.scroll_top) self.scroll_top = selection;
-        if (selection >= self.scroll_top + visible) self.scroll_top = selection + 1 - visible;
+        const available = self.host.text_height(self.host.context) -| self.statusBarHeight();
+        return @min(self.suggestionCount(), 12, @max(available, 1));
     }
 
     fn getId(_: *anyopaque) []const u8 {
         return "editor.contrib.suggestWidget";
     }
 
-    fn getPosition(context: *anyopaque) ?editorBrowser.IContentWidgetPosition {
+    fn getPosition(context: *anyopaque) ?browser.IContentWidgetPosition {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
         const anchor = self.anchor orelse return null;
-        const height_value = height(context);
+        if (self.suggestionCount() == 0 and !self.loading and (!self.model.isExplicitEmpty() or self.model.isLoading())) return null;
         const row = self.host.visible_row_of(self.host.context, anchor) orelse return null;
-        const text_height = self.host.text_height(self.host.context);
-        const preference: editorBrowser.ContentWidgetPositionPreference =
-            if (row + height_value + 1 <= text_height) .below else .above;
-        return .{ .position = anchor, .preference = if (preference == .below) &.{.below} else &.{.above} };
+        const below = row + height(context) + 1 <= self.host.text_height(self.host.context);
+        return .{ .position = anchor, .preference = if (below) &.{ .below, .above } else &.{ .above, .below } };
     }
 
-    /// Renders documentation through the terminal markdown renderer; raw
-    /// source rows remain the fallback if parsing fails.
-    fn buildDetailsRows(self: *SuggestWidget, doc: *ui.Document, panel: *ui.Node, docs: []const u8, max_rows: usize) !void {
-        if (max_rows == 0) return;
-        var parsed = markdown.parseWithOptions(self.allocator, self.host.io, docs, .{
-            .text_color = self.theme.foreground,
-            .code_fence_fallback_language = "plaintext",
-        }) catch {
-            var lines = std.mem.splitScalar(u8, docs, '\n');
-            var count: usize = 0;
-            while (lines.next()) |line| {
-                if (count >= max_rows) break;
-                const row = try doc.createElement(.div);
-                try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
-                const text = try doc.createText(line);
-                try text.setStyle(.{ .color = self.theme.dim_foreground });
-                _ = try row.appendChild(text);
-                try ui.text_selection.markRow(row);
-                _ = try panel.appendChild(row);
-                count += 1;
-            }
-            return;
-        };
-        defer parsed.deinit();
-        var renderer: markdown.Dom = .{};
-        for (parsed.lines[0..@min(parsed.lines.len, max_rows)]) |line| {
-            const mounted = try renderer.mount(panel, line, line.spans, .{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden }, markdown.rule_color);
-            try mounted.append();
-            if (!line.rule) try mounted.markSelectable(line.spans, .{});
-        }
-    }
-
-    fn appendFuzzyLabel(doc: *ui.Document, parent: *ui.Node, text: []const u8, positions: []const usize, color: ui.Color, match_color: ui.Color) !void {
-        var last: usize = 0;
-        for (positions) |position| {
-            if (position < last or position >= text.len) continue;
-            try appendLabelText(doc, parent, text[last..position], color, false);
-            try appendLabelText(doc, parent, text[position .. position + 1], match_color, true);
-            last = position + 1;
-        }
-        try appendLabelText(doc, parent, text[last..], color, false);
-    }
-
-    fn appendLabelText(doc: *ui.Document, parent: *ui.Node, text: []const u8, color: ui.Color, matched: bool) !void {
-        if (text.len == 0) return;
-        const node = try doc.createText(text);
-        if (matched) {
-            try node.setStyle(.{ .color = color, .underline = true, .bold = true });
-        } else try node.setStyle(.{ .color = color });
-        _ = try parent.appendChild(node);
-    }
-
-    fn lineCount(text: []const u8) usize {
-        var count: usize = 0;
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        while (lines.next()) |_| count += 1;
-        return count;
-    }
-
-    fn listWidth(self: *const SuggestWidget, cols: usize) usize {
-        var longest: usize = 0;
-        if (self.model.completionModel()) |model| {
-            for (model.filtered.items) |item| {
-                longest = @max(longest, item.label.len + (if (item.label_detail) |detail| detail.len else 0) + (if (item.label_description orelse item.detail) |description| description.len + 2 else 0));
-            }
-        }
-        const wanted = @max(min_width, longest + 5 + border_cells);
-        return @min(@min(wanted, max_width), cols);
-    }
-
-    fn selectedDetails(self: *const SuggestWidget) ?[]const u8 {
-        if (!self.details_visible) return null;
-        const item = self.model.selectedItem() orelse return null;
-        if (item.documentation) |docs| {
-            if (docs.len > 0) return docs;
-        }
-        if (item.detail) |detail| {
-            if (detail.len > 0 and !std.mem.eql(u8, detail, item.label)) return detail;
-        }
-        return null;
+    fn afterRender(context: *anyopaque, rect: ?ui.Rect) void {
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        self.details.placeAtAnchor(rect);
     }
 
     fn width(context: *anyopaque, cols: usize) usize {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        if (!self.model.isOpen()) return 0;
-        const list = self.listWidth(cols);
-        const details = self.selectedDetails();
-        if (details == null or cols < list + 16) {
-            self.details_below_rows = if (details) |docs| @min(6, lineCount(docs) + 1) else 0;
-            return list;
+        if (self.anchor == null) return 0;
+        if (self.suggestionCount() == 0) return @min(cols, 20);
+        var wanted: usize = 51;
+        if (self.fit_width_to_details) {
+            if (self.model.completionModel()) |model| for (model.filtered.items) |item| {
+                const detail = if (item.structured_label) item.label_description else item.detail;
+                wanted = @max(wanted, ui.text.width(item.label) + ui.text.width(item.label_detail orelse "") + ui.text.width(detail orelse "") + 6);
+            };
         }
-        self.details_below_rows = 0;
-        return @min(cols, list + @min(40, cols / 2));
+        return @min(wanted, cols);
     }
 
     pub fn toggleDetails(self: *SuggestWidget) void {
+        if (!self.details_visible and !details_api.canExpandCompletionItem(self.model.selectedItem())) return;
         self.details_visible = !self.details_visible;
-        if (!self.details_visible) {
-            if (self.root) |root| root.clearTextSelection();
-            self.details_focused = false;
-            self.focused = false;
-        }
+        if (self.storage_service) |service| service.store("expandSuggestionDocs", .{ .boolean = self.details_visible }, .profile, .user) catch {};
+        if (self.details_visible) self.details.show() else self.details.hide();
+        self.status.refresh() catch {};
+        self.host.focus_editor(self.host.context);
         self.host.request_frame(self.host.context);
     }
 
     pub fn toggleDetailsFocus(self: *SuggestWidget) void {
-        if (!self.details_visible) self.details_visible = true;
-        if (self.selectedDetails() == null) return;
-        self.details_focused = !self.details_focused;
-        self.focused = self.details_focused;
+        if (!self.details_visible) self.toggleDetails();
+        if (!self.details.isVisible()) return;
+        self.details.widget.focused = !self.details.widget.focused;
         self.host.request_frame(self.host.context);
     }
 
@@ -295,431 +273,66 @@ pub const SuggestWidget = struct {
 
     fn height(context: *anyopaque) usize {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        if (!self.model.isOpen()) return 0;
-        const rows = self.visibleRows();
-        return @max(rows, 1) + border_cells * 2 + @intFromBool(self.show_status_bar) + self.details_below_rows;
+        return if (self.anchor == null) 0 else @max(self.visibleRows(), 1) + self.statusBarHeight();
     }
 
     fn focusNode(context: *anyopaque) ?*ui.Node {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        return if (self.details_focused or self.hasSelection()) self.details_node orelse self.root else self.root;
+        return if (self.element) |element| element.root else null;
     }
 
     fn beforeNodeRemoved(context: *anyopaque) void {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        self.root = null;
-        self.details_node = null;
+        if (self.element) |*element| element.suggestions.deinit();
+        self.element = null;
     }
 
-    fn isFocused(context: *anyopaque) bool {
-        const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        return self.focused or self.hasSelection();
-    }
-
-    fn hasSelection(self: *const SuggestWidget) bool {
-        return if (self.root) |root| root.hasTextSelection() else false;
-    }
-
-    /// Retain the widget root across frames and move the rebuilt children
-    /// into it, so focus and container-local listeners survive a repaint.
-    fn update(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
-        const fresh = try build(context, doc);
-        defer fresh.remove();
-        node.clearChildren();
-        try node.setStyle(fresh.style());
-        node.setFocusable(fresh.isFocusableFlag());
-        var child = fresh.firstChild();
-        while (child) |current| {
-            child = current.next;
-            _ = try node.appendChild(current);
-        }
-        const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        self.root = node;
-        return true;
+    fn isFocused(_: *anyopaque) bool {
+        return false;
     }
 
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        self.ensureSelectionVisible();
-        const width_value = width(context, doc.cols);
-        const details = self.selectedDetails();
-        const list_width = if (details != null and width_value > self.listWidth(doc.cols))
-            self.listWidth(doc.cols)
-        else
-            width_value;
-
+        try css.registerTheme(doc, self.theme);
         const root = try doc.createElement(.div);
-        self.root = root;
-        self.details_node = null;
-        root.setFocusable(true);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-            .display = .flex,
-            .flex_direction = .column,
-            .background = self.theme.background,
-            .user_select = if (details != null) .text else .none,
-            .overflow = .hidden,
-        });
-
-        // Upstream uses a one-cell border around the suggest list. The
-        // terminal widget reserves the same space with fixed flex spacers.
-        const top = try doc.createElement(.div);
-        try top.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0, .background = if (self.focused) self.theme.focus_border else self.theme.border });
-        _ = try root.appendChild(top);
-
-        const count = self.itemCount();
-        const visible = self.visibleRows();
-        if (count == 0) {
-            const message = try doc.createElement(.div);
-            try message.setStyle(.{
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .padding = .{ .left = 1 },
-                .overflow = .hidden,
-            });
-            const text = try doc.createText(if (self.model.isLoading()) "Loading…" else "No suggestions");
-            try text.setStyle(.{ .color = self.theme.dim_foreground });
-            _ = try message.appendChild(text);
-            _ = try root.appendChild(message);
-
-            const rest = try doc.createElement(.div);
-            try rest.setStyle(.{ .flex_grow = 1 });
-            _ = try root.appendChild(rest);
-            return root;
-        }
-
-        // `.suggest-widget` is a flex column: border row, body, border row.
-        const body = try doc.createElement(.div);
-        try body.setStyle(.{
-            .display = .flex,
-            .align_items = .flex_start,
-            .height = .{ .cells = @floatFromInt(visible) },
-            .flex_grow = 1,
-            .overflow = .hidden,
-        });
-        _ = try root.appendChild(body);
-
-        const list = try doc.createElement(.div);
-        try list.setStyle(.{
-            .position = .relative,
-            .width = .{ .cells = @floatFromInt(list_width) },
-            .user_select = .none,
-            .height = .{ .cells = @floatFromInt(visible) },
-            .display = .flex,
-            .flex_direction = .column,
-            .overflow = .hidden,
-        });
-        _ = try body.appendChild(list);
-
-        const selection = if (self.model.completionModel()) |model| model.selection else 0;
-        const model = self.model.completionModel().?;
-        var row: usize = 0;
-        while (row < visible) : (row += 1) {
-            const index = self.scroll_top + row;
-            if (index >= model.filtered.items.len) break;
-            const item = model.filtered.items[index];
-            const selected = index == selection;
-
-            // Upstream's `.monaco-list-row > .contents > .main` is a flex row
-            // with a fixed icon, a growing label and a right-aligned detail.
-            const row_node = try doc.createElement(.div);
-            try row_node.setStyle(.{
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .display = .flex,
-                .align_items = .center,
-                .gap = .{ .column = 1 },
-                .padding = .{ .left = 1, .right = 1 },
-                .overflow = .hidden,
-                .background = if (selected) self.theme.selected_background else null,
-                .pointer = .pointer,
-            });
-
-            const kind = try doc.createElement(.div);
-            try kind.setStyle(.{
-                .width = .{ .cells = 2 },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .flex_shrink = 0,
-            });
-            const kind_icon = kindIcon(item.kind);
-            const kind_text = try doc.createText(if (self.theme.icons) |icons| icons.resolveIcon(kind_icon) else kind_icon.fallback);
-            try kind_text.setStyle(.{ .color = if (selected) self.theme.selected_icon else self.theme.dim_foreground });
-            _ = try kind.appendChild(kind_text);
-            _ = try row_node.appendChild(kind);
-
-            const label = try doc.createElement(.div);
-            try label.setStyle(.{
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .flex_grow = 1,
-                .flex_basis = .{ .cells = 0 },
-                .overflow = .hidden,
-            });
-            const label_color = if (selected) self.theme.selected_foreground else self.theme.foreground;
-            const prefix = if (self.model.completionModel()) |completion_model| completion_model.prefix else "";
-            var highlighted = false;
-            if (prefix.len > 0) {
-                if (filters.fuzzyScoreWithPositions(self.allocator, prefix, item.label) catch null) |matched| {
-                    defer self.allocator.free(matched.positions);
-                    if (matched.positions.len > 0) {
-                        const match_color = if (selected) self.theme.focus_highlight else self.theme.highlight;
-                        try appendFuzzyLabel(doc, label, item.label, matched.positions, label_color, match_color);
-                        highlighted = true;
-                    }
-                }
-            }
-            if (!highlighted) try appendLabelText(doc, label, item.label, label_color, false);
-            if (item.label_detail) |detail| {
-                const suffix = try doc.createText(detail);
-                try suffix.setStyle(.{ .color = self.theme.dim_foreground });
-                _ = try label.appendChild(suffix);
-            }
-            _ = try row_node.appendChild(label);
-
-            if (item.label_description orelse item.detail) |detail| {
-                const detail_node = try doc.createElement(.div);
-                try detail_node.setStyle(.{
-                    .width = .{ .cells = @floatFromInt(@max(list_width / 2, 1)) },
-                    .height = .{ .cells = 1 },
-                    .white_space = .pre,
-                    .flex_shrink = 0,
-                    .text_align = .right,
-                    .overflow = .hidden,
-                });
-                const detail_text = try doc.createText(detail);
-                try detail_text.setStyle(.{ .color = self.theme.dim_foreground });
-                _ = try detail_node.appendChild(detail_text);
-                _ = try row_node.appendChild(detail_node);
-            }
-
-            const hit = try doc.arena.allocator().create(RowHit);
-            hit.* = .{ .widget = self, .index = index };
-            try row_node.addEventListener(.{
-                .context = hit,
-                .mouse_down = onRowDown,
-                .wheel = onWheel,
-            });
-            _ = try list.appendChild(row_node);
-        }
-
-        if (count > visible) {
-            const bar = try doc.createElement(.div);
-            try bar.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(list_width -| 1) },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = 1 },
-                .height = .{ .percent = 100 },
-            });
-            const thumb_row = if (count > 1)
-                @min(visible - 1, self.scroll_top * visible / @max(count, 1))
-            else
-                0;
-            const text = try doc.createText("█");
-            try text.setStyle(.{ .color = self.theme.scrollbar_foreground });
-            const span = try doc.createElement(.div);
-            try span.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = @floatFromInt(thumb_row) },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-            });
-            _ = try span.appendChild(text);
-            _ = try bar.appendChild(span);
-            _ = try list.appendChild(bar);
-        }
-
-        if (details) |docs| {
-            if (list_width < width_value) {
-                // Upstream's `.suggest-details` sits beside the list; the
-                // terminal separator is a one-cell left border.
-                const separator = try doc.createElement(.div);
-                try separator.setStyle(.{
-                    .width = .{ .cells = 1 },
-                    .height = .{ .cells = @floatFromInt(visible + 1) },
-                    .flex_shrink = 0,
-                    .border = .{ .left = 1 },
-                    .border_color = self.theme.dim_foreground,
-                });
-                _ = try body.appendChild(separator);
-
-                const panel = try doc.createElement(.div);
-                panel.setFocusable(true);
-                self.details_node = panel;
-                try panel.setStyle(.{
-                    .display = .flex,
-                    .flex_direction = .column,
-                    .height = .{ .cells = @floatFromInt(visible + 1) },
-                    .flex_grow = 1,
-                    .padding = .{ .right = 1 },
-                    .overflow = .hidden,
-                });
-                _ = try body.appendChild(panel);
-
-                const header = try doc.createElement(.div);
-                try header.setStyle(.{
-                    .height = .{ .cells = 1 },
-                    .white_space = .pre,
-                    .flex_shrink = 0,
-                    .overflow = .hidden,
-                });
-                const header_text = try doc.createText(if (self.model.selectedItem()) |item| item.label else "");
-                try header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
-                _ = try header.appendChild(header_text);
-                _ = try panel.appendChild(header);
-
-                try self.buildDetailsRows(doc, panel, docs, visible);
-            }
-        }
-
-        if (details) |docs| {
-            if (self.details_below_rows > 0) {
-                const panel = try doc.createElement(.div);
-                panel.setFocusable(true);
-                self.details_node = panel;
-                try panel.setStyle(.{
-                    .display = .flex,
-                    .flex_direction = .column,
-                    .height = .{ .cells = @floatFromInt(self.details_below_rows) },
-                    .flex_shrink = 0,
-                    .padding = .{ .left = 1, .right = 1 },
-                    .background = self.theme.background,
-                    .overflow = .hidden,
-                });
-                const header = try doc.createElement(.div);
-                try header.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
-                const header_text = try doc.createText(if (self.model.selectedItem()) |item| item.label else "");
-                try header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
-                _ = try header.appendChild(header_text);
-                _ = try panel.appendChild(header);
-                try self.buildDetailsRows(doc, panel, docs, self.details_below_rows -| 1);
-                _ = try root.appendChild(panel);
-            }
-        }
-
-        if (self.show_status_bar) {
-            const status = try doc.createElement(.div);
-            try status.setStyle(.{
-                .height = .{ .cells = 1 },
-                .flex_shrink = 0,
-                .white_space = .pre,
-                .padding = .{ .left = 1, .right = 1 },
-                .background = self.theme.background,
-                .user_select = .none,
-                .overflow = .hidden,
-            });
-            if (self.model.selectedItem()) |selected_item| {
-                if (selected_item.documentation != null) {
-                    const read_more = try doc.createText("Read more");
-                    try read_more.setStyle(.{ .color = self.theme.status_foreground });
-                    _ = try status.appendChild(read_more);
-                }
-            }
-            _ = try root.appendChild(status);
-        }
+        errdefer root.remove();
+        try root.addClass(css.Class.suggest_widget);
+        const message = try css.append(root, .div, .message);
+        const tree = try css.append(root, .div, .tree);
+        self.element = .{
+            .root = root,
+            .message = message,
+            .tree = tree,
+            .list_node = try css.append(tree, .div, .monaco_list),
+            .status_node = try css.append(root, .div, .suggest_status_bar),
+            .suggestions = list.ListWidget.init(self.allocator, .{ .context = self, .get_height = rowHeight, .get_template_id = templateId }, null),
+        };
+        errdefer beforeNodeRemoved(self);
+        const suggestions = &self.element.?.suggestions;
+        suggestions.view.setDomRenderer(self.renderer.interface());
+        suggestions.setFocus(true);
+        if (self.model.completionModel()) |model| try self.spliceSuggestions(suggestions, model);
+        _ = try update(context, doc, root);
         return root;
     }
+
+    fn update(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        const element = &self.element.?;
+        const empty = element.suggestions.count() == 0;
+        const status_bar = self.statusBarHeight() > 0;
+        try css.set(node, .shows_details, self.details.isVisible());
+        try css.set(node, .no_icons, !self.show_icons);
+        try css.set(node, .fit_width_to_details, self.fit_width_to_details);
+        try css.set(element.message, .hidden, !empty);
+        try css.set(element.tree, .hidden, empty);
+        try css.set(element.status_node, .with_status_bar, status_bar);
+        if (empty) {
+            try element.message.setTextContent(if (self.model.isLoading()) "Loading…" else "No suggestions");
+        } else {
+            try element.suggestions.view.renderDom(doc, element.list_node, ui.Rect.fromFloats(0, 0, @floatFromInt(width(context, doc.cols)), @floatFromInt(self.visibleRows())), self.theme.background);
+            if (status_bar) try self.status.render(element.status_node);
+        }
+        return true;
+    }
 };
-
-fn onRowDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
-    const hit: *RowHit = @ptrCast(@alignCast(context orelse return));
-    _ = hit.widget.model.select(hit.index);
-    _ = hit.widget.model.resolveSelected() catch {};
-    hit.widget.focused = true;
-    hit.widget.host.request_frame(hit.widget.host.context);
-    _ = event;
-}
-
-fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
-    const hit: *RowHit = @ptrCast(@alignCast(context orelse return));
-    const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
-    if (delta == 0) return;
-    hit.widget.scrollBy(delta);
-    event.preventDefault();
-}
-
-/// Upstream kind-to-codicon mapping plus the terminal fallback for each kind.
-fn kindIcon(kind: completion.CompletionItemKind) icon_presentation.Icon {
-    return switch (kind) {
-        .Method => icon_presentation.codicon(codicons.Codicon.symbolMethod, "M"),
-        .Function => icon_presentation.codicon(codicons.Codicon.symbolMethod, "ƒ"),
-        .Constructor => icon_presentation.codicon(codicons.Codicon.symbolMethod, "C"),
-        .Field => icon_presentation.codicon(codicons.Codicon.symbolField, "F"),
-        .Variable => icon_presentation.codicon(codicons.Codicon.symbolVariable, "V"),
-        .Class => icon_presentation.codicon(codicons.Codicon.symbolClass, "C"),
-        .Struct => icon_presentation.codicon(codicons.Codicon.symbolStructure, "S"),
-        .Interface => icon_presentation.codicon(codicons.Codicon.symbolInterface, "I"),
-        .Module => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "N"),
-        .Property => icon_presentation.codicon(codicons.Codicon.symbolProperty, "P"),
-        .Event => icon_presentation.codicon(codicons.Codicon.symbolEvent, "E"),
-        .Operator => icon_presentation.codicon(codicons.Codicon.symbolOperator, "O"),
-        .Unit => icon_presentation.codicon(codicons.Codicon.symbolRuler, "U"),
-        .Value => icon_presentation.codicon(codicons.Codicon.symbolEnum, "V"),
-        .Constant => icon_presentation.codicon(codicons.Codicon.symbolConstant, "C"),
-        .Enum => icon_presentation.codicon(codicons.Codicon.symbolEnum, "E"),
-        .EnumMember => icon_presentation.codicon(codicons.Codicon.symbolEnumMember, "E"),
-        .Keyword => icon_presentation.codicon(codicons.Codicon.symbolKeyword, "K"),
-        .Text => icon_presentation.codicon(codicons.Codicon.symbolKey, "T"),
-        .Color => icon_presentation.codicon(codicons.Codicon.symbolColor, "C"),
-        .File => icon_presentation.codicon(codicons.Codicon.symbolFile, "F"),
-        .Reference => icon_presentation.codicon(codicons.Codicon.goToFile, "R"),
-        .Customcolor => icon_presentation.codicon(codicons.Codicon.symbolColor, "C"),
-        .Folder => icon_presentation.codicon(codicons.Codicon.folder, "D"),
-        .TypeParameter => icon_presentation.codicon(codicons.Codicon.symbolParameter, "T"),
-        .User => icon_presentation.codicon(codicons.Codicon.account, "U"),
-        .Issue => icon_presentation.codicon(codicons.Codicon.issues, "!"),
-        .Tool => icon_presentation.codicon(codicons.Codicon.tools, "T"),
-        .Snippet => icon_presentation.codicon(codicons.Codicon.symbolSnippet, "S"),
-    };
-}
-
-fn kindLetter(kind: completion.CompletionItemKind) []const u8 {
-    return switch (kind) {
-        .Method => "M",
-        .Function => "ƒ",
-        .Constructor => "C",
-        .Field => "F",
-        .Variable => "V",
-        .Class => "C",
-        .Struct => "S",
-        .Interface => "I",
-        .Module => "N",
-        .Property => "P",
-        .Event => "E",
-        .Operator => "O",
-        .Unit => "U",
-        .Value => "V",
-        .Constant => "C",
-        .Enum => "E",
-        .EnumMember => "E",
-        .Keyword => "K",
-        .Text => "T",
-        .Color => "C",
-        .File => "F",
-        .Reference => "R",
-        .Customcolor => "C",
-        .Folder => "D",
-        .TypeParameter => "T",
-        .User => "U",
-        .Issue => "!",
-        .Tool => "T",
-        .Snippet => "S",
-    };
-}
-
-test "suggestWidget: kind letters" {
-    try std.testing.expectEqualStrings("M", kindLetter(.Method));
-    try std.testing.expectEqualStrings("K", kindLetter(.Keyword));
-    try std.testing.expectEqualStrings("M", kindIcon(.Method).fallback);
-    try std.testing.expectEqualStrings("ƒ", kindIcon(.Function).fallback);
-    try std.testing.expectEqualStrings("C", kindIcon(.Class).fallback);
-    try std.testing.expectEqualStrings("S", kindIcon(.Snippet).fallback);
-    try std.testing.expectEqualStrings("symbol-method", kindIcon(.Method).theme_icon.id);
-}

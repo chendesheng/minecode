@@ -218,6 +218,7 @@ pub fn registerActions(registrar: ActionRegistrar) !void {
     for (@import("contrib/wordOperations/browser/wordOperations.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/wordPartOperations/browser/wordPartOperations.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/find/browser/findController.zig").editor_actions) |action| try registrar.registerEditorAction(action);
+    try @import("contrib/suggest/browser/suggestController.zig").registerMenus(registrar.menus);
     for (@import("contrib/suggest/browser/suggestController.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/comment/browser/comment.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/linesOperations/browser/linesOperations.zig").editor_actions) |action| try registrar.registerEditorAction(action);

@@ -63,6 +63,7 @@ pub const SuggestController = struct {
     model_attached: bool = false,
     mounted_view: ?*View = null,
     theme_listener: ?usize = null,
+    config_listener: ?usize = null,
     word_provider: @import("wordBasedSuggestions.zig").WordBasedCompletionProvider = .{},
     fallback_providers: [1]completion.CompletionItemProvider = undefined,
 
@@ -98,6 +99,8 @@ pub const SuggestController = struct {
             .text_height = widgetTextHeight,
             .visible_row_of = widgetVisibleRowOf,
             .request_frame = widgetRequestFrame,
+            .accept = widgetAccept,
+            .focus_editor = widgetFocusEditor,
             .io = editor.clockIo(),
         });
         errdefer self.widget.deinit();
@@ -137,6 +140,11 @@ pub const SuggestController = struct {
     fn commandHost(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !@import("../../../common/languages.zig").CommandHost {
         return (try accessor.get(@import("../../../common/languages.zig").provider_command_host_id)).*;
     }
+    fn configureWidget(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, widget: *SuggestWidget) void {
+        if (accessor.get(@import("../../../../platform/storage/common/storage.zig").storage_service_id)) |storage| widget.storage_service = storage.* else |_| {}
+        widget.status.service = accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id) catch null;
+    }
+
     pub fn mountView(editor: *Editor, view: *View) !void {
         const commands = if (editor.contribution_services) |services| services.invokeFunction(commandHost, .{}) catch null else null;
         const registry = if (editor.language_features) |service| &service.completion_provider else null;
@@ -152,8 +160,15 @@ pub const SuggestController = struct {
         if (self.mounted_view == null) {
             errdefer self.unbindHost();
             self.model.active_providers = self.model.providers;
+            if (editor.contribution_services) |services| try services.invokeFunction(configureWidget, .{self.widget});
             try view.addContentWidget(self.widgetInterface());
+            errdefer view.removeContentWidget("editor.contrib.suggestWidget") catch {};
+            try view.addOverlayWidget(self.widget.details.interface());
+            errdefer view.removeOverlayWidget("editor.contrib.suggestWidgetDetails") catch {};
             self.mounted_view = view;
+            errdefer self.mounted_view = null;
+            self.syncOptions();
+            if (self.config_listener == null) self.config_listener = try editor.on_did_change_configuration.listen(self, onConfigurationChanged);
             if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
             try onTheme(view.themeColors(), self);
         }
@@ -164,14 +179,23 @@ pub const SuggestController = struct {
         const view = self.mounted_view orelse return;
         self.mounted_view = null;
         const widget = self.widgetInterface();
+        const overlay = self.widget.details.interface();
+        view.removeOverlayWidget(overlay.get_id(overlay.context)) catch {};
         view.removeContentWidget(widget.get_id(widget.context)) catch {};
         self.unbindHost();
     }
 
+    fn onConfigurationChanged(event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *SuggestController) !void {
+        if (self.mounted_view == null or !event.hasChanged(.suggest)) return;
+        self.syncOptions();
+        if (self.model.isOpen()) self.showWidget();
+    }
+
     fn onTheme(palette: ?IColorTheme, self: *SuggestController) !void {
-        const theme = palette orelse return;
+        const theme = palette orelse return self.setTheme(.{});
         const resolveColor = @import("../../../common/editorTheme.zig").resolveColor;
         self.setTheme(.{
+            .icons = theme.iconPresenter(),
             .background = resolveColor(theme, "editorSuggestWidget.background", .{ 30, 31, 38 }),
             .foreground = resolveColor(theme, "editorSuggestWidget.foreground", .{ 220, 220, 220 }),
             .dim_foreground = resolveColor(theme, "editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
@@ -204,6 +228,7 @@ pub const SuggestController = struct {
         const snippet = try SnippetController2.getOrCreate(self.editor);
         self.snippet_choice_listener = try snippet.on_did_change_choice.listen(self, onSnippetChoiceChanged);
         self.model_attached = true;
+        self.syncOptions();
         if (snippet.state.in_snippet_choice) try self.maybeShowChoice();
     }
 
@@ -232,6 +257,7 @@ pub const SuggestController = struct {
 
     pub fn deinit(self: *SuggestController) void {
         self.unmountView();
+        if (self.config_listener) |id| self.editor.on_did_change_configuration.unlisten(id);
         if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         if (self.will_change_listener) |id| self.editor.on_will_change_model.unlisten(id);
         if (self.did_change_listener) |id| self.editor.on_did_change_model.unlisten(id);
@@ -285,6 +311,7 @@ pub const SuggestController = struct {
 
     pub fn attachWindow(self: *SuggestController, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
         self.model.attachWindow(window, self, onDeadline);
+        self.widget.attachWindow(window);
     }
 
     fn onDeadline(context: *anyopaque, now: i64, _: bool) bool {
@@ -325,6 +352,13 @@ pub const SuggestController = struct {
         if (self.host.suggest_filters) |get| self.model.suggest_filters = get(self.host.context);
         if (self.host.suggest_selection) |get| self.model.selection_mode = get(self.host.context);
         if (self.host.suggest_show_status_bar) |get| self.widget.setShowStatusBar(get(self.host.context));
+        if (self.mounted_view) |view| {
+            const options = view.terminal_view_host;
+            self.widget.show_inline_details = options.suggest_show_inline_details;
+            self.widget.show_icons = options.suggest_show_icons;
+            self.widget.fit_width_to_details = options.suggest_fit_width_to_details;
+            self.model.remember_selection = options.suggest_remember_selection;
+        }
         if (self.host.snippet_suggestions) |get| self.model.snippet_policy = get(self.host.context);
     }
 
@@ -349,6 +383,7 @@ pub const SuggestController = struct {
     }
 
     fn onWillType(_: []const u8, self: *SuggestController) !void {
+        self.syncOptions();
         self.overtyping_capturer.capture(self.editor);
     }
 
@@ -373,7 +408,7 @@ pub const SuggestController = struct {
                     return true;
                 },
                 .enter, .tab => {
-                    _ = try self.acceptSelected();
+                    _ = try self.acceptSelected(false);
                     return true;
                 },
                 .escape => {
@@ -441,29 +476,29 @@ pub const SuggestController = struct {
                 return true;
             },
             .page_up => {
-                _ = self.model.page(8, false);
+                _ = self.model.page(self.widget.visibleRows(), false);
                 self.showWidget();
                 return true;
             },
             .page_down => {
-                _ = self.model.page(8, true);
+                _ = self.model.page(self.widget.visibleRows(), true);
                 self.showWidget();
                 return true;
             },
             .enter => {
-                if (!self.acceptsOnEnter()) return false;
-                _ = try self.acceptSelected();
+                if (!event.mods.shift and !self.acceptsOnEnter()) return false;
+                _ = try self.acceptSelected(event.mods.shift);
                 return true;
             },
-            .tab => {
-                _ = try self.acceptSelected();
+            .tab, .backtab => {
+                _ = try self.acceptSelected(event.key == .backtab or event.mods.shift);
                 return true;
             },
             .char, .text => {
                 if (!event.mods.ctrl and !event.mods.alt and self.acceptsOnCommitCharacter()) {
                     if (keyChar(event)) |ch| {
                         if (ch <= 0x7f and self.model.hasCommitCharacter(@intCast(ch))) {
-                            _ = try self.acceptSelected();
+                            _ = try self.acceptSelected(false);
                             return true;
                         }
                     }
@@ -483,7 +518,7 @@ pub const SuggestController = struct {
                 }
                 // Typing continues to edit the document and refilter. Return
                 // the keyboard to the editor if a mouse click focused the row.
-                self.widget.focused = false;
+                self.widget.details.widget.focused = false;
                 self.host.focus_editor(self.host.context);
                 return false;
             },
@@ -492,7 +527,7 @@ pub const SuggestController = struct {
                 return false;
             },
             else => {
-                self.widget.focused = false;
+                self.widget.details.widget.focused = false;
                 self.host.focus_editor(self.host.context);
                 return false;
             },
@@ -525,7 +560,7 @@ pub const SuggestController = struct {
         self.host.request_frame(self.host.context);
     }
 
-    fn acceptSelected(self: *SuggestController) !bool {
+    fn acceptSelected(self: *SuggestController, toggle_mode: bool) !bool {
         const selected_item = self.model.selectedItem();
         const completion_command = if (selected_item) |item| item.command else null;
         const old_suspend = self.model.suspend_events;
@@ -548,7 +583,7 @@ pub const SuggestController = struct {
                 }
             }
         }
-        if (try self.model.accept()) |_| {
+        if (try self.model.acceptWithMode(toggle_mode)) |_| {
             self.runCompletionCommand(completion_command);
             self.overtyping_capturer.unlock();
             self.hideWidget();
@@ -598,7 +633,6 @@ pub const SuggestController = struct {
 
     fn showWidget(self: *SuggestController) void {
         self.overtyping_capturer.lock();
-        _ = self.model.resolveSelected() catch {};
         const anchor = self.model.anchor orelse self.editor.modelCursorPosition();
         self.widget.show(anchor);
         self.host.request_frame(self.host.context);
@@ -634,6 +668,16 @@ fn widgetVisibleRowOf(context: *anyopaque, position: Position) ?usize {
     return self.host.visible_row_of(self.host.context, position);
 }
 
+fn widgetAccept(context: *anyopaque) void {
+    const controller: *SuggestController = @ptrCast(@alignCast(context));
+    _ = controller.acceptSelected(false) catch false;
+}
+
+fn widgetFocusEditor(context: *anyopaque) void {
+    const controller: *SuggestController = @ptrCast(@alignCast(context));
+    controller.host.focus_editor(controller.host.context);
+}
+
 fn widgetRequestFrame(context: *anyopaque) void {
     const self: *SuggestController = @ptrCast(@alignCast(context));
     self.host.request_frame(self.host.context);
@@ -643,7 +687,7 @@ const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const clock = @import("../../../../base/common/timeCompat.zig");
 
-const Command = enum { trigger, accept, cancel, next, previous, next_page, previous_page, toggle_details, toggle_focus };
+const Command = enum { trigger, accept, accept_alternative, cancel, next, previous, next_page, previous_page, toggle_details, toggle_focus };
 
 fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime operation: Command) actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = if (operation == .trigger or operation == .accept) &EditorCommand.writable else null }, operation == .trigger or operation == .accept, struct {
@@ -653,8 +697,8 @@ fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime o
             if (operation != .trigger and !controller.isOpen()) return;
             switch (operation) {
                 .trigger => try controller.triggerSuggest(clock.milliTimestamp(controller.editor.clockIo())),
-                .accept => if (controller.model.selectedItem() != null) {
-                    _ = try controller.acceptSelected();
+                .accept, .accept_alternative => if (controller.model.selectedItem() != null) {
+                    _ = try controller.acceptSelected(operation == .accept_alternative);
                 },
                 .cancel => controller.cancel(),
                 .next => controller.selectSuggestion(1, false),
@@ -664,7 +708,7 @@ fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime o
                 .toggle_details => controller.widget.toggleDetails(),
                 .toggle_focus => {
                     controller.widget.toggleDetailsFocus();
-                    if (!controller.widget.focused) controller.host.focus_editor(controller.host.context);
+                    if (!controller.widget.details.widget.focused) controller.host.focus_editor(controller.host.context);
                 },
             }
         }
@@ -678,6 +722,7 @@ fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime o
 pub const editor_actions = [_]actions.Action2{
     suggestAction("editor.action.triggerSuggest", "Trigger Suggest", .trigger),
     suggestAction("acceptSelectedSuggestion", "Accept Selected Suggestion", .accept),
+    suggestAction("acceptAlternativeSelectedSuggestion", "Accept Alternative Selected Suggestion", .accept_alternative),
     suggestAction("hideSuggestWidget", "Hide Suggest Widget", .cancel),
     suggestAction("selectNextSuggestion", "Select Next Suggestion", .next),
     suggestAction("selectPrevSuggestion", "Select Previous Suggestion", .previous),
@@ -763,7 +808,10 @@ fn viewVisibleRowOf(context: *anyopaque, position: Position) ?usize {
     const view: *View = @ptrCast(@alignCast(context));
     return view.visibleRowOf(position);
 }
-fn viewRequestFrame(_: *anyopaque) void {}
+fn viewRequestFrame(context: *anyopaque) void {
+    const view: *View = @ptrCast(@alignCast(context));
+    view.invalidate();
+}
 fn viewFocusEditor(context: *anyopaque) void {
     const view: *View = @ptrCast(@alignCast(context));
     view.focusEditor();
@@ -771,4 +819,33 @@ fn viewFocusEditor(context: *anyopaque) void {
 fn viewHasEditorFocus(context: *anyopaque) bool {
     const view: *View = @ptrCast(@alignCast(context));
     return view.hasEditorFocus();
+}
+
+pub fn registerMenus(registry: *actions.MenuRegistry) !void {
+    const menu = @import("suggestWidgetStatus.zig").status_bar_menu;
+    const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
+    const Conditions = struct {
+        const focused = Expr{ .Defined = "suggestWidgetHasFocusedSuggestion" };
+        const unfocused = Expr{ .Not = "suggestWidgetHasFocusedSuggestion" };
+        const same_range = Expr{ .Not = "suggestionHasInsertAndReplaceRange" };
+        const dual_range = Expr{ .Defined = "suggestionHasInsertAndReplaceRange" };
+        const insert_mode = Expr{ .Equals = .{ .key = "suggestionInsertMode", .value = .{ .string = "insert" } } };
+        const replace_mode = Expr{ .Equals = .{ .key = "suggestionInsertMode", .value = .{ .string = "replace" } } };
+        const simple = Expr{ .And = @constCast(&[_]*const Expr{ &focused, &same_range }) };
+        const insert = Expr{ .And = @constCast(&[_]*const Expr{ &focused, &dual_range, &insert_mode }) };
+        const replace = Expr{ .And = @constCast(&[_]*const Expr{ &focused, &dual_range, &replace_mode }) };
+        const visible = Expr{ .Defined = "suggestWidgetDetailsVisible" };
+        const hidden = Expr{ .Not = "suggestWidgetDetailsVisible" };
+        const can_resolve = Expr{ .Defined = "suggestionCanResolve" };
+        const more = Expr{ .And = @constCast(&[_]*const Expr{ &hidden, &can_resolve }) };
+        const less = Expr{ .And = @constCast(&[_]*const Expr{ &visible, &can_resolve }) };
+    };
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "selectNextSuggestion", .title = "Select" }, .when = &Conditions.unfocused, .group = "left" });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "acceptSelectedSuggestion", .title = "Insert" }, .when = &Conditions.simple, .group = "left", .order = 1 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "acceptSelectedSuggestion", .title = "Insert" }, .when = &Conditions.insert, .group = "left", .order = 1 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "acceptSelectedSuggestion", .title = "Replace" }, .when = &Conditions.replace, .group = "left", .order = 1 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "acceptAlternativeSelectedSuggestion", .title = "Replace" }, .when = &Conditions.insert, .group = "left", .order = 2 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "acceptAlternativeSelectedSuggestion", .title = "Insert" }, .when = &Conditions.replace, .group = "left", .order = 2 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "toggleSuggestionDetails", .title = "Show More" }, .when = &Conditions.more, .group = "right", .order = 1 });
+    try registry.appendMenuItem(menu, .{ .command = .{ .id = "toggleSuggestionDetails", .title = "Show Less" }, .when = &Conditions.less, .group = "right", .order = 1 });
 }

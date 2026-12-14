@@ -254,6 +254,9 @@ test "editor option registry contributes every public schema once" {
     var model = try configuration.buildDefaultModel(a);
     defer model.deinit();
     try std.testing.expectEqualStrings("on", model.getValue("editor.wordWrap").?.string);
-    try std.testing.expectEqualStrings("replace", model.getValue("editor.suggest.insertMode").?.string);
+    try std.testing.expectEqualStrings("insert", model.getValue("editor.suggest.insertMode").?.string);
+    try std.testing.expect(!model.getValue("editor.suggest.showStatusBar").?.bool);
+    try std.testing.expect(model.getValue("editor.suggest.showInlineDetails").?.bool);
+    try std.testing.expect(model.getValue("editor.suggest.showIcons").?.bool);
     try std.testing.expectEqualStrings("offWhenInlineCompletions", model.getValue("editor.quickSuggestions").?.object.get("other").?.string);
 }

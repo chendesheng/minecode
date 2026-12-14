@@ -188,6 +188,7 @@ Rules:
   | Settings `settingsEditor2.css` | `0x01f0` | Centered search action icons, the underlined Clear Filters link, row backgrounds, group titles, setting names, descriptions and the current-scope modified border. The row container uses the UI hover style for its descendant chain. The Settings pane registers the sheet on its own surface and measures wrapped text in cells. |
   | Workbench `modalEditorPart.css` | `0x0200` | One-row header, clipped bold title and actions. Cell shading and paint order replace the translucent backdrop, selector rules, shadow, radii, transitions and browser stacking. |
   | Diff editor `components/accessibleDiffViewer.css` | `0x0210` | Review rows, summary, line numbers, change markers and close action. Positioned cell rows replace the CSS table. The terminal omits browser text selection, shadows, icon font metrics and selectors. |
+  | Suggest `contrib/suggest/browser/media/suggest.css` | `0x0220`–`0x024a` | List rows, label matches, inline details, hover chevron, status actions and details overlay. Explicit classes replace selectors and pseudo-elements. Pixel padding maps to cells. Sub-cell borders, opacity, shadows and radii are omitted. |
 
   The multi-diff changed-files list's
   `media/multiDiffEditorWithFileList.css` is projected by the converted DOM

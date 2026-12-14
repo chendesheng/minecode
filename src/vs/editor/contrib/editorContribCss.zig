@@ -8,6 +8,7 @@
 const std = @import("std");
 const ui = @import("ui");
 
+pub const suggest = @import("suggest/browser/media/suggest_css.zig");
 pub const codelens = @import("codelens/browser/codelensWidget_css.zig");
 pub const zone_widget = @import("zoneWidget/browser/zoneWidget_css.zig");
 pub const peek_view = @import("peekView/browser/media/peekViewWidget_css.zig");
@@ -21,6 +22,7 @@ pub const goto_error = @import("gotoError/browser/media/gotoErrorWidget_css.zig"
 /// Registers every contribution sheet. Safe to call once per document and
 /// alongside `editorCss.register`.
 pub fn register(doc: *ui.Document) !void {
+    _ = try doc.registerSheet(suggest.sheet);
     _ = try doc.registerSheet(codelens.sheet);
     _ = try doc.registerSheet(zone_widget.sheet);
     _ = try doc.registerSheet(peek_view.sheet);
@@ -39,6 +41,8 @@ test "editor contrib css: sheets register into disjoint class ranges" {
 
     try register(&doc);
 
+    try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(suggest.Class.suggest_widget)).?.display.?);
+    try std.testing.expectEqual(ui.Visibility.hidden, doc.classStyle(@backingInt(suggest.Class.read_more)).?.visibility.?);
     try std.testing.expect(codelens.base < zone_widget.base and zone_widget.base < peek_view.base);
     try std.testing.expectEqual(ui.Position.absolute, doc.classStyle(@backingInt(zone_widget.Class.zone_widget)).?.position.?);
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(peek_view.Class.head)).?.display.?);

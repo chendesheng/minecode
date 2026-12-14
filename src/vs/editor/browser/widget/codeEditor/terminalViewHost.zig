@@ -181,10 +181,14 @@ pub const TerminalViewHost = struct {
     view: View,
     scratch_inline_decorations: std.ArrayList(InlineDecoration) = .empty,
     rulers_buf: [32]@import("../../../common/config/editorOptions.zig").IRulerOption = undefined,
-    suggest_insert_mode_replace: bool = true,
+    suggest_insert_mode_replace: bool = false,
     suggest_filters: terminal_editor_config.SuggestFilters = .{},
     suggest_selection: terminal_editor_config.SuggestSelection = .first,
-    suggest_show_status_bar: bool = true,
+    suggest_show_status_bar: bool = false,
+    suggest_show_inline_details: bool = true,
+    suggest_show_icons: bool = true,
+    suggest_fit_width_to_details: bool = false,
+    suggest_remember_selection: bool = false,
     snippet_suggestions: editor_options.SnippetSuggestions = .@"inline",
     decorations: *ViewModelDecorations,
     line_numbers: LineNumbersOverlay,
@@ -399,10 +403,21 @@ pub const TerminalViewHost = struct {
         // font size or line height; those options have no terminal meaning.
         self.options.set(.lineHeight, 1);
         self.options.set(.experimentalWhitespaceRendering, .off);
-        self.suggest_insert_mode_replace = terminal_editor_config.readSuggestInsertMode(reader, language_id, resource);
-        self.suggest_filters = terminal_editor_config.readSuggestFilters(reader, language_id, resource);
-        self.suggest_selection = terminal_editor_config.readSuggestSelection(reader, language_id, resource);
-        self.suggest_show_status_bar = terminal_editor_config.readSuggestShowStatusBar(reader, language_id, resource);
+        const suggest = @backingInt(editor_options.EditorOption.suggest);
+        inline for (.{
+            .{ "suggest_insert_mode_replace", terminal_editor_config.readSuggestInsertMode },
+            .{ "suggest_filters", terminal_editor_config.readSuggestFilters },
+            .{ "suggest_selection", terminal_editor_config.readSuggestSelection },
+            .{ "suggest_show_inline_details", terminal_editor_config.readSuggestShowInlineDetails },
+            .{ "suggest_show_icons", terminal_editor_config.readSuggestShowIcons },
+            .{ "suggest_fit_width_to_details", terminal_editor_config.readSuggestFitWidthToDetails },
+            .{ "suggest_remember_selection", terminal_editor_config.readSuggestRememberSelection },
+            .{ "suggest_show_status_bar", terminal_editor_config.readSuggestShowStatusBar },
+        }) |entry| {
+            const value = entry[1](reader, language_id, resource);
+            if (!std.meta.eql(@field(self, entry[0]), value)) changed[suggest] = true;
+            @field(self, entry[0]) = value;
+        }
         self.snippet_suggestions = self.options.get(.snippetSuggestions);
         const ruler_count = terminal_editor_config.readRulerColumns(reader, language_id, resource, &self.rulers_buf);
         const previous_rulers = self.options.get(.rulers);

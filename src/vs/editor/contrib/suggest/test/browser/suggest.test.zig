@@ -182,7 +182,7 @@ pub fn Tests(comptime ViewType: type) type {
             defer out.deinit();
             try view.renderAnsi(&out.writer);
             const grid = view.surface.grid();
-            const row = 3;
+            const row = 2;
             const text = try grid.rowText(allocator, row);
             defer allocator.free(text);
             try std.testing.expect(std.mem.indexOf(u8, text, "alpha") != null);
@@ -595,9 +595,11 @@ pub fn Tests(comptime ViewType: type) type {
             const view = try View.init(allocator, editor);
             defer view.deinit();
             try view.addContentWidget(controller.widgetInterface());
+            try view.addOverlayWidget(controller.widget.details.interface());
 
             _ = try controller.onTypedCharacter('f', 0);
             _ = try controller.onTick(10);
+            controller.widget.toggleDetails();
             try view.refresh();
 
             var out: std.Io.Writer.Allocating = .init(allocator);
@@ -623,7 +625,7 @@ pub fn Tests(comptime ViewType: type) type {
                     return null;
                 }
             };
-            const selected_row = FindRow.find(controller.widget.root.?) orelse return error.ExpectedDocumentationRow;
+            const selected_row = FindRow.find(controller.widget.details.widget.node.?) orelse return error.ExpectedDocumentationRow;
             const x = selected_row.boundingRect().x.snap();
             const y = selected_row.boundingRect().y.snap();
             var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x, .y = y };
@@ -787,6 +789,209 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expect(!controller.hasSnippetSession());
         }
 
+        test "SuggestController: hide clears rows and the mounted list follows its document" {
+            const allocator = std.testing.allocator;
+            var window = try ui.Window.init(allocator, .{ .cols = 90, .rows = 14 });
+            defer window.deinit();
+            const doc = window.document();
+            try @import("../../../../browser/editorCss.zig").register(doc);
+            try @import("../../../editorContribCss.zig").register(doc);
+            const pane = try doc.createElement(.div);
+            doc.setRoot(pane);
+
+            const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.js", 90, 14);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var provider = StaticProvider{ .items = &.{
+                .{ .label = "alpha", .insert_text = "alpha" },
+                .{ .label = "beta", .insert_text = "beta" },
+            } };
+            const providers = [_]completion.CompletionItemProvider{provider.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            const widget = controller.widgetInterface();
+            try view.addContentWidget(widget);
+            try controller.triggerSuggest(0);
+            try view.refresh();
+            const first_root = widget.focus_node(widget.context).?;
+            try std.testing.expectEqual(@as(usize, 2), controller.widget.visibleRows());
+
+            controller.cancel();
+            try view.refresh();
+            try std.testing.expectEqual(@as(usize, 0), controller.widget.visibleRows());
+            try std.testing.expectEqual(@as(usize, 0), controller.widget.element.?.suggestions.count());
+            try std.testing.expectEqual(@as(usize, 0), controller.widget.element.?.suggestions.view.domRowCount());
+            try std.testing.expectEqual(first_root, widget.focus_node(widget.context).?);
+            try controller.triggerSuggest(10);
+            controller.selectSuggestion(1, false);
+            try view.refresh();
+            try std.testing.expectEqual(first_root, widget.focus_node(widget.context).?);
+
+            // Moving from a standalone editor to the workbench retires the
+            // old document without ending the active completion session.
+            try view.mountInto(pane, 0, 0, 0);
+            try std.testing.expect(widget.focus_node(widget.context) == null);
+            try view.refresh();
+            try window.paintFrame();
+            try std.testing.expectEqual(doc, widget.focus_node(widget.context).?.ownerDocument());
+            try std.testing.expectEqual(@as(?usize, 1), controller.widget.element.?.suggestions.selection());
+            try std.testing.expectEqualStrings("beta", controller.model.selectedItem().?.label);
+            const row = try window.grid().rowText(allocator, 2);
+            defer allocator.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "beta") != null);
+            try view.removeContentWidget(widget.get_id(widget.context));
+            try std.testing.expect(widget.focus_node(widget.context) == null);
+        }
+
+        test "SuggestController: dot triggers only member providers and typing refocuses the best match" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_all.createFromText(allocator, std.testing.io, "console.", "test.js", 90, 14);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 9));
+            var members = StaticProvider{ .items = &.{
+                .{ .label = "log", .insert_text = ".log", .range = Range.init(1, 8, 1, 9), .kind = .Method, .detail = "(method) Console.log(...data: any[]): void" },
+                .{ .label = "timeLog", .insert_text = "timeLog", .kind = .Method },
+                .{ .label = "clear", .insert_text = "clear", .kind = .Method },
+            } };
+            var unrelated = StaticProvider{ .items = &.{.{ .label = "log", .insert_text = "console.log()", .kind = .Snippet }} };
+            var providers = [_]completion.CompletionItemProvider{ members.interface(), unrelated.interface() };
+            providers[0].trigger_characters = &.{"."};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            try std.testing.expect(try controller.onTypedCharacter('.', 0));
+            try std.testing.expectEqual(@as(usize, 3), controller.model.completionModel().?.count());
+            _ = controller.model.select(2);
+            try editor.typeCharacter("l");
+            try editor.typeCharacter("o");
+            try editor.typeCharacter("g");
+            try std.testing.expectEqual(@as(usize, 2), controller.model.completionModel().?.count());
+            try std.testing.expectEqualStrings("log", controller.model.selectedItem().?.label);
+            try std.testing.expect(!controller.widget.show_status_bar);
+            try std.testing.expect(!controller.widget.details_visible);
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            try view.addContentWidget(controller.widgetInterface());
+            try view.refresh();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try view.renderAnsi(&out.writer);
+            const grid = view.surface.grid();
+            const first = try grid.rowText(allocator, 1);
+            defer allocator.free(first);
+            const second = try grid.rowText(allocator, 2);
+            defer allocator.free(second);
+            try std.testing.expect(std.mem.indexOf(u8, first, "(method) Console.log") != null);
+            try std.testing.expect(std.mem.indexOf(u8, second, "timeLog") != null);
+            const widget = controller.widgetInterface();
+            try std.testing.expectEqual(@as(usize, 2), widget.height(widget.context));
+            const Class = @import("../../browser/media/suggest_css.zig").Class;
+            const Find = struct {
+                fn child(node: *ui.Node, class: Class) ?*ui.Node {
+                    if (node.hasClass(class)) return node;
+                    var it = node.firstChild();
+                    while (it) |n| : (it = n.nextSibling()) if (child(n, class)) |match| return match;
+                    return null;
+                }
+            };
+            const focused = Find.child(controller.widget.element.?.root, .focused) orelse return error.MissingFocusedRow;
+            const more = Find.child(focused, .read_more) orelse return error.MissingChevron;
+            const rect = more.boundingRect();
+            try std.testing.expectEqual(focused.boundingRect().x.snap() + focused.boundingRect().w.snap() - 1, rect.x.snap());
+            try std.testing.expect(Find.child(focused, .details_label) != null);
+            try std.testing.expect(Find.child(focused, .focus_highlight) != null);
+            try std.testing.expect(std.mem.indexOf(u8, first, "›") == null);
+            var hover: ui.MouseEvent = .{ .kind = .move, .button = .none, .x = focused.boundingRect().x.snap() + 1, .y = 1 };
+            _ = try view.dispatchMouse(&hover);
+            try view.renderAnsi(&out.writer);
+            const hovered = try view.surface.grid().rowText(allocator, 1);
+            defer allocator.free(hovered);
+            try std.testing.expect(std.mem.indexOf(u8, hovered, "›") != null);
+            var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = rect.x.snap(), .y = rect.y.snap() };
+            var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = rect.x.snap(), .y = rect.y.snap() };
+            _ = try view.dispatchMouse(&down);
+            _ = try view.dispatchMouse(&up);
+            try std.testing.expect(controller.widget.details.isVisible());
+            var tab = ui.KeyEvent{ .key = .tab };
+            _ = try controller.handleKey(&tab, 20);
+            const line = try editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings("console.log", line.items);
+        }
+
+        test "SuggestController: focus cancels the previous resolver and retains the list until dismissal" {
+            const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
+            const Provider = struct {
+                const Self = @This();
+                const items = [_]completion.CompletionItem{
+                    .{ .label = "alpha", .insert_text = "alpha" },
+                    .{ .label = "beta", .insert_text = "beta" },
+                };
+                pending: ?completion.ResolveCompletionCallback = null,
+                cancelled: usize = 0,
+                released: usize = 0,
+
+                fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) !completion.CompletionList {
+                    const self: *Self = @ptrCast(@alignCast(context));
+                    return .{ .items = &items, .disposable = Disposable.from(Self, self, release) };
+                }
+
+                fn release(self: *Self) void {
+                    self.released += 1;
+                }
+
+                fn resolve(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: completion.CompletionItem, _: CancellationToken, callback: completion.ResolveCompletionCallback) !?Disposable {
+                    const self: *Self = @ptrCast(@alignCast(context));
+                    try std.testing.expect(self.pending == null);
+                    self.pending = callback;
+                    return Disposable.from(Self, self, cancel);
+                }
+
+                fn cancel(self: *Self) void {
+                    self.pending = null;
+                    self.cancelled += 1;
+                }
+            };
+            const allocator = std.testing.allocator;
+            const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.js", 80, 14);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var provider = Provider{};
+            const providers = [_]completion.CompletionItemProvider{.{
+                .context = &provider,
+                .provide_completion_items = Provider.provide,
+                .request_resolve_completion_item = Provider.resolve,
+            }};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            try controller.triggerSuggest(0);
+            try std.testing.expect(provider.pending != null);
+            controller.selectSuggestion(1, false);
+            try std.testing.expectEqual(@as(usize, 1), provider.cancelled);
+            try std.testing.expectEqual(@as(usize, 0), provider.released);
+            const ready = provider.pending.?;
+            provider.pending = null;
+            var resolved = Provider.items[1];
+            resolved.detail = "beta(): void";
+            ready.complete(ready.context, resolved);
+            try std.testing.expectEqualStrings("beta(): void", controller.model.selectedItem().?.detail.?);
+            try std.testing.expect(provider.pending == null);
+            controller.cancel();
+            try std.testing.expectEqual(@as(usize, 1), provider.released);
+            try std.testing.expectEqual(@as(usize, 1), provider.cancelled);
+        }
+
         test "SuggestController: provider receives the typed trigger character" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
@@ -829,7 +1034,36 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqual(@as(?u8, '('), capture.seen);
         }
 
-        test "SuggestController: insert mode does not replace the word before the cursor" {
+        test "SuggestController: insert and alternate replace share an edit start after typing" {
+            const allocator = std.testing.allocator;
+            for ([_]bool{ false, true }) |alternate| {
+                const editor = try editor_all.createFromText(allocator, std.testing.io, "aXYZ", "test.txt", 40, 8);
+                defer {
+                    editor.deinit();
+                    allocator.destroy(editor);
+                }
+                try editor.setCursorPosition(Position.init(1, 2));
+                var provider = StaticProvider{ .items = &.{.{
+                    .label = "alpha",
+                    .insert_text = "alpha",
+                    .range = Range.init(1, 1, 1, 5),
+                    .insert_range = Range.init(1, 1, 1, 2),
+                }} };
+                var harness = makeHarness(editor);
+                const providers = [_]completion.CompletionItemProvider{provider.interface()};
+                const controller = try makeController(allocator, editor, &harness, &providers);
+                defer controller.deinit();
+                try controller.triggerSuggest(0);
+                try editor.typeCharacter("l");
+                var enter = ui.KeyEvent{ .key = .enter, .mods = .{ .shift = alternate } };
+                try std.testing.expect(try controller.handleKey(&enter, 20));
+                const line = try editor.model.getLineContent(1);
+                defer line.deinit();
+                try std.testing.expectEqualStrings(if (alternate) "alpha" else "alphaXYZ", line.items);
+            }
+        }
+
+        test "SuggestController: insert mode overwrites the typed prefix" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const editor = try editor_all.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);

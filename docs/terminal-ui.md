@@ -1772,16 +1772,23 @@ Library constraints:
   end-to-end completion UI. `SuggestModel` schedules quick suggestions 10 ms
   after a typed word character, opens immediately for provider trigger
   characters, and exposes `Ctrl-Space` as an explicit alternative. It supports
-  synchronous providers and deferred `CompletionRequest`s that are polled from
-  the app loop. `CompletionModel` uses the ported fuzzy subsequence scorer and
-  orders by preselect, score, `sortText` and label. `SuggestWidget` is a content
-  widget anchored below or above the caret; it windows at most eight rows,
-  draws a one-cell scrollbar, handles row click/wheel listeners, and shows a
-  plain-text documentation/details pane for the selected or resolved item.
+  synchronous providers and deferred requests completed on the window
+  dispatcher. `CompletionModel` scores matches and `SuggestMemory` honors
+  preselection within the highest scoring group by default. The content
+  widget mounts a message, a list tree with retained row templates and an
+  optional menu-backed status bar. Hiding the popup splices out the rows
+  and leaves the list mounted. The list belongs to the widget element.
+  When a standalone editor moves to a workbench document, the old element
+  disposes its list before the document goes away. The new element binds
+  the current completion model and selection. The default 430 px width
+  maps to 51 columns, with up to twelve rows. The terminal omits the sub-cell border,
+  rounded corners and shadow. A focused row shows its inline detail and a
+  hover chevron. The separate scrollable details overlay uses the content
+  widget's rendered cell rectangle and displays text or Markdown.
   Acceptance applies additional text edits atomically, supports multiple
   cursors, honors commit characters, and uses the snippet session for
   `InsertAsSnippet` items. The app routes suggest keys before the editor,
-  forwards the poll deadline and refilters after edits. The default provider
+  schedules the quick suggestion deadline and refilters after edits. The default provider
   suggests document words.
   Snippet parsing uses the upstream marker AST: text, placeholders, choices,
   variables/defaults, escaped characters, nested placeholders, regex

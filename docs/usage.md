@@ -584,7 +584,10 @@ lists every registered command. All of these can be rebound in
 | Zen mode | `Ctrl-K Z` |
 | Markdown preview to the side / toggle | `Ctrl-K V` / `Ctrl-Shift-V` |
 | Show or Focus Hover | Command Palette, `Space k` in Helix or `gh` in Vim |
-| Suggest | `Ctrl-Space` |
+| Suggest, toggle details while open | `Ctrl-Space` |
+| Open suggestion details with the mouse | Hover the focused row and click its chevron. Use the close icon to collapse the details. |
+| Accept a suggestion | `Tab` or `Enter`. Use `Shift-Tab` or `Shift-Enter` to switch between insert and replace when the provider supplies both ranges. |
+| Suggestion status bar | Set `editor.suggest.showStatusBar` to `true` for Insert and Show More / Show Less actions. It defaults to `false`. |
 | Rename / go to definition | `F2` / `F12` |
 | Go to symbol / workspace symbol | `Ctrl-Shift-O` / `Ctrl-T` |
 | Next / previous problem | `F8` / `Shift-F8` |

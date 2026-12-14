@@ -105,7 +105,9 @@ pub fn handleMouseEvent(
     };
 
     if (event.kind == .down and target.type != .content_widget) {
-        if (suggest) |controller| controller.cancel();
+        if (suggest) |controller| {
+            if (!controller.widget.details.contains(target.element)) controller.cancel();
+        }
     }
     if (event.kind == .down and event.button == .right and editor.in_diff_editor) {
         if (editor.contribution_services) |services| {

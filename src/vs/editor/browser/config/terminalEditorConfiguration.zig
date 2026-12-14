@@ -98,7 +98,24 @@ pub fn readRulerColumns(
 pub const SuggestSelection = enum { first, always, never, trigger, quick };
 
 pub fn readSuggestShowStatusBar(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
-    return readBool(reader, "editor.suggest.showStatusBar", language_id, resource) orelse true;
+    return readBool(reader, "editor.suggest.showStatusBar", language_id, resource) orelse false;
+}
+
+pub fn readSuggestRememberSelection(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    const strategy = readString(reader, "editor.suggestSelection", language_id, resource) orelse return false;
+    return std.mem.eql(u8, strategy, "recentlyUsed") or std.mem.eql(u8, strategy, "recentlyUsedByPrefix");
+}
+
+pub fn readSuggestShowInlineDetails(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    return readBool(reader, "editor.suggest.showInlineDetails", language_id, resource) orelse true;
+}
+
+pub fn readSuggestShowIcons(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    return readBool(reader, "editor.suggest.showIcons", language_id, resource) orelse true;
+}
+
+pub fn readSuggestFitWidthToDetails(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    return readBool(reader, "editor.suggest.fitWidthToDetails", language_id, resource) orelse false;
 }
 
 pub fn readSuggestSelection(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) SuggestSelection {
@@ -161,11 +178,11 @@ pub fn readSuggestFilters(reader: Reader, language_id: ?[]const u8, resource: ?[
     return filters;
 }
 
-/// `editor.suggest.insertMode`: true means "replace" (the upstream default),
-/// false means "insert" (do not replace the word before the cursor).
+/// Both modes overwrite the typed prefix. Replace additionally uses the
+/// provider's replace end to overwrite the suffix.
 pub fn readSuggestInsertMode(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
-    const text = readString(reader, "editor.suggest.insertMode", language_id, resource) orelse return true;
-    return !std.mem.eql(u8, text, "insert");
+    const text = readString(reader, "editor.suggest.insertMode", language_id, resource) orelse return false;
+    return std.mem.eql(u8, text, "replace");
 }
 
 pub fn formatOnType(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {

@@ -3240,9 +3240,8 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   advertised. Other unregistered options with no terminal effect include
   variable line heights, rounded selection corners and the shared macOS find
   clipboard. Internal editor options without an upstream public schema are
-  kept private. The terminal-specific effective defaults remain soft wrap on,
-  no extra horizontal scroll columns, suggestion insertion replacing text,
-  and a visible suggestion status bar. The
+  kept private. The terminal-specific effective defaults remain soft wrap on
+  and no extra horizontal scroll columns. The
   indentation scope around the caret and the bracket pair containing the caret
   are highlighted. Guides are only painted over leading whitespace or blank
   cells, so a guide never replaces a text glyph. A selected space marker `·` or
@@ -3411,11 +3410,27 @@ a palette item.
   `src/vs/workbench/services/language/common/bundledLanguages.zig`.
 - `src/vs/editor/contrib/suggest` ports automatic completions: a 10 ms
   quick-suggest deadline, provider trigger characters, optional explicit `Ctrl-Space`,
-  fuzzy filtering/ranking, a windowed content widget with keyboard/mouse
-  selection and a scrollbar, synchronous `resolveCompletionItem` plus a
-  documentation pane, commit characters, additional text edits, multi-cursor
-  acceptance and deferred/async provider requests. Snippet items use the
-  upstream-shaped `snippetParser`/`snippetSession` port: the full marker AST
+  fuzzy filtering/ranking, a windowed ListWidget with keyboard/mouse
+  selection, commit characters, additional text edits, multi-cursor
+  acceptance and deferred provider requests. Trigger characters such as
+  `.` can start a request with an empty word. The model refilters the
+  active list and reapplies the configured selection strategy on typing.
+  The popup owns its list for the lifetime of its mounted element. Hiding
+  the popup clears the rows with a splice. Disposing the list releases
+  the templates and detaches its DOM node. The suggestion session owns
+  provider results so the extension host can resolve a focused item by
+  its cached list and item IDs. Changing focus
+  cancels pending resolution. `ItemRenderer` shows the signature inline
+  and the details overlay displays the type and rendered documentation.
+  `SuggestWidgetStatus` uses a scoped menu when enabled. The default
+  `insert` mode and alternative `replace` mode both overwrite the typed
+  prefix. The edit uses the provider's original start and the selected
+  suffix length as the caret advances. The details overlay uses cell
+  geometry. Drag resizing and custom file and color previews remain open.
+  Ranking still uses the terminal's fuzzy scorer, and the non-default
+  recent-selection strategies share an in-memory per-language history.
+
+  Snippet items use the upstream-shaped `snippetParser`/`snippetSession` port: the full marker AST
   (text, placeholders, choices, variables/defaults, escaped characters, nested
   placeholders, regex transforms with options, format conditionals and case
   shorthands), `OneSnippet` placeholder decorations and groups, transform

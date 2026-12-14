@@ -118,7 +118,6 @@ const editor_options = @import("../../common/config/editorOptions.zig");
 const terminal_editor_config = @import("../../browser/config/terminalEditorConfiguration.zig");
 const editor_theme = @import("../../common/editorTheme.zig");
 const IColorTheme = @import("../../../platform/theme/common/themeService.zig").IColorTheme;
-const SuggestController = @import("../../contrib/suggest/browser/suggestController.zig").SuggestController;
 const theme_mod = @import("../../../platform/theme/common/theme.zig");
 
 const gutter_color = [3]u8{ 110, 110, 110 };
@@ -1465,9 +1464,6 @@ pub const View = struct {
         self.ghost_text.background = if (theme) |t| editor_theme.optionalColor(t, "editorGhostText.background") else null;
         self.ghost_text.removed_background = if (theme) |t| editor_theme.optionalColor(t, "inlineEdit.modifiedChangedTextBackground") else null;
         self.terminal_view_host.viewRef().marginPart().setTheme(marginTheme(theme));
-        if (self.editor.getInstantiatedContribution(SuggestController)) |suggest| {
-            suggest.setTheme(.{ .icons = if (theme) |t| t.iconPresenter() else null });
-        }
         self.terminal_view_host.setWordWrapIndicatorColor(themedColor(theme, "editorWordWrapIndicator.foreground", .{ 150, 150, 150 }));
         self.terminal_view_host.viewRef().scrollbarPart().setTheme(.{
             .track = themedColor(theme, "editor.background", .{ 30, 30, 30 }),
