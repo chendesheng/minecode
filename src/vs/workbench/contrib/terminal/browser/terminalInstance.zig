@@ -46,6 +46,7 @@ pub const Options = struct {
     creation_env: []const pty.EnvVar = &.{},
     ext_host_id: ?[]const u8 = null,
     name: ?[]const u8 = null,
+    host_label: ?[]const u8 = null,
     hidden_from_user: bool = false,
     initial_text: ?[]const u8 = null,
     inherit_env: bool = true,
@@ -120,6 +121,7 @@ pub const TerminalInstance = struct {
     process_name: []u8,
     profile_name: []u8,
     static_title: ?[]u8 = null,
+    host_label: ?[]const u8 = null,
     bell_pending: bool = false,
     title_error: bool = false,
     labels: TerminalLabelComputer = undefined,
@@ -225,6 +227,7 @@ pub const TerminalInstance = struct {
         if (options.ext_host_id) |host_id| self.ext_host_id = try scratch.dupe(u8, host_id);
         if (options.name) |name| self.static_title = try allocator.dupe(u8, name);
         errdefer if (self.static_title) |value| allocator.free(value);
+        if (options.host_label) |label| self.host_label = try scratch.dupe(u8, label);
         const shell_name = std.fs.path.stem(options.shell);
         self.shell_type = if (std.ascii.eqlIgnoreCase(shell_name, "powershell")) .pwsh else std.meta.stringToEnum(CompletionShell, shell_name);
         self.labels = try TerminalLabelComputer.init(allocator);

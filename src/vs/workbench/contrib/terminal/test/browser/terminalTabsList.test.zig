@@ -236,3 +236,35 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
         }
     }
 }
+
+test "terminal tabs accessibility labels name remote hosts and splits" {
+    const allocator = std.testing.allocator;
+    const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    defer service.deinit();
+    for (0..4) |_| _ = try service.create();
+    const local = service.at(0).?;
+    const remote = service.at(1).?;
+    const split_one = service.at(2).?;
+    const split_two = service.at(3).?;
+    try local.rename("zsh");
+    try remote.rename("bash");
+    remote.host_label = "devbox";
+    try split_one.rename("node");
+    split_one.host_label = "devbox";
+    try split_two.rename("zsh");
+    try service.group.joinInstances(&.{ split_one, split_two });
+
+    const provider: tabs_mod.TerminalTabsAccessibilityProvider = .{ .service = service };
+    try std.testing.expectEqualStrings("Terminal tabs", provider.getWidgetAriaLabel());
+    const labels = [_][]const u8{
+        try provider.getAriaLabel(local, allocator),
+        try provider.getAriaLabel(remote, allocator),
+        try provider.getAriaLabel(split_one, allocator),
+        try provider.getAriaLabel(split_two, allocator),
+    };
+    defer for (labels) |label| allocator.free(label);
+    try std.testing.expectEqualStrings("Terminal 1 zsh", labels[0]);
+    try std.testing.expectEqualStrings("Terminal 2 bash on devbox", labels[1]);
+    try std.testing.expectEqualStrings("Terminal 3 node on devbox, split 1 of 2", labels[2]);
+    try std.testing.expectEqualStrings("Terminal 4 zsh, split 2 of 2", labels[3]);
+}

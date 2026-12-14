@@ -12,6 +12,8 @@ const std = @import("std");
 const ui = @import("ui");
 const domText = @import("../../../../base/browser/ui/domText.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
+const TerminalInstance = @import("./terminalInstance.zig").TerminalInstance;
+const terminal_strings = @import("../common/terminalStrings.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -104,6 +106,40 @@ pub const TerminalTabList = struct {
 
     pub fn hasActionBar(width: usize) bool {
         return width >= action_bar_minimum_width;
+    }
+};
+
+/// Port of `TerminalTabsAccessibilityProvider` from `terminalTabsList.ts`.
+pub const TerminalTabsAccessibilityProvider = struct {
+    service: *const TerminalService,
+
+    pub fn getWidgetAriaLabel(_: *const TerminalTabsAccessibilityProvider) []const u8 {
+        return "Terminal tabs";
+    }
+
+    pub fn getAriaLabel(self: *const TerminalTabsAccessibilityProvider, instance: *const TerminalInstance, allocator: std.mem.Allocator) ![]u8 {
+        const title = try terminal_strings.getTerminalAccessibleTitle(allocator, instance.displayTitle(), instance.host_label);
+        defer allocator.free(title);
+        const items = self.service.group.instances.items;
+        var index: ?usize = null;
+        for (items, 0..) |candidate, i| {
+            if (candidate == instance) {
+                index = i;
+                break;
+            }
+        }
+        if (index) |i| {
+            const range = self.service.group.groupRange(i);
+            if (range.end - range.first > 1) {
+                return std.fmt.allocPrint(allocator, "Terminal {d} {s}, split {d} of {d}", .{
+                    instance.id,
+                    title,
+                    i - range.first + 1,
+                    range.end - range.first,
+                });
+            }
+        }
+        return std.fmt.allocPrint(allocator, "Terminal {d} {s}", .{ instance.id, title });
     }
 };
 

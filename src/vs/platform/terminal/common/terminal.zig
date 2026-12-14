@@ -135,6 +135,8 @@ pub const ITerminalProfile = struct {
 
 pub const IShellLaunchConfig = struct {
     name: ?[]const u8 = null,
+    /// Human-readable name of the remote host this terminal runs on.
+    host_label: ?[]const u8 = null,
     executable: ?[]const u8 = null,
     args: []const []const u8 = &.{},
     cwd: ?[]const u8 = null,
