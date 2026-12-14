@@ -87,6 +87,11 @@ example `2/3 sels`.
 
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
+For tasks that run when a folder opens, Minecode checks the user setting
+`task.allowAutomaticTasks` and can prompt once per workspace. Use **Manage
+Automatic Tasks** to change this choice. The **Running Tasks** status item
+lists active tasks when selected.
+
 Hover over an unknown key in your user or workspace settings to see the
 diagnostic. These hints leave the status bar warning count unchanged.
 

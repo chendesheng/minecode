@@ -891,9 +891,12 @@ clears the terminal before the next run, and `presentation.echo` writes the
 command line into the terminal. Rerun Last Task reloads a configured task by id unless
 `runOptions.reevaluateOnRerun` is false. Dirty file editors are saved before a task starts unless
 `task.saveBeforeRun` is `"never"` (untitled editors are outside the terminal
-save path); `runOptions.runOn: "folderOpen"` starts a task during workbench startup when
-`task.allowAutomaticTasks` is `"on"` (the default is off). The Allow/Disallow
-Automatic Tasks and Manage Automatic Tasks commands update that setting.
+save path). After the window is restored, `runOptions.runOn: "folderOpen"`
+tasks run if you set `task.allowAutomaticTasks` to `"on"` in user settings.
+An explicit `"off"` suppresses both the prompt and the tasks. Without an
+explicit choice, Minecode can prompt once per workspace. A folder's own
+settings cannot grant permission. **Manage Automatic Tasks** changes the
+user setting. Select **Running Tasks** in the status bar to see active tasks.
 `runOptions.instanceLimit` permits multiple concurrent instances of the same
 task, and `runOptions.instancePolicy` is honored when the limit is reached
 (`terminateNewest`/`terminateOldest` restart an instance, `silent` ignores the
@@ -1152,6 +1155,8 @@ and other platforms without a Merman build keep the code fence.
 With shell integration enabled, **Ctrl+Space** opens completion suggestions for
 the current command in Bash, Zsh, fish or PowerShell. Select a suggestion to
 insert it at the prompt. Running the command takes a separate Enter.
+Each terminal has its own completion session. Closing a terminal cancels its
+outstanding requests.
 The terminal reads prompt boundaries from OSC 133 and the directory from OSC 7.
 
 **GitHub: Publish to GitHub** opens the GitHub CLI repository creation wizard

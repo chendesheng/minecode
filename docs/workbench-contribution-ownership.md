@@ -1,6 +1,82 @@
 # Workbench contribution ownership
 
-Minecode source [at b8b0b5baa](../src/vs/workbench/contrib) compared with
+## Current implementation
+
+[Shared composition](../src/vs/workbench/workbench.common.main.zig) registers
+14 workbench contributions per window. The
+[registry](../src/vs/workbench/common/contributions.zig) owns their instances,
+isolates constructor failures and cancels pending activation at shutdown.
+It supports lazy lookup by ID and activation on editor pane creation.
+The [registry tests](../src/vs/workbench/test/browser/contributions.test.zig)
+cover phases reached before and after startup, late registration, instance
+identity, failed constructors, existing and future panes and early shutdown.
+
+| Activation | Owners |
+| --- | --- |
+| BlockStartup | SCM multi-diff source resolver |
+| BlockRestore | Workspace trust request handler and bulk edit preview handler |
+| AfterRestored | Word wrap context keys, workspace watcher, language status, Problems, Running Tasks, media preview status, active image context key, Quick Diff and active SCM repository |
+| Eventually | Document symbols outline creator and automatic tasks |
+
+The other changes follow the lifetime of each feature.
+
+* [Running Tasks](../src/vs/workbench/contrib/tasks/browser/task.contribution.zig)
+  observes the task system's `Changed` event. Build progress ends when the
+  last matching build becomes inactive or terminates.
+  [RunAutomaticTasks](../src/vs/workbench/contrib/tasks/browser/runAutomaticTasks.zig)
+  handles folder-open tasks, permission and a single retry for late task
+  configuration. The task service owns the configuration event.
+* Each code editor owns its word wrap, settings and Quick Diff controllers.
+  Editor groups publish active pane changes after mounting the control.
+  The workbench Quick Diff controller borrows the editor controller.
+* The [terminal registry](../src/vs/workbench/contrib/terminal/browser/terminalExtensions.zig)
+  creates a [suggest contribution](../src/vs/workbench/contrib/terminalContrib/suggest/browser/terminal.suggest.contribution.zig)
+  per terminal. The extension host supplies the completion provider. Closing
+  a terminal or removing the provider detaches outstanding requests.
+* The [file input factory](../src/vs/workbench/contrib/files/browser/files.contribution.zig)
+  creates the [shared document input](../src/vs/workbench/contrib/files/browser/editors/fileEditorInput.zig).
+  The [Markdown extension](../src/extensions/markdown-language-features/src/extension.shared.zig)
+  owns language features and preview code. The
+  [Mermaid extension](../src/extensions/mermaid-markdown-features/preview-src/markdown/index.zig)
+  supplies its renderer.
+* The [snippets service](../src/vs/workbench/contrib/snippets/browser/snippetsService.zig)
+  owns extension contributions, snippet loading and completion registration.
+  [Commands](../src/vs/workbench/contrib/quickaccess/browser/quickAccess.contribution.zig)
+  and [Search](../src/vs/workbench/contrib/search/browser/searchQuickAccess.contribution.zig)
+  register Quick Access descriptors. The controller constructs providers on
+  first use. Workspace symbol registration works before the first search.
+* The [test service](../src/vs/workbench/contrib/testing/common/testServiceImpl.zig)
+  owns the provider count, capabilities and refresh state. The
+  [test result service](../src/vs/workbench/contrib/testing/common/testResultService.zig)
+  publishes running and result keys even when no view is mounted. The
+  [Git service](../src/vs/workbench/contrib/git/browser/git.contributions.zig)
+  is a delayed singleton in the window service collection.
+
+[Workbench integration tests](../src/tui/workbench.test.zig) cover task
+permissions and startup, build progress, watcher identity, shared trust
+requests, terminal closure during completion and Quick Diff shutdown.
+The [task system test](../src/vs/workbench/contrib/tasks/test/browser/terminalTaskSystem.integration.test.zig)
+also checks Running Tasks through the terminal event path.
+
+### Remaining gaps
+
+The original inventory counts upstream source sites, including unimplemented
+features and alternative platforms. Examples of missing owners include
+notebook startup, the output contribution, search editor restoration,
+snippet code actions and tab completion. The local task system has no
+terminal reconnection or remote readiness barrier. Selected workspace
+roots are still implicitly trusted. Restricted mode and its trust transitions
+remain unported. The [design notes](design.md#workbench) describe the
+terminal adaptations.
+
+## Original audit at `b8b0b5baa`
+
+The rest of this document and both CSV inventories describe the checkout
+**before these changes**. The findings, directory counts and source line
+references below are historical. To inspect an old local path, use
+`git show b8b0b5baa:<path>` from the repository root.
+
+Minecode source at `b8b0b5baa` compared with
 [VS Code 1.147.0](../vscode/src/vs/workbench/contrib) at
 `e31c2e52f563620846caab877103f630ea361b9c`. This extends the
 [workbench shell audit](workbench-audit.md) and the
@@ -12,7 +88,7 @@ in this subtree whose instance the workbench registry creates and disposes.
 One visible consequence is that Running Tasks never attaches its status
 listener. Automatic tasks also have two owners with separate dispatch rules.
 
-## Scope and evidence
+## Original scope and evidence
 
 * The [local file inventory](workbench-contribution-files.csv) covers all 239
   production Zig files across 35 directories. For each file it shows the
@@ -47,7 +123,7 @@ and marks the other 152 as having no dedicated registry entry. A callback
 at the right phase still leaves the instance and disposal outside the
 registry.
 
-## Findings in priority order
+## Original findings in priority order
 
 ### 1. Task status misses startup and automatic tasks have two owners
 
@@ -234,12 +310,12 @@ need runtime verification.
   scanned graph. [EditorService](../src/vs/workbench/services/editor/browser/editorService.zig#L10),
   [editorPane](../src/vs/workbench/browser/parts/editor/editorPane.zig#L23)
   and the [terminal serializer](../src/vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig#L17)
-  use [common/editor/fileEditorInput.zig](../src/vs/workbench/common/editor/fileEditorInput.zig).
+  use `common/editor/fileEditorInput.zig`.
   Consolidate the runtime implementation at the upstream owner, preserving
   shared documents, dirty state, backup restoration and serialization.
 * All 14 local Markdown files lack an exact path match under the upstream
-  workbench contribution. [Link updates](../src/vs/workbench/contrib/markdown/browser/linkUpdater.zig)
-  and [scroll synchronization](../src/vs/workbench/contrib/markdown/browser/scrollSync.zig)
+  workbench contribution. [Link updates](../src/extensions/markdown-language-features/src/languageFeatures/linkUpdater.zig)
+  and [scroll synchronization](../src/extensions/markdown-language-features/preview-src/scroll-sync.zig)
   trace back to the [built-in extension](../vscode/extensions/markdown-language-features).
   Separate extension policy, workbench integration and terminal rendering.
 * The remaining seven files without a direct production importer include
@@ -249,7 +325,7 @@ need runtime verification.
   imported by the [workbench tests](../src/workbench_tests.zig#L185).
   An empty import list alone is insufficient evidence to delete a file.
 
-## Directory review
+## Original directory review
 
 The table covers **every local directory**. The Files column counts local
 production Zig files. WB, Editor and Services count the pinned workbench registrations,
@@ -273,7 +349,7 @@ cannot satisfy a workbench lifecycle registration by itself.
 | [hints](../src/vs/workbench/contrib/hints) | 1 | – | – | – | [Focus hints](../src/vs/workbench/contrib/hints/browser/focusHints.zig) are a local input feature used by the terminal app and window. Track this separately from upstream workbench coverage. |
 | [languageStatus](../src/vs/workbench/contrib/languageStatus) | 1 | 1 | 0 | 0 | The service is registered, but the status contribution starts in native service setup. Its independent trigger is AfterRestored. |
 | [localization](../src/vs/workbench/contrib/localization) | 1 | 2 | 0 | 0 | The manifest feature table describes localizations. VS Code has distinct web and native activation paths. |
-| [markdown](../src/vs/workbench/contrib/markdown) | 14 | 0 | 0 | 0 | The preview adapter connects the workbench and built-in extension. Portable preview and language-feature modules are mixed with terminal rendering here. |
+| `markdown` | 14 | 0 | 0 | 0 | The preview adapter connects the workbench and built-in extension. Portable preview and language-feature modules are mixed with terminal rendering here. |
 | [markers](../src/vs/workbench/contrib/markers) | 5 | 4 | 0 | 0 | Shared configuration and Problems container registration exist. The window builds status entries and connects markers. Activity, decorations and status have separate upstream owners. |
 | [mediaPreview](../src/vs/workbench/contrib/mediaPreview) | 10 | 4 | 0 | 0 | The window registers an image pane and uses local image decoding. The editor resolver, migration, active image key and status are separate upstream contributions. |
 | [mergeEditor](../src/vs/workbench/contrib/mergeEditor) | 9 | 2 | 0 | 0 | [The app](../src/tui/app.zig#L734) owns the CLI merge session, result editor connection and [key routing](../src/tui/app.zig#L1454). Open handling and resolution belong to editor contributions. |
@@ -298,7 +374,7 @@ cannot satisfy a workbench lifecycle registration by itself.
 | [workspace](../src/vs/workbench/contrib/workspace) | 1 | 4 | 0 | 0 | The extension API owns resource trust dialogs. The workbench request handler, context keys, UX and telemetry have separate upstream registrations. |
 | **Total** | **239** | **164** | **20** | **73** | |
 
-## Port order and verification
+## Original port order and verification
 
 1. Complete the shared registry contract first. Port the
    [upstream registry cases](../vscode/src/vs/workbench/test/browser/contributions.test.ts#L76)

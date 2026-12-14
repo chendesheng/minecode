@@ -611,8 +611,16 @@ touching Roslyn's markers. `dependsOn`-only compound tasks are represented witho
 complete through lifecycle events after their dependencies; parallel dependency
 graphs start all dependencies before waiting. The service also
 converts legacy 1.0.0/0.1.0 command tasks, resolves
-interactive `${input:promptString}`/`${input:pickString}` values, and runs
-`runOptions.runOn: folderOpen` tasks when `task.allowAutomaticTasks` is `on`.
+interactive `${input:promptString}`/`${input:pickString}` values and emits
+task state changes. Running Tasks listens at Restored. At Eventually,
+`RunAutomaticTasks` checks the application setting `task.allowAutomaticTasks`
+and handles `folderOpen` tasks once. It waits up to ten seconds for a task
+configuration change if the first lookup is empty. The service translates
+local `tasks.json` file changes into the task configuration event. A terminal
+dialog supplies the automatic task choices. The local task system is ready
+synchronously and has no reconnection barrier. Selected roots are implicitly
+trusted. Requests for other local resources share a pending decision per
+canonical path. Restricted mode remains unported.
 Single-line and multi-line extension-contributed
 `problemPatterns`/`problemMatchers` are resolved from the host descriptions;
 background `beginsPattern`/`endsPattern` sequences toggle the task's
@@ -1307,6 +1315,38 @@ integration with the terminal host and the browser-to-cell substitutions is
 in [terminal-ui.md](terminal-ui.md).
 
 ## Workbench
+
+### Contribution ownership
+
+[The ownership audit](workbench-contribution-ownership.md) lists the workbench
+registrations by phase. Shared composition binds services and factories once
+per window. The registry runs Starting and Ready synchronously. The window
+dispatcher substitutes a 50 ms idle slice for the browser idle deadline and
+forces a turn after 500 ms for Restored and 3 s for Eventually. Restored
+contributions finish before Eventually begins. The registry releases created
+instances at shutdown while their services are still alive.
+
+Word wrap, Settings and Quick Diff controllers follow the code editor
+lifetime. Active pane and control events update context keys and image status.
+The terminal contribution registry creates a separate suggest contribution per
+terminal. Each lazily opens its own extension completion session. The terminal
+picker still presents one list at a time. The extension bridge currently
+supports a single aggregate provider and explicit requests.
+
+The snippets service binds the extension point at Restored. User and
+workspace snippet files, snippet code actions and tab completion remain gaps.
+Quick Access keeps the terminal picker across showings. Its controller
+instantiates the file, command and symbol providers from descriptors and
+cancels the previous run on a prefix change. The file search worker and
+workspace symbol registry stay available independently of picker visibility.
+The Help and View providers remain unported.
+
+Testing views consume provider, capability, refresh and result context keys
+owned by the test and test result services. Creating a result publishes
+the running key before the start event. Completing the last live result
+clears it before the completion event. The workbench registers a delayed
+Git service per window. The existing built-in Git extension transport
+remains separate from the service's optional delegate.
 
 ### Tabs, groups, and drag and drop
 
@@ -3034,7 +3074,7 @@ duplicate it.
 
 ### Markdown preview
 
-The preview view and renderer worker are owned by `src/vs/workbench/contrib/markdown/browser/`; the host provides the terminal surface and image capabilities.
+The preview view and renderer worker are owned by `src/extensions/markdown-language-features/src/preview/`. The host provides the terminal surface and image capabilities.
 
 - `Markdown: Open Preview to the Side` (`Ctrl-K V`) and the `◫⌕` title
   action open a focused `Preview <filename>` tab in the neighboring editor
