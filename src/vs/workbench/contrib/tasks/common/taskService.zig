@@ -14,6 +14,7 @@ pub const ITaskProvider = struct {
 };
 
 pub const TaskEventKind = enum {
+    changed,
     custom_accepted,
     custom_finished,
     start,
@@ -29,6 +30,8 @@ pub const TaskEventKind = enum {
 
 pub const TaskEvent = struct {
     kind: TaskEventKind,
+    group: @import("tasks.zig").TaskGroupKind = .none,
+    has_problem_matchers: bool = false,
     /// Task identity, used for dependency edges and task-scoped lookups.
     id: []const u8,
     /// Unique execution identity for this instance of the task.

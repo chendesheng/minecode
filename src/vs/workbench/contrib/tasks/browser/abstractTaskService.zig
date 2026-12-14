@@ -8,6 +8,7 @@
 // remaining provider timeout/caching details and the full quick-pick hierarchy
 // are documented task-system gaps.
 const std = @import("std");
+const files = @import("../../../../platform/files/common/files.zig");
 const support_sort = @import("../../../../../support/sort.zig");
 const contracts = @import("../common/taskService.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -80,6 +81,7 @@ fn customLaunch(_: *anyopaque, _: Allocator, _: Value) anyerror!?*TerminalInstan
 /// its activation and CustomExecution hooks separately so configured tasks run
 /// without a Node host and extension tasks attach when the host starts.
 pub const Host = struct {
+    file_service: ?files.IFileService = null,
     context: *anyopaque,
     window: ?*Window.Queue = null,
     workspace: ?struct { context: *WorkspaceContext, io: std.Io } = null,
@@ -135,7 +137,8 @@ pub const AbstractTaskService = struct {
     pending_input: ?*InputRun = null,
     next_handle: usize = 0,
     next_execution_id: usize = 1,
-    automatic_tasks_started: bool = false,
+    on_did_change_task_config: Emitter(void),
+    files_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     choose_task: Window.Task = .{},
     choose_pending: bool = false,
     execution_context: contracts.ExecutionContext = .{},
@@ -171,6 +174,8 @@ pub const AbstractTaskService = struct {
         custom: bool = false,
         dispose_listener: ?Subscription = null,
         line_listener: ?Subscription = null,
+        group: task_types.TaskGroupKind = .none,
+        has_problem_matchers: bool = false,
         problem_collectors: []StartStopProblemCollector = &.{},
 
         fn destroy(self: *ActiveTask) void {
@@ -190,6 +195,8 @@ pub const AbstractTaskService = struct {
         fn fire(self: *ActiveTask, kind: @FieldType(contracts.TaskEvent, "kind"), code: ?i32) void {
             self.owner.on_did_state_change.fire(.{
                 .kind = kind,
+                .group = self.group,
+                .has_problem_matchers = self.has_problem_matchers,
                 .id = self.id,
                 .execution_id = self.execution_id,
                 .task = self.task,
@@ -218,6 +225,7 @@ pub const AbstractTaskService = struct {
 
         fn finish(self: *ActiveTask, code: ?i32) void {
             _ = self.owner.active.remove(self.execution_id);
+            self.fire(.changed, null);
             if (self.owner.active.count() == 0) self.owner.setRunning(false);
             self.signalProcessStarted();
             self.fire(.process_ended, code);
@@ -679,13 +687,28 @@ pub const AbstractTaskService = struct {
             .recent_arena = .init(allocator),
             .on_did_change_task_providers = .init(allocator),
             .on_did_state_change = .init(allocator),
+            .on_did_change_task_config = .init(allocator),
         };
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
         self.choose_task = .{ .queue = host.window, .context = self, .run = runDeferredChooseType, .progress = true };
         try self.registerCommands();
+        if (host.file_service) |file_service| self.files_listener = try file_service.on_did_files_change.listenDisposable(self, filesChanged);
+    }
+
+    // Local tasks.json is read by taskConfiguration, outside the settings
+    // model. Translate file events into the task service's configuration event.
+    fn filesChanged(changes: files.FileChangesEvent, self: *AbstractTaskService) !void {
+        const workspace = self.host.workspace orelse return;
+        var temp = std.heap.ArenaAllocator.init(self.allocator);
+        defer temp.deinit();
+        for (workspace.context.getWorkspace().folders.items) |folder| {
+            const path = try @import("../../../services/configuration/common/configuration.zig").folderConfigPath(temp.allocator(), folder.resource, "tasks.json");
+            if (changes.affects(path, &.{})) return self.on_did_change_task_config.fire({});
+        }
     }
 
     pub fn deinit(self: *@This()) void {
+        if (self.files_listener) |listener| listener.dispose();
         self.cancelPending();
         self.choose_task.cancel();
         self.execution_context.deinit();
@@ -706,6 +729,7 @@ pub const AbstractTaskService = struct {
         if (self.running_key) |key| key.dispose();
         if (self.tasks_available_key) |key| key.dispose();
         self.on_did_state_change.deinit();
+        self.on_did_change_task_config.deinit();
         self.on_did_change_task_providers.deinit();
         self.choices.deinit();
         self.last_arena.deinit();
@@ -803,7 +827,7 @@ pub const AbstractTaskService = struct {
     fn allowAutomaticTasksCommand(context: *anyopaque) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
         try self.setAutomaticTasks(true);
-        try self.runAutomaticTasks();
+        try self.on_did_change_task_config.fire({});
     }
 
     fn disallowAutomaticTasksCommand(context: *anyopaque) !void {
@@ -821,7 +845,6 @@ pub const AbstractTaskService = struct {
             const choice = picker.selectedItem() orelse return;
             if (std.mem.eql(u8, choice.id, "allow")) {
                 try self.service.setAutomaticTasks(true);
-                try self.service.runAutomaticTasks();
             } else {
                 try self.service.setAutomaticTasks(false);
             }
@@ -1347,6 +1370,8 @@ pub const AbstractTaskService = struct {
             .task = task,
             .arena = arena,
             .terminal = terminal,
+            .group = typed_task.group.kind,
+            .has_problem_matchers = typed_task.problem_matchers.len != 0,
             .problem_collectors = collectors,
             .custom = custom,
             .started_at_ms = self.nowMs(),
@@ -1378,6 +1403,7 @@ pub const AbstractTaskService = struct {
         self.setRunning(true);
         active.fire(.start, null);
         active.fire(.active, null);
+        active.fire(.changed, null);
         if (active.problem_collectors.len > 0) active.fire(.problem_matcher_started, null);
         if (terminal.taskProcessId() != null) active.signalProcessStarted();
     }
@@ -1460,27 +1486,9 @@ pub const AbstractTaskService = struct {
         return if (defs == .array) defs.array.items else null;
     }
 
-    /// Starts `runOn: folderOpen` tasks once, honoring the automatic-task
-    /// setting. Workspace trust is assumed by the terminal workbench.
-    pub fn runAutomaticTasks(self: *@This()) !void {
-        if (self.automatic_tasks_started) return;
-        const resolve = self.host.resolve_config orelse return;
-        var config_arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer config_arena.deinit();
-        const allowed = (try resolve(self.host.context, config_arena.allocator(), "task.allowAutomaticTasks")) orelse return;
-        if (!std.mem.eql(u8, allowed, "on")) return;
-        const workspace = self.host.workspace orelse return;
-        self.automatic_tasks_started = true;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const configured = try task_configuration.load(arena.allocator(), workspace.io, workspace.context);
-        for (configured) |task| {
-            const typed = task_types.Task.fromJson(arena.allocator(), task) catch continue;
-            if (typed.run_options.run_on != .folder_open or typed.hide) continue;
-            runTask(@ptrCast(self), task) catch {
-                self.logOutput("Task system: automatic task could not be started\n");
-            };
-        }
+    pub fn getWorkspaceTasks(self: *@This(), a: Allocator) ![]const Value {
+        const workspace = self.host.workspace orelse return &.{};
+        return task_configuration.load(a, workspace.io, workspace.context);
     }
 
     fn saveEditorsBeforeRun(self: *@This()) !void {

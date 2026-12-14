@@ -658,9 +658,11 @@ test "Automatic tasks run folderOpen tasks when enabled" {
         .resolve_config = Host.resolve,
     });
     defer service.deinit();
-    try service.runAutomaticTasks();
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service);
+    defer automatic.deinit();
+    try automatic.tryRunTasks();
     try std.testing.expectEqual(@as(usize, 1), host.runs);
-    try service.runAutomaticTasks();
+    try automatic.tryRunTasks();
     try std.testing.expectEqual(@as(usize, 1), host.runs);
 }
 
@@ -825,6 +827,9 @@ test "Allow Automatic Tasks writes the setting and starts folder-open tasks" {
         .set_configuration = Host.setConfig,
     });
     defer service.deinit();
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service);
+    defer automatic.deinit();
+    try automatic.tryRunTasks();
     try commands.execute("workbench.action.tasks.allowAutomaticTasks");
     try std.testing.expect(host.enabled);
     try std.testing.expectEqual(@as(usize, 1), host.runs);

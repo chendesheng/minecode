@@ -431,7 +431,6 @@ pub const TerminalWorkbench = struct {
     status_hint_buf: [256]u8 = undefined,
     /// Branch-aware placeholder for the Source Control commit input.
     markers_status: ?*MarkersStatusBar = null,
-    task_status: ?*@import("../vs/workbench/contrib/tasks/browser/task.contribution.zig").TaskStatusBar = null,
     problems_view: ?MarkersView = null,
     bulk_edit_preview: ?BulkEditPane = null,
     bulk_edit_preview_contribution: ?BulkEditPreviewContribution = null,
@@ -778,7 +777,6 @@ pub const TerminalWorkbench = struct {
         self.task_service = null;
         self.task_user_tasks_path = null;
         self.task_terminal_ids = .empty;
-        self.task_status = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
         self.working_copy_file_api = self.working_copy_file_service.interface();
@@ -917,7 +915,6 @@ pub const TerminalWorkbench = struct {
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
-        try self.contributions.register(.after_restored, self, runAutomaticTaskGroup);
         self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
@@ -1526,6 +1523,7 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
+            .tasks = .{ .allocator = allocator, .service = self.task_service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
@@ -2136,7 +2134,6 @@ pub const TerminalWorkbench = struct {
             .text = "",
         }, "workbench.hint", .right, .{ .number = 0 });
         self.markers_status = try MarkersStatusBar.init(self.allocator, &self.statusbar);
-        if (self.task_service) |service| self.task_status = try @import("../vs/workbench/contrib/tasks/browser/task.contribution.zig").TaskStatusBar.init(self.allocator, &self.statusbar, service);
     }
 
     fn deinitBulkEditPreview(self: *TerminalWorkbench) void {
@@ -2171,10 +2168,6 @@ pub const TerminalWorkbench = struct {
         if (self.markers_status) |status| {
             status.deinit();
             self.markers_status = null;
-        }
-        if (self.task_status) |status| {
-            status.deinit();
-            self.task_status = null;
         }
         if (self.explorer_container) |container| {
             self.sidebar_part.disposeViewPaneContainer(&self.view_descriptor_service, container);
@@ -3151,28 +3144,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    /// Runs workspace tasks whose `runOptions.runOn` is `folderOpen` when the
-    /// user enabled `task.allowAutomaticTasks`. Upstream's trust/prompt flow is
-    /// replaced by the explicit setting; the workspace is always trusted here.
-    fn runAutomaticTaskGroup(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = self.task_service orelse return;
-        const configured = self.configuration_api.getValue("task.allowAutomaticTasks") orelse return;
-        if (configured.* != .string or !std.mem.eql(u8, configured.string, "on")) return;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const tasks = @import("../vs/workbench/contrib/tasks/common/taskConfiguration.zig").load(a, self.io, self.workspace) catch return;
-        for (tasks) |task| {
-            const run_options = @import("../vs/workbench/contrib/tasks/common/tasks.zig").field(task, "runOptions");
-            const run_on = @import("../vs/workbench/contrib/tasks/common/tasks.zig").field(run_options, "runOn");
-            const folder_open = (run_on == .string and std.mem.eql(u8, run_on.string, "folderOpen")) or (run_on == .integer and run_on.integer == 2);
-            if (!folder_open) continue;
-            service.interface().runTask(task) catch |err|
-                service.logOutput(if (std.mem.eql(u8, @errorName(err), "TaskAlreadyRunning")) "Task system: automatic task is already running\n" else "Task system: automatic task could not be started\n");
-        }
-    }
-
     fn onWorkspaceFileChanges(event: @import("../vs/platform/files/common/files.zig").FileChangesEvent, self: *TerminalWorkbench) !void {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
@@ -3531,6 +3502,7 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
             .workspace = .{ .context = self.workspace, .io = self.io },
             .marker_service = self.marker_service,
+            .file_service = self.file_service_api,
             .user_tasks_path = self.task_user_tasks_path,
             .output = &self.output_service,
             .run_terminal = runTaskInTerminalHost,
@@ -3549,7 +3521,6 @@ pub const TerminalWorkbench = struct {
         });
         errdefer service.deinit();
         self.task_service = service;
-        service.runAutomaticTasks() catch {};
         _ = self.commands.bindings.registerKeybindingRule(.{
             .id = "workbench.action.tasks.build",
             .weight = @backingInt(@import("../vs/platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight.WorkbenchContrib),

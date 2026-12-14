@@ -18,17 +18,22 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
 
 const WorkspaceWatcher = @import("contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
+const TaskStatus = @import("contrib/tasks/browser/task.contribution.zig").TaskStatusBar;
+const RunAutomaticTasks = @import("contrib/tasks/browser/runAutomaticTasks.zig").RunAutomaticTasks;
 const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
+    tasks: TaskStatus.Dependencies,
 };
 
 pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
     try registry.registerWorkbenchContribution2(TrustHandler.ID, TrustHandler.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
+    try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.tasks.service, .{ .phase = .eventually });
 }
 
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {

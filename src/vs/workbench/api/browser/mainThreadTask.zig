@@ -79,6 +79,7 @@ pub const MainThreadTask = struct {
     }
 
     fn onTaskEvent(event: tasks.TaskEvent, self: *@This()) !void {
+        if (event.kind == .changed) return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -88,6 +89,7 @@ pub const MainThreadTask = struct {
         const typed = task_model.Task.fromJson(a, event.task) catch null;
         const custom = if (typed) |task| task.execution == .custom else false;
         switch (event.kind) {
+            .changed => unreachable,
             .custom_accepted => {
                 _ = try self.host.call(identifier, "$onWillStartTask", &.{ .{ .json = .{ .string = event.id } }, .{ .json = .{ .string = execution_id } } }, null, manager.noop_callback);
             },

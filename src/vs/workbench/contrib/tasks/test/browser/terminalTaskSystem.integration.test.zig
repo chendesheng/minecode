@@ -37,6 +37,10 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 30, .{ .initial_workspace_folders = &.{root} }, null);
             defer window.deinit();
             const wb = window.workbench;
+            try wb.lifecycle.setPhase(.Restored);
+            while (wb.contributions.idle_phase != null) _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            const status = &wb.statusbar.main_part.model;
+            try std.testing.expect(status.findEntry("status.runningTasks") == null);
 
             const Recorder = struct {
                 kinds: std.ArrayList(contracts.TaskEventKind),
@@ -82,6 +86,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             }
             std.debug.print("task-test counts after first start: active={d} terminals={d}\n", .{ service.active.count(), wb.terminal_service.?.instanceCount() });
             if (service.active.count() != 1) return error.TaskActiveCountMismatch;
+            try std.testing.expect(status.findEntry("status.runningTasks") != null);
 
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             var first_disposed = false;
@@ -101,6 +106,8 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 time_compat.sleepMillis(io, 5);
             }
             try std.testing.expect(recorder.ended);
+            try std.testing.expect(status.findEntry("status.runningTasks") == null);
+            try std.testing.expectEqual(2, std.mem.countScalar(contracts.TaskEventKind, recorder.kinds.items, .changed));
             try std.testing.expectEqual(@as(?i32, 0), recorder.exit_code);
 
             var saw_start = false;

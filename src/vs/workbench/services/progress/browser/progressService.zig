@@ -33,6 +33,7 @@ pub const ProgressService = struct {
     pub const Options = struct {
         location: progress.ProgressLocation,
         title: ?[]const u8 = null,
+        command: ?[]const u8 = null,
         source: ?notifications.INotificationSource = null,
         cancellable: bool = false,
         urgent: bool = false,
@@ -60,6 +61,7 @@ pub const ProgressService = struct {
         };
         errdefer task.arena.deinit();
         const a = task.arena.allocator();
+        if (options.command) |id| task.command = try a.dupe(u8, id);
         if (options.title) |title| task.title = try a.dupe(u8, title);
         if (options.source) |source| task.source = .{ .id = try a.dupe(u8, source.id), .label = try a.dupe(u8, source.label) };
         task.timer = .{ .queue = self.window, .context = task, .run = onTimer };
@@ -107,7 +109,7 @@ pub const ProgressService = struct {
                 .aria_label = task.text,
                 .tooltip = task.text,
                 .show_progress = .loading,
-                .command = .{ .id = "notifications.showList" },
+                .command = .{ .id = task.command orelse "notifications.showList" },
             };
             if (self.window_progress) |accessor| {
                 accessor.update(entry);
@@ -127,6 +129,7 @@ pub const ProgressService = struct {
         arena: std.heap.ArenaAllocator,
         location: progress.ProgressLocation,
         title: ?[]const u8 = null,
+        command: ?[]const u8 = null,
         source: ?notifications.INotificationSource = null,
         text: []const u8 = "",
         text_owned: ?[]u8 = null,

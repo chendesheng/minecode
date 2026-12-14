@@ -1,10 +1,8 @@
 // Port of the running-tasks status item and task settings in
 // `src/vs/workbench/contrib/tasks/browser/task.contribution.ts`.
 //
-// Terminal adaptation: the browser status item is created by a workbench
-// contribution. The TUI composes the same listener directly after the status
-// bar and task service exist. Menubar/view-title contributions are not added
-// because the terminal workbench has no VS Code task view-title toolbar.
+// The registry constructs the task status listener at Restored. Terminal cells
+// substitute a gear for the tools codicon.
 const std = @import("std");
 const statusbar_mod = @import("../../../browser/parts/statusbar/statusbarPart.zig");
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
@@ -12,19 +10,28 @@ const contracts = @import("../common/taskService.zig");
 const tasks_service = @import("abstractTaskService.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
+const ProgressService = @import("../../../services/progress/browser/progressService.zig").ProgressService;
 pub const TaskStatusBar = struct {
+    pub const Dependencies = struct { allocator: std.mem.Allocator, statusbar: *statusbar_mod.StatusbarService, service: *tasks_service.AbstractTaskService, progress: *ProgressService };
+    pub fn createContribution(_: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = try init(args.allocator, args.statusbar, args.service, args.progress);
+        return .from(TaskStatusBar, self, deinit);
+    }
     allocator: std.mem.Allocator,
     statusbar: *statusbar_mod.StatusbarService,
     service: *tasks_service.AbstractTaskService,
+    progress: *ProgressService,
+    building: ?*ProgressService.Task = null,
+    active_tasks_count: usize = 0,
     accessor: ?statusbar_mod.EntryAccessor = null,
     listener: ?Emitter(contracts.TaskEvent).ListenerId = null,
     text_buf: [64]u8 = undefined,
     aria_buf: [64]u8 = undefined,
 
-    pub fn init(allocator: std.mem.Allocator, statusbar_service: *statusbar_mod.StatusbarService, service: *tasks_service.AbstractTaskService) !*TaskStatusBar {
+    pub fn init(allocator: std.mem.Allocator, statusbar_service: *statusbar_mod.StatusbarService, service: *tasks_service.AbstractTaskService, progress: *ProgressService) !*TaskStatusBar {
         const self = try allocator.create(TaskStatusBar);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .statusbar = statusbar_service, .service = service };
+        self.* = .{ .allocator = allocator, .statusbar = statusbar_service, .service = service, .progress = progress };
         self.listener = try service.on_did_state_change.listen(self, onEvent);
         self.update();
         return self;
@@ -33,14 +40,38 @@ pub const TaskStatusBar = struct {
     pub fn deinit(self: *TaskStatusBar) void {
         if (self.listener) |listener| self.service.on_did_state_change.unlisten(listener);
         self.listener = null;
+        self.endProgress();
         if (self.accessor) |accessor| accessor.dispose();
         self.accessor = null;
         self.allocator.destroy(self);
     }
 
+    fn endProgress(self: *TaskStatusBar) void {
+        if (self.building) |task| task.end();
+        self.building = null;
+    }
+
     fn onEvent(event: contracts.TaskEvent, self: *TaskStatusBar) !void {
+        if (event.kind == .changed) return self.update();
+        if (event.group != .build or !event.has_problem_matchers) return;
         switch (event.kind) {
-            .start, .end, .terminated => self.update(),
+            .active => {
+                self.active_tasks_count += 1;
+                if (self.active_tasks_count == 1) {
+                    const progress = try self.progress.start(.{ .location = .Window, .command = "workbench.action.tasks.showTasks" }, null);
+                    errdefer progress.end();
+                    try progress.report("Building...", null);
+                    self.building = progress;
+                }
+            },
+            .inactive => {
+                self.active_tasks_count -|= 1;
+                if (self.active_tasks_count == 0) self.endProgress();
+            },
+            .terminated => {
+                self.active_tasks_count = 0;
+                self.endProgress();
+            },
             else => {},
         }
     }
@@ -64,7 +95,7 @@ pub const TaskStatusBar = struct {
         if (self.accessor) |accessor| {
             accessor.update(entry);
         } else {
-            self.accessor = self.statusbar.addEntry(entry, "status.runningTasks", .left, .{ .number = 50 }) catch null;
+            self.accessor = self.statusbar.addEntry(entry, "status.runningTasks", .left, .{ .location = .{ .location = .{ .id = "status.problems", .priority = 50 }, .alignment = .right } }) catch null;
         }
     }
 };
@@ -77,7 +108,7 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{ .key = "task.quickOpen.detail", .value_type = "boolean", .default_json = "true", .description = "Controls whether to show task details in task quick picks." },
     .{ .key = "task.quickOpen.skip", .value_type = "boolean", .default_json = "false", .description = "Controls whether the task quick pick is skipped when only one task exists." },
     .{ .key = "task.quickOpen.showAll", .value_type = "boolean", .default_json = "false", .description = "Use the slower show-all task picker instead of grouped providers." },
-    .{ .key = "task.allowAutomaticTasks", .value_type = "string", .enum_values = &.{ .{ .string = "on" }, .{ .string = "off" } }, .default_json = "\"off\"", .description = "Enable automatic tasks on folder open." },
+    .{ .key = "task.allowAutomaticTasks", .scope = .APPLICATION, .restricted = true, .value_type = "string", .enum_values = &.{ .{ .string = "on" }, .{ .string = "off" } }, .default_json = "\"off\"", .description = "Enable automatic tasks - note that tasks won't run in an untrusted workspace." },
     .{ .key = "task.reconnection", .value_type = "boolean", .default_json = "true", .description = "Reconnect to tasks that have problem matchers on window reload." },
     .{ .key = "task.verboseLogging", .value_type = "boolean", .default_json = "false", .description = "Enable verbose logging for tasks." },
 };
