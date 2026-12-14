@@ -1,7 +1,12 @@
-// Port of the formatting-related configuration declarations in
+// Port of the file editor factory and configuration declarations in
 // src/vs/workbench/contrib/files/browser/files.contribution.ts. Save participant
 // behavior belongs to the text-file service, not the schema registry.
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
+
+pub fn registerFileEditorFactory(factories: *@import("../../../common/editor/editorFactory.zig").EditorFactoryRegistry) !void {
+    const FileEditorInput = @import("editors/fileEditorInput.zig").FileEditorInput;
+    try factories.registerFileEditorFactory(.{ .type_id = FileEditorInput.TYPE_ID, .createFileEditor = FileEditorInput.init, .isFileEditor = FileEditorInput.isFileEditor });
+}
 
 pub const properties = [_]registry.PropertySchema{
     .{ .key = "files.hotExit", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "onExit" }, .{ .string = "onExitAndWindowClose" } }, .default = .{ .string = "onExit" }, .description = "Controls whether unsaved files are remembered between sessions.", .scope = .APPLICATION },

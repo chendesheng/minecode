@@ -226,3 +226,36 @@ pub const SelectionStatus = struct {
 };
 
 pub const SelectionFormatter = *const fn (buffer: []u8, status: SelectionStatus) []const u8;
+
+// IFileEditorInput retains the resolved document across pane changes. The
+// files contribution supplies the implementation and owns the dirty listener.
+const FileDocument = @import("../../editor/common/services/editorDocument.zig").EditorDocument;
+pub const IFileEditorFactory = struct {
+    type_id: []const u8,
+    createFileEditor: *const fn (std.mem.Allocator, *FileDocument) anyerror!*IFileEditorInput,
+    isFileEditor: *const fn (*const @import("editor/editorInput.zig").EditorInput) bool,
+};
+
+pub const IFileEditorInput = struct {
+    pub const TYPE_ID = "workbench.editors.files.fileEditorInput";
+    base: @import("editor/editorInput.zig").EditorInput,
+    document: *FileDocument,
+    refs: usize = 1,
+    destroy: *const fn (*IFileEditorInput) void,
+    create: *const fn (std.mem.Allocator, *FileDocument) anyerror!*IFileEditorInput,
+
+    pub fn retain(self: *IFileEditorInput) *IFileEditorInput {
+        self.refs += 1;
+        return self;
+    }
+    pub fn deinit(self: *IFileEditorInput) void {
+        self.refs -= 1;
+        if (self.refs == 0) self.destroy(self);
+    }
+    pub fn copyInput(self: *IFileEditorInput) !*IFileEditorInput {
+        return self.create(self.base.allocator, self.document);
+    }
+    pub fn interface(self: *IFileEditorInput) *@import("editor/editorInput.zig").EditorInput {
+        return &self.base;
+    }
+};

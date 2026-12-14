@@ -5,6 +5,8 @@ const std = @import("std");
 const ServiceCollection = @import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
 
+pub const registerFileEditorFactory = @import("contrib/files/browser/files.contribution.zig").registerFileEditorFactory;
+
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();

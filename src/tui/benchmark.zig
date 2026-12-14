@@ -25,7 +25,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
-const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInput.zig").FileEditorInput;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
 const TextualDocumentHighlightProvider = @import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualDocumentHighlightProvider;
 

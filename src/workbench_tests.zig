@@ -218,7 +218,7 @@ comptime {
     _ = @import("./vs/workbench/common/editor/diffEditorInput.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/editor.test.zig");
     _ = @import("./vs/workbench/common/memento.zig");
-    _ = @import("./vs/workbench/contrib/files/browser/editors/fileEditorInput.zig");
+    _ = @import("./vs/workbench/contrib/files/test/browser/fileEditorInput.test.zig");
     _ = @import("./vs/workbench/services/themes/common/colorThemeData.zig");
     _ = @import("./vs/workbench/services/textfile/common/textFileService.zig");
     _ = @import("./vs/workbench/services/textfile/common/encoding.zig");

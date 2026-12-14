@@ -28,7 +28,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "DiffView: shares a file input and forwards its dirty state without replacing it on refresh" {
-            const FileInput = @import("../../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+            const FileInput = @import("../../../../contrib/files/browser/editors/fileEditorInput.zig").FileEditorInput;
             const allocator = testing.allocator;
             const source = try editor_all.createFromText(allocator, testing.io, "modified\nend", "/repo/a.zig", 80, 8);
             defer {

@@ -930,6 +930,9 @@ pub const TerminalWorkbench = struct {
             try editor_groups.EditorGroupsService.init(allocator, .{});
         errdefer self.service.deinit();
         self.part = try editor_part.EditorPart(GroupPane).initWithState(allocator, self.service, if (previous_editor_state) |previous| previous.serialized_grid else null);
+        const factories = if (state) |previous| previous.registry else &self.core.editor_factory_registry;
+        if (factories.file_editor_factory == null) try @import("../vs/workbench/workbench.common.main.zig").registerFileEditorFactory(factories);
+        self.part.file_editor_factory = try factories.getFileEditorFactory();
         self.code_editors = .init(allocator, self.part);
         self.code_editor_api = self.code_editors.interface();
         self.word_highlight_session = .init(allocator);

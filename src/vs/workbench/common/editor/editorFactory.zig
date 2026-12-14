@@ -54,8 +54,8 @@ pub const SerializerFactory = struct {
 };
 
 /// Mirrors upstream `EditorFactoryRegistry` for editor inputs and serializers.
-/// File-editor factories and editor pane descriptors are not ported yet.
 pub const EditorFactoryRegistry = struct {
+    file_editor_factory: ?@import("../editor.zig").IFileEditorFactory = null,
     allocator: Allocator,
     serializers: std.StringHashMap(IEditorSerializer),
     constructors: std.ArrayList(Pending),
@@ -106,6 +106,14 @@ pub const EditorFactoryRegistry = struct {
 
     fn createWithAccessor(accessor: ServicesAccessor, self: *EditorFactoryRegistry, id: []const u8, factory: SerializerFactory) !void {
         try self.createEditorSerializer(id, factory, accessor);
+    }
+
+    pub fn registerFileEditorFactory(self: *EditorFactoryRegistry, factory: @import("../editor.zig").IFileEditorFactory) !void {
+        if (self.file_editor_factory != null) return error.DuplicateFileEditorFactory;
+        self.file_editor_factory = factory;
+    }
+    pub fn getFileEditorFactory(self: *const EditorFactoryRegistry) !@import("../editor.zig").IFileEditorFactory {
+        return self.file_editor_factory orelse error.MissingFileEditorFactory;
     }
 
     pub fn registerEditorSerializerFactory(self: *EditorFactoryRegistry, id: []const u8, factory: SerializerFactory) !void {

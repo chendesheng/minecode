@@ -20,7 +20,7 @@ const Cell = editor_view.Cell;
 pub const EditorViewFactory = editor_view.EditorViewFactory;
 const ModelDecorationSink = @import("../../../../editor/browser/widget/codeEditor/terminalModelDecorations.zig").ModelDecorationSink;
 const editor_input_dispatch = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
-const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const FileEditorInput = @import("../../../common/editor.zig").IFileEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 pub const DiffView = @import("./textDiffEditor.zig").DiffView;
@@ -285,11 +285,12 @@ pub const Tab = struct {
     selection_handler: ViewEventHandler = .{},
     selection_handler_added: bool = false,
 
-    pub fn init(factory: EditorViewFactory, allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Tab {
-        return initWithLanguageCatalog(factory, allocator, io, path, width, height, null);
+    pub fn init(files_factory: editor_common.IFileEditorFactory, factory: EditorViewFactory, allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Tab {
+        return initWithLanguageCatalog(files_factory, factory, allocator, io, path, width, height, null);
     }
 
     pub fn initWithLanguageCatalog(
+        files_factory: editor_common.IFileEditorFactory,
         factory: EditorViewFactory,
         allocator: Allocator,
         io: Io,
@@ -325,7 +326,7 @@ pub const Tab = struct {
         const view = try factory(allocator, editor);
         errdefer view.deinit();
 
-        const input = try FileEditorInput.init(allocator, editor.document);
+        const input = try files_factory.createFileEditor(allocator, editor.document);
         errdefer input.deinit();
 
         self.* = .{

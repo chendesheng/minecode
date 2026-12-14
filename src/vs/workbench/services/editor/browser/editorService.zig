@@ -7,7 +7,7 @@ const resource_uri = @import("../../../../base/common/stdUri.zig");
 const ui = @import("ui");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
-const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const FileEditorInput = @import("../../../common/editor.zig").IFileEditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
 const TextModelResolverService = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
@@ -288,7 +288,7 @@ pub const EditorService = struct {
         else
             try editor_mod.EditorDocument.createFromText(self.part.allocator, io, resolved.path, text, null);
         defer document.release();
-        const input = try FileEditorInput.init(self.part.allocator, document);
+        const input = try (self.part.file_editor_factory orelse return error.MissingFileEditorFactory).createFileEditor(self.part.allocator, document);
         created.* = input;
         return .{ .file = input, .resolver = resolver };
     }
@@ -323,7 +323,7 @@ pub const EditorService = struct {
             editor.deinit();
             allocator.destroy(editor);
         };
-        const input = try FileEditorInput.init(allocator, editor.document);
+        const input = try (self.part.file_editor_factory orelse return error.MissingFileEditorFactory).createFileEditor(allocator, editor.document);
         var input_owned = true;
         defer if (input_owned) input.deinit();
         const opened = try self.part.service.openEditor(&input.base, null, .{ .open = .{ .pinned = options.pinned, .active = true } });

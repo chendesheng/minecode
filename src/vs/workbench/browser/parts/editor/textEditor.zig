@@ -69,7 +69,7 @@ pub const TextEditorConfiguration = struct {
         for (self.part.group_views.items) |pane| for (pane.tabs.items) |tab| self.applyReadonly(tab);
     }
 
-    fn setFileCapabilities(self: *TextEditorConfiguration, input: *@import("../../../common/editor/fileEditorInput.zig").FileEditorInput) void {
+    fn setFileCapabilities(self: *TextEditorConfiguration, input: *@import("../../../common/editor.zig").IFileEditorInput) void {
         const service = self.files_configuration orelse return;
         const flag = @import("../../../common/editor.zig").EditorInputCapabilities.Readonly;
         const readonly = service.isReadonly(input.document.model.uri());

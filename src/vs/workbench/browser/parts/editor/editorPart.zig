@@ -48,6 +48,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         const SerializableGrid = grid.SerializableGrid(*GroupView, editor_mod.GroupIdentifier);
 
         base: Part,
+        file_editor_factory: ?editor_mod.IFileEditorFactory = null,
         when_restored: @import("../../../../base/common/async.zig").Barrier = .{},
         maximized_group: ?*GroupView = null,
         on_did_change_group_maximized: Emitter(bool),

@@ -14,7 +14,8 @@ const editor_factory = @import("../../../../common/editor/editorFactory.zig");
 const IEditorSerializer = editor_factory.IEditorSerializer;
 const EditorDocument = @import("../../../../../editor/common/services/editorDocument.zig").EditorDocument;
 
-pub const FileEditorInput = @import("../../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const FileInput = @import("fileEditorInput.zig").FileEditorInput;
+pub const FileEditorInput = @import("../../../../common/editor.zig").IFileEditorInput;
 
 /// Serializer for file inputs. Upstream `FileEditorInputSerializer` persists
 /// the resource, preferred resource/name/description/encoding/language id; the
@@ -100,7 +101,7 @@ pub const FileEditorSerializer = struct {
             try self.resolved_documents.append(self.allocator, created);
             break :blk created;
         };
-        const input = try FileEditorInput.init(self.allocator, document);
+        const input = try FileInput.init(self.allocator, document);
         return &input.base;
     }
 };
@@ -115,7 +116,7 @@ test "FileEditorInput exposes path and dirty state" {
         editor_a.deinit();
         allocator.destroy(editor_a);
     }
-    const input_a = try FileEditorInput.init(allocator, editor_a.document);
+    const input_a = try FileInput.init(allocator, editor_a.document);
     defer input_a.deinit();
 
     const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 20, 5);
@@ -123,7 +124,7 @@ test "FileEditorInput exposes path and dirty state" {
         editor_b.deinit();
         allocator.destroy(editor_b);
     }
-    const input_b = try FileEditorInput.init(allocator, editor_b.document);
+    const input_b = try FileInput.init(allocator, editor_b.document);
     defer input_b.deinit();
 
     try std.testing.expectEqualStrings("a.txt", input_a.base.getName());
@@ -137,7 +138,7 @@ test "FileEditorInput exposes path and dirty state" {
     try std.testing.expect(input_a.base.matches(.{ .input = &input_b.base }) == false);
     const other_document = try EditorDocument.createFromText(allocator, io, "a.txt", "other content", null);
     defer other_document.release();
-    const same_path = try FileEditorInput.init(allocator, other_document);
+    const same_path = try FileInput.init(allocator, other_document);
     defer same_path.deinit();
     try std.testing.expect(input_a.base.matches(.{ .input = &same_path.base }));
 }
@@ -156,7 +157,7 @@ test "FileEditorInput drives the editor group model" {
         editor_a.deinit();
         allocator.destroy(editor_a);
     }
-    const input_a = try FileEditorInput.init(allocator, editor_a.document);
+    const input_a = try FileInput.init(allocator, editor_a.document);
     defer input_a.deinit();
 
     const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 30, 6);
@@ -164,7 +165,7 @@ test "FileEditorInput drives the editor group model" {
         editor_b.deinit();
         allocator.destroy(editor_b);
     }
-    const input_b = try FileEditorInput.init(allocator, editor_b.document);
+    const input_b = try FileInput.init(allocator, editor_b.document);
     defer input_b.deinit();
 
     _ = try group.openEditor(&input_a.base, .{ .pinned = true, .active = true });
@@ -213,7 +214,7 @@ test "FileEditorSerializer round-trips a path" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const input = try FileEditorInput.init(allocator, editor.document);
+    const input = try FileInput.init(allocator, editor.document);
     defer input.deinit();
 
     try std.testing.expect(ser.canSerialize(ser.context, &input.base));

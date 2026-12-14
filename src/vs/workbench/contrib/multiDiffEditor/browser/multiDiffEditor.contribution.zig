@@ -11,7 +11,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
 const std = @import("std");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
-const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const FileEditorInput = @import("../../../common/editor.zig").IFileEditorInput;
 const TextModelResolverService = @import("../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const Tab = editor_pane.Tab;
@@ -408,7 +408,7 @@ pub const MultiDiffEditorOpening = struct {
                     if (file.document != document) return error.ModelAlreadyRegistered;
                     return .{ .uri = uri, .input = .{ .file = file.retain() } };
                 }
-                const input = try FileEditorInput.init(opening.allocator, document);
+                const input = try (opening.part.file_editor_factory orelse return error.MissingFileEditorFactory).createFileEditor(opening.allocator, document);
                 return .{ .uri = uri, .input = .{ .file = input } };
             }
             const owned_reference = try opening.text_model_resolver.acquireModelReference(uri);
