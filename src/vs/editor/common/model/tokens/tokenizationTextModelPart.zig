@@ -88,6 +88,10 @@ pub const TokenizationTextModelPart = struct {
         try self._onDidChangeTokens.eventVoid(f);
     }
 
+    pub fn listenDidChangeTokens(self: *TokenizationTextModelPart, ctx: anytype, comptime callback: fn (@TypeOf(ctx)) anyerror!void) !@import("../../../../base/common/event.zig").SignalSubscription {
+        return self._onDidChangeTokens.listenSignal(ctx, callback);
+    }
+
     pub fn onDidChangeTokensWithContext(self: *TokenizationTextModelPart, ctx: anytype, callback: fn (ModelTokensChangedEvent, @TypeOf(ctx)) anyerror!void) !void {
         try self._onDidChangeTokens.event(ctx, callback);
     }

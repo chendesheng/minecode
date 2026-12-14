@@ -84,6 +84,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/middleScroll/browser/middleScrollController.zig").MiddleScrollController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/dnd/browser/dnd.zig").DragAndDropController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/floatingMenu/browser/floatingMenu.zig").FloatingEditorToolbar, .after_first_render);
+    try editor.registerEditorContribution(@import("contrib/sectionHeaders/browser/sectionHeaders.zig").SectionHeaderDetector, .after_first_render);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
