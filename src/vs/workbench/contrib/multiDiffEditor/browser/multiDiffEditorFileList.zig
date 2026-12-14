@@ -324,13 +324,13 @@ pub const MultiDiffEditorFileList = struct {
     /// Builds the visible file/folder rows as DOM elements under a
     /// mounted `ScrollView` and paints the body in window coordinates.
     /// The tree keeps selection, focus, hover, hit testing and scrolling.
-    pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    pub fn render(self: *Self, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
         const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
-        grid.fillLayoutRect(rect, .{ .bg = ui.cell.packColor(background) });
+        if (grid) |target| target.fillLayoutRect(rect, .{ .bg = ui.cell.packColor(background) });
         try self.renderDomBody(grid, rect, background);
     }
 
-    fn renderDomBody(self: *Self, grid: *ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
+    fn renderDomBody(self: *Self, grid: ?*ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();

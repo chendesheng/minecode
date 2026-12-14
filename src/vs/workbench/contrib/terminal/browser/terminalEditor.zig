@@ -1,5 +1,5 @@
 // Port of terminalEditor.ts layout and terminal attachment to an editor pane.
-// The terminal renderer replaces the xterm DOM container.
+// The terminal renderer mounts styled runs in the editor container.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -9,11 +9,6 @@ const renderer = @import("./terminalRenderer.zig");
 pub fn layout(instance: *TerminalInstance, width: usize, height: usize) void {
     if (width == 0 or height == 0) return;
     instance.layout(@intCast(@min(width, std.math.maxInt(u16))), @intCast(@min(height, std.math.maxInt(u16))));
-}
-
-pub fn paint(instance: *TerminalInstance, grid: *ui.CellGrid, rect: ui.Rect) !void {
-    layout(instance, rect.w.snap(), rect.h.snap());
-    try renderer.paint(&instance.emulator, grid, rect);
 }
 
 pub fn cursorCell(instance: *const TerminalInstance, rect: ui.Rect) ?renderer.Cursor {
@@ -34,7 +29,7 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
     const opening: *Opening = @ptrCast(@alignCast(context));
     const input = Input.get(base) orelse return error.InvalidEditorInput;
     const tab = try pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, 1, 1, input.resource, false, null);
-    tab.terminal_control = .{ .instance = input.instance, .paint = paintControl, .layout = layoutControl, .cursor = cursorControl, .release_input = releaseInput };
+    tab.terminal_control = .{ .instance = input.instance, .render = renderControl, .layout = layoutControl, .cursor = cursorControl, .release_input = releaseInput };
     return tab;
 }
 
@@ -46,8 +41,11 @@ fn layoutControl(context: *anyopaque, width: usize, height: usize) void {
     layout(@ptrCast(@alignCast(context)), width, height);
 }
 
-fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
-    try paint(@ptrCast(@alignCast(context)), &frame.next, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
+fn renderControl(context: *anyopaque, parent: *ui.Node, width: usize, height: usize) !void {
+    const instance: *TerminalInstance = @ptrCast(@alignCast(context));
+    layout(instance, width, height);
+    parent.clearChildren();
+    try renderer.render(&instance.emulator, parent, 0, 0, width, height);
 }
 
 fn cursorControl(context: *anyopaque, width: usize, height: usize) ?Cell {

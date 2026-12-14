@@ -14,6 +14,8 @@ pub const workbench = @import("media/style_css.zig");
 pub const part = @import("media/part_css.zig");
 pub const gridview = @import("../../base/browser/ui/grid/gridview_css.zig");
 pub const splitview = @import("../../base/browser/ui/splitview/splitview_css.zig");
+pub const editor_drop_target = @import("parts/editor/media/editordroptarget_css.zig");
+pub const pane_viewlet = @import("parts/views/media/paneviewlet_css.zig");
 pub const modal_editor = @import("parts/editor/media/modalEditorPart_css.zig");
 pub const editor_group = @import("parts/editor/media/editorgroupview_css.zig");
 
@@ -27,6 +29,8 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(splitview.sheet);
     _ = try doc.registerSheet(editor_group.sheet);
     _ = try doc.registerSheet(modal_editor.sheet);
+    _ = try doc.registerSheet(editor_drop_target.sheet);
+    _ = try doc.registerSheet(pane_viewlet.sheet);
 }
 
 test "workbench css: registers the part and search sheets" {
@@ -37,11 +41,19 @@ test "workbench css: registers the part and search sheets" {
 
     const main = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;
     try std.testing.expectEqual(ui.Position.relative, main.position.?);
+    try std.testing.expectEqual(1, main.z_index.?);
+    const header = doc.classStyle(@backingInt(pane_viewlet.Class.pane_header)).?;
+    try std.testing.expectEqual(ui.Display.flex, header.display.?);
+    const drop = doc.classStyle(@backingInt(editor_drop_target.Class.editor_drop_overlay)).?;
+    try std.testing.expectEqual(10000, drop.z_index.?);
     const part_style = doc.classStyle(@backingInt(part.Class.part)).?;
     try std.testing.expectEqual(ui.Overflow.hidden, part_style.overflow.?);
     const editor_group_style = doc.classStyle(@backingInt(editor_group.Class.editor_group_container)).?;
     try std.testing.expect(editor_group_style.height != null);
     try std.testing.expect(doc.classStyle(@backingInt(modal_editor.Class.modal_editor_title)).?.bold.?);
+    const block = doc.classStyle(@backingInt(modal_editor.Class.monaco_modal_editor_block)).?;
+    try std.testing.expectEqual(2540, block.z_index.?);
+    try std.testing.expectEqual(ui.Overflow.hidden, block.overflow.?);
 }
 
 const editor_css = @import("../../editor/browser/editorCss.zig");

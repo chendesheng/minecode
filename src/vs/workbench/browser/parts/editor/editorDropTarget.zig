@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
+const drop_css = @import("media/editordroptarget_css.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 
@@ -501,6 +502,8 @@ pub const EditorDropTarget = struct {
         if (width == 0) return error.EmptyDragImage;
         self.destroyDragGhost();
         const node = try doc.createElement(.div);
+        errdefer node.remove();
+        try node.addClass(drop_css.Class.editor_drop_overlay);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -568,6 +571,8 @@ pub const EditorDropTarget = struct {
         if (self.drop_preview != null) return;
         const root = doc.root orelse return error.MissingOverlayRoot;
         const node = try doc.createElement(.div);
+        errdefer node.remove();
+        try node.addClass(drop_css.Class.editor_drop_overlay);
         if (self.drag_ghost) |ghost| {
             _ = try root.insertBefore(node, ghost);
         } else {

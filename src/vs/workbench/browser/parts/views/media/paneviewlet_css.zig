@@ -1,10 +1,10 @@
 // Cell layout of paneview.css and paneviewlet.css from the pinned VS Code tree.
 const ui = @import("ui");
 
-const base: u16 = 0x00c0;
+pub const base: u16 = 0x0250;
 pub const Class = enum(u16) { pane_header = base, twisty, title, actions, action_item, action_icon, action_name };
 
-const styles = [_]ui.Style{
+pub const styles = [_]ui.Style{
     .{ .display = .flex, .align_items = .center, .width = .{ .percent = 100 }, .height = .{ .cells = 1 }, .overflow = .hidden },
     .{ .padding = .{ .left = 1 }, .flex_shrink = 0 },
     .{ .padding = .{ .left = 1, .right = 1 }, .flex_grow = 1, .flex_basis = .{ .cells = 3 }, .min_width = .{ .cells = 3 }, .overflow = .hidden, .text_overflow = .ellipsis, .white_space = .nowrap, .bold = true },

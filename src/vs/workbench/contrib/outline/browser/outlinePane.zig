@@ -534,7 +534,7 @@ pub const OutlinePane = struct {
         return true;
     }
 
-    pub fn render(self: *OutlinePane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+    pub fn render(self: *OutlinePane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         self.setFocused(focused);
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -545,12 +545,12 @@ pub const OutlinePane = struct {
     }
 
     /// Builds the visible row window as absolute `ui` nodes under a
-    /// `ScrollView`, paints the surface and blits it into the host grid.
+    /// `ScrollView` in the shared document.
     /// Selection, hover, indent guides and sticky rows come from the tree;
     /// this method only replaces the cell-row painter.
     fn renderDomBody(
         self: *OutlinePane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,

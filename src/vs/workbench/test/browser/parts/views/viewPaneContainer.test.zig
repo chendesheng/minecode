@@ -11,7 +11,7 @@ const TestPane = struct {
     actions_run: usize = 0,
     actions_list: []const views.TitleAction = &.{},
 
-    fn render(context: *anyopaque, _: *ui.CellGrid, _: ui.Rect, _: bool) anyerror!void {
+    fn render(context: *anyopaque, _: ui.Rect, _: bool) anyerror!void {
         const self: *TestPane = @ptrCast(@alignCast(context));
         self.renders += 1;
     }
@@ -377,7 +377,7 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
             self.body = visible;
             self.changes += 1;
         }
-        fn render(_: *anyopaque, _: *ui.CellGrid, _: ui.Rect, _: bool) !void {}
+        fn render(_: *anyopaque, _: ui.Rect, _: bool) !void {}
         fn actions(_: *anyopaque) []const views.TitleAction {
             return &.{};
         }
@@ -471,7 +471,7 @@ test "ViewPaneContainer: late descriptor mounts and removes a pane before render
             self.visible = visible;
             self.events += 1;
         }
-        fn render(_: *anyopaque, _: *ui.CellGrid, _: ui.Rect, _: bool) !void {}
+        fn render(_: *anyopaque, _: ui.Rect, _: bool) !void {}
         fn actions(_: *anyopaque) []const views.TitleAction {
             return &.{};
         }
@@ -572,7 +572,8 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     var grid = try ui.CellGrid.init(allocator, 40, 6);
     defer grid.deinit();
     try pane.mount.?(pane.context, parent);
-    try pane.render_body(pane.context, &grid, rect, true);
+    try pane.render_body(pane.context, rect, true);
+    try view.body.paint(&grid);
 
     const first_row = try grid.rowText(allocator, 0);
     defer allocator.free(first_row);
@@ -589,10 +590,12 @@ test "Tree View: DOM rows keep selection, hover and message output" {
         }
     };
     pane.set_icon_presenter.?(pane.context, .{ .context = &host_context, .resolve = Presenter.resolve });
-    try pane.render_body(pane.context, &grid, rect, true);
+    try pane.render_body(pane.context, rect, true);
+    try view.body.paint(&grid);
     try testing.expectEqual(@as(u32, 0xeab6), grid.cluster[grid.index(1, 0)]);
     pane.set_icon_presenter.?(pane.context, null);
-    try pane.render_body(pane.context, &grid, rect, true);
+    try pane.render_body(pane.context, rect, true);
+    try view.body.paint(&grid);
     const second_row = try grid.rowText(allocator, 1);
     defer allocator.free(second_row);
     try testing.expect(std.mem.indexOf(u8, second_row, "Beta") != null);
@@ -620,13 +623,15 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     // hover state too, exactly like the cell renderer.
     view.tree.tree.view.widget.view.hovered = 1;
     view.tree.tree.view.widget.view.mouse_inside = true;
-    try pane.render_body(pane.context, &grid, rect, true);
+    try pane.render_body(pane.context, rect, true);
+    try view.body.paint(&grid);
     const hover_bg = ui.cell.packColor(ui.Color{ .r = 42, .g = 46, .b = 46 });
     try testing.expectEqual(hover_bg, grid.bg[grid.index(0, 1)]);
 
     // The empty/limit message sits above the rows instead of replacing them.
     try view.setMessage("No tree data");
-    try pane.render_body(pane.context, &grid, rect, true);
+    try pane.render_body(pane.context, rect, true);
+    try view.body.paint(&grid);
     const message_row = try grid.rowText(allocator, 0);
     defer allocator.free(message_row);
     try testing.expect(std.mem.indexOf(u8, message_row, "No tree data") != null);

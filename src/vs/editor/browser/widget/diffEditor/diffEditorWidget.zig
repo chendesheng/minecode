@@ -1522,13 +1522,13 @@ pub const DiffEditorWidget = struct {
     }
 
     /// Prepares both editor views and paints the center gutter.
-    pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         self.screen_x = x;
         self.screen_y = y;
         if (w == 0 or h == 0) return;
         if (self.currentWidth() != w or self.currentHeight() != h) self.layout(w, h);
         if (self.accessible_viewer.visible()) {
-            try self.accessible_viewer.paint(&frame.next, x, y);
+            try self.accessible_viewer.paint(if (frame) |target| &target.next else null, x, y);
             return;
         }
         const widths = self.paneWidths();
@@ -1577,7 +1577,7 @@ pub const DiffEditorWidget = struct {
         }
 
         const container = self.chrome.body.element.?.parent.?;
-        try container.ownerDocument().defaultView().?.paintElementInto(container, &frame.next);
+        if (frame) |target| try container.ownerDocument().defaultView().?.paintElementInto(container, &target.next);
     }
 
     /// The pointer shape under a pane-relative cell: text from the side that

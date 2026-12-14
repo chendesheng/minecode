@@ -36,7 +36,7 @@ pub const Repl = struct {
         self.body.deinit();
     }
 
-    pub fn render(self: *Repl, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
+    pub fn render(self: *Repl, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -64,7 +64,7 @@ pub const Repl = struct {
 
     fn renderDom(
         self: *Repl,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,

@@ -21,6 +21,7 @@
 // reveals the owning part after `openPaneComposite` succeeds.
 
 const std = @import("std");
+const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const composite_bar = @import("./compositeBar.zig");
@@ -81,6 +82,10 @@ pub const PaneCompositePart = struct {
     trailing_separator: bool = false,
     /// `CompositePart.activeComposite` / `lastActiveCompositeId`.
     active_id: ?[]const u8 = null,
+    // CompositePart.showComposite creates the content container once, then
+    // detaches it on hide without disposing its view or losing its state.
+    content_area: ?*ui.Node = null,
+    composite_containers: std.StringHashMapUnmanaged(*ui.Node) = .empty,
     last_active_id: ?[]const u8 = null,
     title_label: TitleLabel = .{},
     /// `CompositePart.collectCompositeActions` result.
@@ -116,7 +121,52 @@ pub const PaneCompositePart = struct {
         };
     }
 
+    pub fn createContentArea(self: *PaneCompositePart, parent: *ui.Node) !*ui.Node {
+        const content = try parent.appendChild(try parent.ownerDocument().createElement(.div));
+        content.setPointerEvents(false);
+        try content.setStyle(.{
+            .position = .absolute,
+            .top = .{ .cells = 0 },
+            .left = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+        });
+        self.content_area = content;
+        if (self.active_id) |id| try self.showComposite(id);
+        return content;
+    }
+
+    fn showComposite(self: *PaneCompositePart, id: []const u8) !void {
+        const parent = self.content_area orelse return;
+        const node = self.composite_containers.get(id) orelse blk: {
+            const child = try parent.ownerDocument().createElement(.div);
+            errdefer child.remove();
+            child.setPointerEvents(false);
+            try child.setAttribute("id", id);
+            try child.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+            });
+            try self.composite_containers.put(self.allocator, child.getAttribute("id").?, child);
+            break :blk child.retain();
+        };
+        _ = try parent.appendChild(node);
+    }
+
+    pub fn activeContainer(self: *const PaneCompositePart) ?*ui.Node {
+        return self.composite_containers.get(self.active_id orelse return null);
+    }
+
     pub fn deinit(self: *PaneCompositePart) void {
+        var containers = self.composite_containers.valueIterator();
+        while (containers.next()) |node| {
+            node.*.remove();
+            node.*.release();
+        }
+        self.composite_containers.deinit(self.allocator);
         self.on_did_change.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();
@@ -148,6 +198,10 @@ pub const PaneCompositePart = struct {
     pub fn removePaneComposite(self: *PaneCompositePart, id: []const u8) !void {
         for (self.pane_composites.items, 0..) |descriptor, index| {
             if (!std.mem.eql(u8, descriptor.id, id)) continue;
+            if (self.composite_containers.fetchRemove(id)) |entry| {
+                entry.value.remove();
+                entry.value.release();
+            }
             _ = self.pane_composites.orderedRemove(index);
             _ = self.bar.remove(id);
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
@@ -214,6 +268,7 @@ pub const PaneCompositePart = struct {
 
         // `CompositePart.doOpenComposite` updates the title before showing.
         self.updateTitle(descriptor.id, descriptor.name, null);
+        try self.showComposite(descriptor.id);
         self.active_id = descriptor.id;
         self.last_active_id = descriptor.id;
         self.visible = true;
@@ -227,6 +282,7 @@ pub const PaneCompositePart = struct {
     /// composite, empties the title actions and fires the close event.
     pub fn hideActiveComposite(self: *PaneCompositePart) !?[]const u8 {
         const current = self.active_id orelse return null;
+        if (self.activeContainer()) |node| node.remove();
         self.active_id = null;
         self.last_active_id = current;
         _ = self.bar.deactivate();
@@ -416,6 +472,37 @@ pub const PaneCompositePart = struct {
         return ids.toOwnedSlice(allocator);
     }
 };
+
+test "paneCompositePart: switching detaches hidden content and reuses the same DOM" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var part = PaneCompositePart.init(allocator, "panel", "panel", .panel);
+    defer part.deinit();
+    try part.addPaneComposite(.{ .id = "first", .name = "First", .order = 0 });
+    try part.addPaneComposite(.{ .id = "second", .name = "Second", .order = 1 });
+    _ = try part.openPaneComposite("first", false);
+    const parent = try part.createContentArea(root);
+    const first = part.activeContainer().?;
+    try first.setTextContent("A");
+    _ = try part.openPaneComposite("second", false);
+    try std.testing.expect(first.parent == null);
+    const second = part.activeContainer().?;
+    try second.setTextContent("B");
+    try window.paintFrame();
+    try std.testing.expectEqual(@as(u32, 'B'), window.grid().cluster[0]);
+    _ = try part.openPaneComposite("first", false);
+    try std.testing.expect(second.parent == null);
+    try std.testing.expectEqual(first, part.activeContainer().?);
+    try std.testing.expectEqual(first, parent.lastChild().?);
+    try window.paintFrame();
+    try std.testing.expectEqual(@as(u32, 'A'), window.grid().cluster[0]);
+    try part.hideActivePaneComposite();
+    try std.testing.expect(parent.firstChild() == null);
+}
 
 test "paneCompositePart: open, hide and last active" {
     const allocator = std.testing.allocator;

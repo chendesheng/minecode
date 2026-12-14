@@ -105,7 +105,7 @@ pub const OutputPeekTree = struct {
     tree: *Tree,
     elements: std.StringHashMapUnmanaged(*Element) = .empty,
     /// Retained body surface for the virtualized row body. Rows are `ui` nodes
-    /// inside a `ScrollView`; the grid is only the blit target.
+    /// inside a `ScrollView`.
     body: ViewBody = .{},
     scroll_view: ui.ScrollView = undefined,
 
@@ -226,10 +226,10 @@ pub const OutputPeekTree = struct {
     /// no cells are painted through this path.
     fn renderCellRow(_: *anyopaque, _: *const Row, _: *const Tree.Model.Node) void {}
 
-    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes and
-    /// blits the surface into `grid`. Selection, hover, focus, scrolling and
+    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes.
+    /// Selection, hover, focus, scrolling and
     /// hit testing stay in the shared tree/list.
-    pub fn renderDom(self: *OutputPeekTree, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    pub fn renderDom(self: *OutputPeekTree, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;

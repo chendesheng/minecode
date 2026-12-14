@@ -265,12 +265,12 @@ pub const ImagePreviewPane = struct {
         return .{ .file_size = self.editor.file_size };
     }
 
-    pub fn paint(self: *ImagePreviewPane, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *ImagePreviewPane, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
         try self.layout(w, h);
         _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        try self.body.paint(&frame.next);
+        try self.body.paint(if (frame) |target| &target.next else null);
     }
 
     /// The pointer shape under a pane-relative cell. The message area keeps
@@ -727,7 +727,7 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
     return tab;
 }
 
-fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+fn paintControl(context: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
     try control(context).paint(frame, x, y, w, h);
 }
 fn mountControl(context: *anyopaque, parent: *ui.Node) !void {

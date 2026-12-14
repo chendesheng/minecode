@@ -11,6 +11,10 @@ pub const Part = struct {
     on_did_visibility_change: Emitter(bool),
     bounds: ?ui.Rect = null,
     parent: ?*ui.Node = null,
+    decorations: ?*ui.Node = null,
+    next_decoration: ?*ui.Node = null,
+    title_area: ?*ui.Node = null,
+    create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     registration: IDisposable = .none,
@@ -40,6 +44,7 @@ pub const Part = struct {
 
     pub fn create(self: *Part, parent: *ui.Node) !void {
         self.parent = parent;
+        if (self.create_title_area) |create_area| self.title_area = try create_area(self, parent);
         if (self.create_content_area) |create_area| self.content_area = try create_area(self, parent);
     }
 
@@ -51,6 +56,7 @@ pub const Part = struct {
         self.bounds = ui.Rect.fromFloats(left, top, width, height);
         if (self.parent) |container| {
             const style = ui.Style{
+                .overflow = if (width <= 0 or height <= 0) .hidden else null,
                 .position = .absolute,
                 .left = .{ .cells = @floatCast(left) },
                 .top = .{ .cells = @floatCast(top) },
@@ -59,6 +65,53 @@ pub const Part = struct {
             };
             if (!std.meta.eql(container.style(), style)) container.setStyle(style) catch {};
         }
+    }
+
+    /// Non-interactive outlines and sashes share the part's coordinate system.
+    pub fn beginDecorations(self: *Part) !void {
+        const parent = self.parent.?;
+        const layer = self.decorations orelse blk: {
+            const node = try parent.ownerDocument().createElement(.div);
+            node.setPointerEvents(false);
+            try node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+                .z_index = 100,
+            });
+            self.decorations = try parent.appendChild(node);
+            break :blk node;
+        };
+        self.next_decoration = layer.firstChild();
+    }
+
+    pub fn endDecorations(self: *Part) void {
+        while (self.next_decoration) |node| {
+            self.next_decoration = node.nextSibling();
+            node.remove();
+        }
+    }
+
+    pub fn decorate(self: *Part, rect: ui.Rect, decoration: ui.dom.Decoration) !void {
+        const bounds = self.bounds.?;
+        const node = self.next_decoration orelse blk: {
+            const layer = self.decorations.?;
+            const child = try layer.appendChild(try layer.ownerDocument().createElement(.div));
+            child.setPointerEvents(false);
+            break :blk child;
+        };
+        self.next_decoration = node.nextSibling();
+        const style = ui.Style{
+            .position = .absolute,
+            .left = .{ .cells = @floatCast(rect.floatX() - bounds.floatX()) },
+            .top = .{ .cells = @floatCast(rect.floatY() - bounds.floatY()) },
+            .width = .{ .cells = @floatCast(rect.floatW()) },
+            .height = .{ .cells = @floatCast(rect.floatH()) },
+        };
+        if (!std.meta.eql(node.style(), style)) try node.setStyle(style);
+        try node.setDecoration(decoration);
     }
 
     pub fn setVisible(self: *Part, visible: bool) !void {

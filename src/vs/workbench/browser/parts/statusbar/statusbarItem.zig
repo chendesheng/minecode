@@ -119,6 +119,29 @@ pub const ItemNodes = struct {
     /// padding cell next to a one-cell icon.
     content: *ui.Node,
     text: *ui.Node,
+
+    /// Command listeners live with the label. Replacing the item removes
+    /// its listeners together with its DOM subtree.
+    pub fn bindCommand(self: ItemNodes, context: anytype, comptime activate: *const fn (@TypeOf(context), *ui.Node) void) !void {
+        const Listener = struct {
+            fn onClick(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+                activate(@ptrCast(@alignCast(ctx.?)), event.current_target.?);
+            }
+
+            fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+                if (event.mods.ctrl or event.mods.alt or event.mods.shift) return;
+                switch (event.key) {
+                    .enter => {},
+                    .char => |ch| if (ch != ' ') return,
+                    else => return,
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                activate(@ptrCast(@alignCast(ctx.?)), event.current_target.?);
+            }
+        };
+        try self.label.addEventListener(.{ .context = context, .click = Listener.onClick, .key_down = Listener.onKeyDown });
+    }
 };
 
 pub const StatusbarItem = struct {
@@ -229,8 +252,13 @@ pub const StatusbarItem = struct {
         const padding = labelPadding(options);
         const prefix = self.leadingGlyph();
 
-        const label = try doc.createElement(.span);
+        const actionable = self.command() != null and options.input == null;
+        const label = try doc.createElement(if (actionable) .button else .span);
+        label.setFocusable(true);
+        try label.setTabIndex(-1);
+        try label.setAttribute("aria-label", self.entry.name);
         try label.setStyle(.{
+            .pointer = if (actionable) .pointer else .default,
             .display = .flex,
             .align_items = .center,
             .height = .{ .percent = 100 },

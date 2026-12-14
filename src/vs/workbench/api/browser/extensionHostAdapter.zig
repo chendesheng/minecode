@@ -10723,7 +10723,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var grid = try ui.CellGrid.init(a, 28, 8);
             defer grid.deinit();
             try pane.mount.?(pane.context, window.ui_window.document().root.?);
-            try pane.render_body(pane.context, &grid, ui.Rect.fromFloats(0, 0, 28, 8), true);
+            try pane.render_body(pane.context, ui.Rect.fromFloats(0, 0, 28, 8), true);
+            try tree.body.paint(&grid);
             const row = try grid.rowText(a, 2);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);

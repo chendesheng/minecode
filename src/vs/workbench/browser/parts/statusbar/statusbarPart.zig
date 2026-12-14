@@ -117,9 +117,7 @@ const NodeEntry = struct {
     handle: EntryHandle,
     container_node: *ui.Node,
     text_node: *ui.Node,
-    hit_x: usize = 0,
-    hit_width: usize = 0,
-    text_x: usize = 0,
+    label_node: *ui.Node,
 };
 
 const Part = @import("../../part.zig").Part;
@@ -137,6 +135,8 @@ pub const StatusbarPart = struct {
     style_overrides: std.array_list.Managed(StyleOverrideEntry),
     nodes: std.array_list.Managed(NodeEntry),
     command_executor: ?StatusbarCommandExecutor = null,
+    menus: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
+    toggle_bar: ?@import("statusbarActions.zig").ToggleStatusbarVisibilityAction = null,
     hovered: ?EntryHandle = null,
     rect: ui.Rect = .{},
     theme: ?*const theme_colors_mod.ThemeColors = null,
@@ -307,8 +307,8 @@ pub const StatusbarPart = struct {
     pub fn inputAt(self: *const StatusbarPart, x: usize, y: usize) ?*ui.InputBox {
         const input = self.activeInput() orelse return null;
         const node = input.currentNode() orelse return null;
-        const rect = node.boundingRect();
-        if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.x.snap() + rect.w.snap()) return null;
+        const window = node.ownerDocument().defaultView() orelse return null;
+        if (!node.contains(window.elementFromPoint(x, y) catch return null)) return null;
         return input;
     }
 
@@ -398,27 +398,37 @@ pub const StatusbarPart = struct {
     }
 
     pub fn focusNextEntry(self: *StatusbarPart) ?*Entry {
-        return self.model.focusNextEntry();
+        const entry = self.model.focusNextEntry();
+        self.focusLabel();
+        return entry;
     }
 
     pub fn focusPreviousEntry(self: *StatusbarPart) ?*Entry {
-        return self.model.focusPreviousEntry();
+        const entry = self.model.focusPreviousEntry();
+        self.focusLabel();
+        return entry;
     }
 
     pub fn focusFirstEntry(self: *StatusbarPart) ?*Entry {
-        return self.model.focusFirstEntry();
+        const entry = self.model.focusFirstEntry();
+        self.focusLabel();
+        return entry;
     }
 
     pub fn focusLastEntry(self: *StatusbarPart) ?*Entry {
-        return self.model.focusLastEntry();
+        const entry = self.model.focusLastEntry();
+        self.focusLabel();
+        return entry;
     }
 
     pub fn setFocused(self: *StatusbarPart, handle: ?EntryHandle) void {
         self.model.setFocused(handle);
+        self.focusLabel();
     }
 
     pub fn clearFocus(self: *StatusbarPart) void {
         self.model.clearFocus();
+        self.focusLabel();
     }
 
     pub fn focusedHandle(self: *const StatusbarPart) ?EntryHandle {
@@ -470,43 +480,65 @@ pub const StatusbarPart = struct {
         self.hovered = null;
     }
 
-    pub fn hitAt(self: *StatusbarPart, x: usize, y: usize) !?Hit {
-        const rect_x = self.rect.x.snap();
-        const rect_y = self.rect.y.snap();
-        const width = self.rect.w.snap();
-        if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
-
-        var index = self.nodes.items.len;
-        while (index > 0) {
-            index -= 1;
-            const entry = self.nodes.items[index];
-            if (entry.hit_width == 0) continue;
-            const hit_x = rect_x + entry.hit_x;
-            if (x >= hit_x and x < hit_x + entry.hit_width) {
-                return .{ .entry = entry.handle };
-            }
+    fn handleForNode(self: *const StatusbarPart, node: ?*ui.Node) ?EntryHandle {
+        for (self.nodes.items) |entry| {
+            if (entry.container_node.contains(node)) return entry.handle;
         }
+        return null;
+    }
+
+    pub fn hitAt(self: *StatusbarPart, x: usize, y: usize) !?Hit {
+        const root = self.element orelse return null;
+        const window = root.ownerDocument().defaultView() orelse return null;
+        const target = try window.elementFromPoint(x, y);
+        if (!root.contains(target)) return null;
+        if (self.handleForNode(target)) |handle| return .{ .entry = handle };
         return .part;
     }
 
-    /// The pointer shape at a status-bar cell: entries with a command are
-    /// clickable, the rest of the bar (and command-less entries) is chrome.
-    pub fn pointerAt(self: *StatusbarPart, x: usize, y: usize) !ui.Pointer {
-        const hit = (try self.hitAt(x, y)) orelse return .default;
-        return switch (hit) {
-            .part => .default,
-            .entry => |handle| blk: {
-                const entry = self.model.findByHandle(handle) orelse break :blk .default;
-                break :blk if (entry.item.command() != null) .pointer else .default;
-            },
-        };
+    fn activate(self: *StatusbarPart, label: *ui.Node) void {
+        const handle = self.handleForNode(label) orelse return;
+        _ = self.executeEntry(handle) catch {};
+    }
+
+    fn onMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context.?));
+        self.setHovered(self.handleForNode(event.target));
+    }
+
+    fn onMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context.?));
+        if (self.activeInput()) |input| {
+            if (input.currentNode()) |node| if (node.contains(event.target)) return;
+        }
+        self.clearHover();
+        const handle = self.handleForNode(event.target);
+        const toggle = self.toggle_bar orelse return;
+        if (event.button == .right) {
+            event.preventDefault();
+            self.showContextMenu(handle, self.menus orelse return, .mouse(event), toggle) catch {};
+        } else if (event.button == .left) {
+            toggle.layout_service.focusPart(.statusbar);
+            self.setFocused(handle);
+        }
+    }
+
+    fn focusLabel(self: *StatusbarPart) void {
+        if (self.activeInput() != null) return;
+        if (self.focusedHandle()) |handle| {
+            const entry = self.nodeFor(handle) orelse return;
+            _ = entry.label_node.focus();
+        } else if (self.element) |root| {
+            const doc = root.ownerDocument();
+            if (root.contains(doc.focusedElement())) doc.blur();
+        }
     }
 
     //#endregion
 
     //#region Rendering
 
-    pub fn render(self: *StatusbarPart, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
+    pub fn render(self: *StatusbarPart, grid: ?*ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -532,8 +564,8 @@ pub const StatusbarPart = struct {
         const signature = hasher.final();
         if (self.render_signature == signature) {
             try self.renderInput(window);
-            try window.paintElementInto(self.element.?, grid);
-            if (self.tooltip) |tooltip| try window.paintElementInto(tooltip, grid);
+            if (grid) |target| try window.paintElementInto(self.element.?, target) else try window.ensureLayout();
+            if (self.tooltip) |tooltip| if (grid) |target| try window.paintElementInto(tooltip, target) else try window.ensureLayout();
             return;
         }
 
@@ -558,6 +590,7 @@ pub const StatusbarPart = struct {
         const root = self.element orelse blk: {
             const node = try doc.createElement(.div);
             _ = try parent.appendChild(node);
+            try node.addEventListener(.{ .context = self, .mouse_move = onMouseMove, .mouse_down = onMouseDown });
             self.element = node.retain();
             break :blk node;
         };
@@ -625,23 +658,8 @@ pub const StatusbarPart = struct {
         }
 
         try self.renderInput(window);
-        try window.paintElementInto(root, grid);
-        for (self.nodes.items) |*node_entry| {
-            const container_box = window.box_tree.find(node_entry.container_node) orelse continue;
-            // Both item groups clip their children; hit only the visible cells.
-            const parent_box = container_box.parent orelse continue;
-            const hit_rect = ui.style.Rect.intersect(container_box.rect, parent_box.paddingRect());
-            const hit_x = hit_rect.x.snap() -| x;
-            const hit_width = hit_rect.w.snap();
-            if (hit_width == 0) continue;
-            node_entry.hit_x = hit_x;
-            node_entry.hit_width = @min(width -| hit_x, hit_width);
-            if (window.box_tree.find(node_entry.text_node)) |text_box| {
-                node_entry.text_x = text_box.rect.x.snap() -| x;
-            } else {
-                node_entry.text_x = hit_x;
-            }
-        }
+        if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
+        if (options.part_focused and self.input == null) self.focusLabel();
         try self.paintTooltip(grid, window, parent.parent orelse parent);
         self.render_signature = signature;
     }
@@ -671,7 +689,13 @@ pub const StatusbarPart = struct {
             .focused = self.model.focused_handle == entry.handle,
         });
         _ = try parent.appendChild(nodes.container);
+        if (entry.item.command() != null and box == null) {
+            var buffer: [48]u8 = undefined;
+            try nodes.label.setAttribute("id", try std.fmt.bufPrint(&buffer, "statusbar-entry-{d}", .{entry.handle}));
+            try nodes.bindCommand(self, activate);
+        }
         try self.nodes.append(.{
+            .label_node = nodes.label,
             .handle = entry.handle,
             .container_node = nodes.container,
             .text_node = nodes.text,
@@ -753,20 +777,20 @@ pub const StatusbarPart = struct {
         }
     }
 
-    fn paintTooltip(self: *StatusbarPart, grid: *ui.CellGrid, window: *ui.Window, parent: *ui.Node) !void {
+    fn paintTooltip(self: *StatusbarPart, grid: ?*ui.CellGrid, window: *ui.Window, parent: *ui.Node) !void {
         const handle = self.hovered orelse return;
         const entry = self.model.findByHandle(handle) orelse return;
         const text = entry.item.tooltip() orelse return;
         const node_entry = self.nodeFor(handle) orelse return;
-        const global_x = self.rect.x.snap() + node_entry.text_x;
+        const global_x = node_entry.text_node.boundingRect().x.snap();
         const tooltip_width = @min(
-            grid.cols,
+            parent.ownerDocument().cols,
             parent.ownerDocument().measureText(text) + 2,
         );
-        if (tooltip_width <= 2 or grid.rows == 0) return;
+        if (tooltip_width <= 2 or parent.ownerDocument().rows == 0) return;
         const row = self.rect.y.snap();
         if (row == 0) return;
-        const x = @min(global_x, grid.cols - tooltip_width);
+        const x = @min(global_x, parent.ownerDocument().cols - tooltip_width);
         const doc = parent.ownerDocument();
         const node = try doc.createElement(.div);
         const foreground = self.color("editorWidget.foreground", tooltip_foreground);
@@ -783,7 +807,7 @@ pub const StatusbarPart = struct {
         _ = try domText.append(doc, node, 1, 0, tooltip_width -| 2, text, .{ .color = foreground });
         _ = try parent.appendChild(node);
         self.tooltip = node.retain();
-        try window.paintElementInto(node, grid);
+        if (grid) |target| try window.paintElementInto(node, target) else try window.ensureLayout();
     }
 
     fn nodeFor(self: *const StatusbarPart, handle: EntryHandle) ?NodeEntry {
@@ -1049,7 +1073,8 @@ test "StatusbarPart: command entries request the pointer shape" {
     try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
 
     const entry = part.nodes.items[0];
-    try std.testing.expect(entry.hit_width > 0);
-    try std.testing.expectEqual(ui.Pointer.pointer, try part.pointerAt(entry.hit_x, 0));
-    try std.testing.expectEqual(ui.Pointer.default, try part.pointerAt(19, 0));
+    const rect = entry.label_node.boundingRect();
+    try std.testing.expect(rect.w.snap() > 0);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try window.pointerAt(rect.x.snap(), 0)).?);
+    try std.testing.expectEqual(ui.Pointer.default, (try window.pointerAt(19, 0)) orelse .default);
 }

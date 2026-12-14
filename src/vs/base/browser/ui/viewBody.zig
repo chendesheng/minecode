@@ -47,8 +47,8 @@ pub const ViewBody = struct {
         return element;
     }
 
-    pub fn paint(self: *ViewBody, grid: *ui.CellGrid) !void {
+    pub fn paint(self: *ViewBody, grid: ?*ui.CellGrid) !void {
         const element = self.element orelse return;
-        try element.ownerDocument().defaultView().?.paintElementInto(element, grid);
+        try element.ownerDocument().defaultView().?.paintElementInto(element, grid orelse return);
     }
 };

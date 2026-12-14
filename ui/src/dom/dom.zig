@@ -174,8 +174,11 @@ const Attribute = struct {
     value: []u8,
 };
 
+pub const Decoration = @import("../render/decoration.zig").Decoration;
+
 /// Cold, rare per-node state pooled separately from `ElementNode` / `TextNode`.
 pub const NodeRareData = struct {
+    decoration: ?Decoration = null,
     next_free: ?*NodeRareData = null,
     /// Event listeners in registration order. Removing marks an entry removed
     /// instead of shifting the list, so an in-progress dispatch stays valid.
@@ -204,6 +207,7 @@ pub const NodeRareData = struct {
             if (data == .image_key) alloc.free(data.image_key);
             if (data == .table_row) alloc.free(data.table_row.widths);
         }
+        self.decoration = null;
         self.hover_style = null;
         self.image = null;
         self.tag_data = null;
@@ -1068,28 +1072,28 @@ pub const Node = struct {
     pub inline fn inlineDisplay(self: *const Node) ?style_mod.Display {
         const raw = self.elementBits().inline_display;
         if (raw == 0) return null;
-        return @enumFromInt(raw - 1);
+        return @fromBackingInt(@intCast(raw - 1));
     }
 
     inline fn encodeDisplay(value: ?style_mod.Display) u4 {
-        return if (value) |d| @as(u4, @intFromEnum(d)) + 1 else 0;
+        return if (value) |d| @as(u4, @backingInt(d)) + 1 else 0;
     }
 
     pub inline fn inlineVisibility(self: *const Node) ?style_mod.Visibility {
         const raw = self.elementBits().inline_visibility;
         if (raw == 0) return null;
-        return @enumFromInt(raw - 1);
+        return @fromBackingInt(@intCast(raw - 1));
     }
 
     inline fn encodeVisibility(value: ?style_mod.Visibility) u2 {
-        return if (value) |v| @as(u2, @intFromEnum(v)) + 1 else 0;
+        return if (value) |v| @as(u2, @backingInt(v)) + 1 else 0;
     }
 
     inline fn setTextFlowBits(self: *Node, flow: style_mod.TextFlow) void {
         var tb = self.textBits();
-        tb.white_space = if (flow.white_space) |v| @as(u3, @intFromEnum(v)) + 1 else 0;
-        tb.word_break = if (flow.word_break) |v| @as(u3, @intFromEnum(v)) + 1 else 0;
-        tb.overflow_wrap = if (flow.overflow_wrap) |v| @as(u2, @intFromEnum(v)) + 1 else 0;
+        tb.white_space = if (flow.white_space) |v| @as(u3, @backingInt(v)) + 1 else 0;
+        tb.word_break = if (flow.word_break) |v| @as(u3, @backingInt(v)) + 1 else 0;
+        tb.overflow_wrap = if (flow.overflow_wrap) |v| @as(u2, @backingInt(v)) + 1 else 0;
         self.setTextBits(tb);
     }
 
@@ -2202,9 +2206,9 @@ pub const Node = struct {
             .text => blk: {
                 const tb = self.textBits();
                 break :blk .{
-                    .white_space = if (tb.white_space == 0) null else @enumFromInt(tb.white_space - 1),
-                    .word_break = if (tb.word_break == 0) null else @enumFromInt(tb.word_break - 1),
-                    .overflow_wrap = if (tb.overflow_wrap == 0) null else @enumFromInt(tb.overflow_wrap - 1),
+                    .white_space = if (tb.white_space == 0) null else @fromBackingInt(@intCast(tb.white_space - 1)),
+                    .word_break = if (tb.word_break == 0) null else @fromBackingInt(@intCast(tb.word_break - 1)),
+                    .overflow_wrap = if (tb.overflow_wrap == 0) null else @fromBackingInt(@intCast(tb.overflow_wrap - 1)),
                 };
             },
             .element => .{},
@@ -2221,6 +2225,11 @@ pub const Node = struct {
             .pooled_paint => @as(*const style_mod.CompactPaint, @ptrCast(@alignCast(element.payload.normal.style_ptr.?))).toStyle(),
             .full_style => @as(*const style_mod.StoredStyle, @ptrCast(@alignCast(element.payload.normal.style_ptr.?))).toStyle(),
         };
+    }
+
+    /// DOM Node.contains includes the node itself, even in a detached tree.
+    pub fn contains(self: *const Node, other: ?*const Node) bool {
+        return isAncestorOf(self, other orelse return false);
     }
 
     pub inline fn firstChild(self: *const Node) ?*Node {
@@ -2513,6 +2522,12 @@ pub const Node = struct {
         doc.notifyMutation(self, .style);
     }
 
+    /// A paint-only decoration follows this box through layout and clipping.
+    pub fn setDecoration(self: *Node, value: ?Decoration) !void {
+        if (value == null and !self.hasRareData()) return;
+        (try self.ensureRare()).decoration = value;
+    }
+
     pub fn setPointerEvents(self: *Node, enabled: bool) void {
         if (self.bits.kind != .element) return;
         var eb = self.elementBits();
@@ -2728,8 +2743,8 @@ pub const OptionIterator = struct {
     }
 };
 
-fn isAncestorOf(ancestor: *Node, node: *Node) bool {
-    var current: ?*Node = node;
+fn isAncestorOf(ancestor: *const Node, node: *const Node) bool {
+    var current: ?*const Node = node;
     while (current) |n| {
         if (n == ancestor) return true;
         current = n.parent;

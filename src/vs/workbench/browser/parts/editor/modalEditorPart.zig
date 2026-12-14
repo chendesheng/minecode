@@ -14,6 +14,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
         const Self = @This();
         pub const Bounds = struct { x: usize, y: usize, width: usize, height: usize };
         view: ?*GroupView = null,
+        backdrop: ?*ui.Node = null,
         header: ?struct { root: *ui.Node, label: *ui.Node, actions: *ui.Node } = null,
         parent: ?*ui.Node = null,
         available: Bounds = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -23,9 +24,23 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
         use_modal_for_all: bool = false,
         drag: ?struct { x: usize, y: usize, bounds: Bounds, left: bool, right: bool, bottom: bool } = null,
 
+        pub fn createContainer(self: *Self) !?*ui.Node {
+            if (self.backdrop) |node| return node;
+            const parent = self.parent orelse return null;
+            const root = try parent.ownerDocument().createElement(.div);
+            errdefer root.remove();
+            try root.addClass(css.Class.monaco_modal_editor_block);
+            try root.setDecoration(.dim);
+            _ = try root.appendChild(try parent.ownerDocument().createElement(.div));
+            self.backdrop = try parent.appendChild(root);
+            return root;
+        }
+
         pub fn detach(self: *Self) void {
             if (self.header) |header| header.root.remove();
             self.header = null;
+            if (self.backdrop) |node| node.remove();
+            self.backdrop = null;
             self.view = null;
             self.drag = null;
         }
@@ -99,7 +114,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             return .consume;
         }
 
-        fn renderHeader(self: *Self, window: *ui.Window, grid: *ui.CellGrid, fg: ui.Color, bg: ui.Color) !void {
+        fn renderHeader(self: *Self, window: *ui.Window, fg: ui.Color, bg: ui.Color) !void {
             const view = self.view orelse return;
             const b = self.bounds;
             if (self.header == null) {
@@ -107,7 +122,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
                 const root = try doc.createElement(.div);
                 errdefer root.remove();
                 try root.addClass(css.Class.modal_editor_header);
-                _ = try self.parent.?.appendChild(root);
+                _ = try self.backdrop.?.appendChild(root);
                 const label = try root.appendChild(try doc.createElement(.div));
                 try label.addClass(css.Class.modal_editor_title);
                 const actions = try root.appendChild(try doc.createElement(.div));
@@ -126,41 +141,25 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             try header.label.setTextContent(if (view.activeTab()) |tab| tab.input.getName() else "");
             try header.actions.setStyle(.{ .left = .{ .cells = @floatFromInt(b.width -| 9) } });
             try header.actions.setTextContent(if (self.maximized) " ↗  ▣  × " else " ↗  □  × ");
-            try window.paintElementInto(header.root, grid);
         }
 
-        pub fn paint(self: *Self, window: *ui.Window, grid: *ui.CellGrid, palette: ?*const ThemeColors) !void {
+        pub fn render(self: *Self, window: *ui.Window, palette: ?*const ThemeColors) !void {
             const b = self.bounds;
             if (b.width < 2 or b.height < 2) return;
             const fg = if (palette) |p| p.color("titleBar.activeForeground", .{ 220, 220, 220 }) else ui.Color{ .r = 220, .g = 220, .b = 220 };
             const bg = if (palette) |p| p.colorOr("titleBar.activeBackground", p.background) else ui.Color{ .r = 38, .g = 38, .b = 40 };
             const border = if (palette) |p| p.colorOr("editorWidget.border", p.colorOr("contrastBorder", fg)) else fg;
-            const style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
-            const edge = ui.cell.PaintStyle{ .fg = ui.cell.packColor(border), .bg = style.bg };
-            grid.text_cursor = null;
-            // Composite the 50% black scrim over the existing workbench.
-            for (grid.fg, grid.bg, grid.attrs) |*foreground, *background, *attr| {
-                if (foreground.* != 0) foreground.* = darken(foreground.*) else attr.* |= ui.cell.Attr.dim;
-                if (background.* != 0) background.* = darken(background.*);
-            }
-            grid.clearLayoutBordersRect(ui.Rect.fromFloats(@floatFromInt(b.x), @floatFromInt(b.y), @floatFromInt(b.width), @floatFromInt(b.height)));
-            grid.fillRect(@floatFromInt(b.x), @floatFromInt(b.y), @floatFromInt(b.width), @floatFromInt(b.height), style);
-            const right = b.x + b.width - 1;
-            const bottom = b.y + b.height - 1;
-            for (b.y + 1..bottom) |row| {
-                grid.putCodepoint(b.x, row, '│', 1, edge);
-                grid.putCodepoint(right, row, '│', 1, edge);
-            }
-            for (b.x + 1..right) |col| grid.putCodepoint(col, bottom, '─', 1, edge);
-            grid.putCodepoint(b.x, bottom, '╰', 1, edge);
-            grid.putCodepoint(right, bottom, '╯', 1, edge);
-            if (b.width < 12) return;
-            try self.renderHeader(window, grid, fg, bg);
-        }
-
-        fn darken(packed_color: u32) u32 {
-            const c = ui.cell.unpackColor(packed_color);
-            return ui.cell.packColor(.{ .r = c.r / 2, .g = c.g / 2, .b = c.b / 2 });
+            const outline = self.backdrop.?.firstChild().?;
+            try outline.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(b.x) },
+                .top = .{ .cells = @floatFromInt(b.y) },
+                .width = .{ .cells = @floatFromInt(b.width) },
+                .height = .{ .cells = @floatFromInt(b.height) },
+                .background = bg,
+            });
+            try outline.setDecoration(.{ .outline = .{ .color = border, .background = bg, .glyph_only = true } });
+            if (b.width >= 12) try self.renderHeader(window, fg, bg);
         }
     };
 }

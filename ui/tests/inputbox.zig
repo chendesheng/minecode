@@ -286,6 +286,40 @@ test "InputBox: the caret is a bar at the insertion point" {
     try std.testing.expectEqual(style_mod.Pointer.text, (try surface.pointerAt(0, 0)).?);
 }
 
+test "Window: a native caret overrides a focused input once per change" {
+    const allocator = std.testing.allocator;
+    var window = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });
+    defer window.deinit();
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    try input.setValue("hi");
+    try expectRow(&window, &input, allocator, 10, "hi");
+
+    const NativeView = struct {
+        caret: ?ui.screen.TextCursor = .{ .row = 0, .col = 2, .shape = .block, .blinking = false },
+        fn resolve(context: *anyopaque) ?ui.screen.TextCursor {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.caret;
+        }
+    };
+    var view = NativeView{};
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+    try std.testing.expectEqualStrings("\x1b[1;3H\x1b[2 q\x1b[?25h", out.written());
+    try std.testing.expectEqual(ui.screen.CursorShape.bar, window.textCursor().?.shape);
+    out.clearRetainingCapacity();
+    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+    view.caret = null;
+    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+    try std.testing.expectEqualStrings("\x1b[?25l", out.written());
+    out.clearRetainingCapacity();
+    try window.render(&out.writer, .{});
+    try std.testing.expectEqualStrings("\x1b[1;3H\x1b[5 q\x1b[?25h", out.written());
+}
+
 test "InputBox: the native bar shares the first cell of a wide character" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{

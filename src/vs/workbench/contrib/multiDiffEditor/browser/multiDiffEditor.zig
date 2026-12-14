@@ -177,7 +177,7 @@ pub const MultiDiffEditor = struct {
     pub fn setThemeColors(self: *Self, palette: ?*const ThemeColors) void {
         if (self.composite) |value| value.setThemeColors(palette) else self.widget.impl.setThemeColors(if (palette) |value| value.interface() else null) catch {};
     }
-    pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
+    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
         if (self.composite) |value| try value.paint(frame, x, y, width, height) else try self.widget.paint(frame, x, y, width, height);
     }
     pub fn focus(self: *Self) !void {
@@ -321,7 +321,7 @@ fn cursor(context: *anyopaque) ?editor_view.Cell {
     const cell = get(context).cursorCell() orelse return null;
     return .{ .row = cell.row, .col = cell.col };
 }
-fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) anyerror!void {
+fn paintControl(context: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) anyerror!void {
     return get(context).paint(frame, x, y, width, height);
 }
 fn layoutControl(context: *anyopaque, width: usize, height: usize) void {

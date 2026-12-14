@@ -195,9 +195,9 @@ pub const ExtensionsViewPaneContainer = struct {
         try view.mountList(parent);
     }
 
-    fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) anyerror!void {
+    fn renderBody(context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
-        try view.render(grid, rect, focused);
+        try view.render(null, rect, focused);
     }
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
@@ -219,9 +219,9 @@ pub const ExtensionsViewPaneContainer = struct {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
         try view.mountSearch(parent);
     }
-    fn renderSearch(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) anyerror!void {
+    fn renderSearch(context: *anyopaque, rect: ui.Rect, _: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
-        try view.renderSearch(grid, rect);
+        try view.renderSearch(null, rect);
     }
     fn handleSearchKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));

@@ -1,7 +1,7 @@
 // Port of TestResultsViewContent in testResultsViewContent.ts. The result
 // history is a shared ObjectTree and the inspected subject is a separate
 // content area. Terminal adaptation: the split divider and output pane are a
-// `ui` DOM body blitted into the grid (`renderContentDom`); the history pane is
+// mounted `ui` DOM body (`renderContentDom`); the history pane is
 // the history tree's own DOM body. Scroll positions, focus and hit testing stay
 // in this ported owner.
 const std = @import("std");
@@ -108,7 +108,7 @@ pub const TestResultsViewContent = struct {
         }
     }
 
-    pub fn render(self: *TestResultsViewContent, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    pub fn render(self: *TestResultsViewContent, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width < 3 or height == 0) return;
@@ -128,7 +128,7 @@ pub const TestResultsViewContent = struct {
     /// spans under the body root, so the pane starts at the body origin.
     fn renderContentDom(
         self: *TestResultsViewContent,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         rect: ui.Rect,
         output_width: usize,
         width: usize,

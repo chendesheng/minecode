@@ -118,8 +118,7 @@ pub const CustomTreeView = struct {
     message: []u8,
     show_collapse_all: bool = false,
     reveals: std.ArrayList(Reveal) = .empty,
-    /// Visible rows are DOM nodes under this per-view surface; the host grid
-    /// is only the blit target. The tree/list range map, selection, focus,
+    /// Visible rows are DOM nodes under this view. The tree/list range map, selection, focus,
     /// hover, wheel handling and commands stay in the shared tree.
     body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
@@ -453,17 +452,15 @@ pub const CustomTreeView = struct {
         try self.body.mount(parent);
     }
 
-    fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+    fn renderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
         const self: *CustomTreeView = @ptrCast(@alignCast(context));
         _ = focused;
-        try self.renderDomBody(grid, rect);
+        try self.renderDomBody(rect);
     }
 
     /// Builds the message row and the visible extension-tree rows as DOM
-    /// elements under a `ui.ScrollView`, paints that surface and blits it into
-    /// the host grid. Tree/list state and input stay in the ported tree; this
-    /// method replaces only the cell-row painting path.
-    fn renderDomBody(self: *CustomTreeView, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    /// elements under a `ui.ScrollView`. The tree owns state and input.
+    fn renderDomBody(self: *CustomTreeView, rect: ui.Rect) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -585,8 +582,6 @@ pub const CustomTreeView = struct {
                 }
             }
         }
-
-        try self.body.paint(grid);
     }
 
     fn renderRowDom(

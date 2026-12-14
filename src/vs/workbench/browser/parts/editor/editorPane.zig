@@ -44,7 +44,7 @@ pub const MultiDiffControl = struct {
         entry: *const fn (*anyopaque, usize) Entry,
         detach: *const fn (*anyopaque) void,
         cursor: *const fn (*anyopaque) ?Cell,
-        paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+        paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
         layout: *const fn (*anyopaque, usize, usize) void,
         set_theme_colors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
         pointer_at: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
@@ -82,7 +82,7 @@ pub const TextEditorHeader = struct {
 pub const TerminalControl = struct {
     instance: *anyopaque,
     layout: *const fn (*anyopaque, usize, usize) void,
-    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    render: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,
     cursor: *const fn (*anyopaque, usize, usize) ?Cell,
     release_input: *const fn (*EditorInput) void,
 };
@@ -153,7 +153,7 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 pub const ImageControl = struct {
     context: *anyopaque,
     mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
-    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
     pointer: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     layout: *const fn (*anyopaque, usize, usize) anyerror!void,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
@@ -169,7 +169,7 @@ pub const PreviewSurface = struct {
     context: *anyopaque,
     mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     destroy: *const fn (*anyopaque) void,
-    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
     pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
     invalidate_images: *const fn (*anyopaque) void,
@@ -183,7 +183,7 @@ pub const RegisteredPane = struct {
     context: *anyopaque,
     /// Control exposed by the pane in place of the tab's text editor.
     editor_control: ?*anyopaque = null,
-    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
     pointer: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     destroy: *const fn (*anyopaque) void,
@@ -204,7 +204,7 @@ pub const RegisteredPane = struct {
             fn get(context: *anyopaque) T {
                 return @ptrCast(@alignCast(context));
             }
-            fn paint(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+            fn paint(context: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
                 try get(context).paint(frame, x, y, w, h);
             }
             fn pointer(context: *anyopaque, x: usize, y: usize) !ui.Pointer {
@@ -727,9 +727,9 @@ pub const Tab = struct {
     }
 
     /// Prepares shared editor elements and paints preview and terminal cells.
-    pub fn paint(self: *Tab, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *Tab, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (self.registered_pane) |pane| return pane.paint(pane.context, frame, x, y, w, h);
-        if (self.terminal_control) |control| return control.paint(control.instance, frame, x, y, w, h);
+        if (self.terminal_control) |control| return control.render(control.instance, self.element.?, w, h);
         const zone_rows = self.editorTopInset();
         if (zone_rows != self.top_view_zone_rows and self.last_width > 0 and self.last_height > 0) {
             self.layoutCells(self.last_width, self.last_height);

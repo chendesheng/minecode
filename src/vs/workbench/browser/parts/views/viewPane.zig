@@ -111,7 +111,7 @@ pub const Header = struct {
     pub fn render(
         self: *Header,
         parent: *ui.Node,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         rect: ui.Rect,
         palette: ?*const theme_colors_mod.ThemeColors,
         focused: bool,
@@ -168,6 +168,7 @@ pub const Header = struct {
                 .color = colors.foreground,
             });
 
+            if (focused and self.native_outline) try root.setDecoration(.{ .focus = colors.focus_border });
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
             const twistie_icon = icon_presentation.disclosureIcon(!self.collapsed);
@@ -198,7 +199,8 @@ pub const Header = struct {
             _ = try root.appendChild(toolbar);
             for (self.actions, 0..) |action, action_index| {
                 const action_focused = self.focused_action == action_index;
-                const button = try titleActionButton(doc, action, palette, if (action_focused and !self.native_outline) colors.focus_background else null);
+                const button = try titleActionButton(doc, .div, action, palette, if (action_focused and !self.native_outline) colors.focus_background else null);
+                if (action_focused and self.native_outline) try button.setDecoration(.{ .focus = colors.focus_border });
                 try button.setHoverStyle(.{ .background = colors.hover_background });
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(.{ .id = action.id, .node = button });
@@ -211,28 +213,6 @@ pub const Header = struct {
         // one-row surface so a pointer move over a title action is reflected.
         // The library also re-resolves the stored pointer cell after a rebuild.
         try self.body.paint(grid);
-        if (!self.native_outline) return;
-        if (focused) {
-            paintFocusOutline(grid, x, y, width, colors.focus_border);
-        } else if (self.focused_action) |index| {
-            const action = if (index < self.actions.len) self.actions[index] else return;
-            for (self.nodes.items) |entry| {
-                if (!std.mem.eql(u8, entry.id, action.id)) continue;
-                const box = rect.intersect(entry.node.boundingRect());
-                paintFocusOutline(grid, box.x.snap(), y, box.w.snap(), colors.focus_border);
-                break;
-            }
-        }
-    }
-
-    fn paintFocusOutline(grid: *ui.CellGrid, x: usize, y: usize, width: usize, color: ui.Color) void {
-        const edges = ui.cell_border.Segment;
-        for (0..width) |col| {
-            var mask = edges.top | edges.bottom;
-            if (col == 0) mask |= edges.left;
-            if (col + 1 == width) mask |= edges.right;
-            grid.addBorder(x + col, y, mask, .{ .width = 16, .color = .{ .rgb = color } });
-        }
     }
 
     pub fn hitTest(self: *const Header, rect: ui.Rect, x: usize, y: usize) ?Hit {
@@ -252,8 +232,8 @@ pub const Header = struct {
 };
 
 /// A view's title actions also appear in the sidebar title when the pane is merged.
-pub fn titleActionButton(doc: *ui.Document, action: views.TitleAction, palette: ?*const theme_colors_mod.ThemeColors, background: ?ui.Color) !*ui.Node {
-    const button = try doc.createElement(.div);
+pub fn titleActionButton(doc: *ui.Document, tag: ui.dom.Tag, action: views.TitleAction, palette: ?*const theme_colors_mod.ThemeColors, background: ?ui.Color) !*ui.Node {
+    const button = try doc.createElement(tag);
     try button.addClass(css.Class.action_item);
     const named = action.show_label and action.label.len > 0;
     var glyph_buf: [4]u8 = undefined;

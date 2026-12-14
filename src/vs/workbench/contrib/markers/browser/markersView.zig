@@ -463,7 +463,7 @@ pub const MarkersView = struct {
         }
     };
 
-    pub fn render(self: *MarkersView, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *MarkersView, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -473,12 +473,10 @@ pub const MarkersView = struct {
     }
 
     /// Builds the header, the visible row window under a `ScrollView` and the
-    /// terminal cell scrollbar as `ui` nodes, then blits the surface into the
-    /// host grid. Selection and scroll state stay in this view; the DOM only
-    /// replaces the cell painting.
+    /// scrollbar as `ui` nodes. Selection and scroll state stay in this view.
     fn renderDomBody(
         self: *MarkersView,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,

@@ -27,6 +27,9 @@ pub const Activity = struct {
     visible: bool = true,
 };
 
+const context_menu_service = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const PaneService = @import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService;
+const GlobalActivityActionViewItem = @import("../globalCompositeBar.zig").GlobalActivityActionViewItem;
 const Part = @import("../../part.zig").Part;
 
 pub const ActivityBarPart = struct {
@@ -37,6 +40,8 @@ pub const ActivityBarPart = struct {
     visible: bool = false,
     compact: bool = false,
     on_did_change: Emitter(void),
+    panes: ?PaneService = null,
+    manage: ?GlobalActivityActionViewItem = null,
     dom_root: ?*ui.Node = null,
     dom_doc: ?*ui.Document = null,
     dom_dirty: bool = true,
@@ -71,6 +76,69 @@ pub const ActivityBarPart = struct {
         self.base.deinit();
         self.on_did_change.deinit();
         self.activities.deinit(self.allocator);
+    }
+
+    pub fn focus(self: *ActivityBarPart) bool {
+        if (!self.visible or !self.dom_visible) return false;
+        const root = self.dom_root orelse return false;
+        const first = root.firstChild() orelse return false;
+        return first.focus();
+    }
+
+    // BaseActionViewItem.render suppresses the default press and activates
+    // only on click. The document matches the pressed and released controls.
+    fn onMouseDown(_: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.button != .left) return;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        event.preventDefault();
+        event.stopPropagation();
+        const self: *ActivityBarPart = @ptrCast(@alignCast(context.?));
+        self.activate(event.current_target.?, .mouse(event));
+    }
+
+    fn activate(self: *ActivityBarPart, node: *ui.Node, anchor: context_menu_service.Anchor) void {
+        const panes = self.panes orelse return;
+        if (node.getAttribute("data-activity")) |id| {
+            // Services can retain the registered ID beyond the lifetime of
+            // this DOM attribute (e.g. when rebuilding the active row).
+            for (self.activities.items) |activity| {
+                if (!activity.visible or !std.mem.eql(u8, activity.id, id)) continue;
+                _ = panes.openPaneComposite(activity.id, .sidebar, true) catch {};
+                return;
+            }
+        } else if (self.manage) |manage| {
+            self.showOverflowMenu(self.dom_root.?.boundingRect(), panes, manage.menus, anchor) catch {};
+        }
+    }
+
+    // ActionBar and ActivitybarPart.registerKeyboardNavigationListeners.
+    // Terminals deliver keydown only, including for Enter and Space.
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.mods.ctrl or event.mods.alt or event.mods.shift) return;
+        const self: *ActivityBarPart = @ptrCast(@alignCast(context.?));
+        const node = event.current_target.?;
+        const root = node.parent orelse return;
+        const destination = switch (event.key) {
+            .up, .left => node.previousSibling(),
+            .down, .right => node.nextSibling(),
+            .home => root.firstChild(),
+            .end => root.lastChild(),
+            .enter => null,
+            .char => |ch| if (ch == ' ') null else return,
+            else => return,
+        };
+        if (destination) |target| {
+            _ = target.focus();
+        } else if (event.key == .enter or event.key == .char) {
+            if (node.tag() != .button) return; // Manage has its own listener.
+            self.activate(node, .rect(node.boundingRect(), false));
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
     }
 
     /// CompositeBar.getOverflowingComposites: the terminal rail's final cell
@@ -210,7 +278,6 @@ pub const ActivityBarPart = struct {
 
     pub fn setActive(self: *ActivityBarPart, id: []const u8) !bool {
         self.dom_dirty = true;
-        self.dom_dirty = true;
         for (self.activities.items) |activity| {
             if (!std.mem.eql(u8, activity.id, id) or !activity.visible) continue;
             self.active_id = activity.id;
@@ -303,13 +370,6 @@ pub fn overflowVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
     return part.visibleCount() > visibleCapacity(rect);
 }
 
-pub fn overflowHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
-    _ = x;
-    if (!overflowVisible(part, rect)) return false;
-    const row = rect.y.snap() + rect.h.snap() - 1;
-    return y == row;
-}
-
 /// The manage gear sits one row above the rail's bottom edge, leaving a
 /// one-cell gap there, when the activity list does not use the bottom rows for
 /// the overflow entry. A rail with only one free row keeps the gear at the
@@ -329,30 +389,17 @@ pub fn gearVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
     return gearRow(part, rect) != null;
 }
 
-pub fn gearHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
-    _ = x;
-    if (rect.w.snap() == 0 or rect.h.snap() == 0) return false;
-    const row = gearRow(part, rect) orelse return false;
-    return y == row;
-}
-
-/// The rail row that hosts the Manage gear. The gear's global action opens
-/// its popup beside this rect (upstream's right-aligned activity action).
-pub fn gearRect(part: *const ActivityBarPart, rect: ui.Rect) ui.Rect {
-    if (rect.w.snap() == 0) return .{};
-    const row = gearRow(part, rect) orelse return .{};
-    return ui.Rect.fromFloats(rect.floatX(), @floatFromInt(row), rect.floatW(), 1);
-}
-
-pub fn hitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) ?usize {
-    _ = x;
-    if (y <= rect.y.snap()) return null;
-    const index = y - rect.y.snap() - 1;
-    const capacity = visibleCapacity(rect);
-    const entries = if (overflowVisible(part, rect)) capacity -| 1 else capacity;
-    if (index >= entries) return null;
-    _ = part.activityAtVisibleIndex(index) orelse return null;
-    return index;
+/// Drag targets use the same action element as clicks. A clipped or
+/// covered item cannot receive a drop through the element above it.
+pub fn actionAt(part: *const ActivityBarPart, x: usize, y: usize) ?*ui.Node {
+    const root = part.dom_root orelse return null;
+    const window = root.ownerDocument().defaultView() orelse return null;
+    var node = (window.elementFromPoint(x, y) catch return null) orelse return null;
+    if (!root.contains(node)) return null;
+    while (node != root) : (node = node.parent orelse return null) {
+        if (node.getAttribute("data-activity") != null) return node;
+    }
+    return null;
 }
 
 pub fn renderDom(
@@ -413,8 +460,22 @@ pub fn renderDom(
             .overflow = .hidden,
             .display = .block,
         });
+        // Preserve keyboard focus across badge, theme and size changes.
+        const previous = doc.focusedElement();
+        const restore = if (root.contains(previous)) previous.?.retain() else null;
+        defer if (restore) |node| node.release();
         root.clearChildren();
         try buildActivityRows(part, service, doc, root, rect, active, focused, colors, palette, overflow);
+        if (restore) |old| {
+            var child = root.firstChild();
+            while (child) |node| : (child = node.nextSibling()) {
+                if (old.getAttribute("data-activity")) |id| {
+                    if (!std.mem.eql(u8, id, node.getAttribute("data-activity") orelse continue)) continue;
+                } else if (node.tag() != old.tag() or node.getAttribute("data-activity") != null) continue;
+                _ = node.focus();
+                break;
+            }
+        }
         part.dom_dirty = false;
         part.dom_active = active;
         part.dom_focused = focused;
@@ -456,6 +517,41 @@ fn activityColors(palette: ?*const theme_colors_mod.ThemeColors) ActivityColors 
     };
 }
 
+/// SidebarPart.createCompositeBar uses the same activity actions with
+/// a horizontal orientation. Each listener navigates its own DOM siblings.
+pub fn bindAction(part: *ActivityBarPart, node: *ui.Node) !void {
+    try node.addEventListener(.{
+        .context = part,
+        .mouse_down = ActivityBarPart.onMouseDown,
+        .click = ActivityBarPart.onClick,
+        .key_down = ActivityBarPart.onKeyDown,
+    });
+}
+
+fn appendAction(part: *ActivityBarPart, root: *ui.Node, row: usize, width: usize, label: []const u8, manage: bool, background: ?ui.Color) !*ui.Node {
+    const node = try root.ownerDocument().createElement(if (manage) .div else .button);
+    _ = try root.appendChild(node);
+    try node.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = @floatFromInt(row) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .background = background,
+        .pointer = .pointer,
+    });
+    node.setFocusable(true);
+    try node.setTabIndex(-1);
+    try node.setAttribute("aria-label", label);
+    if (manage) {
+        if (part.manage) |*action| try action.render(node);
+        try node.addEventListener(.{ .context = part, .key_down = ActivityBarPart.onKeyDown });
+    } else {
+        try bindAction(part, node);
+    }
+    return node;
+}
+
 fn buildActivityRows(
     part: *ActivityBarPart,
     service: ?*const ActivityService,
@@ -473,25 +569,14 @@ fn buildActivityRows(
     const capacity = visibleCapacity(rect);
     const entry_capacity = if (overflow) capacity -| 1 else capacity;
     var visible_index: usize = 0;
-    var active_row: ?usize = null;
     for (part.activities.items) |activity| {
         if (!activity.visible) continue;
         if (visible_index >= entry_capacity) break;
         const row = 1 + visible_index;
         const is_active = visible_index == active;
-        if (is_active) active_row = row;
-        if (is_active) {
-            const selection = try doc.createElement(.div);
-            try selection.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = @floatFromInt(row) },
-                .width = .{ .cells = @floatFromInt(width) },
-                .height = .{ .cells = 1 },
-                .background = colors.active_background,
-            });
-            _ = try root.appendChild(selection);
-        }
+        const action = try appendAction(part, root, row, width, activity.name, false, if (is_active) colors.active_background else null);
+        try action.setAttribute("data-activity", activity.id);
+        try action.setAttribute("aria-pressed", if (is_active) "true" else "false");
         const foreground = if (is_active) colors.active_foreground else colors.foreground;
         const background = if (is_active) colors.active_background else colors.background;
         const glyph = if (activity.icon) |icon|
@@ -500,9 +585,9 @@ fn buildActivityRows(
             "?";
         try appendGlyph(
             doc,
-            root,
+            action,
             (width -| doc.measureText(glyph)) / 2,
-            row,
+            0,
             glyph,
             foreground,
             background,
@@ -514,9 +599,9 @@ fn buildActivityRows(
                 if (description.len > 0 and width > 0) {
                     try appendGlyph(
                         doc,
-                        root,
+                        action,
                         width - 1,
-                        row,
+                        0,
                         badgeText(description, palette),
                         colors.badge_foreground,
                         background,
@@ -526,6 +611,7 @@ fn buildActivityRows(
                 }
             }
         }
+        if (focused and is_active) try appendGlyph(doc, action, 0, 0, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
         visible_index += 1;
     }
 
@@ -535,9 +621,9 @@ fn buildActivityRows(
         const overflow_text = if (palette) |colors_palette| colors_palette.icon(overflow_icon) else overflow_icon.fallback;
         try appendGlyph(
             doc,
-            root,
+            try appendAction(part, root, row, width, "More", false, null),
             (width -| doc.measureText(overflow_text)) / 2,
-            row,
+            0,
             overflow_text,
             colors.foreground,
             colors.background,
@@ -550,20 +636,15 @@ fn buildActivityRows(
         const gear_text = if (palette) |colors_palette| colors_palette.icon(gear_icon) else gear_icon.fallback;
         try appendGlyph(
             doc,
-            root,
+            try appendAction(part, root, gear_row - rect.y.snap(), width, "Manage", true, null),
             (width -| doc.measureText(gear_text)) / 2,
-            gear_row - rect.y.snap(),
+            0,
             gear_text,
             colors.foreground,
             colors.background,
             false,
             colors.active_foreground,
         );
-    }
-    if (focused and visible_index > 0 and active < visible_index) {
-        if (active_row) |row| {
-            try appendGlyph(doc, root, 0, row, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
-        }
     }
 }
 
@@ -612,16 +693,23 @@ pub fn badgeText(description: []const u8, palette: ?*const theme_colors_mod.Them
 }
 
 test "activityBar: hit testing and cycling use the ported model" {
+    var surface = try ui.Window.init(std.testing.allocator, .{ .cols = 3, .rows = 10 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = ActivityBarPart.init(std.testing.allocator);
     defer part.deinit();
     for (default_activities) |activity| try part.addActivity(activity);
     try part.setVisible(true);
 
     const rect = ui.Rect.fromFloats(0, 0, 3, 10);
-    try std.testing.expectEqual(@as(?usize, 0), hitAt(&part, 1, 1, rect));
-    try std.testing.expectEqual(@as(?usize, 2), hitAt(&part, 1, 3, rect));
-    try std.testing.expectEqual(@as(?usize, 3), hitAt(&part, 1, 4, rect));
-    try std.testing.expectEqual(@as(?usize, null), hitAt(&part, 1, 5, rect));
+    part.base.parent = doc.root;
+    try renderDom(&part, null, doc, rect, 0, false, null);
+    for (default_activities, 1..) |activity, y| {
+        try std.testing.expectEqualStrings(activity.id, actionAt(&part, 1, y).?.getAttribute("data-activity").?);
+    }
+    try std.testing.expect(actionAt(&part, 1, 5) == null);
+    try std.testing.expect(actionAt(&part, 3, 1) == null);
     try std.testing.expectEqual(@as(usize, 3), part.next(2, 1));
     try std.testing.expectEqual(@as(usize, 3), part.next(0, -1));
 }
@@ -738,9 +826,9 @@ test "activityBar: overflow row lists hidden entries" {
     try renderDom(&part, null, doc, rect, 0, false, null);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 0x2026), surface.grid().cluster[surface.grid().index(1, 3)]);
-    try std.testing.expect(overflowHitAt(&part, 1, 3, rect));
-    try std.testing.expectEqual(@as(?usize, null), hitAt(&part, 1, 3, rect));
-    try std.testing.expectEqual(@as(?usize, 1), hitAt(&part, 1, 2, rect));
+    try std.testing.expect(part.dom_root.?.lastChild().?.contains(try surface.elementFromPoint(1, 3)));
+    try std.testing.expect(actionAt(&part, 1, 3) == null);
+    try std.testing.expectEqualStrings("b", actionAt(&part, 1, 2).?.getAttribute("data-activity").?);
     part.deinit();
 }
 

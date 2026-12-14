@@ -24,7 +24,7 @@ pub const Pane = struct {
     title: []const u8,
     context: *anyopaque,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
-    render_body: *const fn (context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) anyerror!void,
+    render_body: *const fn (context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void,
     set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
     handle_key: *const fn (context: *anyopaque, event: *ui.KeyEvent) anyerror!bool,
     set_focused: ?*const fn (*anyopaque, bool) void = null,
@@ -554,12 +554,13 @@ pub const ViewPaneContainer = struct {
 
     pub fn render(
         self: *ViewPaneContainer,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         content: ui.Rect,
         focused: bool,
         palette: ?*const theme_colors_mod.ThemeColors,
     ) !void {
         try self.layout(content);
+        const background = if (palette) |theme| theme.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
         if (self.element) |element| {
             const parent = element.parent orelse return;
             if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
@@ -571,18 +572,14 @@ pub const ViewPaneContainer = struct {
                 .width = .{ .cells = @floatCast(content.floatW()) },
                 .height = .{ .cells = @floatCast(content.floatH()) },
                 .overflow = .hidden,
+                .background = background,
             };
             if (!std.meta.eql(element.style(), style)) try element.setStyle(style);
         }
-        var background = ui.Color{ .r = 30, .g = 30, .b = 33 };
-        if (palette) |colors| background = colors.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 });
-        grid.fillLayoutRect(content, .{
-            .bg = ui.cell.packColor(background),
-        });
         if (self.fixed_header) |header| {
             if (self.fixed_header_rect.floatH() > 0) {
                 if (header.mount) |mount| if (self.element) |element| try mount(header.context, element);
-                try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
+                try header.render_body(header.context, self.fixed_header_rect, focused and self.fixed_header_focused);
             }
         }
         for (self.sections.items) |section| {
@@ -597,7 +594,7 @@ pub const ViewPaneContainer = struct {
                 header.setActions(if (show) pane.title_actions(pane.context) else &.{});
                 header.focused_action = if (header_focused) self.focused_action else null;
                 header.native_outline = self.native_outline;
-                try header.render(self.element orelse return error.ViewNotMounted, grid, section.header_rect, palette, header_focused and self.focused_action == null);
+                try header.render(self.element orelse return error.ViewNotMounted, null, section.header_rect, palette, header_focused and self.focused_action == null);
             }
             if (section.body_rect.floatH() > 0) {
                 if (pane.mount) |mount| {
@@ -623,7 +620,7 @@ pub const ViewPaneContainer = struct {
                     }
                 }
                 if (pane.set_icon_presenter) |setIcons| setIcons(pane.context, if (palette) |colors| colors.icons else null);
-                try pane.render_body(pane.context, grid, section.body_rect, pane_focused and !header_focused);
+                try pane.render_body(pane.context, section.body_rect, pane_focused and !header_focused);
             }
         }
         if (self.element) |parent| {
@@ -636,19 +633,34 @@ pub const ViewPaneContainer = struct {
             const active = self.sash_hovered == index or if (self.sash_dragging) |drag| drag.index == index else false;
             const fallback = if (active) ui.Color{ .r = 0, .g = 127, .b = 212 } else ui.Color{ .r = 62, .g = 62, .b = 66 };
             const color = if (palette) |colors| colors.colorOr(if (active) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
-            try self.renderSash(grid, sash, color, background);
+            try self.renderSash(sash, color, background);
         }
         if (self.drop_target) |target| {
             for (self.sections.items) |section| {
                 if (!std.mem.eql(u8, section.id, target.id)) continue;
-                paintDropOverlay(grid, target.previewRect(section), palette);
+                const rect = target.previewRect(section);
+                const decoration = dropDecoration(palette);
+                const layer = self.sash_body.element.?;
+                const overlay = try layer.appendChild(try layer.ownerDocument().createElement(.div));
+                overlay.setPointerEvents(false);
+                try overlay.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatCast(rect.floatX() - content.floatX()) },
+                    .top = .{ .cells = @floatCast(rect.floatY() - content.floatY()) },
+                    .width = .{ .cells = @floatCast(rect.floatW()) },
+                    .height = .{ .cells = @floatCast(rect.floatH()) },
+                });
+                try overlay.setDecoration(decoration);
                 break;
             }
+        }
+        if (grid) |target| {
+            if (self.element) |element| try element.ownerDocument().defaultView().?.paintElementInto(element, target);
         }
     }
 
     /// Appends a one-row divider between adjacent panes.
-    fn renderSash(self: *ViewPaneContainer, grid: *ui.CellGrid, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
+    fn renderSash(self: *ViewPaneContainer, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
         const left = sash.x.snap() + 1;
         const right = sash.right().snap() -| 1;
         const width = right -| left;
@@ -684,10 +696,9 @@ pub const ViewPaneContainer = struct {
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
         _ = try parent.appendChild(root);
-        try doc.defaultView().?.paintElementInto(root, grid);
     }
 
-    pub fn paintDropOverlay(grid: *ui.CellGrid, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) void {
+    pub fn dropDecoration(palette: ?*const theme_colors_mod.ThemeColors) ui.dom.Decoration {
         const theme = if (palette) |colors| colors.theme.theme_type else .DARK;
         const raw = if (palette) |colors| colors.rawColor("sideBar.dropBackground") orelse colors.rawColor("editorGroup.dropBackground") else null;
         const color: ui.Color = if (raw) |custom| .{ .r = custom.r, .g = custom.g, .b = custom.b } else switch (theme) {
@@ -701,10 +712,11 @@ pub const ViewPaneContainer = struct {
             .HIGH_CONTRAST_DARK => 0.32,
             else => 0.5,
         };
-        grid.tintRect(rect, color, alpha, .{
-            .bg = ui.cell.packColor(if (palette) |colors| colors.background else .{ .r = 30, .g = 30, .b = 33 }),
-            .fg = ui.cell.packColor(if (palette) |colors| colors.foreground else .{ .r = 204, .g = 204, .b = 204 }),
-        });
+        return .{ .tint = .{ .color = color, .alpha = alpha, .background = if (palette) |colors| colors.background else .{ .r = 30, .g = 30, .b = 33 }, .foreground = if (palette) |colors| colors.foreground else .{
+            .r = 204,
+            .g = 204,
+            .b = 204,
+        } } };
     }
 
     fn paneIndex(self: *const ViewPaneContainer, id: []const u8) ?usize {

@@ -1747,7 +1747,7 @@ pub const SCMViewPane = struct {
         border_capabilities: ui.cell_border.Capabilities = .{},
     };
 
-    pub fn render(self: *SCMViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *SCMViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -1757,7 +1757,7 @@ pub const SCMViewPane = struct {
         self.ensureInputConfigured();
         self.syncInput();
         const palette = self.colors();
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), .{
+        if (grid) |target| target.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), .{
             .fg = ui.cell.packColor(palette.foreground),
             .bg = ui.cell.packColor(palette.background),
         });
@@ -1790,7 +1790,6 @@ pub const SCMViewPane = struct {
             list_height,
             visible_input_rows,
             focused,
-            palette,
             total_rows,
         );
     }
@@ -1817,7 +1816,7 @@ pub const SCMViewPane = struct {
     /// painted over the full list rectangle.
     fn renderHeaderDom(
         self: *SCMViewPane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -1889,7 +1888,7 @@ pub const SCMViewPane = struct {
     /// The input and Git action button use the same horizontal inset.
     fn renderInput(
         self: *SCMViewPane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         width: usize,
         first_row: usize,
         rows: usize,
@@ -2000,33 +1999,32 @@ pub const SCMViewPane = struct {
                 _ = try split.appendChild(dropdown);
             }
         }
-        if (doc.defaultView()) |window| try window.paintElementInto(root, grid);
+        if (doc.defaultView()) |window| if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
     }
 
     fn renderDomRows(
         self: *SCMViewPane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         list_top: usize,
         width: usize,
         list_height: usize,
         visible_input_rows: usize,
         focused: bool,
-        palette: Colors,
         total_rows: usize,
     ) !void {
-        const body_rows = list_height -| visible_input_rows;
-        const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
-        if (body_rows > 0 and list_width > 0) {
-            const root = try self.list_body.update(x, list_top + visible_input_rows, list_width, body_rows, palette.background);
+        if (list_height > 0 and width > 0) {
+            const root = try self.list_body.update(x, list_top, width, list_height, null);
             const doc = root.ownerDocument();
             try self.list_scroll_view.init(doc, root, .{
-                .top = -@as(f64, @floatFromInt(visible_input_rows)),
-                .width = list_width,
+                .width = width,
                 .height = list_height,
                 .content_height = total_rows,
                 .initial_scroll = @min(self.scroll, total_rows),
-                .scrollbar = false,
+                .scrollbar = true,
+                .round_thumb = true,
+                .track_color = ui.ScrollView.default_bar_colors.track,
+                .thumb_color = ui.ScrollView.default_bar_colors.thumb,
                 .background = null,
             });
             const content_width = self.list_scroll_view.viewportWidth();
@@ -2057,8 +2055,6 @@ pub const SCMViewPane = struct {
             }
             try self.list_body.paint(grid);
         }
-
-        ui.ScrollView.paintBar(grid, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(list_top), @floatFromInt(width), @floatFromInt(list_height)), total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
     }
 
     fn appendTextAt(

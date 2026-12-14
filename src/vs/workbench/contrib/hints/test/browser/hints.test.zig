@@ -155,7 +155,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 const now = time_compat.milliTimestamp(io);
                 while (wb.window_events.nextTimeout(now, 1) == 0) _ = try wb.window_events.dispatchChecked(now);
                 try terminal.renderFrame(wb, &out.writer);
-                const grid = &wb.frame.prev;
+                const grid = wb.ui_window.grid();
                 try std.testing.expect(try wb.handleFocusHintsShortcut(&.{ .key = .f4 }));
                 const overlay = &wb.focus_hints.?;
                 const label = for (overlay.level) |hint| {

@@ -13,13 +13,24 @@ const Codicon = @import("../../../../base/common/codicons.zig").Codicon;
 pub const TitlebarPart = struct {
     base: Part,
     visible: bool = false,
-    /// The pointer is over the Manage action. The terminal paints this part
-    /// directly, so the workbench forwards pointer motion here instead of
-    /// relying on the DOM hover chain.
-    hovered: bool = false,
+    action: ?*ui.Node = null,
+    manage: ?*@import("../globalCompositeBar.zig").GlobalActivityActionViewItem = null,
 
     pub fn init(allocator: std.mem.Allocator) TitlebarPart {
-        return .{ .base = Part.init(allocator, .titlebar, TitlebarPart) };
+        var base = Part.init(allocator, .titlebar, TitlebarPart);
+        base.create_content_area = createContentArea;
+        return .{ .base = base };
+    }
+
+    fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
+        const self: *TitlebarPart = @fieldParentPtr("base", base);
+        const doc = parent.ownerDocument();
+        const root = try parent.appendChild(try doc.createElement(.div));
+        const right = try root.appendChild(try doc.createElement(.div));
+        self.action = try right.appendChild(try doc.createElement(.div));
+        if (self.manage) |item| try item.render(self.action.?);
+        self.action.?.setFocusable(self.visible);
+        return root;
     }
 
     pub fn activityActionsEnabled(position: layout.ActivityBarPosition) bool {
@@ -29,7 +40,7 @@ pub const TitlebarPart = struct {
     pub fn setVisible(self: *TitlebarPart, visible: bool) !void {
         if (visible == self.visible) return;
         self.visible = visible;
-        if (!visible) self.hovered = false;
+        if (self.action) |action| action.setFocusable(visible);
         try self.base.setVisible(visible);
     }
 
@@ -40,11 +51,7 @@ pub const TitlebarPart = struct {
         return ui.Rect.fromFloats(rect.floatRight() - width, rect.floatY(), width, 1);
     }
 
-    pub fn setHovered(self: *TitlebarPart, hovered: bool) void {
-        self.hovered = hovered;
-    }
-
-    pub fn paint(self: *const TitlebarPart, grid: *ui.CellGrid, palette: ?*const ThemeColors) void {
+    pub fn render(self: *TitlebarPart, palette: ?*const ThemeColors) !void {
         const action = self.manageRect();
         if (action.floatW() == 0) return;
         const icon = icons.codicon(Codicon.gear, "⚙");
@@ -52,28 +59,28 @@ pub const TitlebarPart = struct {
         const cp = ui.dom.decodeAt(glyph, 0).cp;
         const width = ui.dom.defaultMeasureWidth(cp);
         const rect = self.base.bounds.?;
-        const style: ui.cell.PaintStyle = if (palette) |p| .{
-            .fg = ui.cell.packColor(p.colorOr("titleBar.activeForeground", p.foreground)),
-            .bg = ui.cell.packColor(p.colorOr("titleBar.activeBackground", p.background)),
-        } else .{};
-        grid.fillLayoutRect(rect, style);
-        // `toolbar.hoverBackground` is the generic rule for horizontal
-        // workbench action bars (`workbench/browser/media/style.css`), which
-        // is what the title-bar Manage action is. It is translucent, so it
-        // composites over the title-bar background rather than the editor
-        // background.
-        const action_style: ui.cell.PaintStyle = if (self.hovered) .{
-            .fg = style.fg,
-            .bg = ui.cell.packColor(if (palette) |p|
-                p.colorOver(
-                    "toolbar.hoverBackground",
-                    .{ 90, 93, 94 },
-                    p.colorOr("titleBar.activeBackground", p.background),
-                )
-            else
-                .{ .r = 90, .g = 93, .b = 94 }),
-        } else style;
-        if (self.hovered) grid.fillLayoutRect(action, action_style);
-        if (width <= action.w.snap()) grid.putCodepoint(action.x.snap() + (action.w.snap() - width) / 2, action.y.snap(), cp, width, action_style);
+        const root = self.base.content_area orelse return;
+        const node = self.action.?;
+        const bg = if (palette) |p| p.colorOr("titleBar.activeBackground", p.background) else null;
+        try root.setStyle(.{
+            .position = .absolute,
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .background = bg,
+            .color = if (palette) |p| p.colorOr("titleBar.activeForeground", p.foreground) else null,
+        });
+        const hover = if (palette) |p| p.colorOver("toolbar.hoverBackground", .{ 90, 93, 94 }, bg.?) else ui.Color{ .r = 90, .g = 93, .b = 94 };
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatCast(action.floatX() - rect.floatX()) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatCast(action.floatW()) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .pointer = .pointer,
+        });
+        try node.setHoverStyle(.{ .background = hover });
+        var buf: [64]u8 = undefined;
+        try node.setTextContent(if (width > action.w.snap()) "" else if (action.w.snap() >= width + 2) try std.fmt.bufPrint(&buf, " {s}", .{glyph}) else glyph);
     }
 };

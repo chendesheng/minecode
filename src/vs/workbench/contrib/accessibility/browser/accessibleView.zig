@@ -137,11 +137,11 @@ pub const AccessibleView = struct {
         self.editor_container = editor;
     }
 
-    fn render(self: *AccessibleView, parent: *ui.Node, grid: *ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
-        if (grid.cols < 3 or grid.rows < 4) return;
-        const width = @min(@as(usize, 80), grid.cols - 2);
-        const height = @min(@as(usize, 20), grid.rows - 3);
-        const x = (grid.cols - width) / 2;
+    fn render(self: *AccessibleView, parent: *ui.Node, grid: ?*ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
+        if (parent.ownerDocument().cols < 3 or parent.ownerDocument().rows < 4) return;
+        const width = @min(@as(usize, 80), parent.ownerDocument().cols - 2);
+        const height = @min(@as(usize, 20), parent.ownerDocument().rows - 3);
+        const x = (parent.ownerDocument().cols - width) / 2;
         const y: usize = 1;
         self.bounds = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
         if (self.editor.screen_width != width or self.editor.screen_height != height - 1) self.editor.setViewport(width, height - 1);
@@ -163,7 +163,7 @@ pub const AccessibleView = struct {
         try self.buildCaptionDom(caption, width, fg);
         try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
         try self.view.paint();
-        try parent.ownerDocument().defaultView().?.paintElementInto(container, grid);
+        if (grid) |target| try parent.ownerDocument().defaultView().?.paintElementInto(container, target) else try parent.ownerDocument().defaultView().?.ensureLayout();
     }
 
     /// Builds the upstream caption row: the title, the close button and the
@@ -413,7 +413,7 @@ pub const AccessibleViewService = struct {
         self.theme = theme;
         if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
-    pub fn render(self: *AccessibleViewService, parent: *ui.Node, grid: *ui.CellGrid) !void {
+    pub fn render(self: *AccessibleViewService, parent: *ui.Node, grid: ?*ui.CellGrid) !void {
         if (self.current) |*view| try view.render(parent, grid, self.theme);
     }
     pub fn cursorCell(self: *AccessibleViewService) ?views.Cell {

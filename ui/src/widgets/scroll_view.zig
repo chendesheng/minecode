@@ -66,6 +66,7 @@ pub const Options = struct {
     initial_scroll: usize = 0,
     scrollbar: bool = true,
     scrollbar_width: usize = bar_width,
+    round_thumb: bool = false,
     horizontal_scrollbar: bool = false,
     horizontal_scrollbar_height: usize = bar_width,
     /// A view whose owner handles wheel input can use just the retained
@@ -99,6 +100,7 @@ pub const ScrollView = struct {
     horizontal_track: ?*Node = null,
     horizontal_thumb: ?*Node = null,
     scrollbar_width: usize = bar_width,
+    round_thumb: bool = false,
     horizontal_scrollbar_height: usize = bar_width,
 
     /// Height of the vertical viewport (excludes a horizontal scrollbar).
@@ -199,7 +201,7 @@ pub const ScrollView = struct {
             _ = try root.appendChild(track_node);
             track = track_node;
 
-            const thumb_height = verticalThumbHeight(viewport_height, options.content_height);
+            const thumb_height = verticalThumbHeight(viewport_height, options.content_height, options.round_thumb);
             const thumb_node = try doc.createElement(.div);
             try thumb_node.setStyle(.{
                 .position = .absolute,
@@ -252,6 +254,7 @@ pub const ScrollView = struct {
             .horizontal_track = horizontal_track,
             .horizontal_thumb = horizontal_thumb,
             .scrollbar_width = options.scrollbar_width,
+            .round_thumb = options.round_thumb,
             .horizontal_scrollbar_height = options.horizontal_scrollbar_height,
             .viewport_height = viewport_height,
             .viewport_width = viewport_width,
@@ -261,7 +264,7 @@ pub const ScrollView = struct {
             .scroll_left = scroll_x.offset,
             .has_scrollbar = has_vertical,
             .has_horizontal_scrollbar = has_horizontal,
-            .thumb_height = verticalThumbHeight(viewport_height, options.content_height),
+            .thumb_height = verticalThumbHeight(viewport_height, options.content_height, options.round_thumb),
             .thumb_width = horizontalThumbWidth(viewport_width, content_width),
             .scroll_y = scroll_y,
             .scroll_x = scroll_x,
@@ -447,7 +450,7 @@ pub const ScrollView = struct {
         self.scroll_y.setExtents(viewport_height, self.scroll_y.content);
         self.scroll_left = self.scroll_x.offset;
         self.scroll_top = self.scroll_y.offset;
-        self.thumb_height = verticalThumbHeight(viewport_height, self.scroll_y.content);
+        self.thumb_height = verticalThumbHeight(viewport_height, self.scroll_y.content, self.round_thumb);
         self.thumb_width = horizontalThumbWidth(viewport_width, self.scroll_x.content);
         self.apply();
     }
@@ -465,14 +468,14 @@ pub const ScrollView = struct {
         self.content.setStyle(content_style) catch {};
         self.scroll_left = self.scroll_x.offset;
         self.scroll_top = self.scroll_y.offset;
-        self.thumb_height = verticalThumbHeight(self.viewport_height, height);
+        self.thumb_height = verticalThumbHeight(self.viewport_height, height, self.round_thumb);
         self.thumb_width = horizontalThumbWidth(self.viewport_width, content_width);
         self.apply();
     }
 
     pub fn verticalThumbTop(self: *const ScrollView) usize {
         const travel = self.viewport_height -| self.thumb_height;
-        return if (self.maxScroll() == 0) 0 else self.scroll_top * travel / self.maxScroll();
+        return if (self.maxScroll() == 0) 0 else (self.scroll_top * travel + (if (self.round_thumb) self.maxScroll() / 2 else 0)) / self.maxScroll();
     }
 
     /// Positions the thumb from a pointer row relative to the start of the track.
@@ -481,7 +484,10 @@ pub const ScrollView = struct {
         const travel = self.viewport_height -| self.thumb_height;
         if (travel == 0) return;
         const top = @min(row -| grab, travel);
-        if (top != self.verticalThumbTop()) _ = self.scrollTo(@divTrunc(top * self.maxScroll() + travel - 1, travel));
+        if (top != self.verticalThumbTop()) {
+            const bias = if (self.round_thumb) self.maxScroll() / 2 else 0;
+            _ = self.scrollTo(((top * self.maxScroll() -| bias) + travel - 1) / travel);
+        }
     }
 
     fn apply(self: *ScrollView) void {
@@ -536,9 +542,9 @@ pub const ScrollView = struct {
     }
 };
 
-fn verticalThumbHeight(viewport_height: usize, content_height: usize) usize {
+fn verticalThumbHeight(viewport_height: usize, content_height: usize, round_thumb: bool) usize {
     if (content_height <= viewport_height or viewport_height == 0) return 1;
-    return @max(@as(usize, 1), (viewport_height * viewport_height) / content_height);
+    return @max(@as(usize, 1), (viewport_height * viewport_height + (if (round_thumb) content_height / 2 else 0)) / content_height);
 }
 
 fn horizontalThumbWidth(viewport_width: usize, content_width: usize) usize {

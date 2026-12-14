@@ -5,6 +5,8 @@ const std = @import("std");
 const cell = @import("../render/cell.zig");
 const input = @import("../dom/event.zig");
 
+pub const DragImage = struct { image: *const cell.CellGrid, x: usize, y: usize };
+
 pub const Kind = enum { dragstart, drag, dragenter, dragover, dragleave, drop, dragend };
 pub const Effect = enum { none, move, copy };
 
@@ -163,6 +165,13 @@ pub fn DragSession(comptime Source: type, comptime Target: type, comptime Payloa
                     self.position.y -| image_rows;
             }
             return .{ .x = x, .y = y };
+        }
+
+        pub fn dragImage(self: *const Self, cols: usize, rows: usize, preserve_pointer_row: bool) ?DragImage {
+            if (!self.active) return null;
+            const image = if (self.data_transfer.image) |*image| image else return null;
+            const origin = self.dragImageOrigin(cols, rows, image.cols, image.rows, preserve_pointer_row);
+            return .{ .image = image, .x = origin.x, .y = origin.y };
         }
 
         pub fn paintImage(self: *const Self, grid: *cell.CellGrid, preserve_pointer_row: bool) !void {

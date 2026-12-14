@@ -196,8 +196,7 @@ pub const SearchView = struct {
     activity_service: ?*ActivityService = null,
     activity_listener: ?usize = null,
     badge_buf: [32]u8 = undefined,
-    /// The result body is a DOM subtree painted into this per-view surface;
-    /// the host grid is only the blit target.
+    /// The result body is a DOM subtree in the shared document.
     body: ViewBody = .{},
     list_scroll_view: ui.ScrollView = undefined,
 
@@ -1215,7 +1214,7 @@ pub const SearchView = struct {
         try self.widget.render(parent, rect.x.snap() -| origin.x.snap(), rect.y.snap() + self.header_rows -| origin.y.snap(), rect.w.snap(), rect.h.snap() -| self.header_rows);
     }
 
-    pub fn render(self: *SearchView, parent: *ui.Node, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
+    pub fn render(self: *SearchView, parent: *ui.Node, grid: ?*ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
         self.last_rect = rect;
         self.open_in_editor_rect = .{};
         const x = rect.x.snap();
@@ -1389,20 +1388,7 @@ pub const SearchView = struct {
 
         try self.body.paint(grid);
 
-        // Sticky rows can be drawn by the DOM above the scrolling content; the
-        // Search view has none, and its guides are the only cell-border
-        // exception. The cell-border protocol stays cell-based (see the
-        // migration plan), so guide segments are added after the DOM blit.
-        if (native_center) {
-            var visible: usize = 0;
-            while (visible < rows) : (visible += 1) {
-                const index = self.scroll + visible;
-                if (index >= self.rows.items.len) break;
-                self.paintIndentGuideBorders(grid, x, y + top + visible, row_width, index, show_inactive, active_guide);
-            }
-        }
-
-        try parent.ownerDocument().defaultView().?.paintElementInto(self.widget.element.?, grid);
+        if (grid) |target| try parent.ownerDocument().defaultView().?.paintElementInto(self.widget.element.?, target) else try parent.ownerDocument().defaultView().?.ensureLayout();
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };
@@ -1433,33 +1419,6 @@ pub const SearchView = struct {
         return .{ .depth = depth, .first = parent + 1, .end = end };
     }
 
-    fn paintIndentGuideBorders(
-        self: *const SearchView,
-        grid: *ui.CellGrid,
-        x: usize,
-        y: usize,
-        width: usize,
-        index: usize,
-        show_inactive: bool,
-        active: ?ActiveGuide,
-    ) void {
-        for (0..self.depths.items[index]) |level| {
-            // The guide belongs to the ancestor's twistie column.
-            const col = results_view.indentCells(level);
-            if (col >= width) break;
-            const is_active = if (active) |guide|
-                guide.depth == level and index >= guide.first and index < guide.end
-            else
-                false;
-            if (!show_inactive and !is_active) continue;
-            const stroke = if (is_active)
-                self.color("tree.indentGuidesStroke", .{ .r = 88, .g = 88, .b = 88 })
-            else
-                self.color("tree.inactiveIndentGuidesStroke", .{ .r = 57, .g = 57, .b = 57 });
-            grid.addBorder(x + col, y, ui.cell_border.Segment.vertical, .{ .width = 16, .color = .{ .rgb = stroke } });
-        }
-    }
-
     fn appendIndentGuidesDom(
         self: *const SearchView,
         doc: *ui.Document,
@@ -1468,6 +1427,7 @@ pub const SearchView = struct {
         width: usize,
         show_inactive: bool,
         active: ?ActiveGuide,
+        native_center: bool,
     ) !void {
         for (0..self.depths.items[index]) |level| {
             const col = results_view.indentCells(level);
@@ -1481,7 +1441,17 @@ pub const SearchView = struct {
                 self.color("tree.indentGuidesStroke", .{ .r = 88, .g = 88, .b = 88 })
             else
                 self.color("tree.inactiveIndentGuidesStroke", .{ .r = 57, .g = 57, .b = 57 });
-            _ = try appendCellText(doc, row_node, col, 0, 1, "│", .{ .fg = stroke });
+            if (native_center) {
+                const line = try row_node.appendChild(try doc.createElement(.div));
+                try line.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(col) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                });
+                try line.setDecoration(.{ .stroke = .{ .mask = ui.cell_border.Segment.vertical, .color = stroke } });
+            } else _ = try appendCellText(doc, row_node, col, 0, 1, "│", .{ .fg = stroke });
         }
     }
 
@@ -1637,9 +1607,7 @@ pub const SearchView = struct {
             },
         }
 
-        if (!native_center) {
-            try self.appendIndentGuidesDom(doc, row_node, index, width, show_inactive, active);
-        }
+        try self.appendIndentGuidesDom(doc, row_node, index, width, show_inactive, active, native_center);
     }
 
     pub fn openInEditor(self: *SearchView) !void {

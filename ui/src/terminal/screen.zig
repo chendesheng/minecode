@@ -19,14 +19,16 @@ pub fn showCursor(out: *std.Io.Writer) !void {
     try out.writeAll("\x1b[?25h");
 }
 
-/// Zero-based cell of the hardware bar cursor for a focused text control.
+/// Hardware caret in zero-based cells. Text inputs use a blinking bar.
 pub const TextCursor = struct {
     row: usize,
     col: usize,
+    shape: CursorShape = .bar,
+    blinking: bool = true,
 
     pub fn show(self: TextCursor, out: *std.Io.Writer) !void {
         try moveCursor(out, self.row + 1, self.col + 1);
-        try setCursorStyle(out, .bar, true);
+        try setCursorStyle(out, self.shape, self.blinking);
         try showCursor(out);
     }
 };

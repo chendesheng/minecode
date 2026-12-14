@@ -600,7 +600,7 @@ pub const ExtensionsListView = struct {
         self.search_button = button;
     }
 
-    pub fn renderSearch(self: *ExtensionsListView, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    pub fn renderSearch(self: *ExtensionsListView, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const palette = list_renderer.colors(self.theme());
         try self.renderInput(grid, width, palette);
@@ -849,7 +849,7 @@ pub const ExtensionsListView = struct {
     // Rendering
     // ------------------------------------------------------------------
 
-    pub fn render(self: *ExtensionsListView, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+    pub fn render(self: *ExtensionsListView, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         _ = focused;
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -890,7 +890,7 @@ pub const ExtensionsListView = struct {
 
     /// The no-results message is body text like a row, so it is built on the
     /// DOM body surface instead of painting the grid directly.
-    fn renderEmptyMessage(self: *ExtensionsListView, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize, message: []const u8, palette: list_renderer.Colors) !void {
+    fn renderEmptyMessage(self: *ExtensionsListView, grid: ?*ui.CellGrid, x: usize, y: usize, width: usize, height: usize, message: []const u8, palette: list_renderer.Colors) !void {
         const root = try self.empty_body.update(x, y, width, height, palette.background);
         const doc = root.ownerDocument();
         const span = try doc.createElement(.span);
@@ -916,7 +916,7 @@ pub const ExtensionsListView = struct {
     /// (icon container, details column, header, description and footer).
     fn renderDomList(
         self: *ExtensionsListView,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -1396,7 +1396,7 @@ pub const ExtensionsListView = struct {
         return if (self.theme()) |palette| palette.icon(value) else value.fallback;
     }
 
-    fn renderInput(self: *ExtensionsListView, grid: *ui.CellGrid, width: usize, palette: list_renderer.Colors) !void {
+    fn renderInput(self: *ExtensionsListView, grid: ?*ui.CellGrid, width: usize, palette: list_renderer.Colors) !void {
         if (width == 0) return;
         const root = self.search_element orelse return;
         const doc = root.ownerDocument();
@@ -1443,7 +1443,7 @@ pub const ExtensionsListView = struct {
             const suggestion_text = std.fmt.bufPrint(&suggestion_buf, " {s} ", .{self.iconText(suggestion_icon)}) catch " ≡ ";
             try button.setTextContent(suggestion_text);
         } else try button.setStyle(.{ .display = .none });
-        if (doc.defaultView()) |window| try window.paintElementInto(root, grid);
+        if (doc.defaultView()) |window| if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
     }
 
     fn delegateHeight(_: *anyopaque, _: list_mod.Element) f64 {

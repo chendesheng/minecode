@@ -186,9 +186,11 @@ Rules:
   | Base tree `tree.css` | `0x01d0` | flex tree row, twistie and contents clipping; descendant selectors, ::before codicons, pixel indentation and overlay z-index are omitted. Registered by the Explorer surface |
   | Quick input `quickInput.css` | `0x01e0` | Flex rows with checkboxes, theme or file icons, labels, descriptions, keybindings, separators and actions. The count badge, OK button and description hover use single-row labels. Cell geometry and text ellipsis replace pixel sizing. Opacity, corner radii and selectors are omitted. Registered by the quick pick surface |
   | Settings `settingsEditor2.css` | `0x01f0` | Centered search action icons, the underlined Clear Filters link, row backgrounds, group titles, setting names, descriptions and the current-scope modified border. The row container uses the UI hover style for its descendant chain. The Settings pane registers the sheet on its own surface and measures wrapped text in cells. |
-  | Workbench `modalEditorPart.css` | `0x0200` | One-row header, clipped bold title and actions. Cell shading and paint order replace the translucent backdrop, selector rules, shadow, radii, transitions and browser stacking. |
+  | Workbench `modalEditorPart.css` | `0x0200` | One-row header, clipped bold title and actions. The full-window modal block stacks at 2540 and uses cell dimming for the translucent background. Shadows, radii and transitions are omitted. |
   | Diff editor `components/accessibleDiffViewer.css` | `0x0210` | Review rows, summary, line numbers, change markers and close action. Positioned cell rows replace the CSS table. The terminal omits browser text selection, shadows, icon font metrics and selectors. |
   | Suggest `contrib/suggest/browser/media/suggest.css` | `0x0220`–`0x024a` | List rows, label matches, inline details, hover chevron, status actions and details overlay. Explicit classes replace selectors and pseudo-elements. Pixel padding maps to cells. Sub-cell borders, opacity, shadows and radii are omitted. |
+  | Workbench `paneviewlet.css` | `0x0250`–`0x0256` | Pane headers, twisties, title and actions. One-row flex layout uses terminal cell widths. |
+  | Workbench `editordroptarget.css` | `0x0260` | The viewport drop preview and drag image share z-index 10000. Cell geometry replaces percentage sizing, transitions and opacity. |
 
   | `placeholderText.css` | `0x0250` | Empty editor overlay with one line of text. |
   | `middleScroll.css` | `0x0251` | One-cell scroll origin. |

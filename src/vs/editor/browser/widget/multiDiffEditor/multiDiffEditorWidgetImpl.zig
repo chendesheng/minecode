@@ -1046,7 +1046,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         if (!binding.rendered_viewport.contains(absolute) or binding.headerRange().contains(absolute)) return null;
         return .{ .row = absolute - binding.rendered_viewport.start, .col = cell.col + self.config.variant.horizontalInsets.left };
     }
-    pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
+    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
         self.origin_x = x;
         self.origin_y = y;
         if (width == 0 or height == 0) return;
@@ -1074,7 +1074,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
             } else {
                 try self.paintScrollbarDom(root, self.scroll_view.width, height);
             }
-            try self.background.paint(&frame.next);
+            try self.background.paint(if (frame) |target| &target.next else null);
         }
         if (self.manager.items.len == 0) return;
         for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(frame, x, y);

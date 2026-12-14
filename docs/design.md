@@ -158,6 +158,29 @@ window and terminal loop stay in `src/tui/`. The split is tracked in the
 [Workbench port audit](workbench-audit.md), the terminal-side substitutions in
 [Terminal UI](terminal-ui.md), and the view ledger in [View audit](view-audit.md).
 
+As in VS Code's `Workbench.renderWorkbench`, workbench parts attach elements
+to one document. The host updates the mounted views and calls
+`ui.Window.render` once. Layout, stacking, clipping, hit testing and terminal
+output belong to `ui/`. The sidebar and panel create
+their title areas before their content, following `Part.create`. They share
+`CompositePart.showComposite` and `hideActiveComposite` in `PaneCompositePart`,
+detaching inactive content and reattaching the same element on return.
+
+The activity bar registers DOM buttons for view containers and overflow.
+The sidebar reuses those listeners in the horizontal composite bar. The
+registered pane composite service opens the selected view. Sidebar title
+buttons own their command and hover state. The title bar
+and activity bar share `GlobalActivityActionViewItem` for Manage, with the
+menu anchored to the invoking element. The menu offers the two locally
+registered settings actions. Status bar labels handle click, Enter and Space.
+The part owns hover, focus and the context menu. Its navigation commands
+continue through the shared keybinding service. A status input uses the
+listeners on its own `InputBox`.
+
+Terminals supply key-down only, so actions that use key-up upstream activate
+on key-down here. Tab dragging, sashes, sidebar view bodies, panel input
+and some editor routing still use native adapters.
+
 ## Performance
 
 The TUI targets a reasonable default **Debug** build; no ReleaseFast step is
@@ -1515,8 +1538,8 @@ remains separate from the service's optional delegate.
   `ui.ScrollView.optimalWidth`, so the widest visible label is not clipped when
   the tree overflows.
   The Explorer body now builds visible rows as `ui` DOM elements under a
-  `ui.ScrollView` through the `DomRenderer` template contract and blits that
-  surface into the frame grid; row structure and clipping come from the ported
+  `ui.ScrollView` through the `DomRenderer` template contract. Row structure
+  and clipping come from the ported
   `explorerviewlet_css.zig` sheet. Overflowing names display an ellipsis
   without changing the fixed indentation or icon columns. Extensions uses
   the same template contract with retained row/template pooling; SCM changes
@@ -3792,8 +3815,9 @@ a palette item.
   (active pane, page position, size constraints). Each group has a tab row.
   The host supplies an explicit editor view factory; the editor and diff panes
   depend on the view contract rather than importing `src/tui`.
-  `src/tui/workbench.zig` composites the panes into one frame and writes it to the terminal. Cell-edge borders draw the editor
-  frame and the draggable sashes without consuming rows or columns.
+  The editor part mounts its panes and split dividers in the shared document.
+  The UI painter draws cell-edge outlines and sashes without consuming rows
+  or columns on terminals with border support.
   Drag selected tabs or the empty background of a tab strip
   to reorder tabs, move or copy editors, split panes, or move, copy or merge
   editor groups. The destination tint and floating drag image work in ordinary
@@ -3983,8 +4007,8 @@ a palette item.
   decoration, flushed, line, scroll, token, zone, theme and focus events across
   them, drives the `prepareRender` → `viewLines.renderText` → part-render
   pipeline, and tracks focus. DOM/edit-context/animation-frame plumbing is
-  absent (documented in the file header); the TUI compositor paints the parts'
-  structured data.
+  adapted at the terminal boundary. The standalone editor view updates
+  retained DOM nodes from the parts' structured data.
 
 ### File system
 

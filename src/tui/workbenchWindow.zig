@@ -5,8 +5,8 @@
 //! docs/workbench-audit.md. Terminal input/rendering live in workbench.zig.
 //!
 //! Every group gets a tab row and an editor pane, groups are arranged in an
-//! oriented split tree, and src/tui/workbench.zig composites visible panes into
-//! one frame before encoding the ANSI diff. Each
+//! oriented split tree under the window document. The UI library owns
+//! layout-box painting, native overlays and ANSI output. Each
 //! tab owns a persistent `View`, so switching tabs or groups keeps scroll
 //! position and decorations. The port keeps Grid's branch-demotion behavior
 //! when a group empties, its sash resize, and tab drag/drop into a group,
@@ -285,7 +285,6 @@ const text_files = @import("../vs/workbench/services/textfile/common/textFileSer
 
 const context_menus = @import("../vs/platform/contextview/browser/contextMenuService.zig");
 const Menu = context_menus.Menu;
-const MenuAnchor = context_menus.Anchor;
 
 pub const IWorkbenchOptions = workbench_core.IWorkbenchOptions;
 
@@ -371,7 +370,6 @@ pub const TerminalWorkbench = struct {
 
     service: *editor_groups.EditorGroupsService,
     part: *editor_part.EditorPart(GroupPane),
-    frame: *ui.Frame,
     ui_window: *ui.Window,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
@@ -391,6 +389,7 @@ pub const TerminalWorkbench = struct {
     search_window: search_view_mod.SearchWindow,
     layout: *Layout,
     titlebar_part: TitlebarPart,
+    manage_action: @import("../vs/workbench/browser/parts/globalCompositeBar.zig").GlobalActivityActionViewItem,
     activity_bar_part: ActivityBarPart,
     sidebar_part: SidebarPart,
     panel_part: PanelPart,
@@ -416,7 +415,6 @@ pub const TerminalWorkbench = struct {
     /// composited renderer writes it; pane surfaces resolve shapes but never
     /// emit them.
     pointer: ui.Pointer = .default,
-    pointer_state: ui.pointer.State = .{},
     pointer_shapes: bool = false,
     multi_diff_sources: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").MultiDiffSourceResolverService,
     multi_diff_sources_api: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").IMultiDiffSourceResolverService,
@@ -454,7 +452,6 @@ pub const TerminalWorkbench = struct {
     history: HistoryService,
     files_configuration: @import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
     view_state_storage: ?view_container_model_mod.ViewDescriptorsState = null,
-    sidebar_action_anchor: ?MenuAnchor = null,
     commands: CommandRegistry,
     /// Editor-owned default keybindings (core commands, contribution
     /// shortcuts and clip chords). The editor host resolves them after focused
@@ -696,7 +693,6 @@ pub const TerminalWorkbench = struct {
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.view_state_storage = null;
-        self.sidebar_action_anchor = null;
         self.hovered_title_action_pane = null;
         self.hovered_title_toolbar_id = null;
         self.code_lens_cache = null;
@@ -739,7 +735,6 @@ pub const TerminalWorkbench = struct {
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
         self.pointer = .default;
-        self.pointer_state = .{};
         self.pointer_shapes = false;
         self.focus = .editor;
         self.list_search = .{};
@@ -812,6 +807,7 @@ pub const TerminalWorkbench = struct {
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
+        self.manage_action = .{ .allocator = allocator, .commands = &self.commands, .menus = self.context_menu_api };
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
@@ -1023,7 +1019,6 @@ pub const TerminalWorkbench = struct {
         self.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../vs/workbench/browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
         try self.part.base.register(self.layout.interface());
-        self.frame = surface.frame();
         self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
             .context = self,
             .get_extension = untitledExtensionForResource,
@@ -1688,16 +1683,8 @@ pub const TerminalWorkbench = struct {
             .menus = &self.menu_service,
             .context_keys = &self.core.context_keys,
             .commands = &self.commands,
-            .host = .{
-                .context = self,
-                .anchor = struct {
-                    fn run(context: *anyopaque, id: []const u8) MenuAnchor {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return host.sidebarMenuAnchor(id);
-                    }
-                }.run,
-            },
         };
+        self.sidebar_part.view_menus = &self.sidebar_menus;
         _ = try self.services.set(sidebar_part_mod.sidebar_view_menus_id, &self.sidebar_menus);
         self.list_api = self.lists.interface();
         _ = try self.services.set(@import("../vs/platform/list/browser/listService.zig").list_service_id, &self.list_api);
@@ -1713,6 +1700,12 @@ pub const TerminalWorkbench = struct {
         };
         self.pane_composite_api = self.pane_composite_service.interface();
         _ = try self.services.set(@import("../vs/workbench/services/panecomposite/browser/panecomposite.zig").pane_composite_part_service_id, &self.pane_composite_api);
+        self.sidebar_part.layout_service_api = self.layout_api;
+        self.activity_bar_part.panes = self.pane_composite_api;
+        self.activity_bar_part.manage = self.manage_action;
+        self.activity_bar_part.manage.?.in_activity_bar = true;
+        self.statusbar.main_part.menus = self.context_menu_api;
+        self.statusbar.main_part.toggle_bar = .{ .layout_service = self.layout_api, .configuration_service = self.configuration_api };
         self.layout.pane_composite_service = self.pane_composite_api;
         self.layout.view_descriptor_service = &self.view_descriptor_service;
         self.window_views.attach(self.pane_composite_api, self.layout_api);
@@ -1918,6 +1911,7 @@ pub const TerminalWorkbench = struct {
         };
         errdefer self.core.deinit();
         self.titlebar_part = TitlebarPart.init(self.allocator);
+        self.titlebar_part.manage = &self.manage_action;
         errdefer self.titlebar_part.base.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
         errdefer self.activity_bar_part.deinit();
@@ -2207,7 +2201,6 @@ pub const TerminalWorkbench = struct {
 
     fn initQuickAccess(self: *TerminalWorkbench) !void {
         self.view_state_storage = null;
-        self.sidebar_action_anchor = null;
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
         self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
@@ -2743,22 +2736,6 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
-    fn sidebarMenuAnchor(self: *TerminalWorkbench, id: []const u8) MenuAnchor {
-        if (self.sidebar_action_anchor) |anchor| return anchor;
-        if (self.activeSidebarViewContainer()) |container| {
-            if (container.titleActionRect(id)) |rect| return .{ .x = rect.x.snap(), .y = rect.bottom().snap() };
-        }
-        const rect = self.geometry().sidebarRect();
-        return .{ .x = rect.right().snap() -| 1, .y = rect.y.snap() + 1 };
-    }
-
-    pub fn runSidebarTitleAction(self: *TerminalWorkbench, id: []const u8, event: ?*const ui.MouseEvent) void {
-        const previous = self.sidebar_action_anchor;
-        defer self.sidebar_action_anchor = previous;
-        self.sidebar_action_anchor = if (event) |e| MenuAnchor.mouse(e) else null;
-        self.commands.execute(id) catch {};
-    }
-
     pub fn activeActivity(self: *const TerminalWorkbench) usize {
         return self.activity_bar_part.activeIndex() orelse 0;
     }
@@ -3175,8 +3152,6 @@ pub const TerminalWorkbench = struct {
         _ = try self.activity_bar_part.setActive(id);
         if (!std.mem.eql(u8, id, "search")) if (self.search_window.view) |view| {
             view.blur();
-            view.widget.detach();
-            view.body.deinit();
         };
         _ = try self.sidebar_part.openPaneComposite(id);
         try self.setSidebarVisible(true);
@@ -3185,7 +3160,7 @@ pub const TerminalWorkbench = struct {
         if (std.mem.eql(u8, id, "search")) {
             if (self.search_window.view) |view| {
                 const content = sidebar_part_mod.contentRect(&self.sidebar_part, self.geometry().sidebarRect());
-                try view.mount(self.layout.getContainer(.sidebar).?, content, false);
+                try view.mount(self.sidebar_part.pane.activeContainer() orelse return error.ViewNotMounted, content, false);
             }
         }
         if (focus) {
@@ -4818,13 +4793,12 @@ pub const TerminalWorkbench = struct {
 
     fn scmChangesRenderBody(
         context: *anyopaque,
-        grid: *ui.CellGrid,
         rect: ui.Rect,
         focused: bool,
     ) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.changes orelse return;
-        try view.render(grid, rect, focused, .{
+        try view.render(null, rect, focused, .{
             .show_header = false,
             .cell_borders = self.part.cell_borders,
             .border_capabilities = self.part.cell_border_capabilities,
@@ -4856,13 +4830,12 @@ pub const TerminalWorkbench = struct {
 
     fn scmHistoryRenderBody(
         context: *anyopaque,
-        grid: *ui.CellGrid,
         rect: ui.Rect,
         focused: bool,
     ) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.history orelse return;
-        try view.renderWithBorderCapabilities(grid, rect, focused, if (self.part.cell_borders) self.part.cell_border_capabilities else .{});
+        try view.renderWithBorderCapabilities(null, rect, focused, if (self.part.cell_borders) self.part.cell_border_capabilities else .{});
     }
 
     fn scmHistoryHandleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
@@ -6150,16 +6123,10 @@ pub const TerminalWorkbench = struct {
         for (self.panel_part.title_action_nodes.items) |action| try hint_overlay.appendClickHint(targets, allocator, action.node.boundingRect());
         for (self.sidebar_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
         for (self.sidebar_part.bar_nodes.items) |button| try hint_overlay.appendClickHint(targets, allocator, button.node.boundingRect());
-        const bar = self.statusbar.main_part;
-        const bar_rect = bar.rect;
-        for (bar.nodes.items) |entry| {
-            if (entry.hit_width == 0) continue;
-            try hint_overlay.appendClickHint(targets, allocator, ui.Rect.fromFloats(
-                @floatFromInt(bar_rect.x.snap() + entry.hit_x),
-                @floatFromInt(bar_rect.y.snap()),
-                @floatFromInt(entry.hit_width),
-                1,
-            ));
+        for (self.statusbar.main_part.nodes.items) |entry| {
+            const group = entry.container_node.parent orelse continue;
+            const visible = ui.style.Rect.intersect(entry.label_node.boundingRect(), group.boundingRect());
+            if (visible.w.snap() != 0) try hint_overlay.appendClickHint(targets, allocator, visible);
         }
     }
 
@@ -6194,15 +6161,20 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    /// Dispatches keys to a focused DOM node outside the main workbench
-    /// container. The hint overlay is such a node; this keeps keyboard
-    /// ownership in the DOM instead of adding feature-specific key routing.
+    /// Dispatch keys to the overlay or focused DOM controls. Parts still
+    /// using native keyboard adapters receive the event further down the loop.
     pub fn dispatchFocusedDomKey(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
         const doc = self.ui_window.document();
         const focused = doc.focusedElement() orelse return false;
-        var current: ?*ui.Node = focused;
-        while (current) |node| : (current = node.parent) {
-            if (node == self.layout.main_container) return false;
+        if (self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
+            const activity = self.activity_bar_part.dom_root;
+            const status = self.statusbar.main_part;
+            const horizontal = self.sidebar_part.bar_element;
+            const in_activity_bar = (activity != null and activity.?.contains(focused)) or
+                (horizontal != null and horizontal.?.contains(focused));
+            const in_status_bar = self.focus == .statusbar and status.activeInput() == null and
+                status.element != null and status.element.?.contains(focused);
+            if (!in_activity_bar and !in_status_bar and self.titlebar_part.action != focused) return false;
         }
         doc.dispatchEvent(event);
         return event.default_prevented or event.propagation_stopped;
@@ -6226,6 +6198,10 @@ pub const TerminalWorkbench = struct {
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         if (focus != .sidebar and self.list_search.active) stopListSearch(self, false);
+        const document = self.ui_window.document();
+        if (self.activity_bar_part.dom_root) |root| {
+            if (root.contains(document.focusedElement())) document.blur();
+        }
         if (self.focus != focus) {
             // Moving to a native part takes focus out of the previous DOM subtree.
             const previous = self.layout.getContainer(switch (self.focus) {
@@ -6352,6 +6328,9 @@ pub const TerminalWorkbench = struct {
 
     fn focusedLayoutPart(context: *anyopaque) layout_service_mod.Parts {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (self.activity_bar_part.dom_root) |root| {
+            if (root.contains(self.ui_window.document().focusedElement())) return .activitybar;
+        }
         return switch (self.focus) {
             .sidebar => .sidebar,
             .terminal, .problems, .bulk_edit, .output, .repl, .panel => .panel,
@@ -6363,6 +6342,7 @@ pub const TerminalWorkbench = struct {
     fn focusLayoutPart(context: *anyopaque, part: layout_service_mod.Parts) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         switch (part) {
+            .activitybar => if (!self.activity_bar_part.focus()) self.focusEditor(),
             .sidebar => if (self.geometry().sidebarShown()) self.focusSidebar() else self.focusEditor(),
             .panel => {
                 if (self.problemsVisible()) {
@@ -6558,7 +6538,7 @@ pub const TerminalWorkbench = struct {
     /// the next frame re-emits the requested one. The native window calls this
     /// when it hands the terminal back to the shell.
     pub fn resetPointerShape(self: *TerminalWorkbench, writer: *std.Io.Writer) !void {
-        try self.pointer_state.reset(writer);
+        try self.ui_window.resetPointer(writer);
     }
 };
 
@@ -6567,10 +6547,10 @@ fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
     if (self.sidebar) |sidebar| try sidebar.mount(parent);
 }
 
-fn explorerPaneRenderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+fn explorerPaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const sidebar = self.sidebar orelse return;
-    try sidebar.render(grid, rect, focused, .{
+    try sidebar.render(null, rect, focused, .{
         .show_header = false,
         .cell_borders = self.part.cell_borders,
     });
@@ -6607,7 +6587,7 @@ fn explorerPaneHandleMouse(context: *anyopaque, event: *const ui.MouseEvent, rec
 
 fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.runSidebarTitleAction(id, null);
+    self.sidebar_menus.runTitleAction(id, null);
 }
 
 fn explorerPaneTitleActions(_: *anyopaque) []const views_mod.TitleAction {
@@ -6619,9 +6599,9 @@ fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
     if (self.outline_view) |view| try view.body.mount(parent);
 }
 
-fn outlinePaneRenderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| try view.render(grid, rect, focused);
+    if (self.outline_view) |view| try view.render(null, rect, focused);
 }
 
 fn outlinePaneHandleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
@@ -6903,6 +6883,13 @@ fn statusFocusEditor(context: *anyopaque) void {
 
 fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.StatusbarCommand) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    runStatusbarCommand(self, command) catch |err| {
+        if (self.activeTab()) |tab| tab.editor.setMessage("status bar: {s}", .{@errorName(err)});
+        return err;
+    };
+}
+
+fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.StatusbarCommand) !void {
     if (statusbar_types.isTooltipCommand(command)) return;
     if (command.json_arguments) |arguments| {
         const host = self.providerCommandHost();

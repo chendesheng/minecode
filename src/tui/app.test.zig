@@ -506,7 +506,7 @@ test "app: Helix and Vim modal runtimes disable each other" {
     try std.testing.expect(part.model.findEntry("helix.pending") == null);
     try std.testing.expectEqualStrings("Ln 1, Col 1", part.model.findByHandle(handle).?.item.text());
     try terminal_workbench.renderFrame(workbench, &out.writer);
-    try std.testing.expect(workbench.frame.prev.text_cursor == null);
+    try std.testing.expect(workbench.ui_window.grid().text_cursor == null);
 }
 
 test "app: shutdown writes the current editor groups before didShutdown" {

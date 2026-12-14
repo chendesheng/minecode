@@ -175,6 +175,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 view.deinit();
                 self.allocator.destroy(view);
             }
+            self.modal.detach();
             self.group_views.deinit(self.allocator);
             grid.deinitRoot(*GroupView, self.allocator, self.root);
             self.allocator.destroy(self);
@@ -291,6 +292,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (self.modal.view) |view| return view;
             const group = try self.service.createModalGroup();
             errdefer self.service.removeGroup(group) catch {};
+            errdefer self.modal.detach();
             const view = try self.createView(group);
             self.modal.view = view;
             self.modal.layout();
@@ -553,6 +555,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn removeView(self: *Self, view: *GroupView) bool {
             if (self.group_views.items.len <= 1) return false;
             self.active_sash = null;
+            // Keep the group's DOM alive through view.deinit after detaching.
+            const block = if (self.modal.view == view) self.modal.backdrop else null;
+            if (block) |node| _ = node.retain();
+            defer if (block) |node| node.release();
             if (self.modal.view == view) {
                 self.modal.detach();
             } else if (!grid.removeRoot(*GroupView, self.allocator, &self.root, view)) return false;
@@ -781,12 +787,52 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn layoutEditorArea(self: *Self, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
             for (self.group_views.items) |pane| {
                 if (self.modal.view == pane) {
-                    try pane.layoutEditorArea(self.modal.parent.?, .{}, true, false, colors, shortcuts);
+                    try pane.layoutEditorArea((try self.modal.createContainer()).?, .{}, true, false, colors, shortcuts);
                     continue;
                 }
                 const visible = self.maximized_group == null or self.maximized_group == pane;
                 try pane.layoutEditorArea(self.grid_element.?, self.base.bounds.?, visible, show_tips, colors, shortcuts);
             }
+        }
+
+        const OutlineColors = struct { border: ui.Color, background: ui.Color, hover: ui.Color, collapsed_sash: ?ui.Rect = null };
+
+        /// editorBorder.css frames the editor area once. The split tree
+        /// supplies each sash inside that outline in parent-first order.
+        pub fn renderOutline(self: *Self, hovered: ?*LayoutNode, colors: OutlineColors) !void {
+            try self.base.beginDecorations();
+            defer self.base.endDecorations();
+            if (self.cell_borders or self.glyphFrame()) try self.base.decorate(self.viewport, .{ .outline = .{
+                .color = colors.border,
+                .background = colors.background,
+                .centered = true,
+            } });
+            if (self.maximized_group == null) try self.renderDividers(self.root, hovered, colors);
+            if (colors.collapsed_sash) |sash| try self.base.decorate(sash, .{ .highlight_background = colors.hover });
+        }
+
+        fn renderDividers(self: *Self, node: *LayoutNode, hovered_node: ?*LayoutNode, colors: OutlineColors) !void {
+            const split = switch (node.kind) {
+                .leaf => return,
+                .split => |split| split,
+            };
+            const horizontal = split.direction == .horizontal;
+            const pos = if (horizontal) split.first.rect.floatRight() else split.first.rect.floatBottom();
+            const bounds = node.rect;
+            if ((self.cell_borders or self.gap(split.direction, bounds) != 0) and pos > (if (horizontal) bounds.floatX() else bounds.floatY()) and pos < (if (horizontal) bounds.floatRight() else bounds.floatBottom())) {
+                const hovered = hovered_node == node;
+                const active = self.active_sash == node or hovered;
+                const rect = if (horizontal) ui.Rect.fromFloats(pos, bounds.floatY(), 1, bounds.floatH()) else ui.Rect.fromFloats(bounds.floatX(), pos, bounds.floatW(), 1);
+                try self.base.decorate(rect, .{ .rule = .{
+                    .edge = if (horizontal) .left else .top,
+                    .shared = true,
+                    .highlighted = active,
+                    .color = if (active) colors.hover else colors.border,
+                    .background = colors.background,
+                } });
+            }
+            try self.renderDividers(split.first, hovered_node, colors);
+            try self.renderDividers(split.second, hovered_node, colors);
         }
 
         pub fn setCellBorders(self: *Self, enabled: bool) void {
@@ -992,7 +1038,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
-            const container = if (self.service.modal_group == group) self.modal.parent else self.grid_element;
+            const container = if (self.service.modal_group == group) try self.modal.createContainer() else self.grid_element;
             if (@hasDecl(GroupView, "createContainer")) if (container) |parent| try view.createContainer(parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
             if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try view.attachTitleMenu(host);

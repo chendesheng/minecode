@@ -71,15 +71,14 @@ pub const SidebarPart = struct {
     /// The workbench's activity bar (upstream the side bar creates it). Used for
     /// the pinned/visible id fallbacks when the side bar does not host the
     /// composite bar.
-    activity_bar: ?*const activity_bar_mod.ActivityBarPart = null,
+    activity_bar: ?*activity_bar_mod.ActivityBarPart = null,
     /// One-row title chrome. `title` holds the title label and the actions,
     /// `bar` holds the top/bottom activity bar composite bar.
-    title_element: ?*ui.Node = null,
     title_nodes: std.array_list.Managed(TitleNode),
     bar_element: ?*ui.Node = null,
     bar_nodes: std.array_list.Managed(TitleNode),
-    hovered_action_id: ?[]const u8 = null,
-    hovered_composite_id: ?[]const u8 = null,
+    view_menus: ?*SidebarViewMenus = null,
+    layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     on_did_change: Emitter(void),
     /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
@@ -104,8 +103,11 @@ pub const SidebarPart = struct {
     pub const bar_height: usize = 1;
 
     pub fn init(allocator: Allocator, io: std.Io) SidebarPart {
+        var base = Part.init(allocator, .sidebar, SidebarPart);
+        base.create_title_area = createTitleArea;
+        base.create_content_area = createContentArea;
         return .{
-            .base = Part.init(allocator, .sidebar, SidebarPart),
+            .base = base,
             .io = io,
             .allocator = allocator,
             .pane = pane.PaneCompositePart.init(
@@ -118,6 +120,41 @@ pub const SidebarPart = struct {
             .bar_nodes = std.array_list.Managed(TitleNode).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
         };
+    }
+
+    fn onTitleMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(context.?));
+        if (event.button == .right) {
+            event.preventDefault();
+            const menus = self.view_menus orelse return;
+            const container = self.getViewPaneContainer(self.pane.active_id orelse return) orelse return;
+            menus.show(container, .container, null, .mouse(event)) catch {};
+        } else if (event.button == .left) {
+            event.preventDefault();
+            for (self.title_nodes.items) |entry| if (entry.node.contains(event.target)) return;
+            if (self.layout_service_api) |service| service.focusPart(.sidebar);
+        }
+    }
+
+    fn onActionClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(context.?));
+        const node = event.current_target orelse return;
+        const menus = self.view_menus orelse return;
+        menus.runTitleAction(node.getAttribute("data-command") orelse return, .rect(node.boundingRect(), false));
+    }
+
+    fn createTitleArea(base: *Part, parent: *ui.Node) !*ui.Node {
+        const self: *SidebarPart = @fieldParentPtr("base", base);
+        const doc = parent.ownerDocument();
+        _ = try doc.registerSheet(view_pane.css.sheet);
+        const node = try parent.appendChild(try doc.createElement(.div));
+        try node.addEventListener(.{ .context = self, .mouse_down = onTitleMouseDown });
+        return node.retain();
+    }
+
+    fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
+        const self: *SidebarPart = @fieldParentPtr("base", base);
+        return self.pane.createContentArea(parent);
     }
 
     pub fn registerViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) !void {
@@ -167,17 +204,16 @@ pub const SidebarPart = struct {
         return if (self.view_pane_containers.get(id)) |registration| registration.container else null;
     }
 
-    pub fn dropDestination(self: *const SidebarPart, sidebar_rect: ui.Rect, activity_rect: ui.Rect, x: usize, y: usize) ?DropDestination {
-        if (x >= activity_rect.x.snap() and x < activity_rect.right().snap()) if (self.activity_bar) |bar| {
-            if (activity_bar_mod.hitAt(bar, x, y, activity_rect)) |index| {
-                const activity = bar.activityAtVisibleIndex(index) orelse return null;
+    pub fn dropDestination(self: *const SidebarPart, sidebar_rect: ui.Rect, x: usize, y: usize) ?DropDestination {
+        if (self.activity_bar) |bar| {
+            if (activity_bar_mod.actionAt(bar, x, y)) |action| {
                 return .{
-                    .container = self.getViewPaneContainer(activity.id) orelse return null,
-                    .rect = ui.Rect.fromFloats(activity_rect.floatX(), @floatFromInt(y), activity_rect.floatW(), 1),
+                    .container = self.getViewPaneContainer(action.getAttribute("data-activity").?) orelse return null,
+                    .rect = action.boundingRect(),
                 };
             }
-        };
-        const hit = hitTest(self, sidebar_rect, x, y) orelse return null;
+        }
+        const hit = hitTest(self, x, y) orelse return null;
         if (hit != .composite) return null;
         return .{
             .container = self.getViewPaneContainer(hit.composite) orelse return null,
@@ -190,11 +226,11 @@ pub const SidebarPart = struct {
         var registrations = self.view_pane_containers.valueIterator();
         while (registrations.next()) |registration| registration.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
-        if (self.title_element) |node| {
+        if (self.base.title_area) |node| {
             node.remove();
             node.release();
         }
-        self.title_element = null;
+        self.base.title_area = null;
         self.title_nodes.deinit();
         if (self.bar_element) |node| {
             node.remove();
@@ -208,7 +244,7 @@ pub const SidebarPart = struct {
 
     /// Upstream the side bar owns its activity bar instance; the terminal
     /// workbench owns the rail and hands it over for the id fallbacks.
-    pub fn attachActivityBar(self: *SidebarPart, bar: *const activity_bar_mod.ActivityBarPart) void {
+    pub fn attachActivityBar(self: *SidebarPart, bar: *activity_bar_mod.ActivityBarPart) void {
         self.activity_bar = bar;
     }
 
@@ -543,12 +579,9 @@ fn sidebarColors(palette: ?*const theme_colors_mod.ThemeColors) struct {
     };
 }
 
-/// Paints the side bar title: the active viewlet's title label on the left and
-/// its actions on the right. The DOM row is rebuilt from the model on every
-/// render, like the panel title, so the surface keeps its frame diff.
+/// Updates the active viewlet title and actions in the retained title area.
 pub fn renderTitle(
     part: *SidebarPart,
-    grid: *ui.CellGrid,
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
 ) !void {
@@ -561,13 +594,11 @@ pub fn renderTitle(
     const parent = part.base.getContainer() orelse return;
     const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
-    if (part.title_element == null) _ = try doc.registerSheet(view_pane.css.sheet);
 
     var hasher = std.hash.Wyhash.init(0);
     hashRect(&hasher, x, y, width, height);
     hashPalette(&hasher, palette);
     hashText(&hasher, part.pane.title_label.title);
-    hashText(&hasher, part.hovered_action_id orelse "");
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
             hashText(&hasher, action.id);
@@ -585,7 +616,7 @@ pub fn renderTitle(
     }
     const signature = hasher.final();
     if (part.title_signature == signature) {
-        try window.paintElementInto(part.title_element.?, grid);
+        try window.ensureLayout();
         return;
     }
 
@@ -593,12 +624,7 @@ pub fn renderTitle(
     part.title_nodes.clearRetainingCapacity();
 
     const colors = sidebarColors(palette);
-    const root = part.title_element orelse blk: {
-        const node = try doc.createElement(.div);
-        _ = try parent.appendChild(node);
-        part.title_element = node.retain();
-        break :blk node;
-    };
+    const root = part.base.title_area orelse return;
     root.clearChildren();
     const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
@@ -633,9 +659,17 @@ pub fn renderTitle(
 
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
-            const hovered = part.hovered_action_id != null and
-                std.mem.eql(u8, part.hovered_action_id.?, action.id);
-            const button = try view_pane.titleActionButton(doc, action, palette, if (hovered) colors.hover_background else null);
+            const button = try view_pane.titleActionButton(doc, .button, action, palette, null);
+            try button.setTabIndex(-1);
+            try button.setAttribute("data-command", action.id);
+            try button.setAttribute("aria-label", action.label);
+            if (action.enabled) {
+                var style = button.style();
+                style.pointer = .pointer;
+                try button.setStyle(style);
+                try button.setHoverStyle(.{ .background = colors.hover_background });
+                try button.addEventListener(.{ .context = part, .click = SidebarPart.onActionClick });
+            }
             _ = try root.appendChild(button);
             try part.title_nodes.append(.{ .id = action.id, .node = button });
         }
@@ -645,7 +679,7 @@ pub fn renderTitle(
     try inset.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
     _ = try root.appendChild(inset);
 
-    try window.paintElementInto(root, grid);
+    try window.ensureLayout();
     part.title_signature = signature;
 }
 
@@ -653,7 +687,6 @@ pub fn renderTitle(
 /// bar of the visible view containers in the header (top) or footer (bottom).
 pub fn renderCompositeBar(
     part: *SidebarPart,
-    grid: *ui.CellGrid,
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
     badges: []const pane.Badge,
@@ -672,7 +705,6 @@ pub fn renderCompositeBar(
     hashRect(&hasher, x, y, width, height);
     hashPalette(&hasher, palette);
     hashText(&hasher, part.pane.active_id orelse "");
-    hashText(&hasher, part.hovered_composite_id orelse "");
     for (part.pane.bar.items.items) |item| {
         hashText(&hasher, item.id);
         hasher.update(&[_]u8{@intFromBool(item.visible)});
@@ -689,7 +721,7 @@ pub fn renderCompositeBar(
     }
     const signature = hasher.final();
     if (part.bar_signature == signature) {
-        try window.paintElementInto(part.bar_element.?, grid);
+        try window.ensureLayout();
         return;
     }
 
@@ -700,6 +732,7 @@ pub fn renderCompositeBar(
     const root = part.bar_element orelse blk: {
         const node = try doc.createElement(.div);
         _ = try parent.appendChild(node);
+        try node.addEventListener(.{ .context = part, .mouse_down = SidebarPart.onTitleMouseDown });
         part.bar_element = node.retain();
         break :blk node;
     };
@@ -724,9 +757,16 @@ pub fn renderCompositeBar(
         if (!item.visible) continue;
         const descriptor = part.pane.getPaneComposite(item.id) orelse continue;
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
-        const hovered = part.hovered_composite_id != null and std.mem.eql(u8, part.hovered_composite_id.?, item.id);
-        const button = try doc.createElement(.div);
+        const button = try doc.createElement(.button);
+        button.setFocusable(true);
+        try button.setTabIndex(-1);
+        try button.setAttribute("aria-label", descriptor.name);
+        try button.setAttribute("data-activity", item.id);
+        try button.setAttribute("aria-pressed", if (active) "true" else "false");
+        if (part.activity_bar) |bar| try activity_bar_mod.bindAction(bar, button);
+        try button.setHoverStyle(.{ .color = colors.bar_foreground });
         try button.setStyle(.{
+            .pointer = .pointer,
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
@@ -734,7 +774,7 @@ pub fn renderCompositeBar(
             .width = .{ .cells = 3 },
             .flex_shrink = 0,
             .background = if (active) colors.bar_active_background else null,
-            .color = if (active or hovered) colors.bar_foreground else colors.bar_inactive_foreground,
+            .color = if (active) colors.bar_foreground else colors.bar_inactive_foreground,
         });
         const glyph = if (descriptor.icon) |icon|
             (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
@@ -751,7 +791,7 @@ pub fn renderCompositeBar(
         try part.bar_nodes.append(.{ .id = item.id, .node = button });
     }
 
-    try window.paintElementInto(root, grid);
+    try window.ensureLayout();
     part.bar_signature = signature;
 }
 
@@ -759,27 +799,18 @@ pub fn renderCompositeBar(
 /// title, footer composite bar). The active view renders into `contentRect`.
 pub fn render(
     part: *SidebarPart,
-    grid: *ui.CellGrid,
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
     badges: []const pane.Badge,
 ) !void {
     if (!part.visible) return;
-    const x = rect.x.snap();
-    const y = rect.y.snap();
-    const width = rect.w.snap();
-    const height = rect.h.snap();
-    if (width == 0 or height == 0) return;
-
+    if (rect.w.snap() == 0 or rect.h.snap() == 0) return;
     const colors = sidebarColors(palette);
-    grid.fillRect(
-        @floatFromInt(x),
-        @floatFromInt(y),
-        @floatFromInt(width),
-        @floatFromInt(height),
-        .{ .bg = ui.cell.packColor(colors.background) },
-    );
-
+    if (part.base.parent) |parent| {
+        var style = parent.style();
+        style.background = colors.background;
+        if (!std.meta.eql(style, parent.style())) try parent.setStyle(style);
+    }
     const chrome = layout(part, rect);
     if (chrome.header == null and chrome.footer == null) {
         if (part.bar_element) |node| {
@@ -790,9 +821,9 @@ pub fn render(
             part.bar_nodes.clearRetainingCapacity();
         }
     }
-    if (chrome.header) |header| try renderCompositeBar(part, grid, header, palette, badges);
-    if (part.pane.has_title) try renderTitle(part, grid, chrome.title, palette);
-    if (chrome.footer) |footer| try renderCompositeBar(part, grid, footer, palette, badges);
+    if (chrome.header) |header| try renderCompositeBar(part, header, palette, badges);
+    if (part.pane.has_title) try renderTitle(part, chrome.title, palette);
+    if (chrome.footer) |footer| try renderCompositeBar(part, footer, palette, badges);
 }
 
 fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
@@ -803,36 +834,14 @@ fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
     return null;
 }
 
-fn hitTitleNodes(nodes: []const SidebarPart.TitleNode, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
-    const rect_x = rect.x.snap();
-    const rect_y = rect.y.snap();
-    const width = rect.w.snap();
-    if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
-    const local_x = @as(f64, @floatFromInt(x)) + 0.5;
-    for (nodes) |node| {
-        const bounds = node.node.boundingRect();
-        if (local_x >= bounds.floatX() and local_x < bounds.right().toFloat()) return node.id;
-    }
-    return null;
-}
-
-/// Returns the title action or the composite-bar item under the mouse.
-pub fn hitTest(part: *const SidebarPart, rect: ui.Rect, x: usize, y: usize) ?SidebarPart.Hit {
+/// Drag-and-drop and tests query the same DOM target as the listeners.
+pub fn hitTest(part: *const SidebarPart, x: usize, y: usize) ?SidebarPart.Hit {
     if (!part.visible) return null;
-    const chrome = layout(part, rect);
-    if (chrome.header) |header| {
-        if (part.bar_element != null) {
-            if (hitTitleNodes(part.bar_nodes.items, header, x, y)) |id| return .{ .composite = id };
-        }
-    }
-    if (chrome.footer) |footer| {
-        if (part.bar_element != null) {
-            if (hitTitleNodes(part.bar_nodes.items, footer, x, y)) |id| return .{ .composite = id };
-        }
-    }
-    if (part.title_element != null) {
-        if (hitTitleNodes(part.title_nodes.items, chrome.title, x, y)) |id| return .{ .action = id };
-    }
+    const parent = part.base.parent orelse return null;
+    const window = parent.ownerDocument().defaultView() orelse return null;
+    const target = (window.elementFromPoint(x, y) catch return null) orelse return null;
+    for (part.bar_nodes.items) |entry| if (entry.node.contains(target)) return .{ .composite = entry.id };
+    for (part.title_nodes.items) |entry| if (entry.node.contains(target)) return .{ .action = entry.id };
     return null;
 }
 
@@ -845,15 +854,6 @@ pub fn compositeItemRect(part: *const SidebarPart, rect: ui.Rect, id: []const u8
         return ui.Rect.intersect(entry.node.boundingRect(), bar);
     }
     return null;
-}
-
-pub fn setHovered(part: *SidebarPart, hit: ?SidebarPart.Hit) void {
-    part.hovered_action_id = null;
-    part.hovered_composite_id = null;
-    if (hit) |value| switch (value) {
-        .action => |id| part.hovered_action_id = id,
-        .composite => |id| part.hovered_composite_id = id,
-    };
 }
 
 test "sidebarPart: width clamps to the terminal minimum" {
@@ -952,7 +952,8 @@ test "sidebarPart: title label, actions and hit testing" {
     });
 
     const rect = ui.Rect.fromFloats(0, 0, 30, 3);
-    try renderTitle(&part, &grid, layout(&part, rect).title, null);
+    try renderTitle(&part, layout(&part, rect).title, null);
+    try window.paintInto(&grid);
 
     const row = try grid.rowText(allocator, 0);
     defer allocator.free(row);
@@ -962,24 +963,26 @@ test "sidebarPart: title label, actions and hit testing" {
 
     const title = layout(&part, rect).title;
     // The actions are right-aligned with an inset at the frame edge.
-    try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, rect, 25, 0).?.action);
-    try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, rect, 28, 0).?.action);
+    try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, 25, 0).?.action);
+    try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, 28, 0).?.action);
     const edge = grid.index(29, 0);
     const background = grid.bg[edge];
-    setHovered(&part, hitTest(&part, rect, 28, 0));
-    try renderTitle(&part, &grid, title, null);
-    try std.testing.expect(hitTest(&part, rect, 29, 0) == null);
+    _ = try window.updateHoverAt(28, 0);
+    try renderTitle(&part, title, null);
+    try window.paintInto(&grid);
+    try std.testing.expect(hitTest(&part, 29, 0) == null);
     try std.testing.expectEqual(background, grid.bg[edge]);
     try std.testing.expect(grid.bg[grid.index(28, 0)] != background);
-    try std.testing.expect(hitTest(&part, rect, 2, 0) == null);
-    try std.testing.expect(hitTest(&part, rect, 2, 1) == null);
+    try std.testing.expect(hitTest(&part, 2, 0) == null);
+    try std.testing.expect(hitTest(&part, 2, 1) == null);
     try std.testing.expectEqual(@as(usize, 1), title.floatH());
 
     const narrow: ui.Rect = ui.Rect.fromFloats(0, 0, 12, 3);
-    try renderTitle(&part, &grid, layout(&part, narrow).title, null);
+    try renderTitle(&part, layout(&part, narrow).title, null);
+    try window.paintInto(&grid);
     try std.testing.expectEqual(@as(u32, '…'), grid.cluster[4]);
-    for (5..8) |col| try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, narrow, col, 0).?.action);
-    for (8..11) |col| try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, narrow, col, 0).?.action);
+    for (5..8) |col| try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, col, 0).?.action);
+    for (8..11) |col| try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, col, 0).?.action);
 }
 
 test "sidebarPart: composite bar header and footer layout" {
@@ -1007,8 +1010,10 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 2), chrome.content.y.snap());
     try std.testing.expect(chrome.footer == null);
 
-    try renderCompositeBar(&part, &grid, chrome.header.?, null, &.{});
-    try renderTitle(&part, &grid, chrome.title, null);
+    try renderCompositeBar(&part, chrome.header.?, null, &.{});
+    try window.paintInto(&grid);
+    try renderTitle(&part, chrome.title, null);
+    try window.paintInto(&grid);
     const bar_row = try grid.rowText(allocator, 0);
     defer allocator.free(bar_row);
     try std.testing.expectEqual(@as(u8, 'E'), bar_row[1]);
@@ -1017,12 +1022,13 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[4]);
     try std.testing.expectEqual(grid.bg[1], grid.bg[4]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[4] & ui.cell.Attr.underline);
-    try std.testing.expectEqualStrings("explorer", hitTest(&part, rect, 1, 0).?.composite);
-    try std.testing.expectEqualStrings("search", hitTest(&part, rect, 4, 0).?.composite);
-    try std.testing.expect(hitTest(&part, rect, 1, 1) == null);
+    try std.testing.expectEqualStrings("explorer", hitTest(&part, 1, 0).?.composite);
+    try std.testing.expectEqualStrings("search", hitTest(&part, 4, 0).?.composite);
+    try std.testing.expect(hitTest(&part, 1, 1) == null);
 
     // A container badge takes a cell inside the item, like the activity rail.
-    try renderCompositeBar(&part, &grid, chrome.header.?, null, &.{.{ .id = "search", .text = "3" }});
+    try renderCompositeBar(&part, chrome.header.?, null, &.{.{ .id = "search", .text = "3" }});
+    try window.paintInto(&grid);
     const badge_row = try grid.rowText(allocator, 0);
     defer allocator.free(badge_row);
     try std.testing.expect(std.mem.indexOf(u8, badge_row, "3") != null);
@@ -1037,7 +1043,8 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 2), ui.cell.snap(bottom.footer.?.y));
     try std.testing.expectEqual(@as(usize, 1), bottom.content.h.snap());
     _ = try part.pane.openPaneComposite("explorer", true);
-    try renderCompositeBar(&part, &grid, bottom.footer.?, null, &.{});
+    try renderCompositeBar(&part, bottom.footer.?, null, &.{});
+    try window.paintInto(&grid);
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[grid.index(1, 2)]);
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), grid.fg[grid.index(4, 2)]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 2)] & ui.cell.Attr.underline);
@@ -1077,8 +1084,7 @@ const ViewDescriptorService = @import("../../../services/views/browser/viewDescr
 pub const ViewMenuSource = enum { header, container, overflow };
 
 /// Terminal context view adapter for the ViewPaneContainer/PaneCompositePart
-/// menu actions. The native host supplies the anchor, not the action content
-/// or the view move/toggle behavior.
+/// menu actions. Commands use the invoking button or view header as anchor.
 pub const SidebarViewMenus = struct {
     allocator: Allocator,
     sidebar: *SidebarPart,
@@ -1087,10 +1093,25 @@ pub const SidebarViewMenus = struct {
     menus: *MenuService,
     context_keys: *const ContextKeys,
     commands: *CommandRegistry,
-    host: struct {
-        context: *anyopaque,
-        anchor: *const fn (*anyopaque, []const u8) MenuAnchor,
-    },
+    action_anchor: ?MenuAnchor = null,
+
+    pub fn runTitleAction(self: *SidebarViewMenus, id: []const u8, anchor: ?MenuAnchor) void {
+        const previous = self.action_anchor;
+        defer self.action_anchor = previous;
+        self.action_anchor = anchor;
+        self.commands.execute(id) catch {};
+    }
+
+    fn menuAnchor(self: *SidebarViewMenus, id: []const u8) MenuAnchor {
+        if (self.action_anchor) |anchor| return anchor;
+        if (self.sidebar.pane.active_id) |active| {
+            if (self.sidebar.getViewPaneContainer(active)) |container| {
+                if (container.titleActionRect(id)) |rect| return .{ .x = rect.x.snap(), .y = rect.bottom().snap() };
+            }
+        }
+        const rect = if (self.sidebar.base.title_area) |title| title.boundingRect() else ui.Rect{};
+        return .{ .x = rect.right().snap() -| 1, .y = rect.bottom().snap() };
+    }
 
     const ActionContext = struct {
         service: *SidebarViewMenus,
@@ -1108,7 +1129,7 @@ pub const SidebarViewMenus = struct {
 
     pub fn showContainerMenu(self: *SidebarViewMenus, container_id: []const u8, action_id: []const u8) !void {
         const container = self.sidebar.getViewPaneContainer(container_id) orelse return;
-        try self.show(container, .overflow, null, self.host.anchor(self.host.context, action_id));
+        try self.show(container, .overflow, null, self.menuAnchor(action_id));
     }
 
     pub fn showSecondaryMenu(self: *SidebarViewMenus, view_id: []const u8, action_id: []const u8) !void {
@@ -1117,7 +1138,7 @@ pub const SidebarViewMenus = struct {
         const menu = try Menu.init(self.allocator, ActionContext{ .service = self }, runAction);
         errdefer menu.deinit();
         try container.appendSecondaryActions(view_id, menu, self.menus, self.context_keys.getContext());
-        try self.context_menu.showContextMenu(menu, self.host.anchor(self.host.context, action_id));
+        try self.context_menu.showContextMenu(menu, self.menuAnchor(action_id));
     }
 
     pub fn show(self: *SidebarViewMenus, container: *ViewPaneContainer, source: ViewMenuSource, header_id: ?[]const u8, anchor: MenuAnchor) !void {

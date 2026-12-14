@@ -342,7 +342,7 @@ fn suspendToBackground(context: *anyopaque) !void {
     try host.workbench.resetPointerShape(host.terminal_session.writer());
     if (try host.terminal_session.suspendAndResume()) |size| host.terminal_host.resize(size);
     // The terminal no longer holds the previous frame; present every cell.
-    host.workbench.frame.invalidate();
+    host.workbench.ui_window.invalidate();
     host.needs_render.* = true;
 }
 
@@ -1033,7 +1033,6 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
             }
             delivery.refresh_editor = false;
             needs_render = false;
-            try tui.hideCursor(out);
             try terminal_host.render();
         }
     }

@@ -122,6 +122,14 @@ fn childPaint(tree: *const box.BoxTree, current: *const LayoutBox, inherited: Pa
     else
         inherited;
     if (!anonymous) base = mergeStyle(base, style);
+    if (kind == .element) {
+        if (current.owner) |owner| if (owner.rareData()) |rare| if (rare.decoration) |decoration| {
+            if (decoration == .text_effects) {
+                base.attrs = setAttr(base.attrs, cell.Attr.blink, decoration.text_effects.blink);
+                base.attrs = setAttr(base.attrs, cell.Attr.overline, decoration.text_effects.overline);
+            }
+        };
+    }
     var child_in_hover = in_hover_chain;
     var hover: ?style_mod.HoverStyle = null;
     if (in_hover_chain and kind == .element) {
@@ -331,6 +339,10 @@ fn paintBoxContent(
                 }
             }
 
+            if (visible and current.kind() == .element) {
+                if (current.owner) |owner| if (owner.rareData()) |rare| if (rare.decoration) |decoration|
+                    decoration.paint(grid, rect, clip, borders.cell_borders, borders.capabilities);
+            }
             const child_clip = state.clip;
 
             // Table rules, horizontal rules and disclosure markers belong to

@@ -23,11 +23,9 @@ pub const TerminalTabbedView = struct {
     width_storage_path: ?[]u8 = null,
     on_list_focus: ?struct { context: *anyopaque, changed: *const fn (*anyopaque) void } = null,
 
-    // Retained tab-strip/toolbar/divider DOM. The surface is recreated only on
-    // a panel size change; `dom_signature` skips the rebuild when the layout,
-    // tab list state, terminal labels or theme did not change. `dom_blits`
-    // records the rectangles the tree painted so the frame compositor never
-    // has to blit (and thus overpaint) the terminal emulator's cells.
+    // Emulator output and retained toolbar, tabs and dividers are sibling
+    // subtrees. Only changes to the chrome invalidate its signature.
+    terminals: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     dom_signature: ?u64 = null,
 
@@ -63,6 +61,7 @@ pub const TerminalTabbedView = struct {
 
     pub fn deinit(self: *TerminalTabbedView, allocator: std.mem.Allocator) void {
         if (self.width_storage_path) |path| allocator.free(path);
+        self.terminals.deinit();
         self.body.deinit();
         self.dom_signature = null;
     }
@@ -323,32 +322,28 @@ pub const TerminalTabbedView = struct {
         return self.layout(rect, config, service.count(), service.group.groupCount());
     }
 
-    /// Paints the terminal panel. The emulator's own cells stay cell-based (a
-    /// documented exception: the pty grid is not DOM content); the tab strip,
-    /// toolbar action strip and every divider are built once as retained DOM
-    /// nodes and blitted into the frame at their own rectangles, after the
-    /// emulator cells so a chrome blit never overpaints them.
-    pub fn render(self: *TerminalTabbedView, parent: *ui.Node, grid: *ui.CellGrid, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors) !void {
+    /// The terminal container and tabs are siblings under the panel.
+    pub fn render(self: *TerminalTabbedView, parent: *ui.Node, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors) !void {
         const l = self.layoutForService(rect, service);
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
-        grid.fillLayoutRect(l.terminal, .{ .bg = ui.cell.packColor(terminal_bg) });
+        try self.terminals.mount(parent);
+        const container = try self.terminals.update(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
         if (service.active() != null) {
             const group = service.group.groupRange(service.group.active);
             for (group.first..group.end) |index| {
                 const pane = service.group.paneRect(l.terminal, index);
                 if (pane.floatW() > 0 and pane.floatH() > 0) {
-                    try terminal_view.paint(&service.at(index).?.emulator, grid, pane);
+                    try terminal_view.render(&service.at(index).?.emulator, container, pane.x.snap() -| l.terminal.x.snap(), pane.y.snap() -| l.terminal.y.snap(), pane.w.snap(), pane.h.snap());
                 }
             }
         }
         try self.body.mount(parent);
-        try self.renderChromeDom(grid, service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
+        try self.renderChromeDom(service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
     }
 
     fn renderChromeDom(
         self: *TerminalTabbedView,
-        grid: *ui.CellGrid,
         service: *const TerminalService,
         rect: ui.Rect,
         l: Layout,
@@ -395,7 +390,6 @@ pub const TerminalTabbedView = struct {
             }
             self.dom_signature = signature;
         }
-        try self.body.paint(grid);
     }
 
     /// The active terminal name is the flexible child of its picker. Each
@@ -442,7 +436,7 @@ pub const TerminalTabbedView = struct {
 
     /// Retained-DOM signature: every input that changes a node, a node
     /// position or a color. Terminal output is deliberately absent; emulator
-    /// content is painted by `terminal_view.paint` and never enters this tree.
+    /// content lives in the separate terminal container.
     fn chromeSignature(
         self: *const TerminalTabbedView,
         service: *const TerminalService,

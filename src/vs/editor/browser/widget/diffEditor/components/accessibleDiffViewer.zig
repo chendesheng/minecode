@@ -226,7 +226,7 @@ pub const AccessibleDiffViewer = struct {
         try self.updateView();
     }
 
-    pub fn paint(self: *AccessibleDiffViewer, grid: *ui.CellGrid, x: usize, y: usize) !void {
+    pub fn paint(self: *AccessibleDiffViewer, grid: ?*ui.CellGrid, x: usize, y: usize) !void {
         if (self.view) |*view| {
             _ = try view.body.layout(x, y, view.width, view.height, null);
             try view.body.paint(grid);

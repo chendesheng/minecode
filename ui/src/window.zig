@@ -45,6 +45,16 @@ pub const Options = struct {
 };
 
 pub const RenderOptions = struct {
+    /// Native views can supply a caret after layout and paint, or suppress
+    /// the focused text input's caret while an overlay owns focus.
+    cursor: ?struct {
+        context: *anyopaque,
+        resolve: *const fn (*anyopaque) ?screen.TextCursor,
+    } = null,
+    menu: ?*@import("widgets/contextmenu.zig").ContextMenu = null,
+    dialog: ?*@import("widgets/dialog.zig").Dialog = null,
+    drag_image: ?@import("widgets/drag_drop.zig").DragImage = null,
+    images: ?*image_mod.Runtime = null,
     synchronized: bool = true,
 };
 
@@ -167,6 +177,14 @@ pub const Window = struct {
         self.pointer_shapes = enabled;
     }
 
+    pub fn resetPointer(self: *Window, writer: *std.Io.Writer) !void {
+        try self.pointer_state.reset(writer);
+    }
+
+    pub fn invalidate(self: *Window) void {
+        self.backing.frame.invalidate();
+    }
+
     pub fn pointerShapes(self: *const Window) bool {
         return self.pointer_shapes;
     }
@@ -177,6 +195,11 @@ pub const Window = struct {
         if (self.pointer == shape) return false;
         self.pointer = shape;
         return true;
+    }
+
+    /// The last painted document caret, before native view overrides.
+    pub fn textCursor(self: *Window) ?screen.TextCursor {
+        return self.backing.frame.present().text_cursor;
     }
 
     pub fn grid(self: *Window) *const cell.CellGrid {
@@ -276,13 +299,21 @@ pub const Window = struct {
         self.resolveHover();
         self.backing.frame.begin();
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
-        if (overlay) |value| value.paint(value.context, &self.backing.frame.next);
+        const target = &self.backing.frame.next;
+        if (overlay) |value| value.paint(value.context, target);
+        if (options.menu) |menu| menu.renderWithBorderCapabilities(target, self.border_capabilities);
+        if (options.dialog) |dialog| dialog.renderWithBorderCapabilities(target, self.border_capabilities);
+        if (options.drag_image) |drag| try target.paintImage(drag.image, drag.x, drag.y);
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.
-        if (self.doc.images.runtime) |runtime| try runtime.flush(writer);
-        try self.present(writer, options);
-        const cursor = self.backing.frame.prev.text_cursor;
+        const images = options.images orelse self.doc.images.runtime;
+        const pending = if (images) |runtime| runtime.hasPending() and options.synchronized else false;
+        if (pending) try writer.writeAll("\x1b[?2026h");
+        if (images) |runtime| try runtime.flush(writer);
+        try self.present(writer, .{ .synchronized = options.synchronized and !pending });
+        if (pending) try writer.writeAll("\x1b[?2026l");
+        const cursor = if (options.cursor) |provider| provider.resolve(provider.context) else self.textCursor();
         if (cursor) |position| {
             // Painting a changed row also moves the terminal's hardware cursor.
             if (self.backing.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.backing.presented_text_cursor))

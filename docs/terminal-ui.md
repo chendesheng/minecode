@@ -1,12 +1,38 @@
 # Terminal UI architecture: a DOM-like tree rendered to terminal cells
 
-**Current Workbench architecture:** `src/vs/workbench/browser/workbench.zig` owns the portable Workbench startup, Layout, registered parts, notifications and lifecycle. `src/tui/workbenchWindow.zig` owns the native TerminalWorkbench window and remaining service/feature adapters; `src/tui/workbenchServices.zig` constructs the native service contracts; `src/tui/workbench.zig` owns the terminal event loop, rendering, and input. No production feature imports the portable Workbench or the native window. The old workbench polling methods are replaced by events and I/O readiness/deadline adapters. Outline editor subscriptions follow the view body visibility and active/visible-editor events, without render-time synchronization. ViewsService resolves registered views, active composites and body visibility through the layout and descriptor services. Sidebar title-area events drive the active toolbar. See the [Workbench port audit](workbench-audit.md) for the live architectural boundaries and remaining port omissions.
-
-Status: proposed design.
+**Current Workbench architecture:** `src/vs/workbench/browser/workbench.zig` owns the portable Workbench startup, Layout, registered parts, notifications and lifecycle. `src/tui/workbenchWindow.zig` owns the native TerminalWorkbench window and remaining service/feature adapters; `src/tui/workbenchServices.zig` constructs the native service contracts; `src/tui/workbench.zig` handles terminal readiness, view updates and input routing. No production feature imports the portable Workbench or the native window. The old workbench polling methods are replaced by events and I/O readiness/deadline adapters. Outline editor subscriptions follow the view body visibility and active/visible-editor events, without render-time synchronization. ViewsService resolves registered views, active composites and body visibility through the layout and descriptor services. Sidebar title-area events drive the active toolbar. See the [Workbench port audit](workbench-audit.md) for the live architectural boundaries and remaining port omissions.
 
 The native host in `src/tui/workbench.zig` preserves partial input sequences
-across reads, waits on terminal and worker-completion handles, composites the
-editor, sidebar, panel, status bar and overlays, and flushes completed frames.
+across reads and waits on terminal and worker-completion handles. It updates
+the mounted views and calls `ui.Window.render` once for the document. The UI
+library derives boxes, resolves layout and hover, paints the tree, draws native
+widgets, flushes image placements and presents the ANSI diff. A mounted
+element participates in stacking and hit testing without a host paint call.
+Isolated view tests can still paint a subtree into a snapshot grid.
+
+After painting, `Window.textCursor()` reports the focused DOM input's caret.
+A native view can supply a position, shape and blink setting or hide the
+caret when a modal surface owns focus. The window presents the resulting
+cursor after the frame diff and restores it when output moves it.
+
+`Node.setDecoration` attaches terminal paint data to an element. The painter
+uses the box geometry and clip for outlines, shared edges, strokes and tints.
+These decorations do not reserve layout space. Native cell borders can draw
+rounded corners and joins. Terminals without those capabilities use glyphs
+or color on the cells available to the element. Part decoration layers ignore
+pointer events.
+
+The host checks `Node.contains(window.elementFromPoint(...))` before
+dispatching mouse input to the title, activity and status bars and the
+sidebar title and horizontal composite bar.
+`Window.dispatchMouseAt` matches press and release on the same button.
+Status labels have stable element IDs so a focus repaint between the two
+events preserves the click. A release over another action cancels activation.
+The activity bar also resolves view drop targets from the mounted buttons.
+Manage opens on mouse-down, and the status bar uses a right press for the
+context menu. The terminal provides key-down only. Several other parts still
+route key and mouse events through the host.
+
 On Windows, `ui/src/terminal/tty.zig` enables virtual-terminal processing and saves
 and selects UTF-8 console code pages. For actual console handles it writes
 the ANSI stream with `WriteConsoleW`, converting UTF-8 to UTF-16 without
@@ -930,7 +956,7 @@ buttons stacked vertically. A terminal shorter than the stacked layout turns
 the buttons into one row and drops the icon and blank separators; the dialog is
 centered, bordered and dims every cell outside its rectangle. The browser dialog
 is native (the workbench dialog service), so the terminal keeps this as a
-host-composited cell widget rather than a DOM node. Modal extension
+native widget drawn by `ui.Window` above the document. Modal extension
 messages share the same queued dialog service, with severity-specific glyphs
 and the upstream cancel choice. When more choices fit vertically, they stack;
 otherwise keyboard navigation brings the focused button into the visible row.
@@ -957,7 +983,7 @@ The terminal window owns the cell surface and its root element. Workbench startu
 
 Workbenches can attach registered stylesheet class IDs to the main container
 through `IWorkbenchOptions.extra_classes`. Terminal cells supply font metrics.
-The side bar, activity bar, panel and status bar still paint separately. Changing `workbench.sideBar.location` repositions the rail, its sidebar sash and the adjacent editor and panel.
+The side bar, activity bar, panel and status bar share the window document. Changing `workbench.sideBar.location` repositions the rail, its sidebar sash and the adjacent editor and panel.
 
 ### Native context menus
 
@@ -991,14 +1017,11 @@ before running the selected action. Outline and Source Control resolve pane
 menus through MenuService. Registered group titles appear as disabled rows.
 The status bar builds its entry actions from the live StatusbarModel.
 
-The menu is deliberately not part of the DOM: it does not enter
-`Document.activeElement`, node listeners or tab order. It paints into a host
-`CellGrid` after the normal UI and the host routes every key/mouse event to it
-while it is open, like `Dialog`. Vertical slices and the context menu are
-native surfaces upstream too; only the browser Menu widget is DOM. `Window.renderWithOverlay` is the standalone
-`Window` hook for that compositing step; the workbench path is the same
-`renderWithBorderCapabilities(&frame.next, caps)` call used for dialogs and
-other native overlays.
+The menu follows the native window path. It stays outside
+`Document.activeElement`, node listeners and tab order. While open, the
+menu service receives keyboard and mouse input first. The host passes
+the active menu and dialog to `ui.Window.render`, which draws these native
+widgets above the document before presenting the frame.
 
 Popup levels use one reserved border cell (rounded glyphs or native cell-border
 rounding), a check/radio gutter, a right-aligned accelerator, a submenu arrow,
@@ -1572,15 +1595,11 @@ The terminal view currently has no minimap surface that can display it.
     loop; the fallback `DefaultBackgroundTokenizer` still handles tests,
     too-large models and tokenizers without a TextMate grammar.
 - The workbench status bar is a one-row flex element owned by the
-  ported `StatusbarPart`. `StatusbarPart.render` rebuilds a flex document
-  (root row, left `flex_grow` container, right `row_reverse` container with a
-  fixed content width, item containers and label containers), paints it, and
-  blits the resulting
-  grid into the workbench frame's bottom row. The part hashes the model
-  revision, width, theme, focus, hover and no-folder state and re-blits its
-  last grid when none changed, so an editor scroll does not relayout it. The
-  side-bar title and panel title use the same retained-grid scheme. The row
-  spans the full window
+  ported `StatusbarPart`. Its row contains a growing left container, a
+  reversed right container, item containers and labels. The part retains
+  this subtree across editor scrolls. It updates the row when the model,
+  width, theme, focus, hover or workspace state changes. The row spans the
+  full window
   (including under the sidebar) and the activity/sidebar/editor part
   rectangles end above it. The ported `StatusbarModel` owns order, priority,
   visibility, overrides and focus; `StatusbarItem` owns the label, kind colors,
@@ -1612,10 +1631,9 @@ The terminal view currently has no minimap surface that can display it.
   `src/vs/platform/quickinput/common/quickAccess.zig`; the terminal view
   (`src/vs/platform/quickinput/browser/quickInputList.zig`) builds the picker,
   input, visible list rows, header/footer, buttons, scrollbar and progress as
-  DOM nodes in a retained widget surface; the workbench composites it after
-  every pane and the tab strip, and hides the hardware cursor while it is
-  open. Only the progress underline fallback and the native cell-border
-  frame/pen remain cell attributes. `Ctrl-P` opens Go to File, `>` switches to the
+  DOM nodes in a retained widget above the editor panes. The window painter
+  draws the progress indicator using a native cell edge or an underline
+  decoration. `Ctrl-P` opens Go to File, `>` switches to the
   command provider, and `F1` executes Show All Commands through the workbench
   keybinding service. `Alt-P` also opens the palette on terminals where
   `Ctrl-Shift-P` sends the same bytes as `Ctrl-P`. While a picker is open,
@@ -2056,26 +2074,22 @@ The terminal view currently has no minimap surface that can display it.
   `src/vs/workbench/browser/parts/editor/editorPart.zig` owns the group
   registry, grid and sash resize; `editorGroupView.zig` maps model editors to
   tab views and drives the active pane; `editorPanes.zig` keeps the active pane
-  and page position. `src/tui/workbench.zig` composites the parts, paints cell
-  borders and sashes, and sends image data, the ANSI frame and the hardware cursor
-  position to the terminal. The browser workbench still owns part input routing
-  and synchronizes the editor DOM. `EditorGroupModel` owns
+  and page position. The part mounts editor groups, borders and sashes
+  in the document. The terminal host synchronizes the hardware cursor
+  after presentation. `EditorGroupModel` owns
   tab order/MRU/preview/pinned/sticky state, `FileEditorInput` exposes each
   editor's path/dirty/save state, and `Tab` keeps one persistent
   view/contribution set per file. The terminal grid gives each split leaf an
-  absolute cell rectangle in the shared document. `Window.paintElementInto`
-  paints the editor part into the workbench frame. Quick Open mounts its
+  absolute cell rectangle in the shared document. Quick Open mounts its
   absolutely positioned widget under the workbench container. Its input remains attached while the
   list changes and the viewport resizes. Settings Search and the picker use
   the same document focus. The breadcrumb control opens its file or outline picker
   through the context-view service, which mounts its child in the active container.
-  The terminal host paints mounted popups over native cell content before
-  presenting the window frame. Text and diff views hit-test
+  Stacking order places mounted popups above the editors. Text and diff views hit-test
   against that same tree, and wheel listeners run through DOM propagation.
   Each tab keeps its scroll position and decorations while detached. The
   standalone preview uses its own window. Workbench chrome and previews
-  mount elements in the shared document. The terminal emulator supplies its
-  native grid. Group state is serialized
+  mount elements in the shared document. Group state is serialized
   through the workbench editor serializer registry. The session stores the
   editor grid with group models at its leaves, the active group ID and the
   most recently active groups. Saved branch sizes are in cells and scale to
@@ -2126,7 +2140,7 @@ The terminal view currently has no minimap surface that can display it.
   `a/b/c` row, and object/index/synchronous-data tree view adapters are ported
   too. The row body is a DOM surface: visible rows are `ui` element nodes
   inside a `ui.ScrollView`, styled by the ported `explorerviewlet_css.zig`
-  sheet, and the surface is blitted into the frame grid. Selection, hover,
+  sheet in the shared document. Selection, hover,
   keyboard and wheel input still use the tree/list range map. Rows paint Nerd Font folder/file glyphs
   (`src/vs/workbench/services/themes/browser/fileIconThemeData.zig`), the terminal adaptation of
   `workbench.iconTheme`: a Nerd Font configured
@@ -2320,8 +2334,9 @@ The terminal view currently has no minimap surface that can display it.
   so comments, key order and indentation survive (the former whole-file
   `std.json.Stringify` rewrite is gone).
   Settings uses the editor pane registry in a floating group by default.
-  The workbench composites the main grid, a half-black backdrop, the modal
-  frame and the group before painting Quick Input, menus and dialogs. A
+  A full-window DOM block at z-index 2540 dims the workbench and contains
+  the modal frame, editor group and title. Quick Input, menus and dialogs
+  appear above that block. A
   one-row title with move, maximize and close actions replaces pixel chrome.
   Cell edges replace CSS shadows and resize sashes. The modal receives
   pointer events before the surrounding workbench. Its content receives
@@ -2477,9 +2492,10 @@ The integrated terminal uses libghostty-vt.
   ghostty key/mouse/paste encoders. Bracketed paste is taken from the raw input
   bytes while the terminal has focus because the editor decoder intentionally
   turns pasted control bytes into key events.
-- The panel always paints the terminal into `Frame.next`; the existing frame
-  diff still limits ANSI output to changed cells. Tab/action/divider chrome is
-  DOM and is composited as exact sub-rects around the emulator cells. Synchronized output (mode
+- The emulator retains the VT screen. `TerminalRenderer` groups adjacent
+  graphemes with matching attributes into positioned DOM text runs inside
+  the terminal pane. The window paints the runs, tabs, actions and dividers
+  together and sends only changed cells. Synchronized output (mode
   2026) holds are captured at the start of the hold and released by the engine.
 
 `ui.CellGrid` now has a grapheme plane next to the first-codepoint plane. A

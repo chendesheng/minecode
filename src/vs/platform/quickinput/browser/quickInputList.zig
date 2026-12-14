@@ -735,7 +735,7 @@ pub const QuickPickWidget = struct {
             // three cells maps to the 48/256-cell pen the cell painter used.
             node_style.border = .{ .bottom = 3 };
             node_style.border_color = self.progressColor();
-        }
+        } else try node.setDecoration(.{ .underline = self.progressColor() });
         try node.setStyle(node_style);
         node.setPointerEvents(false);
         try node.setAttribute("data-part", "progress");
@@ -745,22 +745,6 @@ pub const QuickPickWidget = struct {
     /// The `progressBar.background` theme color.
     fn progressColor(self: *QuickPickWidget) ui.Color {
         return self.styles.progress_background;
-    }
-
-    pub fn paintProgressFallback(self: *QuickPickWidget, grid: *ui.CellGrid, layout: Layout) void {
-        if (self.caps.has(.pen)) return;
-        const step = self.progress_frame orelse return;
-        const geometry = progressGeometry(layout, step) orelse return;
-        const y = layout.y + geometry.y;
-        if (y >= grid.rows) return;
-        const x = layout.x + geometry.x;
-        const color = ui.cell.packColor(self.progressColor());
-        for (x..x + geometry.width) |col| {
-            if (col >= grid.cols) break;
-            const index = grid.index(col, y);
-            grid.attrs[index] |= ui.cell.Attr.underline;
-            grid.fg[index] = color;
-        }
     }
 
     fn scrollbarColor(self: *QuickPickWidget) ui.Color {
@@ -1626,7 +1610,6 @@ fn renderTestWidget(widget: *QuickPickWidget, window: *ui.Window, picker: *Quick
     window.border_capabilities = widget.caps;
     const layout = try widget.render(window.document().root.?, picker, now);
     try window.paintInto(grid);
-    widget.paintProgressFallback(grid, layout);
     return layout;
 }
 
@@ -2098,7 +2081,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     try std.testing.expect(layout.list_rows > 0);
     try std.testing.expect(picker.rows.items.len > layout.list_rows);
 
-    // The retained surface grid is the composited DOM output the host blits.
+    // Inspect the rendered DOM snapshot.
     const surface_row = try (&frame.next).rowText(allocator, layout.inputContent().y - layout.y + 1);
     defer allocator.free(surface_row);
     try std.testing.expect(std.mem.indexOf(u8, surface_row, "alpha") != null);

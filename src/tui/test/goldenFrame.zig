@@ -1,9 +1,7 @@
 //! Golden-frame harness for terminal workbench chrome.
 //!
-//! The workbench chrome is painted by a mix of `ui` DOM surfaces and cell
-//! painters. A migration step that moves a widget into the DOM must not change
-//! the composited frame. These tests render the whole workbench into a
-//! `ui.Frame` and compare the space-preserving row text with a fixture under
+//! These tests render the entire window document and compare the
+//! space-preserving row text with a fixture under
 //! `src/tui/test/golden/`. They complement the focused row/style assertions:
 //! a widget can keep its own text while shifting a neighbour, which only a
 //! full-frame snapshot catches.
@@ -23,14 +21,13 @@ pub fn capture(allocator: std.mem.Allocator, workbench: *terminal_workbench.Term
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try terminal_workbench.renderFrame(workbench, &out.writer);
-    return frameText(allocator, workbench.frame);
+    return frameText(allocator, workbench.ui_window.grid());
 }
 
 /// Space-preserving row text of the last presented frame.
-pub fn frameText(allocator: std.mem.Allocator, frame: *const ui.Frame) ![]u8 {
+pub fn frameText(allocator: std.mem.Allocator, grid: *const ui.CellGrid) ![]u8 {
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(allocator);
-    const grid = &frame.prev;
     for (0..grid.rows) |row| {
         var line: std.ArrayList(u8) = .empty;
         defer line.deinit(allocator);

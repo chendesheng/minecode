@@ -344,10 +344,10 @@ pub const BulkEditTree = struct {
         return handled;
     }
 
-    /// Builds the visible rows as DOM elements under a `ScrollView`, paints
-    /// that surface and blits it into the host grid. Selection, focus, hover,
+    /// Builds the visible rows as DOM elements under a `ScrollView`.
+    /// Selection, focus, hover,
     /// hit testing and scrolling remain owned by the ported tree.
-    pub fn render(self: *BulkEditTree, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) !void {
+    pub fn render(self: *BulkEditTree, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) !void {
         self.theme = theme;
         _ = focused; // focus transitions are delivered before input/render
         const x = rect.x.snap();
@@ -358,7 +358,7 @@ pub const BulkEditTree = struct {
         try self.renderDomBody(grid, x, y, width, height);
     }
 
-    fn renderDomBody(self: *BulkEditTree, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize) !void {
+    fn renderDomBody(self: *BulkEditTree, grid: ?*ui.CellGrid, x: usize, y: usize, width: usize, height: usize) !void {
         self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const background = self.color("editor.background", .{ 30, 30, 33 });
         const root = try self.body.update(x, y, width, height, background);

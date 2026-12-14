@@ -94,8 +94,6 @@ pub const PanelPart = struct {
     maximum_height: usize = std.math.maxInt(usize),
     /// Composite-bar hover, driven by the workbench mouse routing.
     hovered_id: ?[]const u8 = null,
-    /// One-row title surface; created on the first render.
-    title_element: ?*ui.Node = null,
     /// Title elements used for hit testing in the window document.
     title_nodes: std.array_list.Managed(TitleNode),
     title_action_nodes: std.array_list.Managed(TitleNode),
@@ -145,9 +143,21 @@ pub const PanelPart = struct {
         };
         // PanelPart always shows its composite bar in the title.
         part.pane.composite_bar_position = .title;
+        part.base.create_title_area = createTitleArea;
+        part.base.create_content_area = createContentArea;
         part.base.resize_primary = resizePrimary;
         part.base.apply_position = applyPosition;
         return part;
+    }
+
+    fn createTitleArea(_: *Part, parent: *ui.Node) !*ui.Node {
+        const node = try parent.appendChild(try parent.ownerDocument().createElement(.div));
+        return node.retain();
+    }
+
+    fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
+        const self: *PanelPart = @fieldParentPtr("base", base);
+        return self.pane.createContentArea(parent);
     }
 
     pub fn deinit(self: *PanelPart) void {
@@ -157,11 +167,11 @@ pub const PanelPart = struct {
         while (registrations.next()) |entry| entry.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
         self.base.deinit();
-        if (self.title_element) |node| {
+        if (self.base.title_area) |node| {
             node.remove();
             node.release();
         }
-        self.title_element = null;
+        self.base.title_area = null;
         self.title_nodes.deinit();
         self.title_action_nodes.deinit();
         if (self.title_menu) |menu| {
@@ -526,12 +536,6 @@ pub const PanelPart = struct {
         }
     }
 
-    /// Paints the drag image over the frame after every workbench surface.
-    pub fn paintDragImage(self: *PanelPart, grid: *ui.CellGrid) !void {
-        if (!self.drag.active) return;
-        try self.drag.paintImage(grid, true);
-    }
-
     /// Host for `ui.DragSession`: maps the pointer to the upstream insert
     /// target (before/after) inside the rendered tab boxes.
     pub fn dragTarget(self: *PanelPart, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
@@ -541,7 +545,7 @@ pub const PanelPart = struct {
     }
 
     pub fn dragTargetAt(self: *PanelPart, rect: ui.Rect, source_id: []const u8, x: usize, y: usize) ?DragTarget {
-        if (!self.visible or self.title_element == null or self.title_nodes.items.len == 0) return null;
+        if (!self.visible or self.base.title_area == null or self.title_nodes.items.len == 0) return null;
         if (y != rect.y.snap() or x < rect.x.snap() or x >= rect.right().snap()) return null;
         const first = self.title_nodes.items[0];
         const last = self.title_nodes.items[self.title_nodes.items.len - 1];
@@ -670,7 +674,7 @@ pub const PanelPart = struct {
     /// terminal renders the same label row through `DragSession.paintImage`.
     fn buildDragImage(self: *PanelPart, id: []const u8) !?ui.CellGrid {
         const descriptor = self.pane.getPaneComposite(id) orelse return null;
-        const doc = if (self.title_element) |element| element.ownerDocument() else return null;
+        const doc = if (self.base.title_area) |element| element.ownerDocument() else return null;
         var width: usize = 0;
         for (self.title_nodes.items) |tab| {
             if (!std.mem.eql(u8, tab.id, id)) continue;
@@ -746,7 +750,6 @@ fn badgeFor(badges: []const Badge, id: []const u8) []const u8 {
 /// Paints the mounted panel tabs in pane-composite order.
 pub fn renderTitle(
     part: *PanelPart,
-    grid: *ui.CellGrid,
     rect: ui.Rect,
     focused: bool,
     palette: ?*const theme_colors_mod.ThemeColors,
@@ -807,7 +810,7 @@ pub fn renderTitle(
     }
     const signature = hasher.final();
     if (part.title_signature == signature) {
-        try window.paintElementInto(part.title_element.?, grid);
+        try window.ensureLayout();
         return;
     }
 
@@ -853,12 +856,7 @@ pub fn renderTitle(
         background;
 
     const groups = part.titleActionGroups();
-    const root = part.title_element orelse blk: {
-        const node = try doc.createElement(.div);
-        _ = try parent.appendChild(node);
-        part.title_element = node.retain();
-        break :blk node;
-    };
+    const root = part.base.title_area orelse return;
     root.clearChildren();
     const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{
@@ -998,7 +996,7 @@ pub fn renderTitle(
         try part.title_action_nodes.append(.{ .id = action.id(), .node = button });
     };
 
-    try window.paintElementInto(root, grid);
+    try window.ensureLayout();
     part.title_signature = signature;
 }
 
@@ -1020,7 +1018,7 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
 /// First column after the composite titles and their badges.
 pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     const x = rect.x.snap();
-    const root = part.title_element orelse return x;
+    const root = part.base.title_area orelse return x;
     const window = root.ownerDocument().defaultView() orelse return x;
     const last = part.title_nodes.getLastOrNull() orelse return x;
     const box = window.box_tree.find(last.node) orelse return x;
@@ -1041,7 +1039,7 @@ pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
 
 pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     if (!part.visible or y != rect.y.snap() or x < titleActionsStart(part, rect) or x >= rect.right().snap()) return null;
-    if (part.title_element == null) return null;
+    if (part.base.title_area == null) return null;
     const local_x = @as(f64, @floatFromInt(x)) + 0.5;
     for (part.title_action_nodes.items) |button| {
         const bounds = button.node.boundingRect();
@@ -1054,7 +1052,7 @@ pub fn hitTitleAction(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize)
 /// DOM layout pass that produced the currently painted title.
 pub fn hitTest(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]const u8 {
     if (!part.visible) return null;
-    if (part.title_element == null) return null;
+    if (part.base.title_area == null) return null;
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
     const width = rect.w.snap();
@@ -1115,9 +1113,10 @@ test "panelPart: title order, badges and hit testing" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, &grid, rect, true, null, &.{
+    try renderTitle(&part, rect, true, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);
+    try window.paintInto(&grid);
 
     const row = try grid.rowText(allocator, 0);
     defer allocator.free(row);
@@ -1143,9 +1142,10 @@ test "panelPart: title order, badges and hit testing" {
     try std.testing.expect(hitTest(&part, rect, problems_col, 1) == null);
 
     _ = try part.openPaneComposite("terminal");
-    try renderTitle(&part, &grid, rect, false, null, &.{
+    try renderTitle(&part, rect, false, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);
+    try window.paintInto(&grid);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[problems_col]);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[terminal_col]);
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[terminal_col] & ui.cell.Attr.underline);
@@ -1169,7 +1169,8 @@ test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
     _ = try part.pane.openPaneComposite("workbench.panel.output", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintInto(&grid);
 
     const output_bounds = part.title_nodes.items[1].node.boundingRect();
     const problems_bounds = part.title_nodes.items[0].node.boundingRect();
@@ -1194,7 +1195,8 @@ test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintInto(&grid);
 
     const output = part.title_nodes.items[1];
     const bounds = output.node.boundingRect();
@@ -1246,7 +1248,8 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     part.base.bounds = rect;
-    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintInto(&grid);
 
     const terminal_bounds = part.title_nodes.items[3].node.boundingRect();
     const start_x = part.title_nodes.items[0].node.boundingRect().x.snap() + 1;
@@ -1262,13 +1265,15 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     try std.testing.expectEqualStrings("terminal", part.drag_target.?.id);
     try std.testing.expect(part.drag_target.?.before);
     // Re-rendering paints the insertion line on the target tab.
-    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintInto(&grid);
     try std.testing.expect(grid.borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
 
     // The after-target uses the tab's right edge.
     part.drag_target = .{ .id = "terminal", .before = false };
     part.title_signature = null;
-    try renderTitle(&part, &grid, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try window.paintInto(&grid);
     try std.testing.expect(grid.borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
     part.drag_target = .{ .id = "terminal", .before = true };
     part.title_signature = null;

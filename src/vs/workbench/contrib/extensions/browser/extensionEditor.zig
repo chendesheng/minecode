@@ -894,7 +894,7 @@ pub const ExtensionEditor = struct {
         self.body = body.retain();
     }
 
-    pub fn paint(self: *ExtensionEditor, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *ExtensionEditor, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
         self.action_origin_x = x;
         self.action_origin_y = y + 3;

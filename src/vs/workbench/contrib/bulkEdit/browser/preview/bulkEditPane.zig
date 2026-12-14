@@ -57,8 +57,7 @@ pub const BulkEditPane = struct {
     context_grouping: ?contextkey.IContextKey = null,
     last_rect: ui.Rect = .{},
     /// The pane chrome (background, status/message and action row) is a DOM
-    /// subtree. The tree body renders and blits its own surface first; this
-    /// chrome is painted afterwards into the remaining rows.
+    /// subtree alongside the tree body.
     body: ViewBody = .{},
 
     const Session = struct {
@@ -248,7 +247,7 @@ pub const BulkEditPane = struct {
     /// Builds the pane chrome as DOM (`content` root plus the message/status
     /// span and the buttons row), paints it, then lets the converted tree
     /// paint its own body into the rows above the footer.
-    pub fn render(self: *BulkEditPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
+    pub fn render(self: *BulkEditPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
         self.last_rect = rect;
         const height = rect.h.snap();
         const width = rect.w.snap();
@@ -271,7 +270,7 @@ pub const BulkEditPane = struct {
 
     fn renderDomChrome(
         self: *BulkEditPane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,

@@ -702,7 +702,7 @@ pub const Sidebar = struct {
         self.theme = palette;
     }
 
-    pub fn render(self: *Sidebar, grid: *CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *Sidebar, grid: ?*CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         self.last_rect = rect;
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -711,7 +711,7 @@ pub const Sidebar = struct {
         if (width == 0 or height == 0) return;
 
         const background = sidebarBackground(self.theme);
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), background);
+        if (grid) |target| target.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), background);
 
         // Upstream the Explorer view pane container has no section header: the
         // side bar title area shows `EXPLORER` and its actions. The header
@@ -725,13 +725,9 @@ pub const Sidebar = struct {
         const rows = height - self.header_rows;
         self.tree.setFocus(focused);
         try self.renderDomBody(grid, x, y + self.header_rows, width, rows);
-        if (options.cell_borders) {
-            const list_width = ui.ScrollView.contentWidth(width, rows, self.tree.count());
-            renderStickyScrollBorder(self, grid, x, y + self.header_rows, list_width, rows);
-        }
     }
 
-    fn renderHeaderDom(self: *Sidebar, grid: *CellGrid, x: usize, y: usize, width: usize, focused: bool) !void {
+    fn renderHeaderDom(self: *Sidebar, grid: ?*CellGrid, x: usize, y: usize, width: usize, focused: bool) !void {
         const HeaderColors = struct { fg: ui.Color, bg: ui.Color };
         const colors: HeaderColors = if (self.theme) |palette| .{
             .fg = palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 }),
@@ -767,7 +763,7 @@ pub const Sidebar = struct {
     /// Paints the visible Explorer rows under their mounted ScrollView.
     fn renderDomBody(
         self: *Sidebar,
-        grid: *CellGrid,
+        grid: ?*CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -1015,6 +1011,12 @@ pub const Sidebar = struct {
         // terminal cannot draw cell borders; the default border color is null.
         if (details.sticky_last and !self.cell_borders and stickyScrollBorderColor(self.theme) != null) surface_style.underline = true;
         try template.surface.setStyle(surface_style);
+        if (details.sticky_last and self.cell_borders) {
+            if (stickyScrollBorderColor(self.theme)) |color| try template.surface.setDecoration(.{ .stroke = .{
+                .color = color,
+                .mask = ui.cell_border.Segment.bottom,
+            } });
+        }
 
         const indent_width = (row_data.depth -| 1) * self.indent_cells;
         var indent_text: std.ArrayList(u8) = .empty;
@@ -1070,42 +1072,6 @@ pub const Sidebar = struct {
         try template.label.setTextContent(label_text.items);
     }
 };
-
-/// Port of upstream's `treeStickyScrollBorder` list style: the sticky
-/// container's bottom border. The terminal draws it as a cell-border attribute
-/// on the last pinned row, so it costs no row. Terminals without the protocol
-/// fall back to the sticky row background.
-fn renderStickyScrollBorder(
-    self: *Sidebar,
-    grid: *CellGrid,
-    list_x: usize,
-    list_y: usize,
-    list_width: usize,
-    rows: usize,
-) void {
-    const sticky_nodes = self.tree.stickyScrollNodes();
-    if (sticky_nodes.len == 0 or list_width == 0 or rows == 0) return;
-    const border_color = stickyScrollBorderColor(self.theme) orelse return;
-
-    var visible_bottom: f64 = 0;
-    for (sticky_nodes) |sticky| {
-        if (sticky.position >= @as(f64, @floatFromInt(rows))) continue;
-        visible_bottom = @max(visible_bottom, @floor(sticky.position + sticky.height));
-    }
-    if (visible_bottom <= 0) return;
-
-    const row_offset: usize = @min(@as(usize, @intFromFloat(visible_bottom)) - 1, rows - 1);
-    const stroke = ui.cell_border.Stroke{
-        .width = 16,
-        .color = .{ .rgb = border_color },
-        .placement = .centered,
-        .layer = .below_text,
-    };
-    var col = list_x;
-    while (col < list_x + list_width) : (col += 1) {
-        grid.addBorder(col, list_y + row_offset, ui.cell_border.Segment.bottom, stroke);
-    }
-}
 
 fn filterItem(context: *anyopaque, item: ?*ExplorerItem, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
     if (parent_visibility == .hidden) return .hidden;

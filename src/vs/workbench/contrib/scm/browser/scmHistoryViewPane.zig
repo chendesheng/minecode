@@ -184,6 +184,7 @@ pub const SCMHistoryViewPane = struct {
     body: ViewBody = .{},
     scroll_view: ui.ScrollView = undefined,
     signature: u64 = 0,
+    native_connectors: bool = false,
     revision: u64 = 0,
     theme_ptr: usize = 0,
 
@@ -1405,7 +1406,6 @@ pub const SCMHistoryViewPane = struct {
     pub fn renderHover(
         self: *SCMHistoryViewPane,
         parent: *ui.Node,
-        cells: *ui.CellGrid,
         column: ui.Rect,
         sidebar_position: @import("../../../services/layout/browser/layoutService.zig").Position,
         cell_borders: bool,
@@ -1416,13 +1416,13 @@ pub const SCMHistoryViewPane = struct {
         const y = rect.y.snap();
         const gap = @intFromBool(cell_borders);
         const max_width = column.w.snap() -| gap -| 1;
-        if (max_width < 12) return;
+        if (max_width < 12) return self.hover.deinit();
         var lines: usize = 1;
         for (content) |ch| {
             if (ch == '\n') lines += 1;
         }
         const max_height = column.bottom().snap() -| y -| 2;
-        if (max_height < scm_history_hover_chrome + 1) return;
+        if (max_height < scm_history_hover_chrome + 1) return self.hover.deinit();
         const size = scmHistoryHoverSize(max_width, max_height, lines);
         const x = if (sidebar_position == .left) column.x.snap() + gap else column.right().snap() - gap - size.width;
 
@@ -1436,10 +1436,8 @@ pub const SCMHistoryViewPane = struct {
             foreground = palette.color("editorHoverWidget.foreground", .{ 204, 204, 204 });
             border = palette.color("editorHoverWidget.border", .{ 69, 69, 69 });
         }
-        const frame = if (caps.has(.round)) ui.cell.RoundedCellFrame.capture(cells, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(size.width), @floatFromInt(size.height))) else null;
-        try paintScmHistoryHover(holder, content, size, background, foreground, if (frame == null) border else null);
-        try self.hover.paint(cells);
-        if (frame) |rounded| rounded.paint(cells, caps, .{ .rgb = border });
+        try paintScmHistoryHover(holder, content, size, background, foreground, if (caps.has(.round)) null else border);
+        try holder.firstChild().?.setDecoration(if (caps.has(.round)) .{ .outline = .{ .color = border, .background = background } } else null);
     }
 
     pub fn clearHover(self: *SCMHistoryViewPane) void {
@@ -1454,11 +1452,11 @@ pub const SCMHistoryViewPane = struct {
     // Rendering
     // ------------------------------------------------------------------
 
-    pub fn render(self: *SCMHistoryViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+    pub fn render(self: *SCMHistoryViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         try self.renderWithBorderCapabilities(grid, rect, focused, .{});
     }
 
-    pub fn renderWithBorderCapabilities(self: *SCMHistoryViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, caps: ui.cell_border.Capabilities) !void {
+    pub fn renderWithBorderCapabilities(self: *SCMHistoryViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, caps: ui.cell_border.Capabilities) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -1472,6 +1470,8 @@ pub const SCMHistoryViewPane = struct {
         const holder = try self.body.layout(x, y, width, height, null);
 
         var hasher = std.hash.Wyhash.init(0);
+        self.native_connectors = caps.has(.pen) and caps.has(.center);
+        hasher.update(std.mem.asBytes(&self.native_connectors));
         hasher.update(std.mem.asBytes(&self.revision));
         hasher.update(std.mem.asBytes(&self.scroll));
         hasher.update(std.mem.asBytes(&self.selection));
@@ -1515,11 +1515,14 @@ pub const SCMHistoryViewPane = struct {
                 const total = self.rows.items.len;
                 const list_width = ui.ScrollView.contentWidth(width, height, total);
                 try self.scroll_view.init(doc, root, .{
-                    .width = list_width,
+                    .width = width,
                     .height = height,
                     .content_height = total,
                     .initial_scroll = @min(self.scroll, total),
-                    .scrollbar = false,
+                    .scrollbar = true,
+                    .round_thumb = true,
+                    .track_color = ui.ScrollView.default_bar_colors.track,
+                    .thumb_color = ui.ScrollView.default_bar_colors.thumb,
                     .background = colors.background,
                 });
                 const end = @min(total, self.scroll + height);
@@ -1546,46 +1549,8 @@ pub const SCMHistoryViewPane = struct {
 
             self.signature = signature;
         }
-        grid.clearLayoutBordersRect(rect);
+        if (grid) |target| target.clearLayoutBordersRect(rect);
         try self.body.paint(grid);
-        if (caps.has(.pen) and caps.has(.center)) {
-            self.paintGraphCenterLines(grid, x, y, width, height);
-        }
-        ui.ScrollView.paintBar(grid, rect, self.rows.items.len, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
-    }
-
-    /// Box-drawing glyphs can be rasterized on the cell edge by the terminal
-    /// instead of the center, leaving them half a cell away from commit dots.
-    /// Use native center arms when available. Only the graph prefix is
-    /// converted; labels, node glyphs and all DOM layout stay unchanged.
-    fn paintGraphCenterLines(self: *const SCMHistoryViewPane, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize) void {
-        const list_width = ui.ScrollView.contentWidth(width, height, self.rows.items.len);
-        const end = @min(self.rows.items.len, self.scroll + height);
-        for (self.rows.items[self.scroll..end], 0..) |row, offset| {
-            const graph_width = switch (row) {
-                .history_item => |vm| scm_history.graphWidth(&self.view_models[vm]),
-                .change => |change| scm_history.placeholderWidth(self.view_models[change.vm].output_swimlanes),
-                .folder => |folder| scm_history.placeholderWidth(self.view_models[folder.vm].output_swimlanes),
-                .load_more => |load_more| scm_history.placeholderWidth(self.view_models[load_more.vm].output_swimlanes),
-                .welcome => continue,
-            };
-            // The DOM graph container has a one-cell left inset.
-            const row_y = y + offset;
-            if (row_y >= grid.rows) break;
-            const graph_end = @min(grid.cols, x + @min(list_width, graph_width + 1));
-            for (@min(x + 1, graph_end)..graph_end) |col| {
-                const index = grid.index(col, row_y);
-                const cp = grid.cluster[index];
-                const mask = graphCenterMask(cp);
-                if (mask == 0) continue;
-                const fg = grid.fg[index];
-                grid.putCellAt(index, ' ', 1, .{ .fg = fg, .bg = grid.bg[index], .attrs = grid.attrs[index] });
-                grid.addBorder(col, row_y, mask, .{
-                    .width = if (cp == '\u{2503}') 32 else 16,
-                    .color = if (fg == 0) .default_fg else .{ .rgb = ui.cell.unpackColor(fg) },
-                });
-            }
-        }
     }
 
     const HistoryDomTemplate = struct {
@@ -1680,7 +1645,7 @@ pub const SCMHistoryViewPane = struct {
                 const vm = &self.view_models[vm_index];
                 const glyphs = scm_history.renderSCMHistoryItemGraph(self.allocator, vm) catch &.{};
                 defer if (glyphs.len > 0) self.allocator.free(glyphs);
-                try appendGlyphs(doc, line, glyphs, self.theme);
+                try appendGlyphs(doc, line, glyphs, self.theme, self.native_connectors, foreground);
                 const graph_width = scm_history.graphWidth(vm) + 1;
                 const action_start = self.actionStart(row_index, width);
                 const label_end = action_start orelse (width -| css.right_inset);
@@ -1725,7 +1690,7 @@ pub const SCMHistoryViewPane = struct {
                     scm_history.getHistoryItemIndex(vm),
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme);
+                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 const padding = try indentText(doc.allocator, 2 + change.depth * 2);
@@ -1766,7 +1731,7 @@ pub const SCMHistoryViewPane = struct {
                     scm_history.getHistoryItemIndex(vm),
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme);
+                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 const padding = try indentText(doc.allocator, 2 + folder.depth * 2);
@@ -1791,7 +1756,7 @@ pub const SCMHistoryViewPane = struct {
                     null,
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme);
+                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
                 const label = try doc.createElement(.span);
                 try label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
                 _ = try label.appendText("\u{25BE} Load More\u{2026}");
@@ -1957,6 +1922,8 @@ fn appendGlyphs(
     parent: *ui.Node,
     glyphs: []const scm_history.GraphGlyph,
     theme: ?*const theme_colors_mod.ThemeColors,
+    native: bool,
+    fg: ui.Color,
 ) !void {
     const graph = try doc.createElement(.span);
     try graph.addClass(css.Class.graph_container);
@@ -1964,9 +1931,21 @@ fn appendGlyphs(
     var index: usize = 0;
     while (index < glyphs.len) {
         const color = glyphs[index].color;
+        if (native and graphCenterMask(glyphs[index].cp) != 0) {
+            const span = try graph.appendChild(try doc.createElement(.span));
+            try span.setStyle(.{ .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
+            try span.setDecoration(.{ .stroke = .{
+                .mask = graphCenterMask(glyphs[index].cp),
+                .color = if (color) |id| resolveColorId(theme, id) else fg,
+                .width = if (glyphs[index].cp == '┃') 32 else 16,
+            } });
+            _ = try span.appendText(" ");
+            index += 1;
+            continue;
+        }
         var run: std.ArrayList(u8) = .empty;
         defer run.deinit(doc.allocator);
-        while (index < glyphs.len and optionalColorEql(glyphs[index].color, color)) : (index += 1) {
+        while (index < glyphs.len and optionalColorEql(glyphs[index].color, color) and (!native or graphCenterMask(glyphs[index].cp) == 0)) : (index += 1) {
             var buffer: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(glyphs[index].cp, &buffer) catch 0;
             try run.appendSlice(doc.allocator, buffer[0..len]);

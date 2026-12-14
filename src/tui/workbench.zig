@@ -1,6 +1,6 @@
 //! Terminal host for the workbench. Owns tty input bytes between reads,
-//! dispatches file-descriptor readiness, composites the parts and overlays,
-//! and writes completed frames.
+//! dispatches file-descriptor readiness and updates the window document.
+//! The UI library paints the document and presents the terminal output.
 const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 const std = @import("std");
 const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
@@ -260,92 +260,37 @@ pub const TerminalHostLoop = struct {
 
     pub fn render(self: *TerminalHostLoop) !void {
         try renderFrame(self.workbench, self.output);
-        try syncCursor(self.workbench, self.output);
         try self.output.flush();
     }
 };
 
 const ViewPaneContainer = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig").ViewPaneContainer;
-const LayoutNode = @import("../vs/base/browser/ui/grid/grid.zig").Node(*shell.GroupPane);
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
-const frame_border_width: u8 = 32;
-const divider_width: u8 = 16;
-const sash_highlight_width: u8 = 64;
-
-/// Composite the registered parts in terminal paint order, then present the
-/// resulting frame. The benchmark and host integration tests use this path.
+/// Update the mounted parts. The window paints one document in DOM stacking order.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
-    if (workbench.pointer_shapes) try workbench.pointer_state.update(writer, workbench.pointer);
     const ui_window = try synchronizeEditorDom(workbench);
-    if (workbench.quick_access.isOpen()) {
-        const widget = workbench.quick_access.widget;
-        widget.caps = if (workbench.part.cell_borders) workbench.part.cell_border_capabilities else .{};
-        widget.open_to_bottom = workbench.preferredSideBySideDirection() == .DOWN;
-        if (workbench.layout.main_container) |container| try workbench.quick_access.render(container);
-    }
+    ui_window.setCellBorders(workbench.part.cell_borders);
+    ui_window.setPointerShapes(workbench.pointer_shapes);
+    _ = ui_window.setPointer(workbench.pointer);
+    const main = workbench.layout.main_container.?;
+    var style = main.style();
+    style.background = if (workbench.theme_palette) |palette| palette.background else null;
+    if (!std.meta.eql(style, main.style())) try main.setStyle(style);
     workbench.removeHostLabels();
-    workbench.frame.begin();
-    if (workbench.theme_palette) |palette| {
-        workbench.frame.next.fillRect(
-            0,
-            0,
-            @floatFromInt(workbench.cols),
-            @floatFromInt(workbench.rows),
-            .{ .bg = ui.cell.packColor(palette.background) },
-        );
-    }
-    paintActivityBar(workbench);
-    if (workbench.layout.getContainer(.activitybar)) |activitybar| try ui_window.paintElementInto(activitybar, &workbench.frame.next);
-    if (workbench.geometry().sidebarShown()) {
-        try paintSidebarContents(workbench);
-        renderSidebarFrame(workbench);
-        if (workbench.activeSidebarViewContainer()) |container| {
-            if (container.drop_activity) |drop_rect| {
-                ViewPaneContainer.paintDropOverlay(&workbench.frame.next, drop_rect, workbench.theme_palette);
-            }
-        }
-    }
-    if (workbench.layout.isVisible(.editor)) {
-        renderCenteredLayoutMargins(workbench);
-        try paintEditorGroups(workbench, ui_window);
-        renderEditorFrame(workbench);
-        if (workbench.part.maximized_group == null) renderDividers(workbench, workbench.part.root);
-    }
-    if (workbench.geometry().panelShown()) {
-        try renderPanel(workbench);
-        renderPanelFrame(workbench);
-    }
-    if (!workbench.geometry().sidebarShown() and workbenchSashHighlighted(workbench, .sidebar)) {
-        const rects = workbench.geometry().workbenchGridLayout();
-        const side = rects.sidebar;
-        const x = rects.sidebarSashCell();
-        if (x < workbench.cols) for (ui.cell.snap(side.y)..ui.cell.snap(side.bottom())) |y| {
-            paintSashBackground(&workbench.frame.next, x, y, ui.cell.packColor(sashHoverStyle(workbench).background.?));
-        };
-    }
-    workbench.titlebar_part.paint(&workbench.frame.next, workbench.theme_palette);
-    try paintOverlaysAndStatus(workbench);
-    // Native drag images and select popups are siblings of the workbench.
-    // Their cells cover native pane output as well as the workbench DOM.
-    try ui_window.ensureLayout();
-    if (ui_window.document().root) |viewport| {
-        var children = ui.dom.children(viewport);
-        while (children.next()) |child| {
-            if (child != workbench.layout.main_container)
-                try ui_window.paintElementInto(child, &workbench.frame.next);
-        }
-    }
-    // The composite-tab drag image is a terminal cell image like the editor
-    // tab ghost; it follows the pointer above all workbench surfaces.
-    try workbench.panel_part.paintDragImage(&workbench.frame.next);
-    // Image uploads/placements must reach the terminal before the frame
-    // body, in the same synchronized update, so a frame never shows
-    // placeholder cells without their image data.
-    const image_output = workbench.images.hasPending();
-    if (image_output) try writer.writeAll("\x1b[?2026h");
-    try workbench.images.flush(writer);
-    try ui_window.present(writer, .{ .synchronized = !image_output });
-    if (image_output) try writer.writeAll("\x1b[?2026l");
+    try renderActivityBar(workbench);
+    if (workbench.geometry().sidebarShown()) try renderSidebarContents(workbench);
+    if (workbench.layout.isVisible(.editor)) try renderEditorGroups(workbench);
+    if (workbench.geometry().panelShown()) try renderPanel(workbench);
+    try renderPartDecorations(workbench);
+    try workbench.titlebar_part.render(workbench.theme_palette);
+    try renderOverlaysAndStatus(workbench);
+    try ui_window.render(writer, .{
+        .cursor = .{ .context = workbench, .resolve = resolveCursor },
+        .images = &workbench.images,
+        .menu = if (workbench.context_menu_service.current) |menu| menu.popup else null,
+        .dialog = workbench.dialog_handler.current,
+        .drag_image = workbench.panel_part.drag.dragImage(workbench.cols, workbench.rows, true),
+    });
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
@@ -354,7 +299,7 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/brows
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
     if (workbench.breadcrumbs.pickerVisible()) return null;
     if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) return workbench.accessible_view.cursorCell();
-    if (workbench.frame.prev.text_cursor) |caret| return .{ .row = caret.row, .col = caret.col };
+    if (workbench.ui_window.textCursor()) |caret| return .{ .row = caret.row, .col = caret.col };
     if (workbench.statusbar.main_part.activeInput() != null) return null;
     if (workbench.quick_access.isOpen()) return null;
     if (workbench.focus == .terminal) {
@@ -398,45 +343,31 @@ fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/bro
     return .{ .row = y, .col = col };
 }
 
-fn syncCursor(workbench: *Workbench, out: *std.Io.Writer) !void {
-    if (cursorCell(workbench)) |cell| {
-        if (workbench.list_search.active or workbench.frame.prev.text_cursor != null) {
-            const bar = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
-            return bar.show(out);
-        }
-        var shape: ui.screen.CursorShape = .block;
-        var blinking = true;
-        if (workbench.focus == .editor) {
-            if (workbench.activePane()) |pane| {
-                if (pane.activeTab()) |tab| {
-                    // The cursor style is null when the caret is hidden (blur,
-                    // `cursorBlinking: hidden` or an off-screen caret).
-                    // Multi-diff tabs keep an unmounted placeholder view.
-                    // Read the style from the same pane that owns the cell.
-                    const view = if (tab.activeDiffWidget()) |diff| diff.focusedView() else tab.view;
-                    const style = view.cursorStyle() orelse {
-                        try ui.screen.hideCursor(out);
-                        return;
-                    };
-                    shape = style.shape;
-                    blinking = style.blinking;
-                }
-            }
-        }
-        try ui.screen.moveCursor(out, cell.row + 1, cell.col + 1);
-        try ui.screen.setCursorStyle(out, shape, blinking);
-        try ui.screen.showCursor(out);
-    } else {
-        try ui.screen.hideCursor(out);
+fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
+    const workbench: *Workbench = @ptrCast(@alignCast(context));
+    const cell = cursorCell(workbench) orelse return null;
+    var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
+    if (workbench.list_search.active or workbench.ui_window.textCursor() != null) return caret;
+    caret.shape = .block;
+    if (workbench.focus == .editor) {
+        // Read the style from the same pane that owns the caret. Multi-diff
+        // tabs keep an unmounted placeholder view.
+        const pane = workbench.activePane() orelse return null;
+        const tab = pane.activeTab() orelse return null;
+        const view = if (tab.activeDiffWidget()) |diff| diff.focusedView() else tab.view;
+        const style = view.cursorStyle() orelse return null;
+        caret.shape = style.shape;
+        caret.blinking = style.blinking;
     }
+    return caret;
 }
 
-fn paintActivityBar(self: *Workbench) void {
+fn renderActivityBar(self: *Workbench) !void {
     // The activity bar is a part of its own: it stays visible when the
     // side bar is hidden (default location) and moves into the side bar
     // title area for the top/bottom locations.
     if (self.geometry().workbenchGridLayout().activity_bar.floatW() > 0) {
-        activity_bar_mod.renderDom(
+        try activity_bar_mod.renderDom(
             &self.activity_bar_part,
             &self.activity_service,
             self.ui_window.document(),
@@ -444,13 +375,13 @@ fn paintActivityBar(self: *Workbench) void {
             self.activeActivity(),
             self.focus == .sidebar,
             self.theme_palette,
-        ) catch |err| std.log.scoped(.workbench).err("activity bar render failed: {s}", .{@errorName(err)});
+        );
     }
 }
 
 /// Paints the `/` type-navigation query over the side bar title row, keeping
 /// the input on top of the section header as requested.
-fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
+fn renderListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
     const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
     if (title.floatH() == 0) return;
     const x = title.x.snap();
@@ -464,13 +395,13 @@ fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
         .{ .x = 1, .text = "/", .color = foreground },
         .{ .x = 2, .text = query, .color = foreground },
     };
-    self.list_search_label = try paintHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
+    self.list_search_label = try createHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
 }
 
 const HostTextSegment = struct { x: usize, text: []const u8, color: ui.Color };
 
 /// Mount the visible native label in the part that owns its rectangle.
-fn paintHostLabel(
+fn createHostLabel(
     self: *Workbench,
     part: layout_service_mod.Parts,
     x: usize,
@@ -510,26 +441,10 @@ fn paintHostLabel(
         if (segment.text.len > 0) _ = try node.appendChild(try doc.createText(segment.text));
         _ = try root.appendChild(node);
     }
-    try self.ui_window.paintElementInto(root, &self.frame.next);
     return root.retain();
 }
 
-/// Draws UTF-8 text and returns the next cell column.
-fn paintText(grid: *ui.CellGrid, start: usize, row: usize, max: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col = start;
-    var offset: usize = 0;
-    while (offset < text.len and col < max) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        offset += decoded.len;
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > max) break;
-        grid.putCodepoint(col, row, decoded.cp, width, style);
-        col += width;
-    }
-    return col;
-}
-
-fn paintSidebarContents(self: *Workbench) !void {
+fn renderSidebarContents(self: *Workbench) !void {
     const focused = self.focus == .sidebar;
     const rect = self.geometry().sidebarRect();
 
@@ -540,23 +455,23 @@ fn paintSidebarContents(self: *Workbench) !void {
     var badges: [8]pane_composite_mod.Badge = undefined;
     try sidebar_part_mod.render(
         &self.sidebar_part,
-        &self.frame.next,
         rect,
         self.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
-    if (self.list_search.active) try paintListSearch(self, rect);
+    if (self.list_search.active) try renderListSearch(self, rect);
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
+    const parent = self.sidebar_part.pane.activeContainer() orelse return renderPlaceholder(self, .sidebar, content);
     const active_id = self.activity_bar_part.active_id orelse "";
     if (std.mem.eql(u8, active_id, "explorer")) {
         if (self.explorer_container) |container| {
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
-            if (self.layout.getContainer(.sidebar)) |parent| try container.create(parent);
-            try container.render(&self.frame.next, content, focused, self.theme_palette);
+            try container.create(parent);
+            try container.render(null, content, focused, self.theme_palette);
         } else if (self.sidebar) |sidebar| {
-            try sidebar.mount(self.layout.getContainer(.sidebar).?);
-            try sidebar.render(&self.frame.next, content, focused, .{
+            try sidebar.mount(parent);
+            try sidebar.render(null, content, focused, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
             });
@@ -565,8 +480,7 @@ fn paintSidebarContents(self: *Workbench) !void {
         }
     } else if (std.mem.eql(u8, active_id, "search")) {
         if (self.search_window.view) |view| {
-            const parent = self.layout.getContainer(.sidebar) orelse return;
-            try view.render(parent, &self.frame.next, content, .{
+            try view.render(parent, null, content, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
                 .border_capabilities = self.part.cell_border_capabilities,
@@ -579,14 +493,14 @@ fn paintSidebarContents(self: *Workbench) !void {
         // renders through its registered view-pane container.
         container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
         container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
-        if (self.layout.getContainer(.sidebar)) |parent| try container.create(parent);
-        try container.render(&self.frame.next, content, focused, self.theme_palette);
+        try container.create(parent);
+        try container.render(null, content, focused, self.theme_palette);
     } else {
         try renderPlaceholder(self, .sidebar, content);
     }
 }
 
-fn paintEditorGroups(self: *Workbench, ui_window: *ui.Window) !void {
+fn renderEditorGroups(self: *Workbench) !void {
     if (self.part.maximized_group) |expanded| {
         try renderPane(self, expanded);
     } else {
@@ -595,41 +509,33 @@ fn paintEditorGroups(self: *Workbench, ui_window: *ui.Window) !void {
             try renderPane(self, pane);
         }
     }
-    if (self.layout.getContainer(.editor)) |editor| try ui_window.paintElementInto(editor, &self.frame.next);
     try renderSearchEditorQueries(self);
 }
 
-fn paintOverlaysAndStatus(self: *Workbench) !void {
+fn renderOverlaysAndStatus(self: *Workbench) !void {
     if (self.geometry().statusBarVisible()) {
-        try self.statusbar.main_part.render(&self.frame.next, self.geometry().statusBarRect(), .{
+        try self.statusbar.main_part.render(null, self.geometry().statusBarRect(), .{
             .no_folder = self.workspace.getWorkbenchState() == .EMPTY,
             .part_focused = self.focus == .statusbar,
         });
     }
     if (self.part.modal.view) |view| {
-        try self.part.modal.paint(self.ui_window, &self.frame.next, self.theme_palette);
+        try self.part.modal.render(self.ui_window, self.theme_palette);
         try renderPane(self, view);
-        try self.ui_window.paintElementInto(view.dom.?.split_view, &self.frame.next);
     }
-    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, &self.frame.next, self.theme_palette);
-    if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, &self.frame.next, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
-    if (self.layout.main_container) |container| try self.accessible_view.render(container, &self.frame.next);
+    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, null, self.theme_palette);
+    if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
+    if (self.layout.main_container) |container| try self.accessible_view.render(container, null);
     if (self.quick_access.isOpen()) {
         const widget = self.quick_access.widget;
-        if (widget.controller.container) |container| {
-            try self.ui_window.paintElementInto(container, &self.frame.next);
-            widget.paintProgressFallback(&self.frame.next, widget.layout);
-        }
+        widget.caps = if (self.part.cell_borders) self.part.cell_border_capabilities else .{};
+        widget.open_to_bottom = self.preferredSideBySideDirection() == .DOWN;
+        try self.quick_access.render(self.layout.main_container.?);
     }
     if (self.context_view_service.delegate) |delegate| {
         const view = self.context_view_service.element.?;
         try delegate.render(delegate.context, view);
-        try self.ui_window.paintElementInto(view, &self.frame.next);
     }
-    // Upstream context menus and confirm dialogs are native OS surfaces, not
-    // DOM; the terminal keeps them as host-composited cell widgets.
-    if (self.context_menu_service.current) |menu| menu.popup.?.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
-    if (self.dialog_handler.current) |dialog| dialog.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
     self.editor_drop_target.renderDom(
         self.part.cell_borders,
         editor_drop_target_mod.animationsEnabled(if (self.configuration) |config| config.interface() else null),
@@ -654,7 +560,6 @@ fn renderPanel(self: *Workbench) !void {
         0;
     try panel_part_mod.renderTitle(
         &self.panel_part,
-        &self.frame.next,
         rect,
         focused,
         self.theme_palette,
@@ -662,38 +567,39 @@ fn renderPanel(self: *Workbench) !void {
         toolbar_width,
     );
 
+    const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
     const content = panel_part_mod.contentRect(rect);
     if (terminal_active) {
         if (self.terminal_service) |service| {
-            try self.terminal_tabbed_view.render(self.layout.getContainer(.panel).?, &self.frame.next, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
+            try self.terminal_tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
         } else {
             try renderPlaceholder(self, .panel, content);
         }
     } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| {
-            try view.body.mount(self.layout.getContainer(.panel).?);
-            view.render(&self.frame.next, content, self.focus == .output, self.theme_palette);
+            try view.body.mount(panel_container);
+            view.render(null, content, self.focus == .output, self.theme_palette);
         }
     } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
         if (self.repl_view) |*view| {
-            try view.body.mount(self.layout.getContainer(.panel).?);
-            view.render(&self.frame.next, content, self.focus == .repl, self.theme_palette);
+            try view.body.mount(panel_container);
+            view.render(null, content, self.focus == .repl, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
-            try view.body.mount(self.layout.getContainer(.panel).?);
-            view.render(&self.frame.next, content, self.focus == .bulk_edit, self.theme_palette);
+            try view.body.mount(panel_container);
+            view.render(null, content, self.focus == .bulk_edit, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
-            try view.body.mount(self.layout.getContainer(.panel).?);
-            try view.render(&self.frame.next, content, self.focus == .problems, .{ .show_header = false });
+            try view.body.mount(panel_container);
+            try view.render(null, content, self.focus == .problems, .{ .show_header = false });
         } else {
             try renderPlaceholder(self, .panel, content);
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
-        if (self.layout.getContainer(.panel)) |parent| try container.create(parent);
-        try container.render(&self.frame.next, content, self.focus == .panel, self.theme_palette);
+        try container.create(panel_container);
+        try container.render(null, content, self.focus == .panel, self.theme_palette);
     } else {
         try renderPlaceholder(self, .panel, content);
     }
@@ -718,7 +624,6 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
         const parent = tab.element orelse continue;
         const origin = parent.boundingRect();
         try query.form.render(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
-        try parent.ownerDocument().defaultView().?.paintElementInto(query.form.element.?, &self.frame.next);
     }
 }
 
@@ -728,9 +633,6 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     const width = pane.rect.w.snap();
     const height = pane.rect.h.snap();
     if (width == 0 or height == 0) return;
-    // The tab strip draws its active/drop borders through the cell-border
-    // protocol; the surface must paint borders the same way the frame grid did.
-    self.ui_window.setCellBorders(self.part.cell_borders);
     if (pane.isEmpty()) {
         tab_bar.clearDom(pane.tabStrip());
         return;
@@ -755,7 +657,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
         try self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
     }
     if (pane.activeTab()) |active| {
-        try active.paint(self.frame, x, y + chrome, width, height -| chrome);
+        try active.paint(null, x, y + chrome, width, height -| chrome);
     }
 }
 
@@ -777,7 +679,7 @@ fn renderPlaceholder(self: *Workbench, part: layout_service_mod.Parts, rect: ui.
     else
         "Nothing to show here";
     const segments = [_]HostTextSegment{.{ .x = 1, .text = title, .color = foreground }};
-    const node = try paintHostLabel(self, part, x, y, width, height, background, &segments);
+    const node = try createHostLabel(self, part, x, y, width, height, background, &segments);
     if (part == .sidebar) self.sidebar_placeholder = node else self.panel_placeholder = node;
 }
 
@@ -815,344 +717,71 @@ fn panelBadges(self: *Workbench, buf: *[48]u8, badges: *[1]panel_part_mod.Badge)
     return badges[0..1];
 }
 
-fn drawPlainText(grid: *ui.CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, paint: ui.cell.PaintStyle) void {
-    var col = x;
-    var offset: usize = 0;
-    while (offset < text.len and col < x + max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > x + max_width) break;
-        grid.putCodepoint(col, y, decoded.cp, width, paint);
-        col += width;
-        offset += decoded.len;
-    }
-}
-
-fn renderCenteredLayoutMargins(workbench: *Workbench) void {
-    if (!workbench.layout.isMainEditorCenteredEffective()) return;
-    const area = workbench.geometry().workbenchGridLayout().editor;
-    const centered = workbench.layout.centeredEditorRect(area);
-    if (centered.floatX() <= area.floatX() and centered.floatW() >= area.floatW()) return;
-    const editor_background = workbench.themeColor("editor.background", .{ 30, 30, 33 });
-    const background = if (workbench.theme_palette) |palette|
-        palette.colorOr("editorPane.background", editor_background)
-    else
-        editor_background;
-    const style = ui.cell.PaintStyle{ .bg = ui.cell.packColor(background) };
-    const centered_left = centered.x.snap();
-    const area_left = area.x.snap();
-    const area_width = area.w.snap();
-    const centered_width = centered.w.snap();
-    if (centered_left > area_left) {
-        workbench.frame.next.fillRect(
-            @floatFromInt(area_left),
-            area.floatY(),
-            @floatFromInt(centered_left - area_left),
-            area.floatH(),
-            style,
-        );
-    }
-    const right_start = centered_left + centered_width;
-    const area_right = area_left + area_width;
-    if (area_right > right_start) {
-        workbench.frame.next.fillRect(
-            @floatFromInt(right_start),
-            area.floatY(),
-            @floatFromInt(area_right - right_start),
-            area.floatH(),
-            style,
-        );
-    }
-}
-
-fn renderDividers(workbench: *Workbench, node: *LayoutNode) void {
-    switch (node.kind) {
-        .leaf => {},
-        .split => |split| {
-            renderSash(workbench, node);
-            renderDividers(workbench, split.first);
-            renderDividers(workbench, split.second);
-        },
-    }
-}
-
-/// Paints the sash.css hover or active highlight across one cell.
-fn renderSash(workbench: *Workbench, node: *LayoutNode) void {
-    const split = node.kind.split;
-    const cell_borders = workbench.part.cell_borders;
-    if (!cell_borders and workbench.part.gap(split.direction, node.rect) == 0) return;
-    const active = workbench.part.active_sash == node;
-    const hovered = if (workbench.hovered_sash) |sash| sash == .editor and sash.editor == node else false;
-    const highlighted = active or hovered;
-    const color = if (highlighted) sashHoverStyle(workbench).background.? else workbench.themeColor("editorGroup.border", .{ 70, 70, 70 });
-    const editor_bg = ui.cell.packColor(workbench.themeColor("editor.background", .{ 30, 30, 33 }));
-    const sash_color = ui.cell.packColor(color);
-    const style: ui.cell.PaintStyle = .{
-        .fg = if (highlighted) editor_bg else sash_color,
-        .bg = if (highlighted) sash_color else editor_bg,
-    };
-    const stroke: ui.cell_border.Stroke = .{
-        .width = if (highlighted) sash_highlight_width else divider_width,
-        .color = .{ .rgb = color },
-        .layer = if (highlighted) .above_text else .below_text,
-        .priority = if (highlighted) 3 else 0,
-    };
-    const edge = ui.cell_border.Segment;
-    const cells = &workbench.frame.next;
-    const left = node.rect.x.snap();
-    const right = node.rect.right().snap();
-    const top = node.rect.y.snap();
-    const bottom = node.rect.bottom().snap();
-    switch (split.direction) {
-        .horizontal => {
-            const x = split.first.rect.right().snap();
-            if (x <= left or x >= right or top == bottom) return;
-            for (top..bottom) |y| {
-                if (cell_borders) {
-                    cells.addBorder(x - 1, y, edge.right, stroke);
-                    cells.addBorder(x, y, edge.left, stroke);
-                    if (highlighted) paintSashBackground(cells, x - 1, y, sash_color);
-                } else {
-                    cells.putCodepoint(x, y, '│', 1, style);
-                }
-            }
-            if (!cell_borders) {
-                if (top > 0) joinGlyphSash(workbench, x, top - 1, .down);
-                joinGlyphSash(workbench, x, bottom, .up);
-            }
-        },
-        .vertical => {
-            const y = split.first.rect.bottom().snap();
-            if (y <= top or y >= bottom or left == right) return;
-            for (left..right) |x| {
-                if (cell_borders) {
-                    cells.addBorder(x, y - 1, edge.bottom, stroke);
-                    cells.addBorder(x, y, edge.top, stroke);
-                    if (highlighted) paintSashBackground(cells, x, y - 1, sash_color);
-                } else {
-                    cells.putCodepoint(x, y, '─', 1, style);
-                }
-            }
-            if (!cell_borders) {
-                if (left > 0) joinGlyphSash(workbench, left - 1, y, .right);
-                joinGlyphSash(workbench, right, y, .left);
-            }
-        },
-    }
-}
-
-/// The outer frame and parent sash are painted before their children.
-/// Add a stem at each end of a glyph sash that meets one of those lines.
-fn joinGlyphSash(workbench: *Workbench, x: usize, y: usize, stem: enum { up, right, down, left }) void {
-    const cells = &workbench.frame.next;
-    if (x >= cells.cols or y >= workbench.part.viewport.bottom().snap()) return;
-    if (x < workbench.part.viewport.x.snap()) return;
-    const at = cells.index(x, y);
-    const junction: u32 = switch (cells.cluster[at]) {
-        '─' => switch (stem) {
-            .up => '┴',
-            .down => '┬',
-            else => return,
-        },
-        '│' => switch (stem) {
-            .left => '┤',
-            .right => '├',
-            else => return,
-        },
-        '┬' => if (stem == .up) '┼' else return,
-        '┴' => if (stem == .down) '┼' else return,
-        '├' => if (stem == .left) '┼' else return,
-        '┤' => if (stem == .right) '┼' else return,
-        else => return,
-    };
-    // In a compact grid a zero-width split may have editor text here.
-    if (workbench.part.viewAt(x, y) != null) return;
-    cells.cluster[at] = junction;
-}
-
-fn paintSashBackground(cells: *ui.CellGrid, x: usize, y: usize, color: u32) void {
-    const at = cells.index(x, y);
-    cells.bg[at] = color;
-    // ANSI output writes a wide glyph with one style for both cells.
-    if (x + 1 < cells.cols and cells.widthAt(x, y) == 2) {
-        cells.bg[at + 1] = color;
-    } else if (x > 0 and cells.widthAt(x - 1, y) == 2) {
-        cells.bg[at - 1] = color;
-    }
-}
-
 fn sashHoverStyle(workbench: *const Workbench) ui.HoverStyle {
     return sash_css.hoverStyle(if (workbench.theme_palette) |palette| palette.sashHoverBorder() else null);
 }
 
-fn renderSidebarFrame(workbench: *Workbench) void {
-    const rects = workbench.geometry().workbenchGridLayout();
-    const rect = rects.sidebar;
-    const color = workbench.themeColor("sideBar.border", .{ 70, 70, 70 });
-    const cells = &workbench.frame.next;
-    const edge = rects.sidebarSashCell();
-    const start = rect.y.snap();
-    const end = rect.bottom().snap();
-    const highlighted = workbenchSashHighlighted(workbench, .sidebar);
-    const sash_color = if (highlighted) sashHoverStyle(workbench).background.? else color;
-    const sash_bg = ui.cell.packColor(sash_color);
-    if (workbench.part.cell_borders) {
-        paintPaneCompositeCellFrame(workbench, rect, color);
-        if (highlighted) {
-            for (start..end) |row| {
-                cells.addBorder(edge, row, if (rects.sidebar_position == .left) ui.cell_border.Segment.right else ui.cell_border.Segment.left, .{
-                    .width = sash_highlight_width,
-                    .color = .{ .rgb = sash_color },
-                    .placement = .inside,
-                    .layer = .above_text,
-                    .priority = 3,
-                });
-                paintSashBackground(cells, edge, row, sash_bg);
-            }
-        }
-        return;
-    }
-
-    const paint: ui.cell.PaintStyle = .{
-        .fg = ui.cell.packColor(color),
-        .bg = ui.cell.packColor(workbench.themeColor("sideBar.background", .{ 30, 30, 33 })),
-    };
-    const sash_paint: ui.cell.PaintStyle = if (highlighted) .{ .fg = paint.bg, .bg = sash_bg } else paint;
-    if (workbench.geometry().glyphSidebarFrame()) {
-        cells.paintRoundedFrame(rect, paint);
-        if (highlighted) {
-            for (start..end) |row| {
-                const at = cells.index(edge, row);
-                cells.fg[at] = sash_paint.fg;
-                cells.bg[at] = sash_paint.bg;
-            }
-        }
-    } else {
-        for (start..end) |row| cells.putCodepoint(edge, row, '│', 1, sash_paint);
-    }
-}
-
-fn renderPanelFrame(workbench: *Workbench) void {
-    const rect = workbench.geometry().workbenchGridLayout().panel;
-    const color = workbench.themeColor("panel.border", .{ 70, 70, 70 });
-    if (workbench.part.cell_borders) {
-        if (rect.floatW() >= 2 and rect.floatH() >= 2) paintPaneCompositeCellFrame(workbench, rect, color);
-    } else if (workbench.geometry().glyphPanelFrame(rect)) {
-        workbench.frame.next.paintRoundedFrame(rect, .{
-            .fg = ui.cell.packColor(color),
-            .bg = ui.cell.packColor(workbench.themeColor("panel.background", .{ 30, 30, 33 })),
-        });
-    }
-
-    if (!workbenchSashHighlighted(workbench, .panel)) return;
-    const sash_color = sashHoverStyle(workbench).background.?;
-    const background = ui.cell.packColor(sash_color);
-    const panel_background = ui.cell.packColor(workbench.themeColor("panel.background", .{ 30, 30, 33 }));
-    const cells = &workbench.frame.next;
-    const position = workbench.layout_api.getPanelPosition();
-    const horizontal = layout_service_mod.isHorizontal(position);
-    const edge = switch (position) {
-        .bottom => rect.y.snap(),
-        .top => rect.bottom().snap() -| 1,
-        .right => rect.x.snap(),
-        .left => rect.right().snap() -| 1,
-    };
-    const segment: u12 = switch (position) {
-        .bottom => ui.cell_border.Segment.top,
-        .top => ui.cell_border.Segment.bottom,
-        .right => ui.cell_border.Segment.left,
-        .left => ui.cell_border.Segment.right,
-    };
-    const start = ui.cell.snap(if (horizontal) rect.floatX() else rect.floatY());
-    const end = ui.cell.snap(if (horizontal) rect.floatRight() else rect.floatBottom());
-    const glyphs = workbench.geometry().glyphPanelFrame(rect);
-    for (start..end) |along| {
-        const x = if (horizontal) along else edge;
-        const y = if (horizontal) edge else along;
-        if (workbench.part.cell_borders) {
-            cells.addBorder(x, y, segment, .{
-                .width = sash_highlight_width,
-                .color = .{ .rgb = sash_color },
-                .placement = .inside,
-                .layer = .above_text,
-                .priority = 3,
-            });
-        } else if (glyphs) {
-            cells.fg[cells.index(x, y)] = panel_background;
-        }
-        paintSashBackground(cells, x, y, background);
-    }
-}
-
-fn paintPaneCompositeCellFrame(workbench: *Workbench, rect: ui.Rect, color: ui.Color) void {
-    paintCellFrame(workbench, rect, .{
-        .width = if (workbench.part.cell_border_capabilities.has(.round)) 16 else frame_border_width,
-        .color = .{ .rgb = color },
-        .placement = .inside,
+fn renderPartDecorations(w: *Workbench) !void {
+    const geometry = w.geometry();
+    const rects = geometry.workbenchGridLayout();
+    const native = w.part.cell_borders;
+    const hover = sashHoverStyle(w).background.?;
+    const editor = &w.part.base;
+    const editor_bg = w.themeColor("editor.background", .{ 30, 30, 33 });
+    const editor_border = w.themeColor("editorGroup.border", .{ 70, 70, 70 });
+    const element = editor.parent.?;
+    var style = element.style();
+    style.display = if (w.layout.isVisible(.editor)) null else .none;
+    style.background = if (w.layout.isMainEditorCenteredEffective()) w.themeColor("editorPane.background", .{ editor_bg.r, editor_bg.g, editor_bg.b }) else null;
+    if (!std.meta.eql(style, element.style())) try element.setStyle(style);
+    const hovered = if (w.hovered_sash) |sash| (if (sash == .editor) sash.editor else null) else null;
+    // A collapsed sidebar leaves its resize target on the editor edge.
+    const highlighted = workbenchSashHighlighted(w, .sidebar);
+    try w.part.renderOutline(hovered, .{
+        .border = editor_border,
+        .background = editor_bg,
+        .hover = hover,
+        .collapsed_sash = if (highlighted and !geometry.sidebarShown())
+            ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH())
+        else
+            null,
     });
-}
-
-fn renderEditorFrame(workbench: *Workbench) void {
-    const color = workbench.themeColor("editorGroup.border", .{ 70, 70, 70 });
-    const rect = workbench.part.viewport;
-    if (!workbench.part.cell_borders) {
-        if (!workbench.part.glyphFrame()) return;
-        workbench.frame.next.paintRoundedFrame(rect, .{
-            .fg = ui.cell.packColor(color),
-            .bg = ui.cell.packColor(workbench.themeColor("editor.background", .{ 30, 30, 33 })),
-        });
-        return;
+    const side = &w.sidebar_part.base;
+    try side.beginDecorations();
+    defer side.endDecorations();
+    const sidebar = rects.sidebar;
+    const color = w.themeColor("sideBar.border", .{ 70, 70, 70 });
+    const bg = w.themeColor("sideBar.background", .{ 30, 30, 33 });
+    if (geometry.sidebarShown()) {
+        const framed = native or geometry.glyphSidebarFrame();
+        if (framed) try side.decorate(sidebar, .{ .outline = .{ .color = color, .background = bg } });
+        if (!framed or highlighted) try side.decorate(sidebar, .{ .rule = .{
+            .edge = if (rects.sidebar_position == .left) .right else .left,
+            .color = if (highlighted) hover else color,
+            .background = bg,
+            .highlighted = highlighted,
+            .preserve_text = framed,
+        } });
+        if (w.activeSidebarViewContainer()) |container| if (container.drop_activity) |rect| try side.decorate(rect, ViewPaneContainer.dropDecoration(w.theme_palette));
     }
-    const rounded = workbench.part.cell_border_capabilities.has(.round);
-    paintCellFrame(workbench, rect, .{
-        .width = if (rounded) 16 else frame_border_width,
-        .color = .{ .rgb = color },
-        .placement = if (rounded) .inside else .centered,
-    });
-}
-
-fn paintCellFrame(workbench: *Workbench, rect: ui.Rect, stroke: ui.cell_border.Stroke) void {
-    const x0 = rect.x.snap();
-    const y0 = rect.y.snap();
-    const x1 = rect.right().snap();
-    const y1 = rect.bottom().snap();
-    if (x1 <= x0 or y1 <= y0) return;
-
-    var col = x0;
-    while (col < x1) : (col += 1) {
-        workbench.frame.next.addBorder(col, y0, ui.cell_border.Segment.top, stroke);
-        workbench.frame.next.addBorder(col, y1 - 1, ui.cell_border.Segment.bottom, stroke);
+    const panel = &w.panel_part.base;
+    try panel.beginDecorations();
+    defer panel.endDecorations();
+    if (geometry.panelShown()) {
+        const rect = rects.panel;
+        const panel_bg = w.themeColor("panel.background", .{ 30, 30, 33 });
+        const framed = if (native) rect.floatW() >= 2 and rect.floatH() >= 2 else geometry.glyphPanelFrame(rect);
+        if (framed) try panel.decorate(rect, .{ .outline = .{
+            .color = w.themeColor("panel.border", .{ 70, 70, 70 }),
+            .background = panel_bg,
+        } });
+        if (workbenchSashHighlighted(w, .panel)) try panel.decorate(rect, .{ .rule = .{ .edge = switch (w.layout_api.getPanelPosition()) {
+            .bottom => .top,
+            .left => .right,
+            .top => .bottom,
+            .right => .left,
+        }, .color = hover, .background = panel_bg, .highlighted = true, .preserve_text = true } });
     }
-    var row = y0;
-    while (row < y1) : (row += 1) {
-        workbench.frame.next.addBorder(x0, row, ui.cell_border.Segment.left, stroke);
-        workbench.frame.next.addBorder(x1 - 1, row, ui.cell_border.Segment.right, stroke);
-    }
-
-    if (!workbench.part.cell_border_capabilities.has(.round)) return;
-    const joint = ui.cell_border.Joint;
-    const outside_left: ?usize = if (x0 > 0) x0 - 1 else null;
-    const outside_right: ?usize = if (x1 < workbench.frame.next.cols) x1 else null;
-    roundFrameCorner(workbench, x0, y0, joint.top_left, outside_left);
-    roundFrameCorner(workbench, x1 - 1, y0, joint.top_right, outside_right);
-    roundFrameCorner(workbench, x0, y1 - 1, joint.bottom_left, outside_left);
-    roundFrameCorner(workbench, x1 - 1, y1 - 1, joint.bottom_right, outside_right);
-}
-
-fn roundFrameCorner(workbench: *Workbench, x: usize, y: usize, joint: u8, outside_x: ?usize) void {
-    const caps = workbench.part.cell_border_capabilities;
-    const cells = &workbench.frame.next;
-    if (x >= cells.cols or y >= cells.rows) return;
-    var round_style: ui.cell_border.RoundStyle = .{
-        .radius = if (caps.has(.radius)) 128 else null,
-    };
-    if (caps.has(.outside) and outside_x != null) {
-        const bg = cells.bg[cells.index(outside_x.?, y)];
-        round_style.outside = if (bg == 0) .terminal_background else .{ .rgb = ui.cell.unpackColor(bg) };
-    } else if (caps.has(.outside)) {
-        round_style.outside = .terminal_background;
-    }
-    cells.roundBorder(x, y, joint, round_style);
 }
 
 // Native input and terminal-capability adapters.
@@ -1983,69 +1612,13 @@ fn startWorkbenchSash(self: *Workbench, sash: WorkbenchGrid.Sash, coordinate: us
 /// Routes pointer input on the workbench status row. The row is outside
 /// every editor pane, so it is handled before sash/sidebar/editor routing.
 pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (!self.geometry().statusBarVisible()) return false;
-    const rect = self.geometry().statusBarRect();
     const part = self.statusbar.main_part;
-    if (part.inputAt(event.x, event.y)) |input| {
-        var pointer = event.*;
-        _ = input.handleMouse(&pointer);
-        self.pointer = .text;
-        self.leaveEditorHover();
-        return true;
-    }
-    if (event.y != rect.y.snap()) {
+    if (!part.visible or !dispatchPartMouse(self, part.element, event)) {
         if (event.kind == .move) part.clearHover();
         return false;
     }
-    switch (event.kind) {
-        .move => {
-            const hit = part.hitAt(event.x, event.y) catch null;
-            if (hit) |value| {
-                switch (value) {
-                    .entry => |handle| part.setHovered(handle),
-                    .part => part.clearHover(),
-                }
-            } else {
-                part.clearHover();
-            }
-            self.pointer = part.pointerAt(event.x, event.y) catch .default;
-            self.leaveEditorHover();
-            return true;
-        },
-        .down => {
-            self.leaveEditorHover();
-            if (event.button == .right) {
-                part.clearHover();
-                const hit = part.hitAt(event.x, event.y) catch null;
-                part.showContextMenu(if (hit != null and hit.? == .entry) hit.?.entry else null, self.context_menu_api, .mouse(event), .{ .layout_service = self.layout_api, .configuration_service = self.configuration_api }) catch {};
-                return true;
-            }
-            part.clearHover();
-            self.focusStatusBar();
-            self.pointer = part.pointerAt(event.x, event.y) catch .default;
-            if (part.hitAt(event.x, event.y) catch null) |hit| {
-                switch (hit) {
-                    .entry => |handle| {
-                        part.setFocused(handle);
-                        _ = part.executeEntry(handle) catch |err| {
-                            if (self.activeTab()) |tab| {
-                                tab.editor.setMessage("status bar: {s}", .{@errorName(err)});
-                            }
-                        };
-                    },
-                    .part => part.clearFocus(),
-                }
-            } else {
-                part.clearFocus();
-            }
-            return true;
-        },
-        .up, .click, .dblclick => {
-            self.pointer = part.pointerAt(event.x, event.y) catch .default;
-            return true;
-        },
-        .wheel => return true,
-    }
+    self.leaveEditorHover();
+    return true;
 }
 
 /// Keyboard input while the status bar owns focus. `Ctrl-Alt-S` is a
@@ -2196,7 +1769,7 @@ pub fn handleSidebarPaneHeader(
     content: ui.Rect,
 ) bool {
     const target = if (event.kind == .move or event.kind == .up)
-        self.sidebar_part.dropDestination(self.geometry().sidebarRect(), self.geometry().activityRect(), event.x, event.y)
+        self.sidebar_part.dropDestination(self.geometry().sidebarRect(), event.x, event.y)
     else
         null;
     if (event.kind == .up and container.handleHeaderDrop(event, target, &self.view_descriptor_service)) {
@@ -2211,79 +1784,29 @@ pub fn handleSidebarPaneHeader(
     }
     switch (outcome) {
         .handled => self.pointer = if (container.dragging_header) .grabbing else .pointer,
-        .action => |id| self.runSidebarTitleAction(id, event),
+        .action => |id| self.sidebar_menus.runTitleAction(id, .mouse(event)),
         .context_menu => |id| self.sidebar_menus.show(container, .header, id, MenuAnchor.mouse(event)) catch {},
     }
     return true;
 }
 
-pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const action = self.titlebar_part.manageRect();
-    if (action.floatH() == 0 or event.y != action.y.snap()) {
-        self.titlebar_part.setHovered(false);
-        return false;
-    }
-    const on_manage = WorkbenchGrid.Rects.inColumn(action, event.x);
-    self.pointer = if (on_manage) .pointer else .default;
-    self.titlebar_part.setHovered(on_manage);
-    if (on_manage and event.kind == .down and event.button == .left) {
-        showManageMenu(self, MenuAnchor{
-            .x = action.x.snap(),
-            .y = action.y.snap(),
-            .width = action.w.snap(),
-            .height = 1,
-            .opening_press = true,
-        }) catch {};
-    }
+fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEvent) bool {
+    const container = root orelse return false;
+    const window = self.ui_window;
+    if (!container.contains(window.elementFromPoint(event.x, event.y) catch return false)) return false;
+    var mouse = event.*;
+    _ = window.dispatchMouseAt(&mouse) catch return false;
+    self.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
     return true;
 }
 
-/// Upstream's activity-bar gear opens the `workbench.actions.manage` menu.
-/// The terminal keeps the two actions that have a ported destination. The
-/// anchor is the gear cell rect, so the popup is laid out below the title-bar
-/// icon (or beside the rail) instead of covering it.
-pub fn showManageMenu(self: *Workbench, anchor: MenuAnchor) !void {
-    const Menu = @import("../vs/platform/contextview/browser/contextMenuHandler.zig").Menu;
-    const commands_mod = @import("../vs/workbench/browser/commands.zig");
-    const CommandAction = struct {
-        commands: *commands_mod.CommandRegistry,
-        id: []const u8,
-
-        pub fn run(action: *@This()) !void {
-            _ = try action.commands.execute(action.id);
-        }
-    };
-    const menu = try Menu.init(self.allocator, @as(u8, 0), struct {
-        fn run(_: *u8, _: []const u8) !void {}
-    }.run);
-    errdefer menu.deinit();
-    try menu.addAction("workbench.action.openSettings", "Settings", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openSettings" });
-    try menu.addAction("workbench.action.openGlobalKeybindingsFile", "Keyboard Shortcuts (JSON)", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openGlobalKeybindingsFile" });
-    try self.context_menu_api.showContextMenu(menu, anchor);
+pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
+    return self.titlebar_part.visible and dispatchPartMouse(self, self.titlebar_part.base.parent, event);
 }
 
 pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    // The activity bar stays clickable while the side bar is hidden; an
-    // entry click reveals the side bar again, like upstream.
-    if (WorkbenchGrid.Rects.inColumn(self.geometry().activityRect(), event.x)) {
-        if (event.kind == .wheel) return true;
+    if (dispatchPartMouse(self, self.activity_bar_part.dom_root, event)) {
         if (event.kind == .move) self.clearSidebarViewHover();
-        const activity_rect = self.geometry().activityRect();
-        const hit = activity_bar_mod.hitAt(&self.activity_bar_part, event.x, event.y, activity_rect);
-        const gear_hit = activity_bar_mod.gearHitAt(&self.activity_bar_part, event.x, event.y, activity_rect);
-        self.pointer = if (hit != null or gear_hit) .pointer else .default;
-        if (event.kind == .down) {
-            if (activity_bar_mod.overflowHitAt(&self.activity_bar_part, event.x, event.y, activity_rect)) {
-                self.activity_bar_part.showOverflowMenu(self.geometry().activityRect(), self.pane_composite_api, self.context_menu_api, .mouse(event)) catch {};
-            } else if (gear_hit) {
-                var anchor = MenuAnchor.rect(activity_bar_mod.gearRect(&self.activity_bar_part, activity_rect), event.kind == .down);
-                anchor.axis = .horizontal;
-                anchor.alignment = .right;
-                showManageMenu(self, anchor) catch {};
-            } else if (hit) |index| {
-                self.showActivity(index) catch {};
-            }
-        }
         return true;
     }
 
@@ -2297,55 +1820,21 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         return false;
     }
 
-    // The side bar title chrome (header composite bar, title and footer):
-    // title actions and the composite bar items only exist there, so the
-    // rest of the side bar keeps routing events to its view.
-    const rect = self.geometry().sidebarRect();
-    if (event.x < rect.x.snap() or event.x >= rect.right().snap() or
-        event.y < rect.y.snap() or event.y >= rect.bottom().snap())
+    if (dispatchPartMouse(self, self.sidebar_part.bar_element, event) or
+        dispatchPartMouse(self, self.sidebar_part.base.title_area, event))
     {
-        if (event.kind == .move) {
-            self.clearSidebarViewHover();
-            sidebar_part_mod.setHovered(&self.sidebar_part, null);
-        }
-        return true;
-    }
-    const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
-    const content_top = content.y.snap();
-    const content_height = content.h.snap();
-    const in_chrome = content_height == 0 or
-        event.y < content_top or
-        event.y >= content_top + content_height;
-    if (in_chrome) {
-        if (event.kind == .down and event.button == .right) {
-            if (self.activeSidebarViewContainer()) |container| self.sidebar_menus.show(container, .container, null, MenuAnchor.mouse(event)) catch {};
-            return true;
-        }
-        if (event.kind == .move) {
-            self.clearSidebarViewHover();
-            const hit = sidebar_part_mod.hitTest(&self.sidebar_part, rect, event.x, event.y);
-            sidebar_part_mod.setHovered(&self.sidebar_part, hit);
-            self.pointer = if (hit != null) .pointer else .default;
-            return true;
-        }
-        if (sidebar_part_mod.hitTest(&self.sidebar_part, rect, event.x, event.y)) |hit| {
-            self.pointer = .pointer;
-            if (event.kind == .down) switch (hit) {
-                .action => |id| self.runSidebarTitleAction(id, event),
-                .composite => |id| {
-                    _ = self.showActivityById(id) catch {};
-                },
-            };
-            return true;
-        }
-        // A click on the chrome without an action only moves focus into
-        // the part, like the browser title area.
-        if (event.kind != .wheel) self.pointer = .default;
-        if (event.kind == .down) self.setFocus(.sidebar);
+        if (event.kind == .move) self.clearSidebarViewHover();
         return true;
     }
 
-    if (event.kind == .move) sidebar_part_mod.setHovered(&self.sidebar_part, null);
+    const rect = self.geometry().sidebarRect();
+    const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
+    if (event.x < content.x.snap() or event.x >= content.right().snap() or
+        event.y < content.y.snap() or event.y >= content.bottom().snap())
+    {
+        if (event.kind == .move) self.clearSidebarViewHover();
+        return true;
+    }
     if (event.kind == .down) self.setFocus(.sidebar);
     const active_id = self.activity_bar_part.active_id orelse "";
     if (self.activeSidebarViewContainer()) |container| {

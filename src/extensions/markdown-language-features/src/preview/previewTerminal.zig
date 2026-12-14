@@ -215,7 +215,7 @@ pub const MarkdownPreview = struct {
             fn destroy(ctx: *anyopaque) void {
                 get(ctx).deinit();
             }
-            fn paint(ctx: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+            fn paint(ctx: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
                 try get(ctx).paint(frame, x, y, w, h);
             }
             fn pointer(ctx: *anyopaque, x: usize, y: usize) !?ui.Pointer {
@@ -502,11 +502,11 @@ pub const MarkdownPreview = struct {
         return true;
     }
 
-    pub fn paint(self: *MarkdownPreview, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *MarkdownPreview, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or w == 0 or h == 0) return;
         _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        try self.body.paint(&frame.next);
+        try self.body.paint(if (frame) |target| &target.next else null);
     }
 
     /// The pointer shape under a preview-relative cell. The content root is

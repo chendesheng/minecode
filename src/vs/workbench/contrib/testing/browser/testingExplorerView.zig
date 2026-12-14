@@ -2,8 +2,7 @@
 // src/vs/workbench/contrib/testing/browser/testingExplorerView.ts.
 // The shared ObjectTree supplies selection, collapse, scrolling and pointer
 // behavior. Terminal adaptation: only the visible row surface is a `ui` DOM
-// subtree inside a `ui.ScrollView` (`renderDomBody`); the grid is the blit
-// target. The cell renderer registered with the tree is unused.
+// subtree inside a `ui.ScrollView` (`renderDomBody`). The cell renderer registered with the tree is unused.
 const std = @import("std");
 const ui = @import("ui");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -145,9 +144,9 @@ pub const TestingExplorerView = struct {
         try self.body.mount(parent);
     }
 
-    fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) !void {
+    fn renderBody(context: *anyopaque, rect: ui.Rect, _: bool) !void {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
-        try self.renderDomBody(grid, rect);
+        try self.renderDomBody(rect);
     }
 
     fn maybeExpand(self: *TestingExplorerView, previous: ?*projection.Element, was_collapsed: bool) void {
@@ -385,10 +384,10 @@ pub const TestingExplorerView = struct {
         sticky_last: bool = false,
     };
 
-    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes and
-    /// blits the surface into `grid`. Selection, focus, hover, scrolling and
+    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes.
+    /// Selection, focus, hover, scrolling and
     /// hit testing stay in the ported tree/list model.
-    fn renderDomBody(self: *TestingExplorerView, grid: *ui.CellGrid, rect: ui.Rect) !void {
+    fn renderDomBody(self: *TestingExplorerView, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
@@ -465,8 +464,6 @@ pub const TestingExplorerView = struct {
                 });
             }
         }
-
-        try self.body.paint(grid);
     }
 
     /// Builds one tree row: indent guides, twistie, result glyph and label.
@@ -635,17 +632,20 @@ test "View: test explorer sidebar toolbar retains valid actions in every state" 
     defer view.deinit();
 
     const sidebar = @import("../../../browser/parts/sidebar/sidebarPart.zig");
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 3 });
+    defer ui_window.deinit();
+    const doc = ui_window.document();
+    doc.setRoot(try doc.createElement(.div));
     var part = sidebar.SidebarPart.init(allocator, std.testing.io);
     defer part.deinit();
+    try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "testing", .name = "Testing", .order = 0 });
     part.visible = true;
     _ = try part.pane.openPaneComposite("testing", true);
-    var grid = try ui.CellGrid.init(allocator, 40, 3);
-    defer grid.deinit();
 
     const pane = view.pane();
     const check = struct {
-        fn toolbar(p: Pane, bar: *sidebar.SidebarPart, cells: *ui.CellGrid, expected: []const []const u8) !void {
+        fn toolbar(p: Pane, bar: *sidebar.SidebarPart, expected: []const []const u8) !void {
             const actions = p.title_actions(p.context);
             try std.testing.expectEqual(expected.len, actions.len);
             for (actions, expected) |action, id| {
@@ -654,24 +654,24 @@ test "View: test explorer sidebar toolbar retains valid actions in every state" 
                 try std.testing.expect(action.icon != null);
             }
             try bar.pane.setTitleActions(actions, &.{});
-            try sidebar.renderTitle(bar, cells, ui.Rect.fromFloats(0, 0, 40, 1), null);
+            try sidebar.renderTitle(bar, ui.Rect.fromFloats(0, 0, 40, 1), null);
             for (bar.pane.primary_actions.items, expected) |action, id| {
                 try std.testing.expectEqualStrings(id, action.id);
             }
         }
     }.toolbar;
 
-    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+    try check(pane, &part, &.{ "testing.runAll", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
     service.refreshing_count = 1;
     defer service.refreshing_count = 0;
-    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.cancelTestRefresh", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+    try check(pane, &part, &.{ "testing.runAll", "testing.cancelTestRefresh", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
     service.refreshing_count = 0;
     const profile = try std.json.parseFromSlice(Value, allocator,
         \\{"controllerId":"fixture","profileId":1,"group":2,"label":"Run","isDefault":false}
     , .{});
     defer profile.deinit();
     try service.profiles.upsert(profile.value);
-    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.runUsing", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+    try check(pane, &part, &.{ "testing.runAll", "testing.runUsing", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
 }
 
 test "View: test explorer paints DOM rows, selection, hover and guides" {
@@ -702,7 +702,8 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     var grid = try ui.CellGrid.init(allocator, 32, 6);
     defer grid.deinit();
     try view.body.mount(parent);
-    try TestingExplorerView.renderBody(view, &grid, rect, true);
+    try TestingExplorerView.renderBody(view, rect, true);
+    try view.body.paint(&grid);
 
     const root_row = try grid.rowText(allocator, 0);
     defer allocator.free(root_row);
@@ -722,7 +723,8 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     // background and `onHover` indent guides become visible.
     var move = ui.MouseEvent{ .kind = .move, .x = 2, .y = 1 };
     try std.testing.expect(try TestingExplorerView.handleMouse(view, &move, rect));
-    try TestingExplorerView.renderBody(view, &grid, rect, true);
+    try TestingExplorerView.renderBody(view, rect, true);
+    try view.body.paint(&grid);
     try std.testing.expectEqual(ui.cell.packColor(hover_background), grid.bg[grid.index(0, 1)]);
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 1)]);
     const hovered_row = try grid.rowText(allocator, 1);

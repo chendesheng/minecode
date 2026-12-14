@@ -246,7 +246,7 @@ pub const OutputViewPane = struct {
         self.host.changed(self.host.context);
     }
 
-    pub fn render(self: *OutputViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
+    pub fn render(self: *OutputViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -259,10 +259,10 @@ pub const OutputViewPane = struct {
     }
 
     /// Builds the channel title row and the visible output lines as DOM spans
-    /// under the body surface and blits the painted surface into `grid`.
+    /// under the mounted view body.
     fn renderDom(
         self: *OutputViewPane,
-        grid: *ui.CellGrid,
+        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
