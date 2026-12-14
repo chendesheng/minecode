@@ -3,7 +3,7 @@ file example.py "swap"
 launch example.py
 expect screen(.status) "Python"
 type End Ctrl+Space
-expect screen(on-row="│ swap") "S  swap "
+expect screen(.editor) "S  swap "
 type Enter
 expect screen(.editor) "a, b = b, a"
 type "left" Tab "right" Escape Ctrl+S

@@ -10,4 +10,4 @@ expect screen(.picker) "Run Fixture Command"
 type Enter
 expect file("result.json") equals "true"
 type End Ctrl+Space
-expect screen() "language"
+expect screen() "Language specific editor settings"
