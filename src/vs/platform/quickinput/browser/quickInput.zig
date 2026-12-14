@@ -97,6 +97,9 @@ pub const QuickPick = struct {
     scroll_top: usize = 0,
     /// Number of list rows the widget can show; page navigation uses it.
     page_size: usize = 10,
+    /// Upstream `QuickPick.keepScrollPosition`: when set, replacing the items
+    /// or changing the active item must not reveal it.
+    keep_scroll_position: bool = false,
     busy: bool = false,
     busy_since_ms: i64 = 0,
     visible_observable: *observableModule.ObservableValue(bool, void),
@@ -152,6 +155,7 @@ pub const QuickPick = struct {
         self.password = false;
         self.ignore_focus_out = false;
         self.can_select_many = false;
+        self.keep_scroll_position = false;
         self.value_selection = null;
         self.clearChecked();
     }
@@ -246,7 +250,7 @@ pub const QuickPick = struct {
         for (items, 0..) |item, index| {
             if (item == .item) self.rows.appendAssumeCapacity(index);
         }
-        self.scroll_top = 0;
+        if (!self.keep_scroll_position) self.scroll_top = 0;
 
         const mode = self.item_activation;
         self.item_activation = .first;
@@ -315,7 +319,7 @@ pub const QuickPick = struct {
         self.active_index = index;
         if (index) |value| {
             if (value >= self.items.items.len or self.items.items[value] != .item) self.active_index = null;
-            self.revealActive();
+            if (!self.keep_scroll_position) self.revealActive();
         }
         if (previous != self.active_index) self.notifyActive();
     }

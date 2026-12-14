@@ -179,3 +179,39 @@ test "quickinput: input service resolves the typed value on accept" {
     service.pickerRef().accept();
     try std.testing.expectEqual(@as(usize, 1), state.accepted);
 }
+
+test "quickinput: keepScrollPosition works with active items" {
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    var values: [1000]quick_input.QuickPickItem = undefined;
+    for (&values) |*value| value.* = .{ .item = .{ .label = "item" } };
+    try picker.setItems(&values);
+    picker.setActiveIndex(values.len - 1);
+    const cursor_top = picker.scroll_top;
+    try std.testing.expect(cursor_top != 0);
+
+    picker.keep_scroll_position = true;
+    picker.setActiveIndex(0);
+    try std.testing.expectEqual(cursor_top, picker.scroll_top);
+    picker.keep_scroll_position = false;
+    picker.setActiveIndex(0);
+    try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
+}
+
+test "quickinput: keepScrollPosition works with items" {
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    var values: [1000]quick_input.QuickPickItem = undefined;
+    for (&values) |*value| value.* = .{ .item = .{ .label = "item" } };
+    try picker.setItems(&values);
+    picker.setActiveIndex(values.len - 1);
+    const cursor_top = picker.scroll_top;
+    try std.testing.expect(cursor_top != 0);
+
+    picker.keep_scroll_position = true;
+    try picker.setItems(&values);
+    try std.testing.expectEqual(cursor_top, picker.scroll_top);
+    picker.keep_scroll_position = false;
+    try picker.setItems(&values);
+    try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
+}
