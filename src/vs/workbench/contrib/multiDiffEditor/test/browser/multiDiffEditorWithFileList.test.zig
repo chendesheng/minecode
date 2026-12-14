@@ -117,6 +117,13 @@ pub fn Tests(comptime View: type) type {
             }
             try testing.expectEqualStrings(expected, result.items);
         }
+        const RowIdentity = struct { node: *ui.Node, template: *anyopaque };
+        fn rowIdentity(host: *ui.RowHost, index: usize) ?RowIdentity {
+            for (host.rows.items) |row| {
+                if (row.index == index) return .{ .node = row.node, .template = row.template };
+            }
+            return null;
+        }
         fn testExperimental(enabled: bool) !void {
             var window = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 15 });
             defer window.deinit();
@@ -412,6 +419,135 @@ pub fn Tests(comptime View: type) type {
             var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = sash_x + 5, .y = 3 };
             try testing.expect(try f.composite.dispatchMouse(&up));
             try testing.expect(f.composite.drag == null);
+        }
+
+        test "View: MultiDiffEditorWithFileList retains row nodes and templates across repaint and resize" {
+            const a = try binaryItem(null, file("/repo/a.png"));
+            defer a.release();
+            const b = try binaryItem(null, file("/repo/b.png"));
+            defer b.release();
+            const c = try binaryItem(null, file("/repo/c.png"));
+            defer c.release();
+            const d = try binaryItem(null, file("/repo/d.png"));
+            defer d.release();
+            const e = try binaryItem(null, file("/repo/e.png"));
+            defer e.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b, c, d, e }, true, .list, 80, 20, null, 340);
+            defer f.deinit();
+            _ = try f.draw();
+            const host = &f.list().tree.view.widget.view.dom_host.?;
+            try testing.expectEqual(@as(usize, 5), host.rows.items.len);
+            var nodes: [5]*ui.Node = undefined;
+            var templates: [5]*anyopaque = undefined;
+            var surfaces: [5]*ui.Node = undefined;
+            for (0..5) |index| {
+                const identity = rowIdentity(host, index) orelse return error.MissingTreeRow;
+                nodes[index] = identity.node;
+                templates[index] = identity.template;
+                surfaces[index] = identity.node.firstChild() orelse return error.MissingRowSurface;
+            }
+            const created = f.list().dom_templates_created;
+            const disposed = f.list().dom_templates_disposed;
+            try testing.expectEqual(@as(usize, 5), created);
+
+            // A same-size repaint keeps every visible row node, template root
+            // and template surface.
+            _ = try f.draw();
+            for (0..5) |index| {
+                const identity = rowIdentity(host, index) orelse return error.MissingTreeRow;
+                try testing.expectEqual(nodes[index], identity.node);
+                try testing.expectEqual(templates[index], identity.template);
+                try testing.expectEqual(surfaces[index], identity.node.firstChild().?);
+            }
+            try testing.expectEqual(created, f.list().dom_templates_created);
+            try testing.expectEqual(disposed, f.list().dom_templates_disposed);
+
+            // A sash resize narrows the list while all five rows stay
+            // visible; the existing templates are reflowed, not rebuilt.
+            const sash_x = f.composite.diffWidth();
+            var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = sash_x, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&down));
+            var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = sash_x + 5, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&move));
+            try testing.expectEqual(@as(usize, 15), f.composite.current_list_width);
+            _ = try f.draw();
+            var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = sash_x + 5, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&up));
+            for (0..5) |index| {
+                const identity = rowIdentity(host, index) orelse return error.MissingTreeRow;
+                try testing.expectEqual(nodes[index], identity.node);
+                try testing.expectEqual(templates[index], identity.template);
+                try testing.expectEqual(surfaces[index], identity.node.firstChild().?);
+            }
+            try testing.expectEqual(created, f.list().dom_templates_created);
+            try testing.expectEqual(disposed, f.list().dom_templates_disposed);
+        }
+
+        test "View: MultiDiffEditorWithFileList disposes and recreates rows leaving the scroll window" {
+            const a = try binaryItem(null, file("/repo/a.png"));
+            defer a.release();
+            const b = try binaryItem(null, file("/repo/b.png"));
+            defer b.release();
+            const c = try binaryItem(null, file("/repo/c.png"));
+            defer c.release();
+            const d = try binaryItem(null, file("/repo/d.png"));
+            defer d.release();
+            const e = try binaryItem(null, file("/repo/e.png"));
+            defer e.release();
+            const f1 = try binaryItem(null, file("/repo/f.png"));
+            defer f1.release();
+            const g = try binaryItem(null, file("/repo/g.png"));
+            defer g.release();
+            const h = try binaryItem(null, file("/repo/h.png"));
+            defer h.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b, c, d, e, f1, g, h }, true, .list, 80, 5, null, null);
+            defer f.deinit();
+            _ = try f.draw();
+            const host = &f.list().tree.view.widget.view.dom_host.?;
+            try testing.expectEqual(@as(usize, 5), host.rows.items.len);
+            try testing.expect(host.scroll_view.hasVerticalScrollbar());
+            const row3 = rowIdentity(host, 3) orelse return error.MissingTreeRow;
+            const row4 = rowIdentity(host, 4) orelse return error.MissingTreeRow;
+            const created = f.list().dom_templates_created;
+            const disposed = f.list().dom_templates_disposed;
+
+            // The first wheel notch scrolls three rows: indices 0..2 leave
+            // and 5..7 enter, while 3 and 4 keep their nodes and templates.
+            var wheel_down: ui.MouseEvent = .{ .kind = .wheel, .delta_y = 1, .x = f.composite.listX() + 4, .y = 0 };
+            try testing.expect(try f.composite.dispatchMouse(&wheel_down));
+            _ = try f.draw();
+            try testing.expect(rowIdentity(host, 0) == null);
+            try testing.expect(rowIdentity(host, 1) == null);
+            try testing.expect(rowIdentity(host, 2) == null);
+            try testing.expect(rowIdentity(host, 5) != null);
+            try testing.expect(rowIdentity(host, 6) != null);
+            try testing.expect(rowIdentity(host, 7) != null);
+            try testing.expectEqual(row3.node, rowIdentity(host, 3).?.node);
+            try testing.expectEqual(row3.template, rowIdentity(host, 3).?.template);
+            try testing.expectEqual(row4.node, rowIdentity(host, 4).?.node);
+            try testing.expectEqual(row4.template, rowIdentity(host, 4).?.template);
+            try testing.expectEqual(created + 3, f.list().dom_templates_created);
+            try testing.expectEqual(disposed + 3, f.list().dom_templates_disposed);
+
+            // Scrolling back recreates the three rows that had left and
+            // disposes the three that entered; the two stable rows remain.
+            var wheel_up: ui.MouseEvent = .{ .kind = .wheel, .delta_y = -1, .x = f.composite.listX() + 4, .y = 0 };
+            try testing.expect(try f.composite.dispatchMouse(&wheel_up));
+            _ = try f.draw();
+            try testing.expect(rowIdentity(host, 0) != null);
+            try testing.expect(rowIdentity(host, 1) != null);
+            try testing.expect(rowIdentity(host, 2) != null);
+            try testing.expect(rowIdentity(host, 5) == null);
+            try testing.expect(rowIdentity(host, 6) == null);
+            try testing.expect(rowIdentity(host, 7) == null);
+            try testing.expectEqual(row3.node, rowIdentity(host, 3).?.node);
+            try testing.expectEqual(row3.template, rowIdentity(host, 3).?.template);
+            try testing.expectEqual(row4.node, rowIdentity(host, 4).?.node);
+            try testing.expectEqual(row4.template, rowIdentity(host, 4).?.template);
+            try testing.expectEqual(created + 6, f.list().dom_templates_created);
+            try testing.expectEqual(disposed + 6, f.list().dom_templates_disposed);
         }
     };
 }

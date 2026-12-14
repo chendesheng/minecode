@@ -756,9 +756,13 @@ pub const Sidebar = struct {
             .fg = palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 }),
             .bg = palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 }),
         } else .{ .fg = ui.cell.unpackColor(header_style.fg), .bg = ui.cell.unpackColor(header_style.bg) };
-        const root = try self.header_body.update(x, y, width, 1, colors.bg);
+        const root = try self.header_body.layout(x, y, width, 1, colors.bg);
         const doc = root.ownerDocument();
-        const span = try doc.createElement(.span);
+        const span = root.firstChild() orelse blk: {
+            const created = try doc.createElement(.span);
+            _ = try root.appendChild(created);
+            break :blk created;
+        };
         try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
@@ -767,10 +771,13 @@ pub const Sidebar = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        const text = try doc.createText(if (focused) " EXPLORER " else " Explorer ");
+        const text = span.firstChild() orelse blk: {
+            const created = try doc.createText("");
+            _ = try span.appendChild(created);
+            break :blk created;
+        };
+        try text.setTextContent(if (focused) " EXPLORER " else " Explorer ");
         try text.setStyle(.{ .color = colors.fg });
-        _ = try span.appendChild(text);
-        _ = try root.appendChild(span);
     }
 
     pub fn mount(self: *Sidebar, parent: *ui.Node) !void {
@@ -947,7 +954,12 @@ pub const Sidebar = struct {
             if (stickyScrollBorderColor(self.theme)) |color| try template.surface.setDecoration(.{ .stroke = .{
                 .color = color,
                 .mask = ui.cell_border.Segment.bottom,
-            } });
+            } }) else try template.surface.setDecoration(null);
+        } else {
+            // The surface is a retained row template: clear a border left by
+            // an earlier sticky/theme render when the separator no longer
+            // applies.
+            try template.surface.setDecoration(null);
         }
 
         const indent_width = (row_data.depth -| 1) * self.indent_cells;

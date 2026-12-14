@@ -1501,7 +1501,7 @@ pub const DiffEditorWidget = struct {
         self.screen_y = y;
         try self.chrome.body.mount(container);
         if (self.accessible_viewer.visible()) {
-            self.chrome.body.element.?.clearChildren();
+            self.chrome.clearParts();
             try self.accessible_viewer.mount(container);
             self.original_view.detach();
             self.modified_view.detach();
@@ -1575,6 +1575,7 @@ pub const DiffEditorWidget = struct {
                 const thumb = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, thumb_id, .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
                 try self.overview.renderDom(canvas, w - widths.overview, 0, self.modified_editor, removed, inserted, thumb);
             }
+            try canvas.finish();
         }
     }
 

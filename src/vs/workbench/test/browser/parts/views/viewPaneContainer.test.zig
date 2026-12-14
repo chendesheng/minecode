@@ -709,17 +709,19 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     try testing.expect(std.mem.indexOf(u8, second_row, "Beta") != null);
     try testing.expect(std.mem.indexOf(u8, second_row, "☑") != null);
 
-    // Structure: the first row is a DOM node carrying the ported tree row
-    // class, and the row window is the scroll view's content node.
+    // Structure: the first row is a retained DOM row node carrying the ported
+    // tree row class and living under the view body's row host.
     const body = view.body.element.?;
-    var last: *ui.Node = body.firstChild() orelse return error.ExpectedBody;
-    while (last.next) |next| last = next;
-    const viewport = last.firstChild() orelse return error.ExpectedViewport;
-    const content = viewport.firstChild() orelse return error.ExpectedContent;
-    const row_node = content.firstChild() orelse return error.ExpectedRow;
+    const host = &(view.row_host orelse return error.ExpectedRowHost);
+    var row_node: ?*ui.Node = null;
+    for (host.rows.items) |row| {
+        if (row.index == 0) row_node = row.node;
+    }
+    const first_row_node = row_node orelse return error.ExpectedRow;
+    try testing.expect(body.contains(first_row_node));
     try testing.expect(std.mem.indexOfScalar(
         u16,
-        row_node.classList(),
+        first_row_node.classList(),
         @backingInt(tree_css.Class.monaco_tl_row),
     ) != null);
 
@@ -746,4 +748,167 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     const shifted_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(shifted_row);
     try testing.expect(std.mem.indexOf(u8, shifted_row, "Alpha") != null);
+}
+
+test "Tree View: retained rows keep identity across repaint and resize; changed rows rebind" {
+    const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    var host_context: u8 = 0;
+    const view = try tree_view_mod.CustomTreeView.create(allocator, "retained.tree", "Retained Tree", .{
+        .context = &host_context,
+        .activate = TreeViewFixture.activate,
+        .changed = TreeViewFixture.changed,
+    });
+    defer view.deinit();
+
+    const Provider = struct {
+        handles: [3][]const u8 = .{ "one", "two", "three" },
+        labels: [3][]const u8 = .{ "Alpha", "Beta", "Gamma" },
+        items: [3]*tree_view_mod.Item = undefined,
+        count: usize = 3,
+
+        fn requestChildren(
+            context: *anyopaque,
+            tree: *tree_view_mod.CustomTreeView,
+            parent_handle: ?[]const u8,
+            completion: tree_view_mod.Completion,
+        ) anyerror!IDisposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (parent_handle == null) {
+                for (0..self.count) |index| {
+                    self.items[index] = try tree.intern(self.handles[index], .{ .label = self.labels[index] });
+                }
+                completion.complete(completion.context, .{ .items = self.items[0..self.count] });
+            } else {
+                completion.complete(completion.context, .{ .items = &.{} });
+            }
+            return IDisposable.none;
+        }
+    };
+    var provider: Provider = .{};
+    view.body_visible = true;
+    try view.setDataProvider(.{
+        .context = &provider,
+        .request_children = Provider.requestChildren,
+        .visibility = TreeViewFixture.visibility,
+        .selection = TreeViewFixture.selection,
+        .expansion = TreeViewFixture.expansion,
+        .checkbox = TreeViewFixture.checkbox,
+        .execute = TreeViewFixture.execute,
+    }, false);
+    try testing.expectEqual(@as(usize, 3), view.tree.count());
+
+    const pane = view.pane();
+    const rect = ui.Rect.fromFloats(0, 0, 40, 6);
+    try pane.mount.?(pane.context, parent);
+    try pane.render_body(pane.context, rect, true);
+    try ui_window.paintFrame();
+
+    const host = &(view.row_host orelse return error.ExpectedRowHost);
+    try testing.expectEqual(@as(usize, 3), host.rowCount());
+    var row_one_node: ?*ui.Node = null;
+    var row_one_template: ?*anyopaque = null;
+    for (host.rows.items) |row| {
+        if (row.index == 1) {
+            row_one_node = row.node;
+            row_one_template = row.template;
+        }
+    }
+    try testing.expect(row_one_node != null);
+
+    // A repaint with the same geometry reuses the visible rows.
+    try pane.render_body(pane.context, rect, true);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(usize, 3), view.row_host.?.rowCount());
+    var repainted = false;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            try testing.expect(row.node == row_one_node.?);
+            try testing.expect(row.template == row_one_template.?);
+            repainted = true;
+        }
+    }
+    try testing.expect(repainted);
+
+    // Width and height changes update the same row host without replacing the
+    // row node or its template while the same row stays visible.
+    const resized = ui.Rect.fromFloats(0, 0, 25, 3);
+    try pane.render_body(pane.context, resized, true);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(usize, 3), view.row_host.?.rowCount());
+    var resized_row_reused = false;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            try testing.expect(row.node == row_one_node.?);
+            try testing.expect(row.template == row_one_template.?);
+            resized_row_reused = true;
+        }
+    }
+    try testing.expect(resized_row_reused);
+
+    // DOM-dispatched row targets resolve through data-index, while
+    // coordinate-only pointer input still uses the tree's range map.
+    var row_target_click = ui.MouseEvent{
+        .kind = .down,
+        .button = .left,
+        .x = 0,
+        .y = 0,
+        .target = row_one_node.?,
+    };
+    try testing.expect(try pane.handle_mouse(pane.context, &row_target_click, resized));
+    try testing.expect(view.tree.selectionElement() == provider.items[1]);
+    var coordinate_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 0 };
+    try testing.expect(try pane.handle_mouse(pane.context, &coordinate_click, resized));
+    try testing.expect(view.tree.selectionElement() == provider.items[0]);
+
+    // Replacing the element at index 0 rebinds that row while the unchanged
+    // index 1 row keeps its template and node.
+    provider.handles[0] = "replacement";
+    provider.labels[0] = "Delta";
+    try view.refresh();
+    try pane.render_body(pane.context, resized, true);
+    try ui_window.paintFrame();
+    try testing.expect(view.items.get("one") == null);
+    try testing.expect(view.items.get("replacement") != null);
+    try testing.expectEqual(@as(usize, 3), view.row_host.?.rowCount());
+    var kept = false;
+    var rebound = false;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            try testing.expect(row.node == row_one_node.?);
+            try testing.expect(row.template == row_one_template.?);
+            kept = true;
+        }
+        if (row.index == 0) rebound = true;
+    }
+    try testing.expect(kept);
+    try testing.expect(rebound);
+    const rebound_row = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(rebound_row);
+    try testing.expect(std.mem.indexOf(u8, rebound_row, "Delta") != null);
+    try testing.expect(std.mem.indexOf(u8, rebound_row, "Alpha") == null);
+
+    // Removing the last element removes its row from the host and from paint.
+    provider.count = 2;
+    try view.refresh();
+    try pane.render_body(pane.context, resized, true);
+    try ui_window.paintFrame();
+    try testing.expect(view.items.get("three") == null);
+    try testing.expectEqual(@as(usize, 2), view.row_host.?.rowCount());
+    var retained_row_one = false;
+    for (view.row_host.?.rows.items) |row| {
+        try testing.expect(row.index < 2);
+        if (row.index == 1) {
+            try testing.expect(row.node == row_one_node.?);
+            try testing.expect(row.template == row_one_template.?);
+            retained_row_one = true;
+        }
+    }
+    try testing.expect(retained_row_one);
+    const removed_row = try ui_window.grid().rowText(allocator, 2);
+    defer allocator.free(removed_row);
+    try testing.expect(std.mem.indexOf(u8, removed_row, "Gamma") == null);
 }

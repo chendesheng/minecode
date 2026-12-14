@@ -34,6 +34,14 @@ pub fn Tests(comptime View: type) type {
             return null;
         }
 
+        fn collectSubtree(node: *ui.Node, allocator: std.mem.Allocator, out: *std.ArrayList(*ui.Node)) !void {
+            try out.append(allocator, node);
+            var child = node.firstChild();
+            while (child) |current| : (child = current.nextSibling()) {
+                try collectSubtree(current, allocator, out);
+            }
+        }
+
         test "diffEditorWidget: preserves previously visible unchanged lines when threshold drops" {
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz", "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ", "Original", "Modified", 80, 10, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_minimum_line_count = 100 });
             defer widget.destroy();
@@ -1012,6 +1020,162 @@ pub fn Tests(comptime View: type) type {
             const row = bounds.startLineNumber + (bounds.length() - 1) / 2;
             try testing.expectEqual(ui.Pointer.pointer, (try win.pointerAt(widths.toolbarLeft(true), row)).?);
             try testing.expectEqual(ui.Pointer.pointer, try widget.pointerAt(widths.toolbarLeft(true), row));
+        }
+
+        test "diffEditorWidget: chrome repaint retains its part and primitive subtree" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
+            const actions = @import("../../../../platform/actions/common/actions.zig");
+            const menu_service = @import("../../../../platform/actions/common/menuService.zig");
+            const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+            const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+            var registry = actions.MenuRegistry.init(testing.allocator);
+            defer registry.deinit();
+            try registry.appendMenuItem(actions.menu_ids.DiffEditorHunkToolbar, .{
+                .command = .{ .id = "diffEditor.revert", .title = "Revert Block", .icon = "arrow-right" },
+                .group = "primary",
+            });
+            var menus = menu_service.MenuService.init(testing.allocator, &registry, null);
+            defer menus.deinit();
+            var probe: u8 = 0;
+            var context_menu_service = context_menu.ContextMenuService.init(testing.allocator, &probe, struct {
+                fn report(_: *anyopaque, _: anyerror) void {}
+            }.report);
+            defer context_menu_service.deinit();
+            const UndefinedContext = struct {
+                fn getValue(_: *anyopaque, _: []const u8) contextkey.ContextKeyValue {
+                    return .undefined_value;
+                }
+            };
+            const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
+                View.createHandle,
+                testing.allocator,
+                testing.io,
+                "a.txt",
+                "b.txt",
+                "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz\nold",
+                "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc\nnew",
+                "Original",
+                "Modified",
+                80,
+                8,
+                .{ .show_moves = true, .use_inline_view_when_space_is_limited = false },
+            );
+            defer widget.destroy();
+            try widget.attachGutterServices(&menus, .{ .context = undefined, .get_value = UndefinedContext.getValue }, context_menu_service.interface());
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = 7, .column = 1 });
+            try widget.mount(parent, 0, 0);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+
+            const widths = widget.paneWidths();
+            try testing.expect(widths.moves > 0);
+            try testing.expect(widths.toolbar > 0);
+            try testing.expect(widths.overview > 0);
+            const chrome_root = widget.chrome.body.element.?;
+            const gutter = findByClass(chrome_root, "diff-gutter") orelse return error.GutterNodeMissing;
+            const moved = findByClass(chrome_root, "diff-moved-blocks") orelse return error.MovedBlocksNodeMissing;
+            const toolbar = findByClass(chrome_root, "diff-gutter-toolbar") orelse return error.ToolbarNodeMissing;
+            const overview = findByClass(chrome_root, "diff-overview-ruler") orelse return error.OverviewNodeMissing;
+            try testing.expectEqual(gutter, chrome_root.firstChild().?);
+            try testing.expectEqual(moved, gutter.nextSibling().?);
+            try testing.expectEqual(toolbar, moved.nextSibling().?);
+            try testing.expectEqual(overview, toolbar.nextSibling().?);
+            try testing.expect(overview.nextSibling() == null);
+
+            var before: std.ArrayList(*ui.Node) = .empty;
+            defer before.deinit(testing.allocator);
+            try collectSubtree(chrome_root, testing.allocator, &before);
+            try testing.expect(before.items.len > 20);
+
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            var after: std.ArrayList(*ui.Node) = .empty;
+            defer after.deinit(testing.allocator);
+            try collectSubtree(chrome_root, testing.allocator, &after);
+            try testing.expectEqualSlices(*ui.Node, before.items, after.items);
+            try testing.expectEqual(gutter, findByClass(chrome_root, "diff-gutter").?);
+            try testing.expectEqual(moved, findByClass(chrome_root, "diff-moved-blocks").?);
+            try testing.expectEqual(toolbar, findByClass(chrome_root, "diff-gutter-toolbar").?);
+            try testing.expectEqual(overview, findByClass(chrome_root, "diff-overview-ruler").?);
+        }
+
+        test "diffEditorWidget: chrome updates geometry and content after resize and removes disabled parts" {
+            var win = try ui.Window.init(testing.allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
+            const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
+                View.createHandle,
+                testing.allocator,
+                testing.io,
+                "a.txt",
+                "b.txt",
+                "a\nb\nc",
+                "a\nB\nc",
+                "Original",
+                "Modified",
+                80,
+                8,
+                .{ .use_inline_view_when_space_is_limited = false },
+            );
+            defer widget.destroy();
+            try widget.mount(parent, 0, 0);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const chrome_root = widget.chrome.body.element.?;
+            const gutter = findByClass(chrome_root, "diff-gutter") orelse return error.GutterNodeMissing;
+            const overview = findByClass(chrome_root, "diff-overview-ruler") orelse return error.OverviewNodeMissing;
+            const first_row = gutter.firstChild().?;
+            const before_text = try gutter.textContentAlloc(testing.allocator);
+            defer testing.allocator.free(before_text);
+            try testing.expect(std.mem.indexOfScalar(u8, before_text, '~') != null);
+            _ = overview.retain();
+            defer overview.release();
+
+            try widget.paint(0, 0, 60, 6);
+            try win.paintFrame();
+            try testing.expectEqual(gutter, findByClass(chrome_root, "diff-gutter").?);
+            try testing.expectEqual(overview, findByClass(chrome_root, "diff-overview-ruler").?);
+            try testing.expectEqual(first_row, gutter.firstChild().?);
+            const width = widget.paneWidths();
+            try testing.expectEqual(@as(f32, 60), chrome_root.style().width.?.cells);
+            try testing.expectEqual(@as(f32, 6), chrome_root.style().height.?.cells);
+            try testing.expectEqual(@as(f32, @floatFromInt(width.original)), gutter.style().left.?.cells);
+            try testing.expectEqual(@as(f32, 1), gutter.style().width.?.cells);
+            try testing.expectEqual(@as(f32, 6), gutter.style().height.?.cells);
+            try testing.expectEqual(@as(f32, @floatFromInt(60 - width.overview)), overview.style().left.?.cells);
+            try testing.expectEqual(@as(f32, @floatFromInt(width.overview)), overview.style().width.?.cells);
+            try testing.expectEqual(@as(f32, 6), overview.style().height.?.cells);
+
+            widget.modified_editor.setReadOnly(false);
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
+            try widget.modified_editor.deleteRight();
+            try widget.modified_editor.insertText("b");
+            try testing.expect(widget.view_model.isDiffUpToDate());
+            try widget.paint(0, 0, 60, 6);
+            try win.paintFrame();
+            try testing.expectEqual(gutter, findByClass(chrome_root, "diff-gutter").?);
+            try testing.expectEqual(overview, findByClass(chrome_root, "diff-overview-ruler").?);
+            try testing.expectEqual(first_row, gutter.firstChild().?);
+            const after_text = try gutter.textContentAlloc(testing.allocator);
+            defer testing.allocator.free(after_text);
+            try testing.expect(std.mem.indexOfScalar(u8, after_text, '~') == null);
+            try testing.expect(after_text.len < before_text.len);
+
+            var options = widget.currentOptions();
+            options.render_overview_ruler = false;
+            _ = try widget.updateOptions(options);
+            try widget.paint(0, 0, 60, 6);
+            try win.paintFrame();
+            try testing.expect(findByClass(chrome_root, "diff-overview-ruler") == null);
+            try testing.expect(overview.parent == null);
+            try testing.expectEqual(gutter, chrome_root.firstChild().?);
+            try testing.expect(gutter.nextSibling() == null);
         }
 
         test "diffEditorWidget: combined overview reserves two lanes and scrolls both panes" {

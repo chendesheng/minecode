@@ -111,6 +111,12 @@ pub const ScrollView = struct {
     content_height: usize = 0,
     scroll_top: usize = 0,
     scroll_left: usize = 0,
+    /// Last outer viewport rectangle, used to reflow children when the
+    /// vertical scrollbar is toggled without recreating the scroll view.
+    left: f64 = 0,
+    top: f64 = 0,
+    width: usize = 0,
+    height: usize = 0,
     has_scrollbar: bool = false,
     has_horizontal_scrollbar: bool = false,
     thumb_height: usize = 1,
@@ -262,6 +268,10 @@ pub const ScrollView = struct {
             .content_height = options.content_height,
             .scroll_top = scroll_y.offset,
             .scroll_left = scroll_x.offset,
+            .left = options.left,
+            .top = options.top,
+            .width = options.width,
+            .height = options.height,
             .has_scrollbar = has_vertical,
             .has_horizontal_scrollbar = has_horizontal,
             .thumb_height = verticalThumbHeight(viewport_height, options.content_height, options.round_thumb),
@@ -446,6 +456,10 @@ pub const ScrollView = struct {
         self.viewport_width = viewport_width;
         self.viewport_height = viewport_height;
         self.content_width = viewport_width;
+        self.left = left;
+        self.top = top;
+        self.width = width;
+        self.height = height;
         self.scroll_x.setExtents(viewport_width, self.scroll_x.content);
         self.scroll_y.setExtents(viewport_height, self.scroll_y.content);
         self.scroll_left = self.scroll_x.offset;
@@ -453,6 +467,71 @@ pub const ScrollView = struct {
         self.thumb_height = verticalThumbHeight(viewport_height, self.scroll_y.content, self.round_thumb);
         self.thumb_width = horizontalThumbWidth(viewport_width, self.scroll_x.content);
         self.apply();
+    }
+
+    /// Shows or hides the vertical scrollbar without recreating the viewport
+    /// or its content children. Row hosts call this when the viewport resize
+    /// changes overflow; rows already mounted in the content node stay alive.
+    /// The viewport is reflowed from the last outer rectangle so the content
+    /// width loses or regains the scrollbar column immediately.
+    pub fn setVerticalScrollbar(
+        self: *ScrollView,
+        visible: bool,
+        track_color: ?Color,
+        thumb_color: Color,
+    ) !void {
+        if (self.has_scrollbar == visible) {
+            try self.applyScrollbarColors(track_color, thumb_color);
+            return;
+        }
+        if (visible) {
+            const track_node = try self.doc.createElement(.div);
+            errdefer track_node.remove();
+            try track_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(self.viewport_width) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
+                .height = .{ .cells = @floatFromInt(self.viewport_height) },
+                .background = track_color,
+            });
+            _ = try self.root.appendChild(track_node);
+            const thumb_height = verticalThumbHeight(self.viewport_height, self.scroll_y.content, self.round_thumb);
+            const thumb_node = try self.doc.createElement(.div);
+            errdefer thumb_node.remove();
+            try thumb_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
+                .height = .{ .cells = @floatFromInt(thumb_height) },
+                .background = thumb_color,
+            });
+            _ = try track_node.appendChild(thumb_node);
+            self.track = track_node;
+            self.thumb = thumb_node;
+            self.has_scrollbar = true;
+        } else {
+            const track = self.track;
+            self.track = null;
+            self.thumb = null;
+            self.has_scrollbar = false;
+            if (track) |node| node.remove();
+        }
+        self.setViewportRect(self.left, self.top, self.width, self.height);
+    }
+
+    fn applyScrollbarColors(self: *ScrollView, track_color: ?Color, thumb_color: Color) !void {
+        if (self.track) |track| {
+            var track_style = track.style();
+            track_style.background = track_color;
+            try track.setStyle(track_style);
+        }
+        if (self.thumb) |thumb| {
+            var thumb_style = thumb.style();
+            thumb_style.background = thumb_color;
+            try thumb.setStyle(thumb_style);
+        }
     }
 
     /// Updates both content extents. Scrollbars are created at `init`; a view

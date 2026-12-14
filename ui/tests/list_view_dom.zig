@@ -65,6 +65,18 @@ fn placement(index: usize, element: *const anyopaque) ui.RowPlacement {
     return .{ .index = index, .element = element, .top = @floatFromInt(index), .height = 1 };
 }
 
+const RowIdentity = struct {
+    node: *ui.Node,
+    template: *anyopaque,
+};
+
+fn rowIdentity(host: *ui.RowHost, index: usize) ?RowIdentity {
+    for (host.rows.items) |row| {
+        if (row.index == index) return .{ .node = row.node, .template = row.template };
+    }
+    return null;
+}
+
 test "RowHost: materializes the visible window and recycles stable rows" {
     const allocator = testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
@@ -114,7 +126,7 @@ test "RowHost: materializes the visible window and recycles stable rows" {
     try testing.expectEqual(@as(usize, 3), host.rowCount());
 
     // The scrollbar appears when the content overflows and disappears when it
-    // fits, rebuilding the view without leaking row bookkeeping.
+    // fits, toggling in place without leaking row bookkeeping.
     try testing.expect(host.scroll_view.hasVerticalScrollbar());
     try host.render(2, 0, window[0..2], .{});
     try testing.expect(!host.scroll_view.hasVerticalScrollbar());
@@ -273,4 +285,107 @@ test "RowHost: placement template id selects renderer and disposes changed templ
     try testing.expectEqual(@as(usize, 1), counter1.disposed);
     try testing.expectEqual(@as(usize, 2), counter0.templates);
     try testing.expectEqual(@as(usize, 2), host.rowCount());
+}
+
+test "RowHost: geometry changes retain visible rows and scrollbar toggles keep templates" {
+    const allocator = testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 16, .rows = 8 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 16 },
+        .height = .{ .cells = 8 },
+    });
+    doc.setRoot(root);
+
+    var counter = Counter{};
+    var host = try ui.RowHost.init(allocator, &doc, root, makeRenderer(&counter), .{
+        .width = 12,
+        .height = 4,
+        .content_height = 8,
+    });
+    defer host.deinit();
+    defer host.destroy();
+
+    var sentinels = [_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    var elements: [8]*const anyopaque = undefined;
+    for (&sentinels, 0..) |*sentinel, index| elements[index] = @ptrCast(sentinel);
+    var window: [4]ui.RowPlacement = undefined;
+    for (&window, 0..) |*item, index| item.* = placement(index, elements[index]);
+    try host.render(8, 0, &window, .{});
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expect(host.scroll_view.hasVerticalScrollbar());
+    try testing.expectEqual(@as(usize, 11), host.contentWidth());
+    const original_root = host.root.?;
+    const row0 = rowIdentity(&host, 0).?;
+    const row1 = rowIdentity(&host, 1).?;
+
+    // A stationary repaint changes no template, node or root.
+    try host.render(8, 0, &window, .{});
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expectEqual(@as(usize, 0), counter.disposed);
+    try testing.expectEqual(row0.node, rowIdentity(&host, 0).?.node);
+    try testing.expectEqual(row0.template, rowIdentity(&host, 0).?.template);
+
+    // Width and height changes with the same overflow state reflow the same
+    // scroll view; every visible row keeps its node and template.
+    host.options.width = 14;
+    host.options.height = 5;
+    try host.render(8, 0, &window, .{});
+    try testing.expectEqual(original_root, host.root.?);
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expectEqual(@as(usize, 0), counter.disposed);
+    try testing.expectEqual(@as(usize, 13), host.contentWidth());
+    try testing.expectEqual(row0.node, rowIdentity(&host, 0).?.node);
+    try testing.expectEqual(row0.template, rowIdentity(&host, 0).?.template);
+
+    // Shrinking the content to the viewport height hides the scrollbar
+    // without rebuilding the root, rows or templates.
+    try host.render(4, 0, &window, .{});
+    try testing.expect(!host.scroll_view.hasVerticalScrollbar());
+    try testing.expectEqual(original_root, host.root.?);
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expectEqual(@as(usize, 0), counter.disposed);
+    try testing.expectEqual(@as(usize, 14), host.contentWidth());
+    try testing.expectEqual(row0.node, rowIdentity(&host, 0).?.node);
+
+    // Growing it back shows the scrollbar and keeps the same nodes.
+    try host.render(8, 0, &window, .{});
+    try testing.expect(host.scroll_view.hasVerticalScrollbar());
+    try testing.expectEqual(original_root, host.root.?);
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expectEqual(@as(usize, 0), counter.disposed);
+    try testing.expectEqual(row1.node, rowIdentity(&host, 1).?.node);
+    try testing.expectEqual(row1.template, rowIdentity(&host, 1).?.template);
+
+    // Moving the window by one row disposes the leaving row and creates only
+    // the entering row; the three shared rows keep their nodes and templates.
+    const scrolled: [4]ui.RowPlacement = .{
+        placement(1, elements[1]),
+        placement(2, elements[2]),
+        placement(3, elements[3]),
+        placement(4, elements[4]),
+    };
+    try host.render(8, 1, &scrolled, .{});
+    try testing.expectEqual(@as(usize, 5), counter.templates);
+    try testing.expectEqual(@as(usize, 1), counter.disposed);
+    try testing.expect(rowIdentity(&host, 0) == null);
+    try testing.expectEqual(row1.node, rowIdentity(&host, 1).?.node);
+    try testing.expectEqual(row1.template, rowIdentity(&host, 1).?.template);
+    try testing.expect(rowIdentity(&host, 4) != null);
+    try testing.expectEqual(@as(usize, 4), host.rowCount());
+
+    // Returning to the first window recreates row 0 with a new template while
+    // the row that stayed visible throughout is still the same node.
+    try host.render(8, 0, &window, .{});
+    try testing.expectEqual(@as(usize, 6), counter.templates);
+    try testing.expectEqual(@as(usize, 2), counter.disposed);
+    const recreated = rowIdentity(&host, 0).?;
+    try testing.expect(recreated.template != row0.template);
+    try testing.expect(rowIdentity(&host, 4) == null);
+    try testing.expectEqual(row1.node, rowIdentity(&host, 1).?.node);
+    try testing.expectEqual(row1.template, rowIdentity(&host, 1).?.template);
 }

@@ -275,26 +275,61 @@ pub const RowHost = struct {
 
     fn ensureGeometry(self: *RowHost) !void {
         const options = self.options;
-        const bar = options.scrollbar and self.content_height > @as(f64, @floatFromInt(options.height));
-        if (self.root == null or
-            options.width != self.build_width or
-            options.height != self.build_height or
-            options.left != self.build_left or
-            options.top != self.build_top or
-            !std.meta.eql(options.background, self.build_background) or
-            !std.meta.eql(options.track_color, self.build_track_color) or
-            !std.meta.eql(options.thumb_color, self.build_thumb_color) or
-            options.scrollbar != self.build_scrollbar or
-            options.handle_mouse_wheel != self.build_handle_mouse_wheel or
-            bar != self.build_bar)
-        {
+        const bar = options.scrollbar and uiRowCount(self.content_height) > options.height;
+        // Replacing the wheel listener is the only option that cannot be
+        // applied to the existing scroll view. Geometry, colors and the
+        // scrollbar toggle reflow the same root so visible row nodes and
+        // renderer templates survive a resize.
+        if (self.root == null or options.handle_mouse_wheel != self.build_handle_mouse_wheel) {
             try self.rebuild();
             return;
         }
+        if (options.width != self.build_width or
+            options.height != self.build_height or
+            options.left != self.build_left or
+            options.top != self.build_top)
+        {
+            if (self.root) |root| {
+                var root_style = root.style();
+                root_style.left = .{ .cells = @floatCast(options.left) };
+                root_style.top = .{ .cells = @floatCast(options.top) };
+                root_style.width = .{ .cells = @floatFromInt(options.width) };
+                root_style.height = .{ .cells = @floatFromInt(options.height) };
+                try root.setStyle(root_style);
+            }
+            self.scroll_view.setViewportRect(0, 0, options.width, options.height);
+            self.build_width = options.width;
+            self.build_height = options.height;
+            self.build_left = options.left;
+            self.build_top = options.top;
+        }
+        const colors_changed = !std.meta.eql(options.track_color, self.build_track_color) or
+            !std.meta.eql(options.thumb_color, self.build_thumb_color);
+        if (bar != self.scroll_view.hasVerticalScrollbar() or
+            options.scrollbar != self.build_scrollbar or
+            colors_changed)
+        {
+            try self.scroll_view.setVerticalScrollbar(bar, options.track_color, options.thumb_color);
+        }
+        if (!std.meta.eql(options.background, self.build_background)) {
+            var root_style = self.root.?.style();
+            root_style.background = options.background;
+            try self.root.?.setStyle(root_style);
+        }
         if (self.content_height != self.build_content_height) {
             self.scroll_view.setContentSize(self.scroll_view.viewportWidth(), uiRowCount(self.content_height));
-            self.build_content_height = self.content_height;
         }
+        self.build_width = options.width;
+        self.build_height = options.height;
+        self.build_left = options.left;
+        self.build_top = options.top;
+        self.build_content_height = self.content_height;
+        self.build_bar = self.scroll_view.hasVerticalScrollbar();
+        self.build_background = options.background;
+        self.build_track_color = options.track_color;
+        self.build_thumb_color = options.thumb_color;
+        self.build_scrollbar = options.scrollbar;
+        self.build_handle_mouse_wheel = options.handle_mouse_wheel;
     }
 
     /// Content width available to rows: viewport width minus the scrollbar.

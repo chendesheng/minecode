@@ -306,6 +306,7 @@ comptime {
 comptime {
     _ = @import("./vs/editor/browser/widget/diffEditor/utils/editorGutter.zig");
     _ = @import("./vs/editor/browser/widget/diffEditor/diffEditorWidget.zig");
+    _ = @import("./vs/editor/browser/widget/diffEditor/diffEditorChromeSurface.zig");
     _ = @import("./vs/editor/browser/widget/diffEditor/components/diffEditorSash.zig");
     _ = @import("./vs/editor/browser/widget/codeEditor/terminalViewHost.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/browser/widget/diffEditor/features/gutterFeature.zig").EditorTests(@import("./vs/editor/editor.all.zig"));

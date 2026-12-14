@@ -1,10 +1,12 @@
 // Port of `src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorFileList.ts`.
 // The terminal keeps the existing CompressibleObjectTree/List for model,
 // selection, focus, hit testing and scrolling state. Its body is a `ui` DOM
-// subtree: one-cell absolute rows under a `ScrollView`, rendered only for the
-// visible window, with file/folder icons, clipped labels/descriptions and the
-// trailing status letter. Model and viewport events drive contents and
-// selection; no render-time model scan is needed.
+// subtree owned by the tree's shared `ui.RowHost`: each visible row owns one
+// retained template (surface, twistie, icon, clipped inline line and trailing
+// status letter) that is updated in place across repaints and relayout. Rows
+// leaving the window are disposed by the host and recreated on re-entry.
+// Model and viewport events drive contents and selection; no render-time model
+// scan is needed.
 const std = @import("std");
 const editor_view = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
@@ -87,6 +89,15 @@ pub fn getCommonFolderPath(paths: []const []const u8) []const u8 {
     return common_path;
 }
 
+const FileListDomTemplate = struct {
+    surface: *ui.Node,
+    twistie: *ui.Node,
+    icon: *ui.Node,
+    line: *ui.Node,
+    status: *ui.Node,
+    runs: std.array_list.Managed(*ui.Node),
+};
+
 pub const MultiDiffEditorFileList = struct {
     const Self = @This();
     const Widget = widget_mod.MultiDiffEditorWidget;
@@ -125,7 +136,10 @@ pub const MultiDiffEditorFileList = struct {
     last_clicked_item: ?*model.DocumentDiffItemViewModel = null,
     last_click_time: i64 = 0,
     dom_body: ViewBody = .{},
-    dom_scroll: ui.ScrollView = undefined,
+    /// RowHost lifecycle diagnostics: visible-row templates are created once
+    /// and disposed only when their row leaves the window or the host rebinds.
+    dom_templates_created: usize = 0,
+    dom_templates_disposed: usize = 0,
 
     pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
         const self = try allocator.create(Self);
@@ -148,6 +162,7 @@ pub const MultiDiffEditorFileList = struct {
             self.arena.deinit();
         }
         tree.setActivateHandler(self, onActivate);
+        self.tree.setDomRenderer(self.fileListDomRenderer());
         self.layout_listener = try widget.on_did_change_layout.listenDisposable(self, onLayout);
         if (workspace) |service| self.workspace_listener = try service.on_did_add_folder.listenDisposable(self, onWorkspaceFolder);
         if (lists) |service| try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
@@ -320,124 +335,180 @@ pub const MultiDiffEditorFileList = struct {
     pub fn isFocused(self: *const Self) bool {
         return self.list_focus.focused;
     }
-    /// Builds the visible file/folder rows as DOM elements under a
-    /// mounted `ScrollView` and paints the body in window coordinates.
-    /// The tree keeps selection, focus, hover, hit testing and scrolling.
+    /// Mounts visible file/folder rows through the tree's shared RowHost.
+    /// Repaints and relayout update the retained row templates in place; the
+    /// tree keeps selection, focus, hover, hit testing and scrolling.
     pub fn render(self: *Self, rect: ui.Rect) !void {
         const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
-        try self.renderDomBody(rect, background);
-    }
-
-    fn renderDomBody(self: *Self, rect: ui.Rect, background: ui.Color) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-        self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         try self.dom_body.mount(self.widget.impl.host.parent);
-        const root = try self.dom_body.update(x, y, width, height, background);
-        const doc = root.ownerDocument();
-        const view = &self.tree.view.widget.view;
-        const total = self.tree.count();
-        const scroll_top = ui.cell.snap(view.scroll_top);
-        try self.dom_scroll.init(doc, root, .{
-            .width = width,
-            .height = height,
-            .content_height = total,
-            .initial_scroll = @min(scroll_top, total),
-            .scrollbar = true,
-            .background = background,
-            .track_color = null,
-            .thumb_color = if (self.theme) |palette|
-                palette.color("scrollbarSlider.background", .{ 105, 108, 122 })
-            else
-                .{ .r = 105, .g = 108, .b = 122 },
-        });
-        const content_width = self.dom_scroll.viewportWidth();
-        const start = @min(scroll_top, total);
-        const end = @min(start + height, total);
-        var index = start;
-        while (index < end) : (index += 1) {
-            const node = self.tree.renderedNode(index) orelse continue;
-            try self.renderDomRow(doc, self.dom_scroll.contentNode(), index, node, content_width);
-        }
+        const root = try self.dom_body.layout(x, y, width, height, background);
+        try self.tree.renderDom(root.ownerDocument(), root, rect, background);
     }
 
-    fn renderDomRow(self: *Self, doc: *ui.Document, parent: *ui.Node, index: usize, node: *const Tree.Node, width: usize) !void {
-        var scratch = std.heap.ArenaAllocator.init(self.allocator);
-        defer scratch.deinit();
+    fn fileListDomRenderer(self: *Self) ui.RowRenderer {
+        return .{
+            .context = self,
+            .render_template = fileListDomTemplate,
+            .render_element = fileListDomElement,
+            .dispose_template = disposeFileListDomTemplate,
+        };
+    }
+
+    fn disposeFileListDomTemplate(context: *anyopaque, template_ptr: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const template: *FileListDomTemplate = @ptrCast(@alignCast(template_ptr));
+        const doc = template.surface.ownerDocument();
+        template.runs.deinit();
+        doc.allocator.destroy(template);
+        self.dom_templates_disposed += 1;
+    }
+
+    fn fileListDomTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const doc = container.ownerDocument();
+        const template = try doc.allocator.create(FileListDomTemplate);
+        errdefer doc.allocator.destroy(template);
+        var runs = std.array_list.Managed(*ui.Node).init(doc.allocator);
+        errdefer runs.deinit();
+        const surface = try container.appendChild(try doc.createElement(.div));
+        try surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
+        const twistie = try createDomSpanRun(doc, surface);
+        const icon = try createDomSpanRun(doc, surface);
+        const line = try doc.createElement(.div);
+        _ = try surface.appendChild(line);
+        try hideDomSpan(line);
+        const status = try createDomSpanRun(doc, surface);
+        try hideDomSpan(twistie);
+        try hideDomSpan(icon);
+        try hideDomSpan(status);
+        template.* = .{
+            .surface = surface,
+            .twistie = twistie,
+            .icon = icon,
+            .line = line,
+            .status = status,
+            .runs = runs,
+        };
+        self.dom_templates_created += 1;
+        return @ptrCast(template);
+    }
+
+    fn fileListDomElement(
+        context: *anyopaque,
+        element_ptr: *const anyopaque,
+        _: usize,
+        template_ptr: *anyopaque,
+        details: ui.RowDetails,
+    ) anyerror!void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const template: *FileListDomTemplate = @ptrCast(@alignCast(template_ptr));
+        const node: *const Tree.Node = @ptrCast(@alignCast(element_ptr));
+        try hideFileListDomTemplate(template);
         const actual = node.element orelse return;
         if (actual.elements.len == 0) return;
         const element = actual.elements[actual.elements.len - 1];
-        const view = &self.tree.view.widget.view;
+        const list_view = &self.tree.view.widget.view;
+        const width = if (list_view.dom_host) |*host| host.contentWidth() else 0;
+        if (width == 0) return;
         var bg = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
         var fg = self.color("editor.foreground", .{ .r = 204, .g = 204, .b = 204 });
-        const focused = view.focused;
-        if (view.selection() != null and view.selection().? == index) {
+        const focused = details.focused;
+        if (details.selected) {
             bg = self.color(if (focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", if (focused) .{ .r = 4, .g = 57, .b = 94 } else .{ .r = 55, .g = 55, .b = 61 });
             if (focused) fg = self.color("list.activeSelectionForeground", .{ .r = 255, .g = 255, .b = 255 });
-        } else if (view.hovered != null and view.hovered.? == index) {
+        } else if (details.hovered) {
             bg = self.color("list.hoverBackground", .{ .r = 42, .g = 45, .b = 46 });
             fg = self.color("list.hoverForeground", .{ .r = 255, .g = 255, .b = 255 });
         }
-        const row = try doc.createElement(.div);
-        try row.setStyle(.{
+        try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = @floatFromInt(index) },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
             .overflow = .hidden,
             .background = bg,
         });
-        _ = try parent.appendChild(row);
 
         const right = width -| css.padding;
         var x = css.padding + (node.depth -| 1) * 2;
         if (x >= right) return;
-        if (node.collapsible) try appendTextSpan(doc, row, x, 1, @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg });
+        if (node.collapsible) try setDomSpanRun(template.twistie, x, 1, @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg });
         x += 2;
         if (x >= right) return;
         switch (element.*) {
             .file => |file| {
                 if (self.file_icons.forFile(file.name, null)) |icon| {
-                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    try setDomGlyph(template.icon, icon.glyph, x, icon.color, false);
                     x += 2;
                 }
                 const status_x = right -| 1;
+                var run_count: usize = 0;
                 if (x < status_x -| css.status_gap) {
-                    const line = try appendLine(doc, row, x, status_x - css.status_gap - x, fg);
-                    try appendRun(doc, scratch.allocator(), line, file.name, .{
+                    try showDomLine(template.line, x, status_x - css.status_gap - x, fg);
+                    var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                    defer scratch.deinit();
+                    const name = try ensureDomLineRun(template, run_count);
+                    run_count += 1;
+                    try setDomLineRunText(scratch.allocator(), name, file.name, .{
                         .color = fg,
                         .strikethrough = file.status == .deleted,
                     });
                     if (self.mode == .list and file.description.len != 0) {
-                        try appendRun(doc, scratch.allocator(), line, " ", .{ .color = fg });
-                        try appendRun(doc, scratch.allocator(), line, file.description, .{
+                        const space = try ensureDomLineRun(template, run_count);
+                        run_count += 1;
+                        try setDomLineRunText(scratch.allocator(), space, " ", .{ .color = fg });
+                        const description = try ensureDomLineRun(template, run_count);
+                        run_count += 1;
+                        try setDomLineRunText(scratch.allocator(), description, file.description, .{
                             .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }),
                         });
                     }
                 }
+                try clearDomLineRuns(template, run_count);
                 const status_color = switch (file.status) {
                     .added => self.color(css.added_foreground, .{ .r = 129, .g = 184, .b = 139 }),
                     .deleted => self.color(css.deleted_foreground, .{ .r = 241, .g = 76, .b = 76 }),
                     .modified, .renamed => self.color(css.modified_foreground, .{ .r = 226, .g = 192, .b = 141 }),
                 };
-                if (status_x < width) try appendGlyph(doc, row, file.status.letter(), status_x, status_color, true);
+                if (status_x < width) try setDomGlyph(template.status, file.status.letter(), status_x, status_color, true);
             },
             .folder => |folder| {
                 if (self.file_icons.forFolder(folder.name, !node.collapsed)) |icon| {
-                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    try setDomGlyph(template.icon, icon.glyph, x, icon.color, false);
                     x += 2;
                 }
                 // The path is one inline line: separator and segment runs flow
                 // together and the shared ellipsis trims the tail.
-                const line = try appendLine(doc, row, x, right -| x, fg);
+                try showDomLine(template.line, x, right -| x, fg);
+                var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                defer scratch.deinit();
+                var run_count: usize = 0;
                 for (actual.elements, 0..) |part, part_index| {
-                    if (part_index != 0) try appendRun(doc, scratch.allocator(), line, "/", .{ .color = fg });
-                    if (part.* == .folder) try appendRun(doc, scratch.allocator(), line, part.folder.name, .{ .color = fg });
+                    if (part_index != 0) {
+                        const separator = try ensureDomLineRun(template, run_count);
+                        run_count += 1;
+                        try setDomLineRunText(scratch.allocator(), separator, "/", .{ .color = fg });
+                    }
+                    if (part.* == .folder) {
+                        const name = try ensureDomLineRun(template, run_count);
+                        run_count += 1;
+                        try setDomLineRunText(scratch.allocator(), name, part.folder.name, .{ .color = fg });
+                    }
                 }
+                try clearDomLineRuns(template, run_count);
             },
         }
     }
@@ -511,9 +582,26 @@ const TextOptions = struct {
     strikethrough: bool = false,
 };
 
-fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, text: []const u8, options: TextOptions) !void {
-    if (width == 0 or text.len == 0) return;
+fn hideFileListDomTemplate(template: *FileListDomTemplate) !void {
+    try hideDomSpan(template.twistie);
+    try hideDomSpan(template.icon);
+    try hideDomSpan(template.status);
+    try template.line.setStyle(.{ .display = .none });
+}
+
+fn hideDomSpan(span: *ui.Node) !void {
+    try span.setStyle(.{ .display = .none });
+}
+
+fn createDomSpanRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const span = try doc.createElement(.span);
+    _ = try span.appendChild(try doc.createText(""));
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn setDomSpanRun(span: *ui.Node, left: usize, width: usize, text: []const u8, options: TextOptions) !void {
+    if (width == 0 or text.len == 0) return hideDomSpan(span);
     try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -523,25 +611,24 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize
         .white_space = .nowrap,
         .overflow = .hidden,
     });
-    const value = try span.appendText(text);
+    const value = span.firstChild().?;
+    try value.setTextContent(text);
     try value.setStyle(.{
         .color = options.color,
         .bold = options.bold,
         .strikethrough = options.strikethrough,
     });
-    _ = try parent.appendChild(span);
 }
 
-fn appendGlyph(doc: *ui.Document, parent: *ui.Node, glyph: u21, left: usize, color: ui.Color, bold: bool) !void {
+fn setDomGlyph(span: *ui.Node, glyph: u21, left: usize, color: ui.Color, bold: bool) !void {
     var buffer: [4]u8 = undefined;
-    const len = std.unicode.utf8Encode(glyph, &buffer) catch return;
-    try appendTextSpan(doc, parent, left, 1, buffer[0..len], .{ .color = color, .bold = bold });
+    const len = std.unicode.utf8Encode(glyph, &buffer) catch return hideDomSpan(span);
+    try setDomSpanRun(span, left, 1, buffer[0..len], .{ .color = color, .bold = bold });
 }
 
 /// One inline text line inside a row: the browser's label container, clipped
 /// with the shared text ellipsis at `width` cells.
-fn appendLine(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, color: ui.Color) !*ui.Node {
-    const line = try doc.createElement(.div);
+fn showDomLine(line: *ui.Node, left: usize, width: usize, color: ui.Color) !void {
     try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -553,14 +640,29 @@ fn appendLine(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, co
         .text_overflow = .ellipsis,
         .color = color,
     });
-    _ = try parent.appendChild(line);
-    return line;
 }
 
-/// Appends one inline run; control characters become spaces so a name cannot
+fn ensureDomLineRun(template: *FileListDomTemplate, index: usize) !*ui.Node {
+    const doc = template.surface.ownerDocument();
+    while (template.runs.items.len <= index) {
+        const run = try doc.createText("");
+        _ = try template.line.appendChild(run);
+        try template.runs.append(run);
+    }
+    return template.runs.items[index];
+}
+
+fn clearDomLineRuns(template: *const FileListDomTemplate, from: usize) !void {
+    for (template.runs.items[@min(from, template.runs.items.len)..]) |run| try run.setTextContent("");
+}
+
+/// Updates one inline run; control characters become spaces so a name cannot
 /// break the single-line block.
-fn appendRun(doc: *ui.Document, allocator: Allocator, parent: *ui.Node, text: []const u8, paint: ui.Style) !void {
-    if (text.len == 0) return;
+fn setDomLineRunText(allocator: Allocator, run: *ui.Node, text: []const u8, paint: ui.Style) !void {
+    if (text.len == 0) {
+        try run.setTextContent("");
+        return;
+    }
     var has_control = false;
     for (text) |byte| {
         if (byte == '\n' or byte == '\r' or byte == '\t') {
@@ -577,7 +679,6 @@ fn appendRun(doc: *ui.Document, allocator: Allocator, parent: *ui.Node, text: []
         }
         break :blk owned;
     } else text;
-    const node = try doc.createText(value);
-    try node.setStyle(paint);
-    _ = try parent.appendChild(node);
+    try run.setTextContent(value);
+    try run.setStyle(paint);
 }

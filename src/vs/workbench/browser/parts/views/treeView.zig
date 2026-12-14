@@ -1,10 +1,12 @@
 // Port of the CustomTreeView/TreeViewPane boundary in
 // src/vs/workbench/browser/parts/views/treeView.ts. Extension providers
 // populate the existing AsyncDataTree, with window-dispatched completions.
-// The message and visible tree rows are `ui` DOM nodes under a per-view
-// `BodySurface` and `ui.ScrollView` (ported tree row classes); the tree model,
-// range map, selection, focus, hover, wheel handling and commands stay in the
-// shared AsyncDataTree. Drag/drop and rich tooltips are not implemented.
+// The message and visible tree rows are retained `ui` DOM nodes under a
+// per-view `BodySurface`. Visible rows are materialized through the shared
+// `ui.RowHost` with one retained template per visible row; row nodes and
+// templates survive repaint and same-row resize. The tree model, range map,
+// selection, focus, hover, wheel handling and commands stay in the shared
+// AsyncDataTree. Drag/drop and rich tooltips are not implemented.
 const std = @import("std");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
@@ -122,7 +124,8 @@ pub const CustomTreeView = struct {
     /// Visible rows are DOM nodes under this view. The tree/list range map, selection, focus,
     /// hover, wheel handling and commands stay in the shared tree.
     body: ViewBody = .{},
-    list_scroll_view: ui.ScrollView = undefined,
+    row_host: ?ui.RowHost = null,
+    message_node: ?*ui.Node = null,
 
     pub fn create(a: Allocator, id: []const u8, name: []const u8, host: Host) !*CustomTreeView {
         const self = try a.create(CustomTreeView);
@@ -150,6 +153,11 @@ pub const CustomTreeView = struct {
     pub fn deinit(self: *CustomTreeView) void {
         self.cancelReveals();
         self.reveals.deinit(self.allocator);
+        if (self.row_host) |*host| {
+            host.destroy();
+            host.deinit();
+            self.row_host = null;
+        }
         self.body.deinit();
         self.tree.deinit();
         self.clearItems();
@@ -434,10 +442,40 @@ pub const CustomTreeView = struct {
     fn handleMouse(context: *anyopaque, event: *const ui.MouseEvent, _: ui.Rect) !bool {
         const self: *CustomTreeView = @ptrCast(@alignCast(context));
         const previous = self.tree.selectionElement();
-        const consumed = self.tree.handleMouse(event);
+        var adjusted = event.*;
+        if (event.target != null) {
+            // The view owns its RowHost directly, so `ListView.dom_host` is not
+            // involved. Resolve a nested row target through the shared
+            // data-index contract and feed the tree its coordinate path.
+            if (self.rowIndexFromEventTarget(event)) |index| {
+                const rect = self.tree.tree.view.widget.last_rect;
+                const scroll_top = ui.cell.snap(self.tree.scrollTop());
+                adjusted.target = null;
+                adjusted.x = rect.x.snap();
+                adjusted.y = rect.y.snap() + @min(index -| scroll_top, rect.h.snap() -| 1);
+            }
+        }
+        const consumed = self.tree.handleMouse(&adjusted);
         self.sendSelection(previous);
         if (consumed) self.host.changed(self.host.context);
         return consumed;
+    }
+
+    /// Port of `ListView.getItemIndexFromEventTarget` for the view-owned
+    /// `ui.RowHost`: walk from a nested row target to the indexed row, bounded
+    /// by the row host's rows container and scrollable element.
+    fn rowIndexFromEventTarget(self: *const CustomTreeView, event: *const ui.MouseEvent) ?usize {
+        const host = if (self.row_host) |*value| value else return null;
+        const scrollable = host.scroll_view.root;
+        const rows_container = host.scroll_view.content;
+        var current = event.target;
+        while (current) |node| : (current = node.parent) {
+            if (node == rows_container) break;
+            if (!node.isElement() or !scrollable.contains(node)) break;
+            const value = node.getAttribute("data-index") orelse continue;
+            return std.fmt.parseUnsigned(usize, value, 10) catch continue;
+        }
+        return null;
     }
 
     fn setIconPresenter(context: *anyopaque, icons: ?icon_presentation.IIconPresenter) void {
@@ -457,7 +495,7 @@ pub const CustomTreeView = struct {
     }
 
     /// Builds the message row and the visible extension-tree rows as DOM
-    /// elements under a `ui.ScrollView`. The tree owns state and input.
+    /// elements under a retained `ui.RowHost`. The tree owns state and input.
     fn renderDomBody(self: *CustomTreeView, rect: ui.Rect) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -473,152 +511,290 @@ pub const CustomTreeView = struct {
             "";
         const message_rows: usize = @intFromBool(message.len > 0 and height >= 1);
 
-        const root = try self.body.update(x, y, width, height, tree_row_background);
+        const root = try self.body.layout(x, y, width, height, tree_row_background);
         const doc = root.ownerDocument();
         _ = try doc.registerSheet(tree_css.sheet);
 
         if (message_rows > 0) {
-            _ = try appendCellText(doc, root, 1, 0, width -| 1, message, .{ .fg = tree_message_foreground });
+            const message_node = self.message_node orelse blk: {
+                const node = try createCellRun(doc, root);
+                self.message_node = node;
+                break :blk node;
+            };
+            _ = try setCellRun(message_node, 1, 0, width -| 1, message, .{ .fg = tree_message_foreground });
+        } else if (self.message_node) |node| {
+            try hideCellRun(node);
         }
 
         const rows = height -| message_rows;
-        if (rows > 0) {
-            const list_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY() + @as(f64, @floatFromInt(message_rows)), rect.floatW(), @floatFromInt(rows));
-            self.tree.tree.view.prepareRender(list_rect);
+        if (rows == 0) {
+            if (self.row_host) |*host| {
+                host.options.top = @floatFromInt(message_rows);
+                host.options.width = width;
+                host.options.height = 0;
+                host.options.background = tree_row_background;
+                try host.render(@floatFromInt(self.tree.count()), 0, &.{}, .{});
+            }
+            return;
+        }
 
-            const total = self.tree.count();
-            const scroll_top = @min(ui.cell.snap(self.tree.scrollTop()), total);
-            // The extension tree never painted a cell scrollbar; the wheel and
-            // keyboard scrolling stay in the tree, so the viewport keeps the
-            // full width and `ScrollView` only translates/clips the content.
-            try self.list_scroll_view.init(doc, root, .{
-                .top = @floatFromInt(message_rows),
-                .width = width,
-                .height = rows,
-                .content_height = total,
-                .handle_mouse_wheel = false,
-                .initial_scroll = scroll_top,
-                .scrollbar = false,
-                .background = null,
-            });
+        const list_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY() + @as(f64, @floatFromInt(message_rows)), rect.floatW(), @floatFromInt(rows));
+        self.tree.tree.view.prepareRender(list_rect);
 
-            const view = &self.tree.tree.view.widget.view;
-            const selected = view.selection();
-            const list_focused = view.focused;
-            const hovered = view.hovered;
-            const list_hovered = view.mouse_inside;
-            const guides = switch (self.tree.tree.view.options.render_indent_guides) {
+        const total = self.tree.count();
+        const scroll_top = @min(ui.cell.snap(self.tree.scrollTop()), total);
+        const view = &self.tree.tree.view.widget.view;
+        const list_hovered = view.mouse_inside;
+        const selection: ui.RowSelection = .{
+            .selected = view.selection(),
+            .focused = view.focused,
+            .hovered = view.hovered,
+            .list_hovered = list_hovered,
+            .render_indent_guides = switch (self.tree.tree.view.options.render_indent_guides) {
                 .none => false,
                 .always => true,
                 .on_hover => list_hovered,
-            };
-            const content = self.list_scroll_view.contentNode();
-            var index = scroll_top;
-            const end = @min(scroll_top + rows, total);
-            while (index < end) : (index += 1) {
-                const node = self.tree.renderedNode(index) orelse continue;
-                const is_selected = selected != null and selected.? == index;
-                const row_bg = if (is_selected)
-                    (if (list_focused) tree_selected_background else tree_inactive_selected_background)
-                else if (hovered != null and hovered.? == index)
-                    tree_hover_background
-                else
-                    tree_row_background;
-                const row_node = try doc.createElement(.div);
-                try dom_list.setRowIndex(row_node, index);
-                try row_node.addClass(tree_css.Class.monaco_tl_row);
-                try row_node.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(index) },
-                    .width = .{ .cells = @floatFromInt(width) },
-                    .height = .{ .cells = 1 },
-                    .overflow = .hidden,
-                    .background = row_bg,
-                });
-                _ = try content.appendChild(row_node);
-                try self.renderRowDom(doc, row_node, node, width, tree_row_foreground, guides);
-            }
+            },
+        };
 
-            // Sticky ancestor rows are a separate overlay above the scrolling
-            // content. The tree's sticky projection is disabled by default but
-            // the paint path stays available when a view enables it.
-            const sticky = self.tree.tree.stickyScrollNodes();
-            if (sticky.len > 0) {
-                const overlay = try doc.createElement(.div);
-                try overlay.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(message_rows) },
-                    .width = .{ .cells = @floatFromInt(width) },
-                    .height = .{ .cells = @floatFromInt(rows) },
-                    .overflow = .hidden,
-                });
-                _ = try root.appendChild(overlay);
-                const sticky_hovered = self.tree.tree.view.stickyScrollHovered();
-                for (sticky, 0..) |sticky_node, sticky_index| {
-                    const visible_top = @ceil(sticky_node.position);
-                    const visible_bottom = @floor(sticky_node.position + sticky_node.height);
-                    if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(rows))) continue;
-                    const clipped_top = @max(visible_top, 0);
-                    const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(rows)));
-                    if (clipped_bottom <= clipped_top) continue;
-                    const compressed = sticky_node.node.element orelse continue;
-                    if (compressed.elements.len == 0) continue;
-                    const node = compressed.elements[compressed.elements.len - 1];
-                    const sticky_row = try doc.createElement(.div);
-                    try sticky_row.addClass(tree_css.Class.monaco_tl_row);
-                    try sticky_row.setStyle(.{
-                        .position = .absolute,
-                        .left = .{ .cells = 0 },
-                        .top = .{ .cells = @floatCast(clipped_top) },
-                        .width = .{ .cells = @floatFromInt(width) },
-                        .height = .{ .cells = @floatCast(clipped_bottom - clipped_top) },
-                        .overflow = .hidden,
-                        .background = if (sticky_hovered == sticky_index) tree_hover_background else tree_row_background,
-                    });
-                    _ = try overlay.appendChild(sticky_row);
-                    try self.renderRowDom(doc, sticky_row, node, width, tree_row_foreground, guides);
-                }
+        if (self.row_host) |*host| {
+            if (host.doc != doc or host.parent != root) {
+                if (host.doc == doc) host.destroy();
+                host.deinit();
+                self.row_host = null;
             }
         }
+        if (self.row_host == null) {
+            self.row_host = try ui.RowHost.init(self.allocator, doc, root, treeDomRenderer(self), .{
+                .left = 0,
+                .top = @floatFromInt(message_rows),
+                .width = width,
+                .height = rows,
+                .content_height = @floatFromInt(total),
+                .initial_scroll = scroll_top,
+                .row_class = @backingInt(tree_css.Class.monaco_tl_row),
+                .background = tree_row_background,
+                .track_color = null,
+                .handle_mouse_wheel = false,
+                .scrollbar = false,
+            });
+        }
+        var host = &self.row_host.?;
+        host.options.left = 0;
+        host.options.top = @floatFromInt(message_rows);
+        host.options.width = width;
+        host.options.height = rows;
+        host.options.background = tree_row_background;
+        host.options.initial_scroll = scroll_top;
+        host.options.track_color = null;
+        host.options.handle_mouse_wheel = false;
+        host.options.scrollbar = false;
+
+        var placements: std.ArrayList(ui.RowPlacement) = .empty;
+        defer placements.deinit(self.allocator);
+        var index = scroll_top;
+        const end = @min(scroll_top + rows, total);
+        while (index < end) : (index += 1) {
+            const row = self.tree.renderedRow(index) orelse continue;
+            if (row.elements.len == 0) continue;
+            const item = row.elements[row.elements.len - 1].element orelse continue;
+            try placements.append(self.allocator, .{
+                .index = index,
+                .element = @ptrCast(item),
+                .top = @floatFromInt(index),
+                .height = 1,
+            });
+        }
+        try host.render(@floatFromInt(total), scroll_top, placements.items, selection);
+        for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index);
+        try self.renderSticky(host, rows, selection.render_indent_guides);
     }
 
-    fn renderRowDom(
-        self: *CustomTreeView,
-        doc: *ui.Document,
-        row_node: *ui.Node,
-        node: *const Tree.Node,
-        width: usize,
-        fg: ui.Color,
-        render_indent_guides: bool,
-    ) !void {
-        const item = node.element orelse return;
-        const base = DomTextStyle{ .fg = fg };
+    fn renderSticky(self: *CustomTreeView, host: *ui.RowHost, list_height: usize, guides_enabled: bool) !void {
+        const sticky = self.tree.stickyScrollNodes();
+        if (sticky.len == 0 or list_height == 0) {
+            try host.renderSticky(&.{});
+            return;
+        }
+
+        var last_painted: ?usize = null;
+        for (sticky, 0..) |sticky_node, sticky_index| {
+            const visible_top = @ceil(sticky_node.position);
+            const visible_bottom = @floor(sticky_node.position + sticky_node.height);
+            if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(list_height))) continue;
+            last_painted = sticky_index;
+        }
+        if (last_painted == null) {
+            try host.renderSticky(&.{});
+            return;
+        }
+
+        var rows: std.ArrayList(ui.StickyRow) = .empty;
+        defer rows.deinit(self.allocator);
+        const sticky_hovered = self.tree.stickyScrollHovered();
+        const list_hovered = self.tree.tree.view.widget.view.mouse_inside;
+        for (sticky, 0..) |sticky_node, sticky_index| {
+            const visible_top = @ceil(sticky_node.position);
+            const visible_bottom = @floor(sticky_node.position + sticky_node.height);
+            if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(list_height))) continue;
+            const clipped_top = @max(visible_top, 0);
+            const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(list_height)));
+            if (clipped_bottom <= clipped_top) continue;
+            const row = self.tree.stickyRenderedRow(sticky_index) orelse continue;
+            if (row.elements.len == 0) continue;
+            const item = row.elements[row.elements.len - 1].element orelse continue;
+            try rows.append(self.allocator, .{
+                .index = sticky_node.start_index,
+                .element = @ptrCast(item),
+                .top = clipped_top,
+                .height = clipped_bottom - clipped_top,
+                .hovered = sticky_hovered != null and sticky_hovered.? == sticky_index,
+                .list_hovered = list_hovered,
+                .render_indent_guides = guides_enabled,
+                .last = last_painted.? == sticky_index,
+            });
+        }
+        try host.renderSticky(rows.items);
+    }
+
+    const TreeRowTemplate = struct {
+        row: *ui.Node,
+        surface: *ui.Node,
+        guides: *ui.Node,
+        twistie: *ui.Node,
+        checkbox: *ui.Node,
+        label: *ui.Node,
+        description: *ui.Node,
+    };
+
+    fn treeDomRenderer(self: *CustomTreeView) ui.RowRenderer {
+        return .{
+            .context = self,
+            .template_id = 0,
+            .render_template = renderTreeTemplate,
+            .render_element = renderTreeElement,
+            .dispose_template = disposeTreeTemplate,
+        };
+    }
+
+    fn disposeTreeTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *TreeRowTemplate = @ptrCast(@alignCast(template_ptr));
+        template.row.ownerDocument().allocator.destroy(template);
+    }
+
+    fn renderTreeTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.ownerDocument();
+        const template = try doc.allocator.create(TreeRowTemplate);
+        errdefer doc.allocator.destroy(template);
+        const surface = try doc.createElement(.div);
+        try surface.addClass(tree_css.Class.monaco_tl_row);
+        try surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
+        _ = try container.appendChild(surface);
+        template.* = .{
+            .row = container,
+            .surface = surface,
+            .guides = try createCellRun(doc, surface),
+            .twistie = try createCellRun(doc, surface),
+            .checkbox = try createCellRun(doc, surface),
+            .label = try createCellRun(doc, surface),
+            .description = try createCellRun(doc, surface),
+        };
+        return @ptrCast(template);
+    }
+
+    fn renderTreeElement(
+        context: *anyopaque,
+        _: dom_list.Element,
+        index: usize,
+        template_ptr: *anyopaque,
+        details: ui.RowDetails,
+    ) anyerror!void {
+        const self: *CustomTreeView = @ptrCast(@alignCast(context));
+        const template: *TreeRowTemplate = @ptrCast(@alignCast(template_ptr));
+        const row_data = if (details.sticky)
+            self.tree.stickyRenderedRow(details.sticky_index orelse return) orelse return
+        else
+            self.tree.renderedRow(index) orelse return;
+        const elements = row_data.elements;
+        if (elements.len == 0) return;
+        const leaf = elements[elements.len - 1];
+        const item = leaf.element orelse return;
+
+        const width_f = switch (template.row.style().width orelse .auto) {
+            .cells => |value| value,
+            else => 0,
+        };
+        const width: usize = @intFromFloat(@max(0, width_f));
+        const row_bg = if (details.selected)
+            (if (details.focused) tree_selected_background else tree_inactive_selected_background)
+        else if (details.hovered)
+            tree_hover_background
+        else
+            tree_row_background;
+        try template.surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+            .background = row_bg,
+        });
+
+        // The row template is retained across paints; clear every field before
+        // rebinding it to the current element.
+        try hideCellRun(template.guides);
+        try hideCellRun(template.twistie);
+        try hideCellRun(template.checkbox);
+        try hideCellRun(template.label);
+        try hideCellRun(template.description);
+
+        const base = DomTextStyle{ .fg = tree_row_foreground };
         const right = width;
-        if (render_indent_guides and node.depth > 1 and right > 1) {
-            const guides_width = @min((node.depth -| 1) * 2, right - 1);
+        if (details.render_indent_guides and row_data.depth > 1 and right > 1) {
+            const guides_width = @min((row_data.depth -| 1) * 2, right - 1);
             var guides: std.ArrayList(u8) = .empty;
             defer guides.deinit(self.allocator);
-            for (0..node.depth -| 1) |_| {
+            for (0..row_data.depth -| 1) |_| {
                 try guides.appendSlice(self.allocator, "│ ");
             }
-            _ = try appendCellText(doc, row_node, 1, 0, guides_width, guides.items, base);
+            _ = try setCellRun(template.guides, 1, 0, guides_width, guides.items, base);
         }
-        var x: usize = @min(right, 1 + (node.depth -| 1) * 2);
+        var x: usize = @min(right, 1 + (row_data.depth -| 1) * 2);
         if (x >= right) return;
-        _ = try appendCellText(doc, row_node, x, 0, right - x, if (node.has_children)
-            icon_presentation.disclosureGlyph(self.icons, !self.tree.isCollapsed(item))
+        _ = try setCellRun(template.twistie, x, 0, right - x, if (leaf.has_children)
+            icon_presentation.disclosureGlyph(self.icons, !row_data.collapsed)
         else
             " ", base);
         x = @min(right, x + 2);
         if (item.data.checked) |checked| if (x < right) {
-            _ = try appendCellText(doc, row_node, x, 0, right - x, if (checked) "☑" else "☐", base);
+            _ = try setCellRun(template.checkbox, x, 0, right - x, if (checked) "☑" else "☐", base);
             x = @min(right, x + 2);
         };
-        x += try appendCellText(doc, row_node, x, 0, right - x, item.data.label, base);
+
+        var label_text: std.ArrayList(u8) = .empty;
+        defer label_text.deinit(self.allocator);
+        var label: []const u8 = item.data.label;
+        if (elements.len > 1) {
+            var wrote = false;
+            for (elements) |part| {
+                const part_item = part.element orelse continue;
+                if (wrote) try label_text.append(self.allocator, '/');
+                try label_text.appendSlice(self.allocator, part_item.data.label);
+                wrote = true;
+            }
+            label = label_text.items;
+        }
+        x += try setCellRun(template.label, x, 0, right - x, label, base);
         if (x < right and item.data.description.len > 0) {
-            _ = try appendCellText(doc, row_node, x + 1, 0, right - x - 1, item.data.description, .{ .fg = tree_description_foreground });
+            _ = try setCellRun(template.description, x + 1, 0, right - x - 1, item.data.description, .{ .fg = tree_description_foreground });
         }
     }
 };
@@ -633,12 +809,23 @@ const DomTextStyle = struct {
     strikethrough: bool = false,
 };
 
-/// Appends one absolutely positioned text span and returns the cells it used.
-/// The tree row is a cell layout: indentation, twisties and labels are placed
-/// by this view, and the DOM span is clipped to the accepted cells.
-fn appendCellText(
-    doc: *ui.Document,
-    parent: *ui.Node,
+/// Creates one retained absolutely positioned text run.
+fn createCellRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+    const span = try doc.createElement(.span);
+    _ = try span.appendChild(try doc.createText(""));
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn hideCellRun(span: *ui.Node) !void {
+    try span.setStyle(.{ .display = .none });
+}
+
+/// Updates a retained text run and returns the cells it used. The tree row is
+/// a cell layout: indentation, twisties and labels are placed by this view, and
+/// the DOM span is clipped to the accepted cells.
+fn setCellRun(
+    span: *ui.Node,
     left: usize,
     top: usize,
     width: usize,
@@ -647,8 +834,10 @@ fn appendCellText(
 ) !usize {
     const clipped = trimRightToFit(text, width);
     const used = textWidth(clipped);
-    if (used == 0) return 0;
-    const span = try doc.createElement(.span);
+    if (used == 0) {
+        try hideCellRun(span);
+        return 0;
+    }
     try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -659,15 +848,14 @@ fn appendCellText(
         .overflow = .hidden,
         .background = paint.bg,
     });
-    const node = try doc.createText(clipped);
-    try node.setStyle(.{
+    const text_node = span.firstChild() orelse return error.MissingCellRunText;
+    try text_node.setTextContent(clipped);
+    try text_node.setStyle(.{
         .color = paint.fg,
         .bold = paint.bold,
         .underline = paint.underline,
         .strikethrough = paint.strikethrough,
     });
-    _ = try span.appendChild(node);
-    _ = try parent.appendChild(span);
     return used;
 }
 
