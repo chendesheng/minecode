@@ -120,9 +120,11 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
 
     // The tree is retained across unchanged frames (same root node).
     const retained = view.body.element.?;
+    const retained_terminal = view.terminals.element.?.firstChild();
     try view.render(parent, service, rect, title_end, title_right, null);
     try ui_window.paintFrame();
     try std.testing.expectEqual(retained, view.body.element.?);
+    try std.testing.expectEqual(retained_terminal, view.terminals.element.?.firstChild());
 
     // Hover repaints the hovered, not-active tab row with the list hover
     // color; the active row keeps the active-selection background.
@@ -145,6 +147,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try view.render(parent, service, rect, title_end, title_right, null);
     try ui_window.paintFrame();
     const narrow = view.layoutForService(rect, service);
+    try std.testing.expectEqual(retained_terminal, view.terminals.element.?.firstChild());
     const content = narrow.terminal;
     const first_pane = service.group.paneRect(content, service.group.groupRange(service.group.active).first);
     const divider = first_pane.right().snap();

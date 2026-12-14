@@ -79,3 +79,42 @@ test "terminalView: synchronized output preserves the held snapshot" {
     try std.testing.expectEqual(@as(u32, 'B'), window.grid().cluster[0]);
     try std.testing.expect(!emulator.frame.held);
 }
+
+test "terminalView: repaint reconciles retained run nodes on the same parent" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var emulator: emulator_mod.TerminalEmulator = undefined;
+    try emulator.init(allocator, std.testing.io, .{ .cols = 20, .rows = 3, .host = .{ .context = undefined } });
+    defer emulator.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    emulator.feed("hi\r\n");
+    try view.render(&emulator, root, 0, 0, 20, 3);
+    try window.paintFrame();
+    const first_span = root.firstChild().?;
+    const first_text = first_span.firstChild().?;
+    var child_count: usize = 0;
+    var child = root.firstChild();
+    while (child) |node| : (child = node.nextSibling()) child_count += 1;
+
+    try view.render(&emulator, root, 0, 0, 20, 3);
+    try window.paintFrame();
+    var after_count: usize = 0;
+    child = root.firstChild();
+    while (child) |node| : (child = node.nextSibling()) after_count += 1;
+    try std.testing.expectEqual(child_count, after_count);
+    try std.testing.expectEqual(first_span, root.firstChild().?);
+    try std.testing.expectEqual(first_text, first_span.firstChild().?);
+
+    emulator.feed("\x1b[2J\x1b[Hnew");
+    try view.render(&emulator, root, 0, 0, 20, 3);
+    try window.paintFrame();
+    const row = try window.grid().rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.startsWith(u8, row, "new"));
+    try std.testing.expect(std.mem.indexOf(u8, row, "hi") == null);
+    try std.testing.expectEqual(first_span, root.firstChild().?);
+}

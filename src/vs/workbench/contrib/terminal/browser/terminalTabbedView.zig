@@ -432,15 +432,24 @@ pub const TerminalTabbedView = struct {
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
         try self.terminals.mountWithListener(parent, self.inputListener());
-        const container = try self.terminals.update(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
+        const container = try self.terminals.layout(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
+        // A pane is visible only while its active group's split contains it.
+        // Hide first and let the loop below restore the retained nodes that
+        // are still in that range; no terminal output nodes are recreated.
+        var existing = container.firstChild();
+        while (existing) |node| : (existing = node.nextSibling()) node.setStyle(.{ .display = .none }) catch {};
         if (service.active() != null) {
             const group = service.group.groupRange(service.group.active);
             for (group.first..group.end) |index| {
                 const pane = service.group.paneRect(l.terminal, index);
                 if (pane.floatW() > 0 and pane.floatH() > 0) {
-                    const node = try container.appendChild(try parent.ownerDocument().createElement(.div));
+                    const node = findTerminalContentNode(container, index) orelse blk: {
+                        const created = try parent.ownerDocument().createElement(.div);
+                        try created.setAttribute("data-terminal", "content");
+                        _ = try container.appendChild(created);
+                        break :blk created;
+                    };
                     var buf: [32]u8 = undefined;
-                    try node.setAttribute("data-terminal", "content");
                     try node.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{index}));
                     try node.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(pane.x.snap() -| l.terminal.x.snap()) }, .top = .{ .cells = @floatFromInt(pane.y.snap() -| l.terminal.y.snap()) }, .width = .{ .cells = @floatCast(pane.floatW()) }, .height = .{ .cells = @floatCast(pane.floatH()) }, .overflow = .hidden, .pointer = .text });
                     if (paint) try terminal_view.render(&service.at(index).?.emulator, node, 0, 0, pane.w.snap(), pane.h.snap());
@@ -723,6 +732,18 @@ fn show(setting: Config.Show, count: usize, narrow: bool) bool {
         .singleTerminalOrNarrow => count == 1 or narrow,
         .never => false,
     };
+}
+
+fn findTerminalContentNode(container: *ui.Node, index: usize) ?*ui.Node {
+    var child = container.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        if (!node.isElement()) continue;
+        const kind = node.getAttribute("data-terminal") orelse continue;
+        if (!std.mem.eql(u8, kind, "content")) continue;
+        const raw = node.getAttribute("data-index") orelse continue;
+        if (std.fmt.parseUnsigned(usize, raw, 10) catch continue == index) return node;
+    }
+    return null;
 }
 
 pub const contains = @import("../../../../base/browser/ui/geometry.zig").contains;

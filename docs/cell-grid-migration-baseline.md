@@ -108,17 +108,19 @@ The follow-up retention audit moved the view bodies and row lists to retained
 DOM reconciliation (`RowHost`/`ScrollView` now reflow geometry in place), so
 repaint and resize no longer dispose visible row templates. The test count
 grew with the added identity, disposal and hit-testing regressions.
-`zig build test --summary all` completed 160/160 steps with 10,471 passed and
-139 skipped tests (10,610 total). Focused runs passed:
+After the final sash/terminal retention pass, the full run completed 160/160
+steps: its uncached workbench/TUI shard reported 4,999 passed and 103 skipped
+tests (5,102 total); the earlier balanced full run had reported 10,471 passed
+and 139 skipped (10,610 total). Focused runs passed:
 `test-terminal` 1,035/1,037 (2 skipped), `test-view` 912/912, and
 `test-extension-host` 42/44 (2 skipped). Layer reruns during integration
 reported `ui-test` 586/587 (1 skipped), `test-base` 542/555 (13 skipped),
 `test-editor-core` 500/507 (7 skipped), `test-editor` 2,230/2,240 (10 skipped),
-`test-workbench` 2,694/2,702 (8 skipped), and `test-tui` 2,300/2,395
+`test-workbench` 2,695/2,703 (8 skipped), and `test-tui` 2,301/2,396
 (95 skipped). The existing golden frame hashes were unchanged; the additional
 coverage is in the list/tree template, drag snapshot, pane-ownership,
 compressed test-result, diff-chrome reconciliation and resize-retention
-regressions.
+regressions, plus the terminal run-node and sash-overlay retention cases.
 
 `zig build bench-tree --summary all` again completed 5/5 tests (22/22 steps).
 The model-only rows kept the same allocation and byte counts. Two post-change

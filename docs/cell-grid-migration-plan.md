@@ -15,10 +15,9 @@ view test creates one. Verification results are recorded in
 The per-view fidelity comparisons remain the long-lived specification: open
 portable gaps listed in [the view audit](view-audit.md) and the component
 notes keep their entries open, so this status does not claim the final
-criterion "no open portable gaps". The retention re-audit has removed
-`ViewBody.update` from the view bodies, row lists and sash overlay; the
-terminal tabbed view's terminal-output container is the only remaining call
-site and is still open.
+criterion "no open portable gaps". The retention re-audit has removed every
+`ViewBody.update` call site from the view bodies, row lists, sash overlay and
+terminal-output containers.
 
 ```text
 View / ViewPart / list renderer → ui.Node and styles

@@ -15,6 +15,7 @@ pub fn render(emulator: *TerminalEmulator, parent: *ui.Node, left: usize, top: u
     const cols = @min(width, @as(usize, state.cols));
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(doc.allocator);
+    var next_child = parent.firstChild();
     for (0..@min(height, @as(usize, state.rows))) |row| {
         var start: usize = 0;
         while (start < cols) {
@@ -46,7 +47,12 @@ pub fn render(emulator: *TerminalEmulator, parent: *ui.Node, left: usize, top: u
                         try text.appendSlice(doc.allocator, buf[0..len]);
                     } else try text.append(doc.allocator, ' ');
                 }
-                const run = try parent.appendChild(try doc.createElement(.span));
+                const run = next_child orelse blk: {
+                    const created = try doc.createElement(.span);
+                    _ = try parent.appendChild(created);
+                    break :blk created;
+                };
+                next_child = run.nextSibling();
                 const attr = ui.cell.Attr;
                 try run.setStyle(.{
                     .position = .absolute,
@@ -70,12 +76,20 @@ pub fn render(emulator: *TerminalEmulator, parent: *ui.Node, left: usize, top: u
                         .blink = first.attrs & attr.blink != 0,
                         .overline = first.attrs & attr.overline != 0,
                     } });
+                } else {
+                    try run.setDecoration(null);
                 }
-                try run.setTextContent(text.items);
+                const text_node = run.firstChild() orelse blk: {
+                    const created = try doc.createText("");
+                    _ = try run.appendChild(created);
+                    break :blk created;
+                };
+                try text_node.setTextContent(text.items);
             }
             start += count;
         }
     }
+    while (next_child) |node| : (next_child = node.nextSibling()) node.remove();
     if (!state.held) emulator.cleanRenderState();
 }
 
