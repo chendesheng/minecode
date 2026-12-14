@@ -2258,6 +2258,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
+        try self.quick_access.widget.attachList(&self.lists);
         self.terminal_suggest.quick_access = self.quick_access;
         try self.terminal_suggest.registerCommand(&self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;

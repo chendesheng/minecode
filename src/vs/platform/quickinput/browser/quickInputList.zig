@@ -30,6 +30,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
+const list_service = @import("../../list/browser/listService.zig");
 const codicons = @import("../../../base/common/codicons.zig");
 const icon_presentation = @import("../../theme/common/iconPresentation.zig");
 const QuickPick = @import("./quickInput.zig").QuickPick;
@@ -130,6 +131,7 @@ pub const QuickPickWidget = struct {
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
     list_focused: bool = false,
+    list_focus: ?list_service.ListFocus = null,
     ok_focused: bool = false,
     focused_button: ?struct { item: ?usize, index: usize } = null,
     progress_frame: ?usize = null,
@@ -167,6 +169,31 @@ pub const QuickPickWidget = struct {
         return self;
     }
 
+    pub fn attachList(self: *QuickPickWidget, service: *list_service.ListService) !void {
+        if (self.list_focus != null) return;
+        self.list_focus = .init(service.allocator);
+        errdefer {
+            self.list_focus.?.deinit();
+            self.list_focus = null;
+        }
+        const focus = if (self.list_focus) |*value| value else unreachable;
+        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+        if (self.list_focused) focus.setFocused(true);
+    }
+
+    fn setListFocused(self: *QuickPickWidget, focused: bool) void {
+        if (self.list_focused == focused) return;
+        self.list_focused = focused;
+        if (self.list_focus) |*focus| focus.setFocused(focused);
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context));
+        const picker = self.active_picker orelse return;
+        var event = ui.KeyEvent{ .key = operation.key() };
+        _ = self.handleKey(picker, &event);
+    }
+
     pub fn setStyles(self: *QuickPickWidget, styles: Styles) void {
         self.styles = styles;
         // The fingerprint only tracks the picker's five base colors; the
@@ -181,6 +208,8 @@ pub const QuickPickWidget = struct {
 
     pub fn deinit(self: *QuickPickWidget) void {
         self.description_hover.hide();
+        if (self.list_focus) |*focus| focus.deinit();
+        self.list_focus = null;
         self.controller.deinit();
         self.input.deinit();
         self.allocator.destroy(self);
@@ -948,7 +977,7 @@ pub const QuickPickWidget = struct {
         self.scrollbar_visible = false;
         self.focused_action = null;
         self.ok_focused = false;
-        self.list_focused = false;
+        self.setListFocused(false);
         self.focused_button = null;
         self.progress_frame = null;
     }
@@ -1015,7 +1044,7 @@ pub const QuickPickWidget = struct {
         }
         if (!picker.enabled) return true;
         if (event.key == .tab) {
-            self.list_focused = false;
+            self.setListFocused(false);
             if (self.advanceButton(picker, event.mods.shift)) return true;
             if (self.layout.ok_width > 0) {
                 self.ok_focused = !self.ok_focused;
@@ -1063,7 +1092,7 @@ pub const QuickPickWidget = struct {
                 .char => |ch| event.mods.ctrl and !event.mods.alt and (ch == 'n' or ch == 'N' or ch == 'p' or ch == 'P'),
                 else => false,
             };
-            if (navigation) self.list_focused = true;
+            if (navigation) self.setListFocused(true);
         }
         switch (event.key) {
             .escape => {
@@ -1133,7 +1162,7 @@ pub const QuickPickWidget = struct {
             else => {},
         }
 
-        self.list_focused = false;
+        self.setListFocused(false);
         if (picker.can_select_many) {
             if (self.input.currentNode()) |input| _ = input.focus();
         }
@@ -1182,7 +1211,7 @@ pub const QuickPickWidget = struct {
                 return true;
             }
             if (event.kind == .down or event.kind == .click) {
-                self.list_focused = false;
+                self.setListFocused(false);
                 self.ok_focused = false;
             }
             self.syncInput(picker);
@@ -1235,7 +1264,7 @@ pub const QuickPickWidget = struct {
         if (event.kind == .click or event.kind == .down) {
             if (index) |value| {
                 self.focused_action = null;
-                self.list_focused = false;
+                self.setListFocused(false);
                 self.ok_focused = false;
                 switch (picker.items.items[value]) {
                     .item => |entry| {
@@ -2267,4 +2296,18 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     try std.testing.expect(widget.handleMouse(&picker, &event));
     widget.leaveList();
     try std.testing.expect(widget.description_hover.deadline.at == null);
+}
+
+test "QuickPickWidget: registers quick input list focus with IListService" {
+    var lists = list_service.ListService.init(std.testing.allocator);
+    defer lists.deinit();
+    const widget = try QuickPickWidget.init(std.testing.allocator);
+    defer widget.deinit();
+    try widget.attachList(&lists);
+    widget.setListFocused(true);
+    try std.testing.expect(lists.lastFocusedList() != null);
+    try std.testing.expect(lists.lastFocusedList().?.focus == &widget.list_focus.?);
+    try std.testing.expect(lists.lastFocusedList().?.focus.focused);
+    widget.setListFocused(false);
+    try std.testing.expect(!lists.lastFocusedList().?.focus.focused);
 }
