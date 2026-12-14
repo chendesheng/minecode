@@ -7,6 +7,7 @@ const std = @import("std");
 const markers = @import("../../../../../platform/markers/common/markers.zig");
 const MarkerService = @import("../../../../../platform/markers/common/markerService.zig").MarkerService;
 const view_mod = @import("../../browser/markersView.zig");
+const list_service = @import("../../../../../platform/list/browser/listService.zig");
 
 test "markersView: live refresh preserves selection by marker identity" {
     const allocator = std.testing.allocator;
@@ -464,4 +465,19 @@ fn messageSpan(row: *ui.Node) ?*ui.Node {
     _ = children.next() orelse return null; // resource label
     _ = children.next() orelse return null; // severity glyph
     return children.next();
+}
+
+test "markersView: registers its list focus with IListService" {
+    const allocator = std.testing.allocator;
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    var view = view_mod.MarkersView.init(allocator);
+    defer view.deinit();
+    try view.attachList(&lists);
+    view.setListFocused(true);
+    try std.testing.expect(lists.lastFocusedList() != null);
+    try std.testing.expect(lists.lastFocusedList().?.focus == &view.list_focus.?);
+    try std.testing.expect(lists.lastFocusedList().?.focus.focused);
+    view.setListFocused(false);
+    try std.testing.expect(!lists.lastFocusedList().?.focus.focused);
 }

@@ -12,6 +12,7 @@ const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 const Allocator = std.mem.Allocator;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const markers = @import("../../../../platform/markers/common/markers.zig");
@@ -98,6 +99,7 @@ pub const MarkersView = struct {
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
+    list_focus: ?list_service.ListFocus = null,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
@@ -128,8 +130,25 @@ pub const MarkersView = struct {
         self.setService(service);
     }
 
+    pub fn attachList(self: *MarkersView, service: *list_service.ListService) !void {
+        if (self.list_focus != null) return;
+        self.list_focus = .init(service.allocator);
+        errdefer {
+            self.list_focus.?.deinit();
+            self.list_focus = null;
+        }
+        const focus = if (self.list_focus) |*value| value else unreachable;
+        try service.register(.{ .context = self, .focus = focus, .run = runListCommand });
+    }
+
+    pub fn setListFocused(self: *MarkersView, focused: bool) void {
+        if (self.list_focus) |*focus| focus.setFocused(focused);
+    }
+
     pub fn deinit(self: *MarkersView) void {
         self.unlisten();
+        if (self.list_focus) |*focus| focus.deinit();
+        self.list_focus = null;
         self.on_did_change.deinit();
         if (self.row_host) |*host| {
             // `ViewBody.deinit()` may already have dropped the mounted subtree.
@@ -440,6 +459,11 @@ pub const MarkersView = struct {
             },
             else => return false,
         }
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        _ = try self.handleKey(&.{ .key = operation.key() });
     }
 
     fn move(self: *MarkersView, delta: isize) bool {

@@ -3283,6 +3283,7 @@ pub const TerminalWorkbench = struct {
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
         });
+        try self.problems_view.?.attachList(&self.lists);
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -6209,6 +6210,7 @@ pub const TerminalWorkbench = struct {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.focus == .panel);
+        if (self.problems_view) |*view| view.setListFocused(!blocked and self.problemsFocused());
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
         if (self.terminal_service) |service| {
             if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) self.terminal_input.button_down = null;
