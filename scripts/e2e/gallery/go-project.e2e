@@ -33,15 +33,17 @@ JSON
 type Ctrl+P ">Run Fixture Command"
 expect screen(.picker) "Run Fixture Command" --timeout 90
 type Enter
-expect screen(.editor) "return n * 2" --bg "#408080" --timeout 120
-expect screen(.editor) "return -n" --bg "#804040"
+# The terminal blends the Go extension's coverage decorations over the
+# editor background. Check the resulting cells for both branches.
+expect screen(.editor) "return n * 2" --bg "#294a4a" --timeout 120
+expect screen(.editor) "return -n" --bg "#2e1e1f"
 file request.json <<JSON
 {"command":"go.test.coverage"}
 JSON
 type Ctrl+P ">Run Fixture Command"
 expect screen(.picker) "Run Fixture Command" --timeout 90
 type Enter
-expect-not screen(.editor) "return n * 2" --bg "#408080"
+expect-not screen(.editor) "return n * 2" --bg "#294a4a"
 file result.json ""
 file request.json <<JSON
 {"command":"go.build.package"}
