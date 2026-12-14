@@ -413,6 +413,7 @@ pub const Editor = struct {
     /// Read-only snapshot editors still support navigation, selection and find,
     /// but every text mutation and save is rejected with `error.ReadOnly`.
     read_only: bool,
+    on_did_attempt_read_only_edit: Emitter(void),
     on_did_change_read_only: Emitter(bool),
     tab_focus_mode_configured: bool = false,
     tab_focus: ?*@import("../../config/tabFocus.zig").TabFocus = null,
@@ -721,6 +722,7 @@ pub const Editor = struct {
             .line_decorations_width = 0,
             .line_number_map = null,
             .read_only = false,
+            .on_did_attempt_read_only_edit = .init(allocator),
             .on_did_change_read_only = .init(allocator),
             .scrollbar_width = if (options.reserve_scrollbar) overviewRulerWidthFor(width, 6) else 0,
             .view_layout = undefined,
@@ -1536,13 +1538,13 @@ pub const Editor = struct {
     }
 
     pub fn formatDocument(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (try self.requestFormat(.document, null)) return;
         return self.formatDocumentWithToken(.None);
     }
 
     pub fn formatSelection(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (try self.requestFormat(.selection, null)) return;
         return self.formatSelectionWithToken(.None);
     }
@@ -1595,7 +1597,7 @@ pub const Editor = struct {
     }
 
     fn formatDocumentWithToken(self: *Editor, token: CancellationToken) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (self.language_features) |features| {
             // Port of `getRealAndSyntheticDocumentFormattersOrdered` from
             // `editor/contrib/format/browser/format.ts`: range formatters that
@@ -1681,7 +1683,7 @@ pub const Editor = struct {
     /// selection. The first provider that returns edits wins, matching the
     /// document formatter's provider ordering.
     fn formatSelectionWithToken(self: *Editor, token: CancellationToken) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         const features = self.language_features orelse return;
         if (!features.document_range_formatting_edit_provider.has(self.model)) return;
         const selections = try self.getSelections();
@@ -1781,6 +1783,7 @@ pub const Editor = struct {
         self.on_did_change_model_content.deinit();
         self.on_did_change_view_focus.deinit();
         self.on_did_type.deinit();
+        self.on_did_attempt_read_only_edit.deinit();
         if (self.unicode_storage) |arena| arena.deinit();
         if (self.mark_header_regex) |text| self.allocator.free(text);
         if (self.placeholder) |text| self.allocator.free(text);
@@ -2439,6 +2442,12 @@ pub const Editor = struct {
         var changed: terminal_editor_config.ChangeSet = @splat(false);
         changed[@backingInt(key)] = true;
         try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));
+    }
+
+    fn readOnlyEdit(self: *Editor) error{ReadOnly} {
+        self.onBeforeInteractionEvent();
+        self.on_did_attempt_read_only_edit.fire({}) catch {};
+        return error.ReadOnly;
     }
 
     pub fn setReadOnly(self: *Editor, read_only: bool) void {
@@ -3965,7 +3974,7 @@ pub const Editor = struct {
         const previous_source = self.cursor_event_source;
         if (previous_source == null) self.cursor_event_source = "api";
         defer self.cursor_event_source = previous_source;
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (text.len == 0) return;
         const selections = try self.cursorsRef().getSelections(self.allocator);
         defer self.allocator.free(selections);
@@ -4128,7 +4137,7 @@ pub const Editor = struct {
     /// Port of `Handler.Cut`'s model mutation. The caller has already copied
     /// the same selections to the clipboard and controller.
     pub fn cutSelection(self: *Editor, empty_selection_clipboard: bool) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         // `DeleteOperations.cut` sorts the selections; the cursor-state
@@ -4154,7 +4163,7 @@ pub const Editor = struct {
     }
 
     pub fn typeCharacter(self: *Editor, text: []const u8) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (text.len == 0) return;
         self.onBeforeInteractionEvent();
         const previous_source = self.cursor_event_source;
@@ -4166,7 +4175,7 @@ pub const Editor = struct {
     }
 
     fn typeCharacterImpl(self: *Editor, text: []const u8) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (text.len == 0) return;
         // `default:type` from the extension host sends a newline as text rather
         // than going through the key handler; keep Enter's auto-indent for it.
@@ -4210,7 +4219,7 @@ pub const Editor = struct {
     }
 
     pub fn newline(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.closeTypingGroup();
         self.refreshAutoIndent();
 
@@ -4232,13 +4241,13 @@ pub const Editor = struct {
 
     /// `editor.action.insertLineAfter`: run Enter at each cursor's line end.
     pub fn insertLineAfter(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         return self.insertLineAtEdge(false);
     }
 
     /// `editor.action.insertLineBefore`: run Enter at the preceding line end.
     pub fn insertLineBefore(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         return self.insertLineAtEdge(true);
     }
 
@@ -4256,7 +4265,7 @@ pub const Editor = struct {
     }
 
     pub fn insertTab(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (!self.modelSelection().isEmpty()) {
             try self.indentLines();
             return;
@@ -4278,7 +4287,7 @@ pub const Editor = struct {
     }
 
     pub fn outdent(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (!self.modelSelection().isEmpty()) {
             try self.outdentLines();
             return;
@@ -4378,12 +4387,12 @@ pub const Editor = struct {
     }
 
     pub fn indentLines(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         try self.indentLinesImpl(false);
     }
 
     pub fn outdentLines(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         try self.indentLinesImpl(true);
     }
 
@@ -4445,7 +4454,7 @@ pub const Editor = struct {
     }
 
     pub fn deleteLeft(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.cursor_event_source = "deleteLeft";
         defer self.cursor_event_source = null;
         if (try auto_closing.autoClosingDeleteRange(&self.cursor_config, self.model, self.modelSelection())) |range| {
@@ -4472,7 +4481,7 @@ pub const Editor = struct {
     }
 
     pub fn deleteRight(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         const selections = try self.cursorsRef().getSelections(self.allocator);
         defer self.allocator.free(selections);
         var result = try DeleteOperations.deleteRight(
@@ -4489,7 +4498,7 @@ pub const Editor = struct {
     }
 
     pub fn undo(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.model.pushStackElement();
         self.pending_selection_count = 0;
         self.model.undo() catch |err| {
@@ -4500,7 +4509,7 @@ pub const Editor = struct {
     }
 
     pub fn redo(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.model.pushStackElement();
         self.pending_selection_count = 0;
         self.model.redo() catch |err| {
@@ -4724,7 +4733,7 @@ pub const Editor = struct {
     /// EditorCommand execution boundary: a contribution supplies the upstream
     /// ICommand objects, and the editor owns cursor updates and undo stops.
     pub fn executeEditorCommands(self: *Editor, commands: []const ?ICommand) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.closeTypingGroup();
         self.pushUndoStop();
         try self.executeCommands(commands);
@@ -4836,7 +4845,7 @@ pub const Editor = struct {
     /// Replaces one range through the command runner (no auto-closing or
     /// typing interceptors). The cursor lands at the end of the replaced text.
     pub fn replaceRange(self: *Editor, range: Range, text: []const u8) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.closeTypingGroup();
         var command = ReplaceCommandCommand.init(range, text, false);
         try self.executeCommands(&[_]?ICommand{command.interface()});
@@ -4865,7 +4874,7 @@ pub const Editor = struct {
     /// position. Used by completion acceptance for additional text edits and
     /// multi-cursor inserts.
     pub fn applyTextEdits(self: *Editor, edits: []const TextEdit, cursors: []const Position) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         if (edits.len > 0) {
             try self.pushTextEdits(edits, .{});
         }
@@ -4889,7 +4898,7 @@ pub const Editor = struct {
     }
 
     pub fn applyTextEditsWithPositionsWithOptions(self: *Editor, edits: []const TextEdit, options: TextEditApplyOptions) ![]AppliedTextEdit {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         const result = try self.allocator.alloc(AppliedTextEdit, edits.len);
         errdefer self.allocator.free(result);
         if (edits.len == 0) return result;
@@ -4932,7 +4941,7 @@ pub const Editor = struct {
 
     /// Runs a command against the model and applies its cursor state.
     pub fn executeCommand(self: *Editor, command: ICommand) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         self.closeTypingGroup();
         // Upstream CursorsController.executeCommand is a single-cursor path.
         try self.cursorsRef().killSecondaryCursors();
@@ -5051,12 +5060,12 @@ pub const Editor = struct {
     }
 
     pub fn requestSave(self: *Editor, listener: ?SaveCompletion) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         return self.document.requestSave(listener);
     }
 
     pub fn save(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
+        if (self.read_only) return self.readOnlyEdit();
         try self.document.save();
     }
 
