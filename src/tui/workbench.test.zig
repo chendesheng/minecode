@@ -8394,6 +8394,8 @@ test "Workbench: a capable terminal uploads and paints the image" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try restoreContributions(workbench);
+    try std.testing.expect((try workbench.ensureContextKeys()).getValue("activeImagePreview").boolean);
     terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
     terminal_workbench.setCellPixelSize(workbench, 8, 16);
     const tab = workbench.activeTab().?;
@@ -8417,8 +8419,9 @@ test "Workbench: a capable terminal uploads and paints the image" {
 
     // The zoom command updates the viewer and the status entries.
     try workbench.commands.execute("imagePreview.zoomIn");
-    try std.testing.expect(workbench.media_status.?.last.scale != null);
-    const scale = tagScale(workbench.media_status.?.last.scale.?);
+    const media = workbench.contributions.getIfCreated(@import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").MediaPreviewStatus) orelse return error.MissingMediaStatus;
+    try std.testing.expect(media.last.scale != null);
+    const scale = tagScale(media.last.scale.?);
     try std.testing.expect(scale > 1);
 
     // The registered Action2 resolves the mounted image pane through the

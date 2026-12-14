@@ -2,8 +2,7 @@
 // `src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.ts`.
 //
 // Zoom actions resolve the active editor and quick input through Action2.
-// Their previous terminal palette availability is retained until the upstream
-// ActiveImagePreviewContext is ported completely. `imagePreview.openInTextEditor`
+// The active image context gates the zoom commands. imagePreview.openInTextEditor
 // is the terminal counterpart of the upstream failed-load message button and
 // `reopenInTextEditor`. The SVG-specific `reopenAsPreview` action is unported.
 
@@ -32,16 +31,8 @@ const actions = @import("../../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const editor_service = @import("../../../services/editor/common/editorService.zig");
 const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
-const media = @import("../common/mediaPreview.zig");
-const ImagePreviewPane = @import("imagePreviewPane.zig").ImagePreviewPane;
-
-/// Upstream getImageViewer uses the focused viewer, then the active inner pane.
-/// The terminal has no image diff or nested image control yet.
-fn getImageViewer(editors: editor_service.IEditorService) ?*ImagePreviewPane {
-    const pane = editors.activeEditorPane() orelse return null;
-    if (!std.mem.eql(u8, pane.getId(), media.IMAGE_PREVIEW_EDITOR_ID)) return null;
-    return @ptrCast(@alignCast(pane.getControl() orelse return null));
-}
+const active = @import("activeMediaPreview.zig");
+const getImageViewer = active.getImageViewer;
 
 fn zoomIn(_: *anyopaque, accessor: ServicesAccessor) anyerror!void {
     if (getImageViewer((try accessor.get(editor_service.editor_service_id)).*)) |viewer| viewer.zoomIn();
@@ -90,9 +81,9 @@ fn onZoomLevelAccepted(context: *anyopaque, result: ?*const quick_input.Item) an
 }
 
 pub const zoom_actions = [_]actions.Action2{
-    .{ .command = .{ .id = zoom_in_id, .title = zoom_in_title, .category = category }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomIn },
-    .{ .command = .{ .id = zoom_out_id, .title = zoom_out_title, .category = category }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomOut },
-    .{ .command = .{ .id = select_zoom_level_id, .title = select_zoom_level_title, .category = category }, .f1 = true, .context = @constCast(&{}), .run_fn = selectZoomLevel },
+    .{ .command = .{ .id = zoom_in_id, .title = zoom_in_title, .category = category, .precondition = &active.ActiveImagePreviewContext }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomIn },
+    .{ .command = .{ .id = zoom_out_id, .title = zoom_out_title, .category = category, .precondition = &active.ActiveImagePreviewContext }, .f1 = true, .context = @constCast(&{}), .run_fn = zoomOut },
+    .{ .command = .{ .id = select_zoom_level_id, .title = select_zoom_level_title, .category = category, .precondition = &active.ActiveImagePreviewContext }, .f1 = true, .context = @constCast(&{}), .run_fn = selectZoomLevel },
 };
 
 pub fn reopenActiveImageAsText(editors: editor_service.IEditorService) !void {

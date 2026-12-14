@@ -197,7 +197,6 @@ const hover_actions = @import("../vs/editor/contrib/hover/browser/hoverActions.z
 const MarkdownPreviewManager = @import("../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
-const MediaPreviewStatus = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").MediaPreviewStatus;
 const media_actions = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig");
 const std_uri = @import("../vs/base/common/stdUri.zig");
 const definitions_peek_mod = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.zig");
@@ -419,7 +418,6 @@ pub const TerminalWorkbench = struct {
     pointer: ui.Pointer = .default,
     pointer_state: ui.pointer.State = .{},
     pointer_shapes: bool = false,
-    media_status: ?*MediaPreviewStatus = null,
     multi_diff_sources: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").MultiDiffSourceResolverService,
     multi_diff_sources_api: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").IMultiDiffSourceResolverService,
     activity_service: ActivityService,
@@ -736,7 +734,6 @@ pub const TerminalWorkbench = struct {
         self.pointer = .default;
         self.pointer_state = .{};
         self.pointer_shapes = false;
-        self.media_status = null;
         self.focus = .editor;
         self.list_search = .{};
         self.sidebar = null;
@@ -1522,6 +1519,7 @@ pub const TerminalWorkbench = struct {
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_palette },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_palette, .instance = &self.markers_status },
+            .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .tasks = .{ .allocator = allocator, .service = self.task_service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
@@ -1663,7 +1661,6 @@ pub const TerminalWorkbench = struct {
         }.run);
         const editor_service = @import("../vs/workbench/services/editor/browser/editorService.zig").EditorService{ .part = self.part };
         if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
-        if (self.media_status) |status| try status.bindActiveEditor(editor_service);
     }
 
     fn registerNativeServices(self: *TerminalWorkbench) !void {
@@ -2278,12 +2275,6 @@ pub const TerminalWorkbench = struct {
             self.editor_status = null;
         }
         try self.editor_status.?.bindTabFocus(&self.tab_focus);
-        self.media_status = try MediaPreviewStatus.init(self.allocator, &self.statusbar);
-        errdefer {
-            if (self.media_status) |status| status.deinit();
-            self.media_status = null;
-        }
-
         self.simple_browser = .{ .allocator = self.allocator, .io = self.io, .quick_input = self.quick_access.inputService(), .context = self, .open_editor = openTerminalEditorWithProfile, .report_error = reportEditorMessage };
         self.builtin_host = try @import("../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost.init(self.allocator, self.builtinExtensionServices());
         self.statusbar.setCommandExecutor(.{
@@ -2574,10 +2565,6 @@ pub const TerminalWorkbench = struct {
             self.outline_view = null;
         }
         self.outline_service.deinit();
-        if (self.media_status) |status| {
-            status.deinit();
-            self.media_status = null;
-        }
         if (self.editor_status) |status| {
             status.deinit();
             self.editor_status = null;

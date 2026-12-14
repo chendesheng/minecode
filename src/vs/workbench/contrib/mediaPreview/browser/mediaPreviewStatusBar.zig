@@ -16,9 +16,9 @@ const files = @import("../../../../platform/files/common/files.zig");
 const StatusbarService = statusbar_part.StatusbarService;
 const EntryAccessor = statusbar_part.EntryAccessor;
 const StatusbarEntry = statusbar.StatusbarEntry;
-const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
-const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
-const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
+const editor_service = @import("../../../services/editor/common/editorService.zig");
+const active = @import("activeMediaPreview.zig");
+const Image = @import("imagePreviewPane.zig").ImagePreviewPane;
 
 pub const SELECT_IMAGE_ZOOM_LEVEL_COMMAND_ID = "imagePreview.selectZoomLevel";
 
@@ -40,15 +40,13 @@ pub const Info = struct {
 };
 
 pub const MediaPreviewStatus = struct {
+    pub const ID = "workbench.contrib.mediaPreviewStatusBar";
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService };
     allocator: Allocator,
     statusbar: *StatusbarService,
-    editor_service: ?EditorService = null,
-    active_listener: ?usize = null,
-    visible_listener: ?usize = null,
+    observer: active.ActiveInnerEditorPane,
     metadata_event: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
     metadata_listener: ?usize = null,
-    active_pane: ?*Tab = null,
-    pane_dispose_listener: ?usize = null,
     zoom: ?EntryAccessor = null,
     dimensions: ?EntryAccessor = null,
     file_size: ?EntryAccessor = null,
@@ -57,58 +55,22 @@ pub const MediaPreviewStatus = struct {
     size_buffer: [32]u8 = undefined,
     last: Info = .{},
 
-    pub fn init(allocator: Allocator, service: *StatusbarService) !*MediaPreviewStatus {
-        const self = try allocator.create(MediaPreviewStatus);
-        errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .statusbar = service };
-
-        self.zoom = try service.addEntry(.{
-            .name = "Image Zoom",
-            .text = "",
-            .tooltip = "Select Zoom Level",
-            .command = .{ .id = SELECT_IMAGE_ZOOM_LEVEL_COMMAND_ID },
-        }, "status.imagePreview.zoom", .right, .{ .number = 102 });
-        errdefer if (self.zoom) |entry| entry.dispose();
-
-        self.dimensions = try service.addEntry(.{
-            .name = "Image Dimensions",
-            .text = "",
-        }, "status.imagePreview.dimensions", .right, .{ .number = 101 });
-        errdefer if (self.dimensions) |entry| entry.dispose();
-
-        self.file_size = try service.addEntry(.{
-            .name = "Media File Size",
-            .text = "",
-        }, "status.mediaPreview.fileSize", .right, .{ .number = 100 });
-        return self;
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const editors = try accessor.get(editor_service.editor_service_id);
+        const self = try args.allocator.create(MediaPreviewStatus);
+        self.* = .{ .allocator = args.allocator, .statusbar = args.statusbar, .observer = .{ .editors = editors.*, .context = self, .callback = showStatusOf } };
+        errdefer self.deinit();
+        try self.observer.onDidChangeActiveInnerEditorPane();
+        return .from(MediaPreviewStatus, self, deinit);
     }
 
     pub fn deinit(self: *MediaPreviewStatus) void {
+        self.observer.deinit();
         self.detachMetadata();
-        self.detachActivePane();
-        if (self.editor_service) |service| {
-            if (self.active_listener) |id| service.onDidActiveEditorChange().unlisten(id);
-            if (self.visible_listener) |id| service.onDidVisibleEditorsChange().unlisten(id);
-        }
         if (self.file_size) |entry| entry.dispose();
         if (self.dimensions) |entry| entry.dispose();
         if (self.zoom) |entry| entry.dispose();
         self.allocator.destroy(self);
-    }
-
-    pub fn bindActiveEditor(self: *MediaPreviewStatus, service: EditorService) !void {
-        self.editor_service = service;
-        self.active_listener = try service.onDidActiveEditorChange().listen(self, onActiveEditorChanged);
-        self.visible_listener = try service.onDidVisibleEditorsChange().listen(self, onVisibleEditorsChanged);
-        self.refreshActive();
-    }
-
-    fn onActiveEditorChanged(_: ?*EditorInput, self: *MediaPreviewStatus) !void {
-        self.refreshActive();
-    }
-
-    fn onVisibleEditorsChanged(_: void, self: *MediaPreviewStatus) !void {
-        self.refreshActive();
     }
 
     fn detachMetadata(self: *MediaPreviewStatus) void {
@@ -119,38 +81,13 @@ pub const MediaPreviewStatus = struct {
         self.metadata_listener = null;
     }
 
-    fn detachActivePane(self: *MediaPreviewStatus) void {
-        if (self.active_pane) |pane| {
-            if (self.pane_dispose_listener) |id| pane.unlistenWillDispose(id);
-        }
-        self.active_pane = null;
-        self.pane_dispose_listener = null;
-    }
-
-    fn onActivePaneDisposed(_: void, self: *MediaPreviewStatus) !void {
-        self.detachMetadata();
-        self.detachActivePane();
-        self.update(null);
-    }
-
     fn onMetadataChanged(_: void, self: *MediaPreviewStatus) !void {
-        self.refreshActive();
+        try self.observer.update();
     }
 
-    pub fn refreshActive(self: *MediaPreviewStatus) void {
-        const service = self.editor_service orelse return;
-        const pane = service.activeEditorPane();
-        const preview = if (pane) |active| @import("imagePreviewPane.zig").fromTab(active) else null;
+    fn showStatusOf(context: *anyopaque, preview: ?*Image) void {
+        const self: *MediaPreviewStatus = @ptrCast(@alignCast(context));
         const event = if (preview) |image| &image.editor.on_did_change_metadata else null;
-        if (pane != self.active_pane) {
-            self.detachActivePane();
-            if (pane) |active| {
-                if (active.listenWillDispose(self, onActivePaneDisposed)) |id| {
-                    self.pane_dispose_listener = id;
-                    self.active_pane = active;
-                } else |_| {}
-            }
-        }
         if (self.metadata_event != event) {
             self.detachMetadata();
             if (event) |source| {
@@ -162,6 +99,15 @@ pub const MediaPreviewStatus = struct {
         }
         const info = if (preview) |image| image.statusInfoPtr() else null;
         self.update(if (info) |value| value.* else null);
+    }
+
+    fn updateEntry(self: *MediaPreviewStatus, entry: *?EntryAccessor, id: []const u8, priority: f64, value: ?StatusbarEntry) void {
+        if (value) |props| {
+            if (entry.*) |handle| handle.update(props) else entry.* = self.statusbar.addEntry(props, id, .right, .{ .number = priority }) catch null;
+        } else {
+            if (entry.*) |handle| handle.dispose();
+            entry.* = null;
+        }
     }
 
     pub fn update(self: *MediaPreviewStatus, info: ?Info) void {
@@ -176,33 +122,23 @@ pub const MediaPreviewStatus = struct {
         else
             "";
 
-        if (self.zoom) |entry| {
-            if (zoom_text.len == 0) {
-                entry.update(.{ .name = "", .text = "" });
-            } else {
-                entry.update(.{
-                    .name = "Image Zoom",
-                    .text = zoom_text,
-                    .aria_label = zoom_text,
-                    .tooltip = "Select Zoom Level",
-                    .command = .{ .id = SELECT_IMAGE_ZOOM_LEVEL_COMMAND_ID },
-                });
-            }
-        }
-        if (self.dimensions) |entry| {
-            entry.update(.{
-                .name = if (dimensions_text.len > 0) "Image Dimensions" else "",
-                .text = dimensions_text,
-                .aria_label = dimensions_text,
-            });
-        }
-        if (self.file_size) |entry| {
-            entry.update(.{
-                .name = if (size_text.len > 0) "Media File Size" else "",
-                .text = size_text,
-                .aria_label = size_text,
-            });
-        }
+        self.updateEntry(&self.zoom, "status.imagePreview.zoom", 102, if (zoom_text.len == 0) null else .{
+            .name = "Image Zoom",
+            .text = zoom_text,
+            .aria_label = zoom_text,
+            .tooltip = "Select Zoom Level",
+            .command = .{ .id = SELECT_IMAGE_ZOOM_LEVEL_COMMAND_ID },
+        });
+        self.updateEntry(&self.dimensions, "status.imagePreview.dimensions", 101, if (dimensions_text.len == 0) null else .{
+            .name = "Image Dimensions",
+            .text = dimensions_text,
+            .aria_label = dimensions_text,
+        });
+        self.updateEntry(&self.file_size, "status.mediaPreview.fileSize", 100, if (size_text.len == 0) null else .{
+            .name = "Media File Size",
+            .text = size_text,
+            .aria_label = size_text,
+        });
         self.last = value;
     }
 };

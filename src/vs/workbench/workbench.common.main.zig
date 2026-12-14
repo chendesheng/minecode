@@ -20,6 +20,8 @@ const WorkspaceWatcher = @import("contrib/files/browser/workspaceWatcher.zig").W
 const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
 const LanguageStatus = @import("contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution;
 const MarkersStatus = @import("contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
+const MediaStatus = @import("contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").MediaPreviewStatus;
+const ImageContext = @import("contrib/mediaPreview/browser/activeMediaPreview.zig").ActiveImagePreviewContextKeyContribution;
 const TaskStatus = @import("contrib/tasks/browser/task.contribution.zig").TaskStatusBar;
 const RunAutomaticTasks = @import("contrib/tasks/browser/runAutomaticTasks.zig").RunAutomaticTasks;
 const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
@@ -32,6 +34,7 @@ pub const WorkbenchRegistration = struct {
     language_status: LanguageStatus.Dependencies,
     markers: MarkersStatus.Dependencies,
     tasks: TaskStatus.Dependencies,
+    media_status: MediaStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
     scm_activity: SCMContribution.ActivityDependencies,
 };
@@ -45,6 +48,8 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try registry.registerWorkbenchContribution2(LanguageStatus.ID, LanguageStatus.createContribution, bindings.language_status, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, MarkersStatus.createContribution, bindings.markers, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(MediaStatus.ID, MediaStatus.createContribution, bindings.media_status, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(ImageContext.ID, ImageContext.createContribution, registry.allocator, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
     try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.tasks.service, .{ .phase = .eventually });
@@ -299,7 +304,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (statusbar_actions.navigation_actions) |action| try commands.registerAction(instantiation, action);
     for (terminal_actions.terminal_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.markdown) |action| try commands.registerEditorAction(instantiation, action);
-    for (media_actions.zoom_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (media_actions.zoom_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerEditorAction(instantiation, media_actions.open_in_text_action);
     const search_contribution = @import("contrib/search/browser/search.contribution.zig");
     for (search_contribution.search_actions) |action| try commands.registerAction(instantiation, action);
