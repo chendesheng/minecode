@@ -48,6 +48,14 @@ pub const ListWidget = struct {
         }
     }
 
+    pub fn updateElementHeight(self: *ListWidget, index: usize, size: ?f64) !void {
+        try self.view.updateElementHeight(index, size, null);
+    }
+
+    pub fn rerender(self: *ListWidget) !void {
+        try self.view.rerender();
+    }
+
     pub fn setFocus(self: *ListWidget, focused: bool) void {
         self.focused = focused;
         self.view.focused = focused;

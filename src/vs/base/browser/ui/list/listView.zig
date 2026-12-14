@@ -11,8 +11,9 @@
 // Dynamic heights follow upstream `supportDynamicHeights`: delegate-provided
 // `getDynamicHeight` values probe the render range, and rendered rows with
 // `hasDynamicHeight` have their row height cleared, measured through the
-// terminal box tree, and published via `setDynamicHeight`. Offscreen
-// measurement rows and bottom-anchored rerenders are not part of this slice.
+// terminal box tree, and published via `setDynamicHeight`. Bulk offscreen
+// measurement rows retained across renders and bottom-anchored rerenders are
+// not part of this slice.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -67,6 +68,11 @@ pub const ListView = struct {
     /// Upstream `renderWidth`; dynamic measurements are invalidated when the
     /// list width changes.
     render_width: usize = 0,
+    /// Last DOM render target, used by the terminal equivalent of the
+    /// synchronous `render` / `_rerender` calls in `updateElementHeight` and
+    /// `rerender`.
+    last_render_rect: ?ui.Rect = null,
+    last_render_background: ?ui.Color = null,
     selected: ?usize = null,
     focused: bool = false,
     hovered: ?usize = null,
@@ -272,6 +278,52 @@ pub const ListView = struct {
         return self.range_map.sizeAt(@intCast(index));
     }
 
+    /// Port of `ListView.updateElementHeight`. `null` measures the item from
+    /// its delegate or rendered row; an explicit size updates geometry and
+    /// adjusts the viewport when a row above the render range changed.
+    pub fn updateElementHeight(
+        self: *ListView,
+        index: usize,
+        size: ?f64,
+        anchor_index: ?usize,
+    ) !void {
+        if (index >= self.items.items.len) return;
+
+        const original_size = self.elementHeight(index);
+        var new_size: f64 = undefined;
+        if (size) |value| {
+            new_size = value;
+        } else {
+            if (!self.support_dynamic_heights) return;
+            self.items.items[index].last_dynamic_height_width = null;
+            new_size = original_size + try self.probeDynamicHeight(index);
+        }
+
+        if (original_size == new_size) return;
+
+        const last_render_range = self.renderRange(self.scroll_top, self.viewport_height);
+        var height_diff: f64 = 0;
+        if (index < last_render_range.start) {
+            // Do not scroll the viewport when the resized element is above it.
+            height_diff = new_size - original_size;
+        } else if (anchor_index != null and anchor_index.? > index and anchor_index.? < last_render_range.end) {
+            // The resized element is in the viewport and above the anchor.
+            height_diff = new_size - original_size;
+        }
+
+        try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
+        self.setScrollTop(@max(0, self.scroll_top + height_diff));
+        try self.refreshDom();
+    }
+
+    /// Port of `ListView.rerender`: invalidate dynamic measurements, then
+    /// re-run the mounted render path.
+    pub fn rerender(self: *ListView) !void {
+        if (!self.support_dynamic_heights) return;
+        for (self.items.items) |*entry| entry.last_dynamic_height_width = null;
+        try self.refreshDom();
+    }
+
     pub fn setSelection(self: *ListView, index: ?usize) void {
         self.setSelectionWithPadding(index, 0);
     }
@@ -359,6 +411,17 @@ pub const ListView = struct {
         return null;
     }
 
+    /// Re-enter the mounted render path for the last layout rectangle. This is
+    /// the terminal equivalent of upstream's synchronous `render`/`_rerender`
+    /// from `updateElementHeight` and `rerender`.
+    fn refreshDom(self: *ListView) !void {
+        const rect = self.last_render_rect orelse return;
+        const host = if (self.dom_host) |*mounted| mounted else return;
+        const doc = host.doc;
+        const parent = host.parent;
+        try self.renderDom(doc, parent, rect, self.last_render_background);
+    }
+
     /// Faithful DOM list path: the list owns a `ui.ScrollView` through the
     /// shared row host, which materializes only the visible window and reuses
     /// a row's template/node while its index and element stay visible.
@@ -370,6 +433,8 @@ pub const ListView = struct {
         const height = rect.h.snap();
         if (width == 0) return;
         self.render_width = width;
+        self.last_render_rect = rect;
+        self.last_render_background = background;
         if (height == 0) {
             self.setViewportHeight(0);
             if (self.dom_host) |*host| {
@@ -508,6 +573,88 @@ pub const ListView = struct {
         if (entry.last_dynamic_height_width == self.render_width) return false;
         if (self.delegate.has_dynamic_height != null) return self.delegate.hasDynamicHeight(entry.element);
         return true;
+    }
+
+    fn hostRenderer(host: *const ui.RowHost, template_id: usize) ?list.DomRenderer {
+        var found: ?list.DomRenderer = null;
+        for (host.renderers.items) |renderer| {
+            if (renderer.template_id == template_id) found = renderer;
+        }
+        return found;
+    }
+
+    /// Measure an unrendered row through a temporary row node, mirroring
+    /// upstream `probeDynamicHeightForItem`'s cache-less measurement path.
+    fn measureUnrenderedRow(
+        self: *ListView,
+        host: *ui.RowHost,
+        window: *ui.Window,
+        index: usize,
+        element: Element,
+    ) !f64 {
+        const renderer = hostRenderer(host, self.delegate.templateId(element)) orelse return error.NoRendererForTemplate;
+        const row = try host.doc.createElement(.div);
+        if (host.options.row_class) |class| try row.addClass(class);
+        if (renderer.row_class) |class| try row.addClass(class);
+        try row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(host.scroll_view.viewportWidth()) },
+            .height = null,
+            .overflow = .hidden,
+        });
+        try setRowIndex(row, index);
+        _ = try host.scroll_view.contentNode().appendChild(row);
+
+        const template = renderer.render_template(renderer.context, row) catch |err| {
+            row.remove();
+            return err;
+        };
+        defer {
+            if (renderer.dispose_element) |dispose| dispose(renderer.context, element, index, template);
+            if (renderer.dispose_template) |dispose| dispose(renderer.context, template);
+            row.remove();
+        }
+        try renderer.render_element(renderer.context, element, index, template, .{});
+        try window.ensureLayout();
+        return row.boundingRect().h.toFloat();
+    }
+
+    /// Port of `ListView.probeDynamicHeight` for a single item.
+    fn probeDynamicHeight(self: *ListView, index: usize) !f64 {
+        if (index >= self.items.items.len) return 0;
+        const element = self.items.items[index].element;
+        const original_size = self.range_map.sizeAt(@intCast(index));
+
+        if (self.delegate.dynamicHeight(element)) |new_size| {
+            self.items.items[index].last_dynamic_height_width = self.render_width;
+            if (new_size > 0) self.delegate.setDynamicHeight(element, new_size);
+            return new_size - original_size;
+        }
+
+        if (!self.shouldProbeDynamicHeight(index)) return 0;
+        const host = if (self.dom_host) |*mounted| mounted else return 0;
+        const window = host.doc.defaultView() orelse return 0;
+        try window.ensureLayout();
+
+        var measured: f64 = 0;
+        if (self.renderedRow(index, element)) |node| {
+            var style = node.style();
+            style.height = null;
+            try node.setStyle(style);
+            try window.ensureLayout();
+            measured = node.boundingRect().h.toFloat();
+            var restore = node.style();
+            restore.height = .{ .cells = @floatCast(measured) };
+            try node.setStyle(restore);
+        } else {
+            measured = try self.measureUnrenderedRow(host, window, index, element);
+        }
+
+        self.items.items[index].last_dynamic_height_width = self.render_width;
+        if (measured > 0) self.delegate.setDynamicHeight(element, measured);
+        return measured - original_size;
     }
 
     const DynamicHeightMeasurement = struct {

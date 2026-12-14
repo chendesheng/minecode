@@ -344,6 +344,188 @@ test "ListView: publishes positive delegate-provided dynamic heights" {
     try testing.expectEqual(@as(f64, 300), view.range_map.size());
 }
 
+test "ListView: updateElementHeight updates geometry and scroll offset" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    view.setDomRenderer(itemRenderer());
+
+    var items = [_]Item{
+        .{ .label = 'a', .height = 20 },
+        .{ .label = 'b', .height = 20 },
+        .{ .label = 'c', .height = 20 },
+        .{ .label = 'd', .height = 20 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 40);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 40));
+    try testing.expectEqual(@as(usize, 2), view.domRowCount());
+
+    try view.updateElementHeight(0, 50, null);
+    try testing.expectEqual(@as(f64, 0), view.scroll_top);
+    try testing.expectEqual(@as(f64, 50), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 110), view.range_map.size());
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+
+    try view.updateElementHeight(99, 10, null);
+    try testing.expectEqual(@as(f64, 110), view.range_map.size());
+    try view.updateElementHeight(0, 50, null);
+    try testing.expectEqual(@as(f64, 110), view.range_map.size());
+
+    view.setScrollTop(50);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 40));
+    try testing.expectEqual(@as(f64, 50), view.scroll_top);
+
+    try view.updateElementHeight(0, 70, null);
+    try testing.expectEqual(@as(f64, 70), view.scroll_top);
+    try testing.expectEqual(@as(f64, 70), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 130), view.range_map.size());
+
+    try view.updateElementHeight(1, 30, 2);
+    try testing.expectEqual(@as(f64, 80), view.scroll_top);
+    try testing.expectEqual(@as(f64, 30), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 140), view.range_map.size());
+
+    try view.updateElementHeight(1, 40, null);
+    try testing.expectEqual(@as(f64, 80), view.scroll_top);
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 150), view.range_map.size());
+}
+
+test "ListView: updateElementHeight measures dynamic rendered and unrendered rows" {
+    const allocator = testing.allocator;
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = getHeight,
+        .get_template_id = getTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(.{
+        .context = @ptrCast(&renderer_context),
+        .render_template = measuredTemplate,
+        .render_element = measuredElement,
+    });
+
+    var items = [_]Item{
+        .{ .label = 'a', .height = 25 },
+        .{ .label = 'b', .height = 25 },
+        .{ .label = 'c', .height = 25 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 25);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 25));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 25));
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try testing.expectEqual(@as(f64, 75), view.range_map.size());
+
+    items[0].height = 40;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 25));
+    try testing.expectEqual(@as(f64, 25), view.elementHeight(0));
+
+    try view.updateElementHeight(0, null, null);
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 90), view.range_map.size());
+    try testing.expectEqual(@as(f64, 0), view.scroll_top);
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+
+    items[2].height = 50;
+    try view.updateElementHeight(2, null, null);
+    try testing.expectEqual(@as(f64, 50), view.elementHeight(2));
+    try testing.expectEqual(@as(f64, 115), view.range_map.size());
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+}
+
+test "ListView: rerender invalidates dynamic height measurements" {
+    const allocator = testing.allocator;
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = getHeight,
+        .get_template_id = getTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(.{
+        .context = @ptrCast(&renderer_context),
+        .render_template = measuredTemplate,
+        .render_element = measuredElement,
+    });
+
+    var items = [_]Item{
+        .{ .label = 'a', .height = 40 },
+        .{ .label = 'b', .height = 100 },
+        .{ .label = 'c', .height = 160 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 200);
+    defer fixture.deinit();
+    defer view.deinit();
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 100), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 160), view.elementHeight(2));
+
+    for (&items) |*item| item.height = 5;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 100), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 160), view.elementHeight(2));
+
+    try view.rerender();
+    try testing.expectEqual(@as(f64, 5), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 5), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 5), view.elementHeight(2));
+    try testing.expectEqual(@as(f64, 15), view.range_map.size());
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
+    for (0..3) |index| try expectDomRowIndex(&view, index, index);
+}
+
+test "ListView: rerender without dynamic heights is a no-op" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    view.setDomRenderer(itemRenderer());
+
+    var items = [_]Item{
+        .{ .label = 'a', .height = 20 },
+        .{ .label = 'b', .height = 20 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 40);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 40));
+    try testing.expectEqual(@as(f64, 40), view.range_map.size());
+
+    items[0].height = 40;
+    try view.rerender();
+    try testing.expectEqual(@as(f64, 20), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 40), view.range_map.size());
+}
+
 test "ListView: splice replaces and deletes rows" {
     const allocator = testing.allocator;
     var view = makeView(allocator);
@@ -738,6 +920,18 @@ fn expectDomRowText(view: *const ListView, allocator: std.mem.Allocator, index: 
         const text = try row.node.textContentAlloc(allocator);
         defer allocator.free(text);
         try testing.expectEqualStrings(expected, text);
+        return;
+    }
+    return error.RowNotFound;
+}
+
+fn expectDomRowIndex(view: *const ListView, index: usize, expected: usize) !void {
+    const host = &view.dom_host.?;
+    for (host.rows.items) |row| {
+        if (row.index != index) continue;
+        var buffer: [32]u8 = undefined;
+        const value = try std.fmt.bufPrint(&buffer, "{d}", .{expected});
+        try testing.expectEqualStrings(value, row.node.getAttribute("data-index") orelse "");
         return;
     }
     return error.RowNotFound;
