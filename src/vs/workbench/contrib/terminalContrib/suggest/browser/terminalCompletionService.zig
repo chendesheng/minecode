@@ -27,3 +27,39 @@ pub const ITerminalCompletionService = struct {
         self.cancel_fn(self.context);
     }
 };
+
+const event = @import("../../../../../base/common/event.zig");
+const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
+
+// The native bridge holds one cancellable RPC session per requesting terminal.
+// A provider can disappear before a terminal closes (extension host restart).
+pub const Provider = struct {
+    context: *anyopaque,
+    create: *const fn (*anyopaque) anyerror!Session,
+};
+pub const Session = struct {
+    service: ITerminalCompletionService,
+    disposable: IDisposable,
+};
+pub const TerminalCompletionService = struct {
+    provider: ?Provider = null,
+    on_did_unregister_provider: event.Emitter(void),
+
+    pub fn init(allocator: @import("std").mem.Allocator) TerminalCompletionService {
+        return .{ .on_did_unregister_provider = .init(allocator) };
+    }
+    pub fn registerTerminalCompletionProvider(self: *TerminalCompletionService, provider: Provider) !IDisposable {
+        if (self.provider != null) return error.DuplicateTerminalCompletionProvider;
+        self.provider = provider;
+        return .{ .context = self, .disposeFn = unregister };
+    }
+    fn unregister(ctx: *anyopaque) void {
+        const self: *TerminalCompletionService = @ptrCast(@alignCast(ctx));
+        self.provider = null;
+        self.on_did_unregister_provider.fire({}) catch {};
+    }
+    pub fn deinit(self: *TerminalCompletionService) void {
+        if (self.provider != null) unregister(self);
+        self.on_did_unregister_provider.deinit();
+    }
+};

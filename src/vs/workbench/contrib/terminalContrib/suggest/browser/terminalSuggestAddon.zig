@@ -5,58 +5,45 @@
 const std = @import("std");
 const api = @import("terminalCompletionService.zig");
 const TerminalInstance = @import("../../../terminal/browser/terminalInstance.zig").TerminalInstance;
-const CommandRegistry = @import("../../../../browser/commands.zig").CommandRegistry;
 const QuickAccessService = @import("../../../../contrib/quickaccess/browser/quickAccess.zig").QuickAccessService;
 const positions = @import("../../../../../base/common/utf16Position.zig");
 const QuickPick = @import("../../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const Item = @import("../../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 
-pub const command = "workbench.action.terminal.requestCompletions";
+pub const command = "workbench.action.terminal.triggerSuggest";
 
 pub const TerminalHost = struct {
     context: *anyopaque,
     focused: *const fn (*anyopaque) ?*TerminalInstance,
-    find: *const fn (*anyopaque, usize) ?*TerminalInstance,
     request_render: *const fn (*anyopaque) void,
 };
 
 pub const TerminalSuggestAddon = struct {
     host: TerminalHost,
     service: api.ITerminalCompletionService,
-    commands: *CommandRegistry,
+    instance: *TerminalInstance,
     quick_access: *QuickAccessService,
     arena: std.heap.ArenaAllocator,
-    terminal: ?usize = null,
     line: []const u8 = "",
 
-    pub fn init(self: *TerminalSuggestAddon, allocator: std.mem.Allocator, host: TerminalHost, service: api.ITerminalCompletionService, commands: *CommandRegistry, quick_access: *QuickAccessService) !void {
-        self.* = .{ .host = host, .service = service, .commands = commands, .quick_access = quick_access, .arena = .init(allocator) };
-        try commands.registerCommand(.{ .id = command, .context = self, .run = request }, .{ .id = command, .title = "Request Completions", .category = "Terminal" }, .{});
+    pub fn init(allocator: std.mem.Allocator, instance: *TerminalInstance, host: TerminalHost, service: api.ITerminalCompletionService, quick_access: *QuickAccessService) TerminalSuggestAddon {
+        return .{ .host = host, .service = service, .instance = instance, .quick_access = quick_access, .arena = .init(allocator) };
     }
 
     pub fn deinit(self: *TerminalSuggestAddon) void {
         self.service.cancel();
         const picker = self.quick_access.inputService();
         if (picker.handler_context == @as(*anyopaque, @ptrCast(self))) picker.hide();
-        if (self.commands.get(command)) |info| {
-            if (info.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(command);
-        }
         self.arena.deinit();
     }
 
-    fn request(context: *anyopaque) !void {
-        const self: *TerminalSuggestAddon = @ptrCast(@alignCast(context));
-        try self.requestCompletions();
-    }
-
     pub fn requestCompletions(self: *TerminalSuggestAddon) !void {
-        const instance = self.host.focused(self.host.context) orelse return;
+        const instance = self.instance;
         // Visible picker rows borrow the arena until the picker is closed.
         if (self.quick_access.isOpen()) return;
         self.service.cancel();
         _ = self.arena.reset(.retain_capacity);
         self.line = try instance.emulator.promptInput(self.arena.allocator()) orelse return;
-        self.terminal = instance.id;
         const cursor = positions.utf16OffsetForColumn(self.line, self.line.len + 1) - 1;
         try self.service.provideCompletions(instance, self.line, cursor, .{ .context = self, .accept = receive });
     }
@@ -68,7 +55,7 @@ pub const TerminalSuggestAddon = struct {
 
     fn show(self: *TerminalSuggestAddon, entries: []const api.Completion) !void {
         const instance = self.host.focused(self.host.context) orelse return;
-        if (instance.id != self.terminal or self.quick_access.isOpen()) return;
+        if (instance != self.instance or self.quick_access.isOpen()) return;
         const arena = self.arena.allocator();
         const current = try instance.emulator.promptInput(arena) orelse return;
         if (!std.mem.eql(u8, current, self.line)) return;
@@ -81,7 +68,7 @@ pub const TerminalSuggestAddon = struct {
     fn accept(context: *anyopaque, picker: *QuickPick) !void {
         const self: *TerminalSuggestAddon = @ptrCast(@alignCast(context));
         const item = picker.selectedItem() orelse return;
-        const instance = self.host.find(self.host.context, self.terminal orelse return) orelse return;
+        const instance = self.instance;
         const line = try instance.emulator.promptInput(self.arena.allocator()) orelse return;
         if (std.mem.eql(u8, line, self.line)) instance.writeInput(item.id);
     }

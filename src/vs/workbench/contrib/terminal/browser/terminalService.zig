@@ -74,6 +74,7 @@ pub const TerminalService = struct {
     environment_collections: EnvironmentVariableService,
     profile_service: @import("terminalProfileService.zig").TerminalProfileService,
     on_did_create_instance: Emitter(*TerminalInstance),
+    contributions: @import("terminalExtensions.zig").TerminalContributionRegistry = .{},
     next_id: usize = 1,
 
     pub fn init(allocator: Allocator, io: Io, options: Options) !*TerminalService {
@@ -117,6 +118,7 @@ pub const TerminalService = struct {
         self.on_did_create_instance.deinit();
         self.group.deinit();
         self.editor.deinit();
+        self.contributions.deinit(self.allocator);
         self.profiles.deinit();
         self.config_arena.deinit();
         self.allocator.destroy(self);
@@ -364,6 +366,7 @@ pub const TerminalService = struct {
         if (!strict_env) try self.environment_collections.apply(scratch, &env, if (self.config.inherit_env) lookupEnvironment else null, if (self.options.workspace_root != null) 0 else null);
 
         const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, .{
+            .contributions = &self.contributions,
             .shell = shell,
             .args = args,
             .raw_args = if (extension) |config| config.raw_args else null,

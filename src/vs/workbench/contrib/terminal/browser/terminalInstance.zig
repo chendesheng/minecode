@@ -33,6 +33,7 @@ pub const Constants = struct {
 };
 
 pub const Options = struct {
+    contributions: ?*const @import("terminalExtensions.zig").TerminalContributionRegistry = null,
     shell: []const u8,
     args: []const []const u8 = &.{},
     raw_args: ?[]const u8 = null,
@@ -122,6 +123,12 @@ pub const TerminalInstance = struct {
     bell_pending: bool = false,
     title_error: bool = false,
     labels: TerminalLabelComputer = undefined,
+    contributions: std.StringHashMapUnmanaged(@import("../../../../base/common/lifecycle.zig").IDisposable) = .empty,
+
+    pub fn getContribution(self: *const TerminalInstance, comptime T: type) ?*T {
+        const contribution = self.contributions.get(T.ID) orelse return null;
+        return @ptrCast(@alignCast(contribution.context orelse return null));
+    }
 
     pub fn create(allocator: Allocator, io: Io, id: usize, options: Options) !*TerminalInstance {
         const self = try allocator.create(TerminalInstance);
@@ -252,6 +259,16 @@ pub const TerminalInstance = struct {
                 native.attachReady(self, nativeReady);
             };
         }
+        if (options.contributions) |registry| for (registry.descriptions.items) |descriptor| {
+            const contribution = descriptor.create(descriptor.context, self) catch |err| {
+                std.log.warn("Creating terminal contribution {s} failed: {s}", .{ descriptor.id, @errorName(err) });
+                continue;
+            };
+            self.contributions.put(allocator, descriptor.id, contribution) catch |err| {
+                contribution.dispose();
+                std.log.warn("Registering terminal contribution {s} failed: {s}", .{ descriptor.id, @errorName(err) });
+            };
+        };
         return self;
     }
 
@@ -363,6 +380,9 @@ pub const TerminalInstance = struct {
             event.fire(self) catch {};
             event.deinit();
         }
+        var contributions = self.contributions.valueIterator();
+        while (contributions.next()) |entry| entry.dispose();
+        self.contributions.deinit(self.allocator);
         if (self.onData) |*event| event.deinit();
         if (self.onLineData) |*event| event.deinit();
         if (self.onDidProcessReady) |*event| event.deinit();

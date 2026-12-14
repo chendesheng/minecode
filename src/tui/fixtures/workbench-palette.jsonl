@@ -1,3 +1,4 @@
+["workbench.action.terminal.triggerSuggest","Trigger Suggest","Terminal","",false,false,false,false,false]
 ["workbench.action.tasks.runTask","Run Task","Tasks","",true,false,false,true,true]
 ["workbench.action.tasks.build","Run Build Task","Tasks","",true,false,false,true,true]
 ["workbench.action.tasks.test","Run Test Task","Tasks","",true,false,false,true,true]

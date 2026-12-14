@@ -1651,7 +1651,7 @@ pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     }
     const instance = self.focusedTerminal() orelse return self.focus == .terminal and self.terminalPanelActive();
     if (event.mods.ctrl and !event.mods.alt and event.key == .char and (event.key.char == ' ' or event.key.char == 0)) {
-        const suggest = "workbench.action.terminal.requestCompletions";
+        const suggest = @import("../vs/workbench/contrib/terminalContrib/suggest/browser/terminalSuggestAddon.zig").command;
         const enabled = if (self.configuration) |config| config.getBool("terminal.integrated.suggest.enabled", true) else true;
         if (enabled and instance.shell_type != null and instance.emulator.isAtShellInput() and self.commands.get(suggest) != null) {
             try self.commands.execute(suggest);

@@ -219,9 +219,6 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn disposeTerminal(context: *anyopaque, id: usize) !void {
             try get(context).disposeExtensionTerminal(id);
         }
-        fn focusedTerminal(context: *anyopaque) ?*TerminalInstance {
-            return get(context).focusedTerminal();
-        }
         fn hasEditorFocus(context: *anyopaque) bool {
             return get(context).focus == .editor;
         }
@@ -294,7 +291,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .hide_terminal = Adapter.hideTerminal,
         .dispose_terminal = Adapter.disposeTerminal,
         .trust_requests = host.trust_request_api,
-        .focused_terminal = Adapter.focusedTerminal,
+        .terminal_completions = &host.terminal_suggest.service,
         .has_editor_focus = Adapter.hasEditorFocus,
         .close_path = Adapter.closePath,
         .close_active = Adapter.closeActive,

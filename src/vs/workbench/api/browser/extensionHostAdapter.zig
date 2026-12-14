@@ -61,7 +61,7 @@ const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentP
 const MainThreadDiagnostics = @import("./mainThreadDiagnostics.zig").MainThreadDiagnostics;
 const MainThreadStorage = @import("./mainThreadStorage.zig").MainThreadStorage;
 const MainThreadStatusBar = @import("./mainThreadStatusBar.zig").MainThreadStatusBar;
-const TerminalSuggestAddon = @import("../../contrib/terminalContrib/suggest/browser/terminalSuggestAddon.zig").TerminalSuggestAddon;
+
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
 const MainThreadCommands = @import("./mainThreadCommands.zig").MainThreadCommands;
 const MainThreadConfiguration = @import("./mainThreadConfiguration.zig").MainThreadConfiguration;
@@ -193,8 +193,7 @@ pub const Extensions = struct {
     diagnostics_actor: ?*MainThreadDiagnostics = null,
     storage_actor: ?MainThreadStorage = null,
     statusbar_actor: ?MainThreadStatusBar = null,
-    terminal_completion_provider: @import("terminalCompletionSession.zig").Session = undefined,
-    terminal_completions: ?TerminalSuggestAddon = null,
+    terminal_completion_provider: @import("../../../base/common/lifecycle.zig").IDisposable = .none,
     secret_state: @import("mainThreadSecretState.zig").SecretState = .{},
     accounts: @import("mainThreadAuthentication.zig").Accounts = undefined,
     task_actor: @import("mainThreadTask.zig").MainThreadTask = undefined,
@@ -819,18 +818,13 @@ pub const Extensions = struct {
         errdefer self.task_actor.deinit();
         for (self.descriptions) |extension| {
             if (!std.ascii.eqlIgnoreCase(extension.identifier, "vscode.terminal-suggest")) continue;
-            self.terminal_completion_provider = .{ .host = self.host, .allocator = allocator };
-            // Take the address only after the optional payload is in its final slot.
-            self.terminal_completions = @as(TerminalSuggestAddon, undefined);
-            try self.terminal_completions.?.init(allocator, .{
-                .context = self,
-                .focused = focusedTerminal,
-                .find = findTerminal,
-                .request_render = requestTerminalFrame,
-            }, self.terminal_completion_provider.interface(), services.common.commands, services.quick_access);
+            self.terminal_completion_provider = try services.terminal_completions.registerTerminalCompletionProvider(.{
+                .context = self.host,
+                .create = @import("terminalCompletionSession.zig").Session.create,
+            });
             break;
         }
-        errdefer if (self.terminal_completions) |*session| session.deinit();
+        errdefer self.terminal_completion_provider.dispose();
         self.quick_diff_actor = MainThreadQuickDiff.init(allocator, services.quick_diff, services.quick_diff_models, .{
             .context = self,
             .request = quickDiffRequestAsync,
@@ -915,7 +909,7 @@ pub const Extensions = struct {
         if (self.window_actor) |*actor| actor.deinit();
         if (self.services.quick_access.isOpen()) self.services.quick_access.inputService().hide();
         self.message_service.deinit();
-        if (self.terminal_completions) |*session| session.deinit();
+        self.terminal_completion_provider.dispose();
         self.secret_state.deinit();
         self.accounts.deinit();
         self.task_actor.deinit();
@@ -1348,16 +1342,6 @@ pub const Extensions = struct {
     fn diagnosticsNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDiagnostics), method, args);
-    }
-
-    fn focusedTerminal(context: *anyopaque) ?*TerminalInstance {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.services.focused_terminal(self.services.common.context);
-    }
-
-    fn findTerminal(context: *anyopaque, id: usize) ?*TerminalInstance {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.services.common.terminal_instance(self.services.common.context, id);
     }
 
     fn inlineSuggestTrigger(context: *anyopaque) !void {

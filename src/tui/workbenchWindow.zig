@@ -598,6 +598,7 @@ pub const TerminalWorkbench = struct {
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
+    terminal_suggest: @import("../vs/workbench/contrib/terminalContrib/suggest/browser/terminal.suggest.contribution.zig").Registration,
     terminal_service: ?*TerminalService = null,
     pty_host: ?*@import("../vs/platform/terminal/node/ptyHostService.zig").PtyHostService = null,
     pty_host_enabled: bool = false,
@@ -716,6 +717,17 @@ pub const TerminalWorkbench = struct {
         self.rows = surface.document().rows;
         self.is_pasting = false;
         self.terminal_service = null;
+        self.terminal_suggest = .{
+            .service = .init(allocator),
+            .quick_access = undefined,
+            .host = .{ .context = self, .focused = struct {
+                fn focused(ctx: *anyopaque) ?*terminal_service_mod.TerminalInstance {
+                    const window: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+                    return window.focusedTerminal();
+                }
+            }.focused, .request_render = requestWorkbenchFrame },
+        };
+        errdefer self.terminal_suggest.service.deinit();
         self.pty_host = null;
         self.pty_host_enabled = options.pty_host;
         self.terminal_input = .{};
@@ -2255,6 +2267,8 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
+        self.terminal_suggest.quick_access = self.quick_access;
+        try self.terminal_suggest.registerCommand(&self.commands);
         self.quick_access.widget.input.copy_support = &self.copy_support;
         self.quick_input_api = self.quick_access.interface();
         self.testing_contribution.view.quick_input_service = self.quick_input_api;
@@ -2670,6 +2684,7 @@ pub const TerminalWorkbench = struct {
             service.deinit();
             self.terminal_service = null;
         }
+        self.terminal_suggest.service.deinit();
         if (self.pty_host) |host| {
             host.deinit();
             self.pty_host = null;
@@ -3740,6 +3755,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn attachTerminalService(self: *TerminalWorkbench, service: *TerminalService) !void {
         errdefer service.deinit();
+        try self.terminal_suggest.register(self.allocator, &service.contributions);
         service.options.configuration_api = self.configuration_api;
         self.terminal_focus_subscription = try service.group.on_did_change_active_instance.listenSignal(self, updatePartFocus);
         errdefer {

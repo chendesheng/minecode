@@ -20,6 +20,20 @@ pub const Session = struct {
     command_line: ?[]u8 = null,
     cursor: usize = 0,
 
+    pub fn create(context: *anyopaque) !api.Session {
+        const host: *manager.HostManager = @ptrCast(@alignCast(context));
+        const self = try host.allocator.create(Session);
+        self.* = .{ .host = host, .allocator = host.allocator };
+        return .{ .service = self.interface(), .disposable = .{ .context = self, .disposeFn = dispose } };
+    }
+
+    fn dispose(context: *anyopaque) void {
+        const self: *Session = @ptrCast(@alignCast(context));
+        cancel(self);
+        if (self.mirrored_terminal) |id| self.host.notify(actor, "$acceptTerminalClosed", &.{ .{ .json = .{ .integer = @intCast(id) } }, .undefined, .{ .json = .{ .integer = 0 } } }) catch {};
+        self.allocator.destroy(self);
+    }
+
     pub fn interface(self: *Session) api.ITerminalCompletionService {
         return .{ .context = self, .provide = provide, .cancel_fn = cancel };
     }
@@ -41,7 +55,6 @@ pub const Session = struct {
         const a = arena.allocator();
         const terminal_id = rpc.Arg{ .json = .{ .integer = @intCast(instance.id) } };
         if (self.mirrored_terminal != instance.id) {
-            if (self.mirrored_terminal) |old| try self.host.notify(actor, "$acceptTerminalClosed", &.{ .{ .json = .{ .integer = @intCast(old) } }, .undefined, .{ .json = .{ .integer = 0 } } });
             var launch: std.json.ObjectMap = .empty;
             if (instance.cwd orelse instance.initial_cwd) |cwd| try launch.put(a, "cwd", .{ .string = cwd });
             try self.host.notify(actor, "$acceptTerminalOpened", &.{ terminal_id, .undefined, .{ .json = .{ .string = instance.displayTitle() } }, .{ .json = .{ .object = launch } } });
