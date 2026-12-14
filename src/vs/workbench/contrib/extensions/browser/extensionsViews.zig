@@ -17,6 +17,7 @@ const list_widget_mod = @import("../../../../base/browser/ui/list/listWidget.zig
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const views = @import("../../../common/views.zig");
 const list_renderer = @import("extensionsList.zig");
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 const extensions_css = @import("./media/extensionsViewlet_css.zig");
 const widgets = @import("extensionsWidgets.zig");
 const ListView = @import("../../../../base/browser/ui/list/listView.zig").ListView;
@@ -99,6 +100,7 @@ pub const ExtensionsListView = struct {
     service: ?*service_mod.ExtensionsWorkbenchService = null,
     host: Host,
     list: list_widget_mod.ListWidget,
+    list_focus: list_service.ListFocus,
     input_box: ui.InputBox,
     search_element: ?*ui.Node = null,
     input_holder: ?*ui.Node = null,
@@ -126,7 +128,7 @@ pub const ExtensionsListView = struct {
     filter_override: ?[]u8 = null,
     query_changed: ?struct { context: *anyopaque, run: *const fn (*anyopaque) void } = null,
 
-    pub fn init(allocator: Allocator, options: struct { service: ?*service_mod.ExtensionsWorkbenchService = null, host: Host }) !*ExtensionsListView {
+    pub fn init(allocator: Allocator, options: struct { service: ?*service_mod.ExtensionsWorkbenchService = null, host: Host, lists: ?*list_service.ListService = null }) !*ExtensionsListView {
         const self = try allocator.create(ExtensionsListView);
         errdefer allocator.destroy(self);
         var input_box = ui.InputBox.init(allocator);
@@ -141,6 +143,7 @@ pub const ExtensionsListView = struct {
             .allocator = allocator,
             .service = options.service,
             .host = options.host,
+            .list_focus = .init(allocator),
             .list = list_widget_mod.ListWidget.init(allocator, .{
                 .context = self,
                 .get_height = delegateHeight,
@@ -152,6 +155,7 @@ pub const ExtensionsListView = struct {
         errdefer self.deinitContents();
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
+        if (options.lists) |lists| try lists.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
         return self;
@@ -169,6 +173,7 @@ pub const ExtensionsListView = struct {
         self.suggestion_picker = null;
         self.unsubscribe();
         if (self.filter_override) |query| self.allocator.free(query);
+        self.list_focus.deinit();
         self.list.deinit();
         self.input_box.deinit();
         if (self.search_element) |element| {
@@ -612,7 +617,13 @@ pub const ExtensionsListView = struct {
             } else input.blur();
         } else self.input_box.focused = focused and self.focused;
         self.list.setFocus(self.focused and !focused);
+        self.list_focus.setFocused(self.focused and !focused);
         self.requestFrame();
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        _ = try self.handleKey(&.{ .key = operation.key() });
     }
 
     fn focusList(self: *ExtensionsListView) void {

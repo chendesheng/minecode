@@ -48,6 +48,10 @@ pub const WindowContextState = struct {
     sidebar_visible: bool,
     active_activity: []const u8,
     search_results_focused: bool,
+    /// Whether the registered workbench list that most recently took focus
+    /// still owns it. The list owner updates this from its ListFocus handle,
+    /// including when an input inside the same view takes focus.
+    list_focused: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -379,7 +383,7 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.list_focus.set(.{ .boolean = state.breadcrumbs_picker_focused or state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
+        keys.list_focus.set(.{ .boolean = state.list_focused });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"

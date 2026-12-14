@@ -3973,7 +3973,8 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
     try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
 
-    // The Extensions view has no list registered with IListService.
+    // The Extensions view is registered, but its search input owns focus and
+    // the list bindings leave the previously focused Explorer selection alone.
     _ = try wb.showActivityById("extensions");
     wb.focusSidebar();
     try std.testing.expect(!keys.getValue("explorerViewletFocus").boolean);
@@ -18470,6 +18471,14 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     try std.testing.expect(try workbench.showActivityById("extensions"));
     try std.testing.expect(workbench.extensions_list != null);
     const view = workbench.extensions_list.?;
+    var extension_list_registered = false;
+    for (workbench.lists.lists.items) |entry| {
+        if (entry.widget.focus == &view.list_focus) {
+            extension_list_registered = true;
+            break;
+        }
+    }
+    try std.testing.expect(extension_list_registered);
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();

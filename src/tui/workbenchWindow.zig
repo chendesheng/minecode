@@ -1985,6 +1985,7 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
         self.testing_contribution = try @import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
         errdefer self.testing_contribution.deinit();
+        try self.testing_contribution.view.registerList(&self.lists);
         try self.initExplorerContainer();
         try self.sidebar_part.setWidth(28);
         try self.initStatusHint();
@@ -5587,6 +5588,7 @@ pub const TerminalWorkbench = struct {
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
+            .list_focused = if (self.lists.lastFocusedList()) |widget| widget.focus.focused else false,
             .list_search_active = self.list_search.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,

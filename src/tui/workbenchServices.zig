@@ -364,6 +364,7 @@ pub fn attachExtensionsView(workbench: *TerminalWorkbench) !void {
         &workbench.view_descriptor_service,
         .{
             .service = workbench.extensions_service,
+            .lists = &workbench.lists,
             .host = .{
                 .context = workbench,
                 .copy_support = &workbench.copy_support,

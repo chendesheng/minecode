@@ -22,6 +22,7 @@ const Value = types.Value;
 const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
 const TestProfileService = @import("../common/testProfileService.zig").TestProfileService;
 const Profile = TestProfileService.Profile;
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 const row_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const focused_selection_background = ui.Color{ .r = 4, .g = 57, .b = 94 };
@@ -48,6 +49,7 @@ pub const TestingExplorerView = struct {
     window: *Window,
     host: Host,
     tree: *projection.Tree,
+    list_focus: list_service.ListFocus,
     projection: projection.TreeProjection,
     collection_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
@@ -70,7 +72,8 @@ pub const TestingExplorerView = struct {
     pub fn create(a: Allocator, service: *TestService, window: *Window, host: Host) !*TestingExplorerView {
         const self = try a.create(TestingExplorerView);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .service = service, .window = window, .host = host, .tree = undefined, .projection = .{ .allocator = a } };
+        self.* = .{ .allocator = a, .service = service, .window = window, .host = host, .tree = undefined, .list_focus = .init(a), .projection = .{ .allocator = a } };
+        errdefer self.list_focus.deinit();
         self.tree = try projection.Tree.init(a, ID, false, .{});
         errdefer {
             self.tree.deinit();
@@ -93,6 +96,7 @@ pub const TestingExplorerView = struct {
         if (self.profile_listener) |listener| listener.dispose();
         if (self.collection_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
+        self.list_focus.deinit();
         self.body.deinit();
         self.tree.deinit();
         self.projection.deinit();
@@ -127,6 +131,16 @@ pub const TestingExplorerView = struct {
     fn setFocused(context: *anyopaque, focused: bool) void {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
         self.tree.setFocus(focused);
+        self.list_focus.setFocused(focused);
+    }
+
+    pub fn registerList(self: *TestingExplorerView, service: *list_service.ListService) !void {
+        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+    }
+
+    fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        _ = self.tree.handleKey(&.{ .key = operation.key() });
     }
 
     fn setBodyVisible(context: *anyopaque, visible: bool) void {

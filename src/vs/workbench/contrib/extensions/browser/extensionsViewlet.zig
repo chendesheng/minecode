@@ -16,6 +16,7 @@ const view_mod = @import("extensionsViews.zig");
 const ExtensionsListView = view_mod.ExtensionsListView;
 const service_mod = @import("extensionsWorkbenchService.zig");
 const model = @import("../common/extensions.zig");
+const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 const Mode = enum { installed, search_installed, marketplace, enabled, disabled, builtin_features, builtin_themes, builtin_languages, outdated, recently_updated, recommended, popular, search_recommended, restart_required };
 const descriptors_list = [_]views.ViewDescriptor{
@@ -56,24 +57,25 @@ pub const ExtensionsViewPaneContainer = struct {
     pub const Options = struct {
         service: ?*service_mod.ExtensionsWorkbenchService = null,
         host: view_mod.Host,
+        lists: ?*list_service.ListService = null,
     };
 
     pub fn attach(allocator: Allocator, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, options: Options) !*ExtensionsViewPaneContainer {
         const self = try allocator.create(ExtensionsViewPaneContainer);
         errdefer allocator.destroy(self);
-        const view = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const view = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer view.deinit();
-        const themes = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const themes = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer themes.deinit();
-        const languages = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const languages = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer languages.deinit();
-        const recent = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const recent = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer recent.deinit();
-        const popular = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const popular = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer popular.deinit();
         popular.gallery_kind = .popular;
         try popular.setFilter("@popular", .all);
-        const recommended = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host });
+        const recommended = try ExtensionsListView.init(allocator, .{ .service = options.service, .host = options.host, .lists = options.lists });
         errdefer recommended.deinit();
         recommended.gallery_kind = .recommended;
         try recommended.setFilter("@recommended", .all);
