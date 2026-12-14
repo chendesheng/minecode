@@ -139,6 +139,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/files/common/explorerModel.zig");
     _ = @import("./vs/workbench/contrib/files/test/browser/explorerModel.test.zig");
     _ = @import("./vs/workbench/contrib/files/test/browser/explorerFilesFilter.test.zig");
+    _ = @import("./vs/workbench/test/browser/contributions.test.zig");
     _ = @import("./vs/workbench/test/browser/layout.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/activitybar/activitybarPart.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/sidebar/sidebarPart.test.zig");

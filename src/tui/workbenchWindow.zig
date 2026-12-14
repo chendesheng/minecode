@@ -362,6 +362,7 @@ pub const TerminalWorkbench = struct {
     /// Registered non-resource editor panes (the Settings editor is the first
     /// descriptor).
     editor_panes: editor_pane_registry.Registry,
+    editor_pane_api: @import("../vs/workbench/services/editor/common/editorPaneService.zig").IEditorPaneService,
     settings_editor_factory: @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
     extension_editor_factory: @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").PaneFactory,
     /// Native file opening and event-driven reload owner.
@@ -1663,6 +1664,8 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerNativeServices(self: *TerminalWorkbench) !void {
+        self.editor_pane_api = self.editor_panes.pane_service.interface();
+        _ = try self.services.set(@import("../vs/workbench/services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
         _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);
         _ = try self.services.set(@import("../vs/editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
         _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);

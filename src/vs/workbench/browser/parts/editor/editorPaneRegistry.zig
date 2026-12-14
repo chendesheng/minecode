@@ -9,6 +9,7 @@
 // returning the terminal `Tab` that hosts the pane. Target-group dimensions,
 // focus, restoration and native I/O delivery are supplied when the pane opens.
 const std = @import("std");
+const EditorPaneService = @import("../../../services/editor/browser/editorPaneService.zig").EditorPaneService;
 const Allocator = std.mem.Allocator;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const Tab = @import("editorPane.zig").Tab;
@@ -33,10 +34,15 @@ pub const Descriptor = struct {
     input_type_id: []const u8,
     context: *anyopaque,
     create: CreateFn,
+    pane_service: ?*EditorPaneService = null,
     resource_input: ?ResourceInputFactory = null,
 
     pub fn createPane(self: Descriptor, input: *EditorInput, placement: PanePlacement) !*Tab {
+        if (self.pane_service) |service| try service.on_will_instantiate_editor_pane.fire(self.id);
         const tab = try self.create(self.context, input, placement);
+        if (self.pane_service) |service| service.instantiated.put(service.allocator, self.id, {}) catch |err| {
+            std.log.warn("Recording editor pane {s}: {s}", .{ self.id, @errorName(err) });
+        };
         tab.pane_id = self.id;
         return tab;
     }
@@ -44,13 +50,15 @@ pub const Descriptor = struct {
 
 pub const Registry = struct {
     allocator: Allocator,
+    pane_service: EditorPaneService,
     descriptors: std.ArrayList(Descriptor) = .empty,
 
     pub fn init(allocator: Allocator) Registry {
-        return .{ .allocator = allocator };
+        return .{ .allocator = allocator, .pane_service = .init(allocator) };
     }
 
     pub fn deinit(self: *Registry) void {
+        self.pane_service.deinit();
         self.descriptors.deinit(self.allocator);
     }
 
@@ -58,7 +66,9 @@ pub const Registry = struct {
         for (self.descriptors.items) |existing| {
             if (std.mem.eql(u8, existing.id, descriptor.id)) return error.DuplicateEditorPane;
         }
-        try self.descriptors.append(self.allocator, descriptor);
+        var registered = descriptor;
+        registered.pane_service = &self.pane_service;
+        try self.descriptors.append(self.allocator, registered);
     }
 
     pub fn resourceInputFor(self: *const Registry, path: []const u8) ?ResourceInputFactory {
