@@ -10,7 +10,6 @@ pub const registerFileEditorFactory = @import("contrib/files/browser/files.contr
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
-    errdefer services.deinit();
     @import("../editor/browser/editorExtensions.zig").EditorExtensionsRegistry(Editor).registerContributions(installEditorContributions);
     try editor_all.registerServices(&services);
     try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&services);

@@ -13109,6 +13109,16 @@ test "workbench shutdown cancels outstanding restore and idle callbacks" {
     }
 }
 
+test "workbench releases the service collection once if registration fails" {
+    const Probe = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
+            services.deinit();
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Probe.run, .{});
+}
+
 test "disposing a constructed workbench before startup leaves the window empty" {
     const allocator = std.testing.allocator;
     var surface: ui.Window = undefined;
