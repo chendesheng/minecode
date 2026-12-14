@@ -17,7 +17,9 @@ expect extension-host() ready
 click ltrb=[2,,2,], text="T" --timeout 90
 expect screen(.sidebar) "TESTING"
 click .sidebar,on-row="TESTING",text="↻"
-expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 120
+click .sidebar,text="Python Tests" --timeout 120
+type Right
+expect screen(.sidebar) "test_fail" --timeout 120
 # Run all, then open the latest output and check both individual results.
 click .sidebar,on-row="TESTING",text="▶"
 expect screen(.sidebar) "×" --timeout 180

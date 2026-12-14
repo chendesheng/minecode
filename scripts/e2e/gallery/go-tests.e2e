@@ -24,6 +24,11 @@ expect extension-host() ready
 # The Testing activity appears when the extension registers its controller.
 click ltrb=[2,,2,], text="T" --timeout 90
 expect screen(.sidebar) "TESTING"
+# Open the controller, wait for discovery, then expand the package.
+click .sidebar,text="○ Go" --timeout 90
+type Right
+expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 90
+type Right Right
 expect screen(.sidebar) "probe_test.go" --timeout 90
 # Run all, then open the latest output and check both individual results.
 click .sidebar,on-row="TESTING",text="▶"
