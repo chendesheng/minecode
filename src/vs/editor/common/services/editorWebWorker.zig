@@ -58,3 +58,79 @@ pub fn computeMoreMinimalEdits(allocator: Allocator, original: []const u8, value
     }
     return .{ .text = text, .changes = changes };
 }
+
+const ITextModel = @import("../model.zig").ITextModel;
+const section = @import("findSectionHeaders.zig");
+const unicode = @import("unicodeTextModelHighlighter.zig");
+const colors = @import("../languages/defaultDocumentColorsComputer.zig");
+const String = @import("../../../base/common/strings.zig").String;
+
+/// The window scheduler serializes model access. Borrow only the requested
+/// lines for one search, including viewport searches in very large documents.
+const Lines = struct {
+    model: ITextModel,
+    lines: std.AutoHashMapUnmanaged(usize, String) = .empty,
+    allocator: Allocator,
+    failure: ?anyerror = null,
+    fn deinit(self: *@This()) void {
+        var it = self.lines.valueIterator();
+        while (it.next()) |line| line.deinit();
+        self.lines.deinit(self.allocator);
+    }
+    fn count(ctx: *anyopaque) usize {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        return self.model.getLineCount();
+    }
+    fn content(ctx: *anyopaque, n: usize) []const u8 {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        if (self.failure != null) return "";
+        if (self.lines.get(n)) |s| return s.items;
+        const line = self.model.getLineContent(n) catch |err| {
+            self.failure = err;
+            return "";
+        };
+        self.lines.put(self.allocator, n, line) catch |err| {
+            self.failure = err;
+            line.deinit();
+            return "";
+        };
+        return line.items;
+    }
+};
+pub fn findSectionHeaders(a: Allocator, model: ITextModel, options: section.FindSectionHeaderOptions) ![]section.SectionHeader {
+    var lines = Lines{ .allocator = a, .model = model };
+    defer lines.deinit();
+    const headers = try section.findSectionHeaders(a, .{ .context = &lines, .getLineCount = Lines.count, .getLineContent = Lines.content }, &options);
+    if (lines.failure) |err| {
+        section.freeSectionHeaders(a, headers);
+        return err;
+    }
+    return headers;
+}
+pub fn computeUnicodeHighlights(a: Allocator, io: std.Io, model: ITextModel, options: unicode.UnicodeHighlighterOptions, range: ?@import("../core/range.zig").Range) !unicode.IUnicodeHighlightsResult {
+    var lines = Lines{ .allocator = a, .model = model };
+    defer lines.deinit();
+    var result = try unicode.UnicodeTextModelHighlighter.computeUnicodeHighlights(a, io, .{ .context = &lines, .getLineCount = Lines.count, .getLineContent = Lines.content }, options, range);
+    if (lines.failure) |err| {
+        result.deinit();
+        return err;
+    }
+    return result;
+}
+pub fn computeDefaultDocumentColors(a: Allocator, model: ITextModel) ![]const @import("../languages.zig").IColorInformation {
+    const Target = struct {
+        fn getValue(ctx: *anyopaque, allocator: Allocator) ![]u8 {
+            const m: *const ITextModel = @ptrCast(@alignCast(ctx));
+            const text = try m.getValue(null, false);
+            defer text.deinit();
+            return allocator.dupe(u8, text.items);
+        }
+        fn positionAt(ctx: *anyopaque, offset: usize) @import("../core/position.zig").Position {
+            const m: *const ITextModel = @ptrCast(@alignCast(ctx));
+            return m.getPositionAt(offset);
+        }
+    };
+    var target = model;
+    var values = try colors.computeDefaultDocumentColors(a, .{ .context = &target, .getValue = Target.getValue, .positionAt = Target.positionAt });
+    return values.toOwnedSlice();
+}

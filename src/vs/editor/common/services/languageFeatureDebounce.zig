@@ -1,11 +1,33 @@
 // Port of `src/vs/editor/common/services/languageFeatureDebounce.ts`
 //
-// Upstream resolves the debounce key by hashing the identity of every language
-// feature registered for a model. That registry is not ported yet, so callers
-// pass the identity hashes in through `ModelRef`.
+// Registration times supply stable identities for provider values copied by
+// the Zig registry. ModelRef holds the matching identities until a model,
+// language or provider registration changes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+
+const instantiation = @import("../../../platform/instantiation/common/instantiation.zig");
+pub const language_feature_debounce_service_id = instantiation.ServiceIdentifier(LanguageFeatureDebounceService, "ILanguageFeatureDebounceService");
+
+pub fn registerSingleton(collection: *@import("../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
+    _ = try collection.setFactory(language_feature_debounce_service_id, createService, disposeService);
+}
+
+fn createService(allocator: Allocator, _: instantiation.ServicesAccessor) !*LanguageFeatureDebounceService {
+    const self = try allocator.create(LanguageFeatureDebounceService);
+    self.* = .init(allocator, false);
+    return self;
+}
+
+fn disposeService(allocator: Allocator, service: *LanguageFeatureDebounceService) void {
+    service.deinit();
+    allocator.destroy(service);
+}
+
+pub fn getService(accessor: instantiation.ServicesAccessor) !*LanguageFeatureDebounceService {
+    return accessor.get(language_feature_debounce_service_id);
+}
 
 const doHashNumber = @import("../../../base/common/hash.zig").doHashNumber;
 const map = @import("../../../base/common/map.zig");
@@ -22,6 +44,18 @@ pub const ModelRef = struct {
     id: u64,
     /// `IdentityHash.of` of each language feature registered for the model.
     feature_hashes: []const u32,
+
+    pub fn fromRegistry(allocator: Allocator, registry: anytype, model: anytype) !ModelRef {
+        const providers = try registry.orderedWithSelectors(allocator, model, false);
+        defer allocator.free(providers);
+        const hashes = try allocator.alloc(u32, providers.len);
+        for (providers, hashes) |entry, *hash| hash.* = @truncate(entry.registration_time);
+        return .{ .id = @intFromPtr(model), .feature_hashes = hashes };
+    }
+
+    pub fn deinit(self: ModelRef, allocator: Allocator) void {
+        allocator.free(self.feature_hashes);
+    }
 };
 
 const DebounceKey = struct {

@@ -199,6 +199,7 @@ const hover_actions = @import("contrib/hover/browser/hoverActions.zig");
 pub fn registerServices(services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
     try @import("contrib/documentSymbols/browser/outlineModel.zig").registerSingleton(services);
     try @import("contrib/codelens/browser/codeLensCache.zig").registerSingleton(services);
+    try @import("common/services/languageFeatureDebounce.zig").registerSingleton(services);
     try @import("common/services/textResourceConfigurationService.zig").registerSingleton(services);
 }
 

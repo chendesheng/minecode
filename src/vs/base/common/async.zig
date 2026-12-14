@@ -442,3 +442,75 @@ test "ThrottledWorker: chunk then throttle" {
     try std.testing.expectEqual(@as(usize, 3), state.total);
     try std.testing.expectEqual(@as(usize, 2), state.chunks);
 }
+
+/// Zig adaptation of createCancelablePromise. The window scheduler runs the
+/// provider fiber and delivers the result while its request arena is alive.
+/// Cancellation joins the producer before the consumer or its model detaches.
+pub fn CancelablePromise(comptime Owner: type, comptime Args: type, comptime Result: type) type {
+    return struct {
+        const Self = @This();
+        const cancellation = @import("cancellation.zig");
+        const dispatch = @import("windowDispatch.zig");
+        const Compute = *const fn (Args, std.mem.Allocator, cancellation.CancellationToken) anyerror!Result;
+        const Complete = *const fn (*Owner, Args, Result) anyerror!void;
+
+        pending: ?*Request = null,
+        const Request = struct {
+            parent: *Self,
+            owner: *Owner,
+            args: Args,
+            arena: std.heap.ArenaAllocator,
+            source: cancellation.CancellationTokenSource,
+            compute: Compute,
+            complete: Complete,
+            queue: *dispatch.Queue,
+            task: dispatch.Task,
+            future: std.Io.Future(anyerror!Result),
+            fn run(r: *Request) anyerror!Result {
+                defer r.task.post();
+                const token = try r.source.token();
+                try token.throwIfCancellationRequested();
+                return r.compute(r.args, r.arena.allocator(), token);
+            }
+            fn ready(ctx: *anyopaque, _: i64, _: bool) bool {
+                const r: *Request = @ptrCast(@alignCast(ctx));
+                r.parent.pending = null;
+                defer r.dispose();
+                const result = r.future.await(r.queue.io) catch return false;
+                r.complete(r.owner, r.args, result) catch return false;
+                return true;
+            }
+            fn dispose(r: *Request) void {
+                const allocator = r.source.getAllocator();
+                r.task.schedule(null);
+                r.source.deinit();
+                r.arena.deinit();
+                allocator.destroy(r);
+            }
+        };
+
+        pub fn start(self: *Self, a: std.mem.Allocator, window: ?*dispatch.Queue, owner: *Owner, args: Args, compute: Compute, complete: Complete) !void {
+            self.cancel();
+            if (window == null or window.?.scheduler == null) {
+                var arena = std.heap.ArenaAllocator.init(a);
+                defer arena.deinit();
+                return complete(owner, args, try compute(args, arena.allocator(), .None));
+            }
+            const queue = window.?;
+            const r = try a.create(Request);
+            errdefer a.destroy(r);
+            r.* = .{ .parent = self, .owner = owner, .args = args, .arena = .init(a), .source = try .init(a), .compute = compute, .complete = complete, .queue = queue, .task = .{ .queue = queue, .context = r, .run = Request.ready, .progress = true }, .future = undefined };
+            errdefer r.source.deinit();
+            r.future = try queue.io.concurrent(Request.run, .{r});
+            self.pending = r;
+        }
+        pub fn cancel(self: *Self) void {
+            const r = self.pending orelse return;
+            self.pending = null;
+            r.task.detach();
+            r.source.cancel();
+            _ = r.future.cancel(r.queue.io) catch {};
+            r.dispose();
+        }
+    };
+}
