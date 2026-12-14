@@ -9087,6 +9087,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const workbench = window.workbench;
             workbench.setDeclarativeExtensions(&catalog);
+            // This headless window has no terminal restore timer. Language
+            // status is registered at AfterRestored and runs on window idle.
+            try workbench.lifecycle.setPhase(.Restored);
             if (workspace_activation) {
                 try directory.writeFile(io, .{ .sub_path = "build.zig", .data = "const std = @import(\"std\");\npub fn build(b: *std.Build) void { _ = b; }\n" });
                 try workbench.setWorkspaceFolders(&.{root});
