@@ -20,6 +20,19 @@ pub const InputResultHandler = *const fn (*anyopaque, ?[]const u8) anyerror!void
 
 pub const ValueSelection = struct { start: usize, end: usize };
 
+/// Port of `IKeyMods` and its helpers from `quickInput.ts`.
+pub const KeyMods = struct {
+    ctrl_cmd: bool,
+    alt: bool,
+    shift: bool,
+};
+
+pub const no_key_mods = KeyMods{ .ctrl_cmd = false, .alt = false, .shift = false };
+
+pub fn isKeyModified(key_mods: KeyMods) bool {
+    return key_mods.ctrl_cmd or key_mods.alt or key_mods.shift;
+}
+
 /// A session models upstream IQuickInput's visible controller. The owner
 /// retains borrowed item and string storage until hide or replacement.
 /// Port of `IQuickInputButton`. `always_visible` is upstream `alwaysVisible`:

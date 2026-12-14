@@ -172,6 +172,18 @@ test "quickinput: itemActivation none leaves no active item after setting items"
     try std.testing.expectEqual(quick_input.ItemActivation.first, picker.item_activation);
 }
 
+test "quickinput: isKeyModified returns false when no modifiers are pressed" {
+    try std.testing.expect(!quick_input.isKeyModified(quick_input.no_key_mods));
+    try std.testing.expect(!quick_input.isKeyModified(.{ .ctrl_cmd = false, .alt = false, .shift = false }));
+}
+
+test "quickinput: isKeyModified returns true when any modifier is pressed" {
+    try std.testing.expect(quick_input.isKeyModified(.{ .ctrl_cmd = true, .alt = false, .shift = false }));
+    try std.testing.expect(quick_input.isKeyModified(.{ .ctrl_cmd = false, .alt = true, .shift = false }));
+    try std.testing.expect(quick_input.isKeyModified(.{ .ctrl_cmd = false, .alt = false, .shift = true }));
+    try std.testing.expect(quick_input.isKeyModified(.{ .ctrl_cmd = true, .alt = true, .shift = true }));
+}
+
 test "quickinput: input service resolves the typed value on accept" {
     const QuickInputService = @import("../../browser/quickInputService.zig").QuickInputService;
     const State = struct {
