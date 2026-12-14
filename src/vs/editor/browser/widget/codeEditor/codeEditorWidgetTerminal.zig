@@ -365,6 +365,11 @@ pub const Editor = struct {
     wrapping_indent: WrappingIndent = .Same,
     word_wrap_indicator: bool = false,
     is_simple_widget: bool = false,
+    unicode_options: @import("../../../common/services/unicodeTextModelHighlighter.zig").UnicodeHighlighterOptions = terminal_editor_config.default_unicode_options,
+    unicode_storage: ?std.heap.ArenaAllocator = null,
+    mark_header_regex: ?[]const u8 = null,
+    placeholder: ?[]const u8 = null,
+    read_only_message: ?[]const u8 = null,
     in_diff_editor: bool = false,
     embedded_parent: ?*Editor = null,
     is_word_wrap_minified: bool = false,
@@ -1776,6 +1781,10 @@ pub const Editor = struct {
         self.on_did_change_model_content.deinit();
         self.on_did_change_view_focus.deinit();
         self.on_did_type.deinit();
+        if (self.unicode_storage) |arena| arena.deinit();
+        if (self.mark_header_regex) |text| self.allocator.free(text);
+        if (self.placeholder) |text| self.allocator.free(text);
+        if (self.read_only_message) |text| self.allocator.free(text);
         self.on_did_change_read_only.deinit();
         self.on_did_change_configuration.deinit();
         self.on_did_change_view_zones.deinit();
@@ -2415,6 +2424,21 @@ pub const Editor = struct {
         if (self.has_code_lens_provider == has_provider) return;
         self.has_code_lens_provider = has_provider;
         self.on_did_change_code_lens_provider.fire(has_provider) catch {};
+    }
+
+    pub fn updateOption(self: *Editor, comptime key: EditorOption, value: if (key == .placeholder or key == .readOnlyMessage) ?[]const u8 else @import("../../../common/config/editorOptions.zig").OptionValueType(key)) !void {
+        if (comptime key == .placeholder or key == .readOnlyMessage) {
+            const dest = if (key == .placeholder) &self.placeholder else &self.read_only_message;
+            const new = if (value) |text| try self.allocator.dupe(u8, text) else null;
+            if (dest.*) |old| self.allocator.free(old);
+            dest.* = new;
+        } else {
+            if (self.contribution_options.get(key) == value) return;
+            self.contribution_options.set(key, value);
+        }
+        var changed: terminal_editor_config.ChangeSet = @splat(false);
+        changed[@backingInt(key)] = true;
+        try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));
     }
 
     pub fn setReadOnly(self: *Editor, read_only: bool) void {
@@ -4373,7 +4397,43 @@ pub const Editor = struct {
         resource: ?[]const u8,
     ) !bool {
         var changed: terminal_editor_config.ChangeSet = @splat(false);
-        const options_changed = terminal_editor_config.applyContributionSettings(&self.contribution_options, reader, language_id, resource, &changed);
+        var options_changed = terminal_editor_config.applyContributionSettings(&self.contribution_options, reader, language_id, resource, &changed);
+        var next_unicode = std.heap.ArenaAllocator.init(self.allocator);
+        var adopted = false;
+        defer if (!adopted) next_unicode.deinit();
+        const unicode = try terminal_editor_config.readUnicode(next_unicode.allocator(), reader, language_id, resource);
+        const previous_unicode = self.unicode_storage;
+        if (!terminal_editor_config.sameUnicode(self.unicode_options, unicode)) {
+            self.unicode_options = unicode;
+            self.unicode_storage = next_unicode;
+            adopted = true;
+            changed[@backingInt(EditorOption.unicodeHighlighting)] = true;
+            options_changed = true;
+        }
+        defer if (adopted) {
+            if (previous_unicode) |arena| arena.deinit();
+        };
+        const mini = &self.contribution_options.minimap;
+        const mark = terminal_editor_config.readBool(reader, "editor.minimap.showMarkSectionHeaders", language_id, resource) orelse true;
+        const region = terminal_editor_config.readBool(reader, "editor.minimap.showRegionSectionHeaders", language_id, resource) orelse true;
+        const default_pattern = @as(@import("../../../common/config/editorOptions.zig").EditorMinimapOptions, .{}).mark_section_header_regex;
+        const pattern = validated: {
+            const configured = terminal_editor_config.readString(reader, "editor.minimap.markSectionHeaderRegex", language_id, resource) orelse break :validated default_pattern;
+            if (std.mem.eql(u8, configured, mini.mark_section_header_regex)) break :validated configured;
+            var compiled = @import("regexp").RegExp.init(configured, .{}) catch break :validated default_pattern;
+            compiled.deinit();
+            break :validated configured;
+        };
+        if (mark != mini.show_mark_section_headers or region != mini.show_region_section_headers or !std.mem.eql(u8, pattern, mini.mark_section_header_regex)) {
+            const owned = try self.allocator.dupe(u8, pattern);
+            if (self.mark_header_regex) |old| self.allocator.free(old);
+            self.mark_header_regex = owned;
+            mini.mark_section_header_regex = owned;
+            mini.show_region_section_headers = region;
+            mini.show_mark_section_headers = mark;
+            changed[@backingInt(EditorOption.minimap)] = true;
+            options_changed = true;
+        }
         const model_changed = terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource);
         if (model_changed or changed[@backingInt(EditorOption.autoIndent)]) self.refreshCursorOptions();
         if (options_changed) try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));

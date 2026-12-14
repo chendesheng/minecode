@@ -537,6 +537,44 @@ pub const editorOptionsRegistry = blk: {
     schemas[@backingInt(EditorOption.codeLens)] = &.{
         .{ .key = "editor.codeLens", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor shows CodeLens.", .scope = .LANGUAGE_OVERRIDABLE },
     };
+    schemas[@backingInt(EditorOption.dragAndDrop)] = &.{
+        .{ .key = "editor.dragAndDrop", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor allows moving selections via drag and drop.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.scrollOnMiddleClick)] = &.{
+        .{ .key = "editor.scrollOnMiddleClick", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor scrolls when clicking the middle mouse button.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.linkedEditing)] = &.{
+        .{ .key = "editor.linkedEditing", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor has linked editing enabled. Related symbols, such as HTML tags, are updated while editing.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renameOnType)] = &.{
+        .{ .key = "editor.renameOnType", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor auto renames on type. Deprecated, use editor.linkedEditing.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.colorDecorators)] = &.{
+        .{ .key = "editor.colorDecorators", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should render the inline color decorators and color picker.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.colorDecoratorsActivatedOn)] = &.{
+        .{ .key = "editor.colorDecoratorsActivatedOn", .value_type = "string", .default = .{ .string = "clickAndHover" }, .enum_values = &.{ .{ .string = "clickAndHover" }, .{ .string = "hover" }, .{ .string = "click" } }, .description = "Controls the condition for showing a color picker from a color decorator.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.defaultColorDecorators)] = &.{
+        .{ .key = "editor.defaultColorDecorators", .value_type = "string", .default = .{ .string = "auto" }, .enum_values = &.{ .{ .string = "auto" }, .{ .string = "always" }, .{ .string = "never" } }, .description = "Controls whether inline color decorators should be shown using the default document color provider.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.unicodeHighlighting)] = &.{
+        .{ .key = "editor.unicodeHighlight.nonBasicASCII", .restricted = true, .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .enum_values = &.{ .{ .bool = true }, .{ .bool = false }, .{ .string = "inUntrustedWorkspace" } }, .default = .{ .string = "inUntrustedWorkspace" }, .description = "Highlight all non-basic ASCII characters.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.invisibleCharacters", .restricted = true, .value_type = "boolean", .default = .{ .bool = true }, .description = "Highlight characters that are invisible or reserve space.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.ambiguousCharacters", .restricted = true, .value_type = "boolean", .default = .{ .bool = true }, .description = "Highlight characters that can be confused with more common characters.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.includeComments", .restricted = true, .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .enum_values = &.{ .{ .bool = true }, .{ .bool = false }, .{ .string = "inUntrustedWorkspace" } }, .default = .{ .string = "inUntrustedWorkspace" }, .description = "Include characters in comments when checking for Unicode highlights.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.includeStrings", .restricted = true, .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .enum_values = &.{ .{ .bool = true }, .{ .bool = false }, .{ .string = "inUntrustedWorkspace" } }, .default = .{ .bool = true }, .description = "Include characters in strings when checking for Unicode highlights.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.allowedCharacters", .restricted = true, .value_type = "object", .default_json = "{}", .description = "Characters that are exempt from highlighting.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.unicodeHighlight.allowedLocales", .restricted = true, .value_type = "object", .default_json = "{\"_os\":true,\"_vscode\":true}", .description = "Unicode characters common in these locales are exempt from highlighting.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.minimap)] = &.{
+        .{ .key = "editor.minimap.showRegionSectionHeaders", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether named regions are shown as section headers in the minimap.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.minimap.showMarkSectionHeaders", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether MARK comments are shown as section headers in the minimap.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.minimap.markSectionHeaderRegex", .value_type = "string", .default = .{ .string = @as(EditorMinimapOptions, .{}).mark_section_header_regex }, .description = "The regular expression for MARK comments must capture a named label and may capture a separator.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.unusualLineTerminators)] = &.{
+        .{ .key = "editor.unusualLineTerminators", .value_type = "string", .default = .{ .string = "prompt" }, .enum_values = &.{ .{ .string = "auto" }, .{ .string = "off" }, .{ .string = "prompt" } }, .description = "Remove unusual line terminators that might cause problems.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
     schemas[@backingInt(EditorOption.colorDecoratorsLimit)] = &.{
         .{ .key = "editor.colorDecoratorsLimit", .value_type = "integer", .default = .{ .integer = 500 }, .minimum = 1, .maximum = 1000000, .markdown_description = "Controls the max number of color decorators that can be rendered in an editor at once.", .scope = .LANGUAGE_OVERRIDABLE },
     };
@@ -773,8 +811,20 @@ pub const editorOptionsRegistry = blk: {
 ///
 /// Only the options consumed by the view stack are ported so far; asking for
 /// any other option is a compile error rather than a silent default.
+pub const UnusualLineTerminators = enum { auto, off, prompt };
+pub const DefaultColorDecorators = enum { auto, always, never };
+pub const ColorDecoratorsActivatedOn = enum { clickAndHover, hover, click };
+
 pub fn OptionValueType(comptime option: EditorOption) type {
     return switch (option) {
+        .dragAndDrop => bool,
+        .linkedEditing => bool,
+        .renameOnType => bool,
+        .colorDecorators => bool,
+        .colorDecoratorsLimit => usize,
+        .unusualLineTerminators => UnusualLineTerminators,
+        .defaultColorDecorators => DefaultColorDecorators,
+        .colorDecoratorsActivatedOn => ColorDecoratorsActivatedOn,
         .autoIndent => EditorAutoIndentStrategy,
         .selectionHighlightMaxLength => usize,
         .selectedTextMatchMode => SelectedTextMatchMode,

@@ -52,6 +52,14 @@ const supported_options = [_]EditorOption{
     .allowOverflow,
     .columnSelection,
     .codeLens,
+    .dragAndDrop,
+    .linkedEditing,
+    .renameOnType,
+    .colorDecorators,
+    .colorDecoratorsLimit,
+    .unusualLineTerminators,
+    .defaultColorDecorators,
+    .colorDecoratorsActivatedOn,
     .formatOnPaste,
     .autoIndent,
     .autoIndentOnPaste,
@@ -161,6 +169,14 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .allowOverflow => "allow_overflow",
         .columnSelection => "column_selection",
         .codeLens => "code_lens",
+        .dragAndDrop => "drag_and_drop",
+        .linkedEditing => "linked_editing",
+        .renameOnType => "rename_on_type",
+        .colorDecorators => "color_decorators",
+        .colorDecoratorsLimit => "color_decorators_limit",
+        .unusualLineTerminators => "unusual_line_terminators",
+        .defaultColorDecorators => "default_color_decorators",
+        .colorDecoratorsActivatedOn => "color_decorators_activated_on",
         .formatOnPaste => "format_on_paste",
         .autoIndent => "auto_indent",
         .autoIndentOnPaste => "auto_indent_on_paste",
@@ -287,6 +303,14 @@ pub const ComputedEditorOptions = struct {
     fixed_overflow_widgets: bool = false,
     glyph_margin: bool = true,
     code_lens: bool = true,
+    drag_and_drop: bool = true,
+    linked_editing: bool = false,
+    rename_on_type: bool = false,
+    color_decorators: bool = true,
+    color_decorators_limit: usize = 500,
+    unusual_line_terminators: editorOptions.UnusualLineTerminators = .prompt,
+    default_color_decorators: editorOptions.DefaultColorDecorators = .auto,
+    color_decorators_activated_on: editorOptions.ColorDecoratorsActivatedOn = .clickAndHover,
     format_on_paste: bool = false,
     auto_indent: editorOptions.EditorAutoIndentStrategy = .Full,
     auto_indent_on_paste: bool = false,
@@ -493,7 +517,15 @@ test "ComputedEditorOptions exposes the supported options" {
         _ = options.read(option);
         _ = view.get(option);
     }
-    try std.testing.expectEqual(@as(usize, 101), supported_options.len);
+    try std.testing.expectEqual(@as(usize, 109), supported_options.len);
+    try std.testing.expect(options.get(.colorDecorators));
+    try std.testing.expectEqual(@as(usize, 500), options.get(.colorDecoratorsLimit));
+    try std.testing.expectEqual(.auto, options.get(.defaultColorDecorators));
+    try std.testing.expectEqual(.clickAndHover, options.get(.colorDecoratorsActivatedOn));
+    try std.testing.expectEqual(.prompt, options.get(.unusualLineTerminators));
+    try std.testing.expect(options.get(.dragAndDrop));
+    try std.testing.expect(!options.get(.linkedEditing));
+    try std.testing.expect(!options.get(.renameOnType));
     try std.testing.expectEqual(.Full, options.get(.autoIndent));
     try std.testing.expect(!options.get(.formatOnPaste));
     try std.testing.expect(!options.get(.autoIndentOnPaste));

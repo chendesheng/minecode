@@ -50,7 +50,7 @@ pub const Reader = struct {
     ) ?*const Value,
 };
 
-fn readBool(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?bool {
+pub fn readBool(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?bool {
     const value = reader.get_value(reader.context, key, language_id, resource) orelse return null;
     return switch (value.*) {
         .bool => |inner| inner,
@@ -205,7 +205,7 @@ fn paddingValue(input: ?*const Value, default: f64) f64 {
     return @min(number, 1000);
 }
 
-fn readString(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?[]const u8 {
+pub fn readString(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?[]const u8 {
     const value = reader.get_value(reader.context, key, language_id, resource) orelse return null;
     return switch (value.*) {
         .string => |inner| inner,
@@ -309,12 +309,15 @@ pub fn applyContributionSettings(options: *ComputedEditorOptions, reader: Reader
     var any = false;
     const defaults = ComputedEditorOptions.init();
     inline for (.{
-        .formatOnType,                .formatOnPaste,               .autoIndent,            .autoIndentOnPaste,    .autoIndentOnPasteWithinString,
-        .definitionLinkOpensInPeek,   .contextmenu,                 .multiCursorModifier,   .occurrencesHighlight, .selectionHighlight,
-        .selectionHighlightMultiline, .selectionHighlightMaxLength, .selectedTextMatchMode,
+        .dragAndDrop,                 .linkedEditing,         .renameOnType, .colorDecorators,   .colorDecoratorsLimit,          .unusualLineTerminators,    .defaultColorDecorators, .colorDecoratorsActivatedOn, .columnSelection,      .scrollOnMiddleClick, .stopRenderingLineAfter,
+        .formatOnType,                .formatOnPaste,         .autoIndent,   .autoIndentOnPaste, .autoIndentOnPasteWithinString, .definitionLinkOpensInPeek, .contextmenu,            .multiCursorModifier,        .occurrencesHighlight, .selectionHighlight,  .selectionHighlightMultiline,
+        .selectionHighlightMaxLength, .selectedTextMatchMode,
     }) |id| {
         const key = "editor." ++ @tagName(id);
         const value = switch (id) {
+            .colorDecoratorsLimit => @as(usize, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 500, 1, 1000000))),
+            .stopRenderingLineAfter => @as(i32, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 10000, -1, 1073741823))),
+            .defaultColorDecorators, .colorDecoratorsActivatedOn, .unusualLineTerminators => std.meta.stringToEnum(@TypeOf(defaults.get(id)), readString(reader, key, language_id, resource) orelse "") orelse defaults.get(id),
             .autoIndent => autoIndent(readString(reader, key, language_id, resource) orelse "full"),
             .occurrencesHighlight => occurrencesHighlight(reader, language_id, resource),
             .selectionHighlightMaxLength => @as(usize, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 200, 0, 1073741823))),
@@ -1246,4 +1249,50 @@ test "terminalEditorConfiguration: renderValidationDecorations maps and filters"
     try std.testing.expect(!editorOptions.filterValidationDecorations(options.interface()));
     options.set(.readOnly, true);
     try std.testing.expect(editorOptions.filterValidationDecorations(options.interface()));
+}
+
+const UnicodeOptions = @import("../../common/services/unicodeTextModelHighlighter.zig").UnicodeHighlighterOptions;
+// The workbench currently reports trusted workspaces and an English UI.
+pub const default_unicode_options = UnicodeOptions{ .nonBasicASCII = false, .ambiguousCharacters = true, .invisibleCharacters = true, .includeComments = false, .includeStrings = true, .allowedLocales = &.{"en"} };
+pub fn readUnicode(a: std.mem.Allocator, reader: Reader, language: ?[]const u8, resource: ?[]const u8) !UnicodeOptions {
+    var result = default_unicode_options;
+    inline for (.{ "nonBasicASCII", "ambiguousCharacters", "invisibleCharacters", "includeComments", "includeStrings" }) |name| {
+        const key = "editor.unicodeHighlight." ++ name;
+        if (readBool(reader, key, language, resource)) |v| {
+            @field(result, name) = v;
+        } else if (readString(reader, key, language, resource)) |v| {
+            // The native workspace trust service currently trusts every workspace.
+            if (std.mem.eql(u8, v, "inUntrustedWorkspace")) @field(result, name) = false;
+        }
+    }
+    if (reader.get_value(reader.context, "editor.unicodeHighlight.allowedCharacters", language, resource)) |value| if (value.* == .object) {
+        var points: std.ArrayList(u32) = .empty;
+        var it = value.object.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* != .bool or !entry.value_ptr.bool) continue;
+            const key = entry.key_ptr.*;
+            if (key.len == 0) continue;
+            const len = std.unicode.utf8ByteSequenceLength(key[0]) catch continue;
+            if (len > key.len) continue;
+            try points.append(a, std.unicode.utf8Decode(key[0..len]) catch continue);
+        }
+        result.allowedCodePoints = points.items;
+    };
+    if (reader.get_value(reader.context, "editor.unicodeHighlight.allowedLocales", language, resource)) |value| if (value.* == .object) {
+        var locales: std.ArrayList([]const u8) = .empty;
+        var it = value.object.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* != .bool or !entry.value_ptr.bool) continue;
+            const name = entry.key_ptr.*;
+            try locales.append(a, if (std.mem.eql(u8, name, "_os") or std.mem.eql(u8, name, "_vscode")) "en" else try a.dupe(u8, name));
+        }
+        result.allowedLocales = locales.items;
+    };
+    return result;
+}
+pub fn sameUnicode(a: UnicodeOptions, b: UnicodeOptions) bool {
+    inline for (.{ "nonBasicASCII", "ambiguousCharacters", "invisibleCharacters", "includeComments", "includeStrings" }) |name| if (@field(a, name) != @field(b, name)) return false;
+    if (!std.mem.eql(u32, a.allowedCodePoints, b.allowedCodePoints) or a.allowedLocales.len != b.allowedLocales.len) return false;
+    for (a.allowedLocales, b.allowedLocales) |left, right| if (!std.mem.eql(u8, left, right)) return false;
+    return true;
 }
