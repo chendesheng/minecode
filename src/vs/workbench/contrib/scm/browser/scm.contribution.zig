@@ -127,6 +127,33 @@ pub const SCMContribution = struct {
         return api;
     }
 
+    pub const ActivityDependencies = struct {
+        scm_owner: *SCMContribution,
+        activity_service: *ActivityService,
+        statusbar_service: *@import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarService,
+        configuration: *const ?*ConfigurationService,
+    };
+    pub fn createActiveRepositoryController(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *ActivityDependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const owner = args.scm_owner;
+        const events = try owner.ensureResourceEvents();
+        const controller = try SCMActiveRepositoryController.create(owner.allocator, (try accessor.get(scm.scm_service_id)).*, (try accessor.get(scm.scm_view_service_id)).*, events, args.activity_service, args.statusbar_service, args.configuration.*, (try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*);
+        owner.activity = controller;
+        return .from(SCMContribution, owner, disposeActiveRepositoryController);
+    }
+
+    fn disposeActiveRepositoryController(self: *SCMContribution) void {
+        if (self.activity) |controller| controller.destroy();
+        self.activity = null;
+    }
+
+    fn ensureResourceEvents(self: *SCMContribution) !*@import("../../../../base/common/event.zig").Emitter(void) {
+        if (self.resource_events) |events| return events;
+        const events = try self.allocator.create(@import("../../../../base/common/event.zig").Emitter(void));
+        events.* = .init(self.allocator);
+        self.resource_events = events;
+        return events;
+    }
+
     pub const Options = struct {
         text_model_service: @import("../../../../editor/common/services/resolverService.zig").ITextModelService,
         activity_service: *ActivityService,
@@ -174,10 +201,7 @@ pub const SCMContribution = struct {
         self.storage = try Storage.init(allocator);
         _ = try self.ensureQuickDiffServices(options.window, options.text_model_service, null);
         const models = self.quick_diff_model_service.?;
-        const resource_events = try allocator.create(@import("../../../../base/common/event.zig").Emitter(void));
-        resource_events.* = .init(allocator);
-        self.resource_events = resource_events;
-        self.activity = try SCMActiveRepositoryController.create(allocator, api.*, scm_views.*, resource_events, options.activity_service, options.statusbar_service, options.configuration, options.context_keys);
+        const resource_events = try self.ensureResourceEvents();
         try models.setRepositoryResources(resource_events);
 
         const view = try allocator.create(scm_view.SCMViewPane);
@@ -340,9 +364,8 @@ pub const SCMContribution = struct {
             descriptors.setViewAvailable("changes", false);
             descriptors.setViewAvailable("graph", false);
         }
-        self.detachConfiguration();
+        if (self.configuration_listener) |listener| self.configuration_service.?.unlistenConfigurationChange(listener);
         if (self.active_autorun) |reaction| reaction.destroy();
-        if (self.activity) |activity| activity.destroy();
         if (self.history) |view| {
             view.deinit();
             allocator.destroy(view);
@@ -354,10 +377,8 @@ pub const SCMContribution = struct {
         if (self.quick_diff_model_service) |models| models.setRepositoryResources(null) catch {};
         for (self.provider_bindings.items) |binding| binding.dispose(allocator);
         self.provider_bindings.deinit(allocator);
-        if (self.resource_events) |events| {
-            events.deinit();
-            allocator.destroy(events);
-        }
+        const resource_events = self.resource_events;
+        const activity = self.activity;
         if (self.storage) |storage| storage.deinit();
         const service = self.service;
         const api = self.service_api;
@@ -368,6 +389,8 @@ pub const SCMContribution = struct {
         const models = self.quick_diff_model_service;
         const models_api = self.quick_diff_model_api;
         self.* = init(allocator);
+        self.resource_events = resource_events;
+        self.activity = activity;
         self.service = service;
         self.service_api = api;
         self.view_service = view_service;
@@ -380,6 +403,11 @@ pub const SCMContribution = struct {
 
     pub fn deinit(self: *SCMContribution) void {
         self.detachProvider();
+        if (self.resource_events) |events| {
+            events.deinit();
+            self.allocator.destroy(events);
+            self.resource_events = null;
+        }
         if (self.view_service_api) |api| self.allocator.destroy(api);
         if (self.view_service) |service| service.destroy();
         self.view_service_api = null;

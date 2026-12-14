@@ -390,6 +390,12 @@ const ScmResolvedHistorySource = struct {
 /// Port of ScmMultiDiffSourceResolverContribution: registrations have
 /// workbench lifetime, independent of the currently active SCM repository.
 pub const ScmMultiDiffSourceResolverContribution = struct {
+    pub const ID = "workbench.contrib.scmMultiDiffSourceResolver";
+    pub const Dependencies = struct { allocator: Allocator, activities: *activity.ActivityService };
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = try create(args.allocator, (try accessor.get(scm.scm_service_id)).*, args.activities, (try accessor.get(source.multi_diff_source_resolver_service_id)).*);
+        return .from(ScmMultiDiffSourceResolverContribution, self, dispose);
+    }
     allocator: Allocator,
     group: ScmMultiDiffSourceResolver,
     history: ScmHistoryItemResolver,

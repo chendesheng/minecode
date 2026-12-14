@@ -422,7 +422,6 @@ pub const TerminalWorkbench = struct {
     media_status: ?*MediaPreviewStatus = null,
     multi_diff_sources: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").MultiDiffSourceResolverService,
     multi_diff_sources_api: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").IMultiDiffSourceResolverService,
-    scm_multi_diff_resolvers: *@import("../vs/workbench/contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmMultiDiffSourceResolverContribution,
     activity_service: ActivityService,
     editor_status: ?*EditorStatus = null,
     status_hint_accessor: ?EntryAccessor = null,
@@ -1522,6 +1521,8 @@ pub const TerminalWorkbench = struct {
             .quick_diff = &self.quick_diff,
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .tasks = .{ .allocator = allocator, .service = self.task_service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
+            .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
+            .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
@@ -1981,15 +1982,13 @@ pub const TerminalWorkbench = struct {
         try self.statusbar.main_part.base.register(layout_service);
         self.activity_service = ActivityService.init(self.allocator);
         errdefer self.activity_service.deinit();
-        const scm_api = try self.scm.ensureService();
+        _ = try self.scm.ensureService();
         errdefer self.scm.deinit();
         _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, self.notification_storage);
         const sources = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig");
         self.multi_diff_sources = sources.MultiDiffSourceResolverService.init(self.allocator);
         errdefer self.multi_diff_sources.deinit();
         self.multi_diff_sources_api = self.multi_diff_sources.interface();
-        self.scm_multi_diff_resolvers = try @import("../vs/workbench/contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmMultiDiffSourceResolverContribution.create(self.allocator, scm_api.*, &self.activity_service, self.multi_diff_sources_api);
-        errdefer self.scm_multi_diff_resolvers.dispose();
 
         try self.layout.setSize(.sidebar, 28);
 
@@ -2175,7 +2174,6 @@ pub const TerminalWorkbench = struct {
             self.allocator.free(panes);
             self.explorer_panes = null;
         }
-        self.scm_multi_diff_resolvers.dispose();
         self.multi_diff_sources.deinit();
         self.scm.deinit();
         self.activity_service.deinit();

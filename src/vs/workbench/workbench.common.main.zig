@@ -22,19 +22,25 @@ const TaskStatus = @import("contrib/tasks/browser/task.contribution.zig").TaskSt
 const RunAutomaticTasks = @import("contrib/tasks/browser/runAutomaticTasks.zig").RunAutomaticTasks;
 const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
 const BulkPreview = @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").BulkEditPreviewContribution;
+const SCMContribution = @import("contrib/scm/browser/scm.contribution.zig").SCMContribution;
+const ScmResolver = @import("contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmMultiDiffSourceResolverContribution;
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
     tasks: TaskStatus.Dependencies,
+    scm_resolver: ScmResolver.Dependencies,
+    scm_activity: SCMContribution.ActivityDependencies,
 };
 
 pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
+    try registry.registerWorkbenchContribution2(ScmResolver.ID, ScmResolver.createContribution, bindings.scm_resolver, .{ .phase = .block_startup });
     try registry.registerWorkbenchContribution2(TrustHandler.ID, TrustHandler.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(BulkPreview.ID, BulkPreview.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
+    try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.tasks.service, .{ .phase = .eventually });
 }
 
