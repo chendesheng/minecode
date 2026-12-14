@@ -71,6 +71,7 @@ pub const EditOperationResult = struct {
     commands: []const ?ReplaceCommand,
     shouldPushStackElementBefore: bool,
     shouldPushStackElementAfter: bool,
+    followUp: ?@import("cursor/cursorTypeEditOperations.zig").AutoClosingOpenCharTypeOperation.FollowUp = null,
 
     pub fn deinit(self: *EditOperationResult, allocator: Allocator) void {
         for (self.commands) |*command| {
@@ -116,6 +117,8 @@ pub const CursorConfiguration = struct {
     languageConfigurationService: ?ILanguageConfigurationService = null,
 
     autoClosingBrackets: EditorAutoClosingStrategy = .languageDefined,
+    autoClosingComments: EditorAutoClosingStrategy = .languageDefined,
+    blockCommentStartToken: ?[]const u8 = null,
     autoClosingQuotes: EditorAutoClosingStrategy = .languageDefined,
     autoClosingDelete: EditorAutoClosingEditStrategy = .auto,
     autoClosingOvertype: EditorAutoClosingEditStrategy = .auto,

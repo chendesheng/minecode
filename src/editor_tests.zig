@@ -311,6 +311,7 @@ comptime {
     _ = @import("./vs/editor/contrib/anchorSelect/browser/anchorSelect.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/test/browser/controller/cursor.test.zig");
     _ = @import("./vs/editor/test/browser/widget/codeEditorWidget.test.zig");
     _ = @import("./vs/editor/test/browser/widget/diffEditorWidget.test.zig").Tests(@import("./vs/editor/standalone/browser/terminalEditorView.zig").View);
     _ = @import("./vs/editor/test/browser/widget/compressedVirtualizedScrollLayout.test.zig");

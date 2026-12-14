@@ -1,7 +1,7 @@
 // Port of the auto-closing-pair typing logic from
-// `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`.
+// `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`. Columns and
+// language configuration strings use UTF-8 byte offsets in this port.
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
@@ -10,12 +10,8 @@ const cursor_common = @import("../cursorCommon.zig");
 const CursorConfiguration = cursor_common.CursorConfiguration;
 const isQuote = cursor_common.isQuote;
 
-const editor_common = @import("../editorCommon.zig");
-const ICursorStateComputerData = editor_common.ICursorStateComputerData;
-const IEditOperationBuilder = editor_common.IEditOperationBuilder;
-const ICommand = editor_common.ICommand;
-const commandOf = editor_common.commandOf;
-
+const ConditionalPair = @import("../languages/languageConfiguration.zig").StandardAutoClosingPairConditional;
+const createScopedLineTokens = @import("../languages/supports.zig").createScopedLineTokens;
 const TextModel = @import("../model/textModel.zig").TextModel;
 
 pub const AutoClosingPair = struct {
@@ -51,13 +47,47 @@ fn isWordCharacter(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
-fn pairIsOK(config: *const CursorConfiguration, pair: AutoClosingPair, token_type: @import("../encodedTokenAttributes.zig").StandardTokenType) bool {
-    for (config.auto_closing_pairs) |candidate| {
-        if (std.mem.eql(u8, candidate.open, pair.open) and std.mem.eql(u8, candidate.close, pair.close)) {
-            return candidate.isOK(token_type);
+// In _findAutoClosingPairOpen the prefix of the longest candidate must
+// already be in the model immediately before every cursor.
+fn findAutoClosingPairOpen(
+    config: *const CursorConfiguration,
+    model: *TextModel,
+    selections: []const Selection,
+    ch: []const u8,
+    already_typed: bool,
+) !?*const ConditionalPair {
+    var best: ?*const ConditionalPair = null;
+    candidates: for (config.auto_closing_pairs) |*candidate| {
+        if (best) |match| if (candidate.open.len <= match.open.len) continue;
+        if (!std.mem.endsWith(u8, candidate.open, ch)) continue;
+        const prefix = candidate.open[0 .. candidate.open.len - ch.len];
+        if (prefix.len > 0) {
+            for (selections) |selection| {
+                const position = selection.getPosition();
+                const column = if (already_typed) position.column - ch.len else position.column;
+                if (column <= prefix.len) continue :candidates;
+                const text = try model.getValueInRange(Range.init(position.lineNumber, column - prefix.len, position.lineNumber, column), null);
+                defer text.deinit();
+                if (!std.mem.eql(u8, text.items, prefix)) continue :candidates;
+            }
         }
+        best = candidate;
     }
-    return true;
+    return best;
+}
+
+// If '(' has already inserted ')', completing '(*' only needs the '*'
+// from '*)'. Prefer the longest contained opening sequence.
+fn findContainedAutoClosingPair(config: *const CursorConfiguration, pair: *const ConditionalPair) ?*const ConditionalPair {
+    if (pair.open.len <= 1) return null;
+    var best: ?*const ConditionalPair = null;
+    for (config.auto_closing_pairs) |*candidate| {
+        if (candidate.open.len >= pair.open.len) continue;
+        if (best) |match| if (candidate.open.len <= match.open.len) continue;
+        if (std.mem.indexOf(u8, pair.open, candidate.open) != null and
+            std.mem.endsWith(u8, pair.close, candidate.close)) best = candidate;
+    }
+    return best;
 }
 
 /// Finds the pair to auto-close for a typed character. Returns null when any
@@ -70,27 +100,19 @@ pub fn findAutoClosingPair(
     ch_is_already_typed: bool,
 ) !?AutoClosingPair {
     if (selections.len == 0 or ch.len == 0) return null;
+    if ((std.unicode.utf8ByteSequenceLength(ch[0]) catch return null) != ch.len) return null;
     for (selections) |selection| {
-        if (!selection.isEmpty()) return null;
+        if (!selection.isEmpty() or (ch_is_already_typed and selection.positionColumn <= ch.len)) return null;
     }
 
-    var best: ?AutoClosingPair = null;
-    for (config.auto_closing_pairs) |pair| {
-        if (pair.open.len < ch.len) continue;
-        if (!std.mem.endsWith(u8, pair.open, ch)) continue;
-        if (best == null or pair.open.len > best.?.open.len) {
-            best = .{ .open = pair.open, .close = pair.close };
-        }
-    }
-    const pair = best orelse return null;
-
+    const pair = try findAutoClosingPairOpen(config, model, selections, ch, ch_is_already_typed) orelse return null;
     const quote = isQuote(ch[0]);
-    const strategy = if (quote) config.autoClosingQuotes else config.autoClosingBrackets;
+    const comment = if (config.blockCommentStartToken) |start| !quote and std.mem.indexOf(u8, pair.open, start) != null else false;
+    const strategy = if (quote) config.autoClosingQuotes else if (comment) config.autoClosingComments else config.autoClosingBrackets;
     if (strategy == .never) return null;
-    // This port currently handles single-character pairs (the TUI's default
-    // bracket set). Multi-character opening pairs need the typed-prefix
-    // follow-up path from upstream.
-    if (pair.open.len != 1 or pair.close.len != 1) return null;
+
+    const contained = findContainedAutoClosingPair(config, pair);
+    var contained_close = if (contained) |inner| inner.close else "";
 
     for (selections) |selection| {
         const position = selection.getPosition();
@@ -98,18 +120,19 @@ pub fn findAutoClosingPair(
         const line = try model.getLineContent(position.lineNumber);
         defer line.deinit();
         const before = lineBefore(line.items, before_column);
-        const after = lineAfter(line.items, before_column + (if (ch_is_already_typed) ch.len else 0));
+        const after = lineAfter(line.items, position.column);
+        if (!std.mem.startsWith(u8, after, contained_close)) contained_close = "";
 
-        if (after.len > 0 and strategy != .always) {
+        if (after.len > 0 and strategy != .always and !isBeforeClosingBrace(config, after)) {
             const next = after[0];
             if (strategy == .beforeWhitespace) {
                 if (next != ' ' and next != '\t' and next != '\n') return null;
-            } else if (!isBeforeClosingBrace(config, after) and !shouldAutoCloseBefore(config, next, quote)) {
+            } else if (!shouldAutoCloseBefore(config, next, quote)) {
                 return null;
             }
         }
 
-        if (!quote and strategy != .always and !ch_is_already_typed) {
+        if (!quote and !comment and strategy != .always and !ch_is_already_typed) {
             if (model.hasUnmatchedClosingBracketAfter(Position.init(position.lineNumber, before_column), pair.open)) {
                 return null;
             }
@@ -119,53 +142,20 @@ pub fn findAutoClosingPair(
             if (isWordCharacter(before[before.len - 1])) return null;
         }
 
+        if (!model.isCheapToTokenize(position.lineNumber)) return null;
         model.forceTokenization(position.lineNumber);
-        const token_type = try model.getTokenTypeIfInsertingCharacter(position.lineNumber, before_column, ch);
-        if (!pairIsOK(config, pair, token_type)) return null;
+        var tokens = try model.tokenization().getLineTokens(position.lineNumber);
+        defer tokens.deinit();
+        const scoped = createScopedLineTokens(&tokens, before_column - 1);
+        if (!pair.shouldAutoClose(scoped, before_column - scoped.firstCharOffset)) return null;
+        if (pair.findNeutralCharacter()) |neutral| {
+            const token_type = try model.getTokenTypeIfInsertingCharacter(position.lineNumber, before_column, neutral);
+            if (!pair.isOK(token_type)) return null;
+        }
     }
 
-    return pair;
+    return .{ .open = pair.open, .close = pair.close[0 .. pair.close.len - contained_close.len] };
 }
-
-/// Replaces the selection with `open + close` and places the cursor between
-/// the pair. This is upstream's `TypeWithAutoClosingCommand`.
-pub const TypeWithAutoClosingCommand = struct {
-    allocator: Allocator,
-    selection: Selection,
-    open: []const u8,
-    close: []const u8,
-    insert_open: bool,
-
-    pub fn init(allocator: Allocator, selection: Selection, open: []const u8, close: []const u8, insert_open: bool) TypeWithAutoClosingCommand {
-        return .{ .allocator = allocator, .selection = selection, .open = open, .close = close, .insert_open = insert_open };
-    }
-
-    /// Type-erased command interface used by the command runner.
-    pub fn interface(self: *TypeWithAutoClosingCommand) ICommand {
-        return commandOf(TypeWithAutoClosingCommand).of(self);
-    }
-
-    pub fn getEditOperations(self: *TypeWithAutoClosingCommand, model: *TextModel, builder: IEditOperationBuilder) !void {
-        _ = model;
-        var text: std.ArrayList(u8) = .empty;
-        defer text.deinit(self.allocator);
-        if (self.insert_open) try text.appendSlice(self.allocator, self.open);
-        try text.appendSlice(self.allocator, self.close);
-        try builder.addTrackedEditOperation(
-            Range.init(self.selection.startLineNumber, self.selection.startColumn, self.selection.endLineNumber, self.selection.endColumn),
-            text.items,
-            false,
-        );
-    }
-
-    pub fn computeCursorState(self: *TypeWithAutoClosingCommand, model: *TextModel, helper: ICursorStateComputerData) !Selection {
-        _ = model;
-        const inverse = helper.getInverseEditOperations();
-        const range = inverse[0].range;
-        const column = range.endColumn -| self.close.len;
-        return Selection.init(range.endLineNumber, column, range.endLineNumber, column);
-    }
-};
 
 /// Returns true when typing `ch` should overtype an existing closing
 /// character instead of inserting a duplicate.
@@ -212,8 +202,4 @@ pub fn autoClosingDeleteRange(
         }
     }
     return null;
-}
-
-comptime {
-    _ = commandOf(TypeWithAutoClosingCommand).of;
 }

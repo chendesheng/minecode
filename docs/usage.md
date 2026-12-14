@@ -259,6 +259,12 @@ For example, from this checkout run
 
 ## Editor and appearance commands
 
+In JavaScript and TypeScript, typing `{` after `function test() ` inserts
+`}` and leaves the cursor inside the braces. In a template string, typing
+`{` after `$` completes `${}`. Undo immediately after that completion removes
+the inserted `}` and leaves `${` in place. Both use the built-in language
+configuration and work without a language server.
+
 Open the Command Palette to run Undo, Redo, Select All, Format Document,
 Delete Line, Insert Line Above/Below, Add/Remove Line Comment, Detect
 Indentation from Content, Fold Level 1–7, Go to Parent Fold, Add Cursors to

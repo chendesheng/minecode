@@ -756,6 +756,17 @@ for the contributions currently connected to the editor. The markdown language
 therefore gets its upstream `<!-- -->` comment rule, bracket pairs, auto-closing
 pairs and off-side folding even when the built-in grammar was already bundled.
 
+The editor's `AutoClosingOpenCharTypeOperation` matches the longest configured
+opener whose prefix is present at every cursor. JavaScript's `${` therefore
+matches only after `$`, leaving `{` available for ordinary blocks. A closing
+suffix already supplied by a contained pair is reused. For multi-character
+openers, the cursor applies the typed character and any indentation change,
+pushes an undo stop, then checks the model version, selections and typed text
+before inserting the close. This follows `cursorTypeEditOperations.ts` and
+`cursor.ts` using UTF-8 byte columns and a Zig value for the follow-up edit.
+The terminal does not deliver browser IME composition events. The language
+configuration loader does not yet expose per-pair `beforeText` expressions.
+
 Minecode discovers repository extensions in `.minecode/extensions/` under
 each startup workspace folder. The workspace convention replaces upstream's
 explicit installation of workspace extension locations. The declarative

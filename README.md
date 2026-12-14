@@ -68,6 +68,9 @@ to change that threshold.
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. Close the editor or press `Alt+Q` to quit.
 
+JavaScript and TypeScript [auto-close braces](docs/usage.md#editor-and-appearance-commands)
+in code blocks and template strings without a language server.
+
 In [Vim mode](docs/vim.md), use `v`, `V` or `Ctrl-V` to select characters,
 lines or a rectangle. Use `gv` to restore the previous selection and `gn`
 or `gN` to select a search match.

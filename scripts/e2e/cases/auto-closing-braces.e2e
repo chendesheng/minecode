@@ -1,0 +1,19 @@
+# JavaScript defines both "${" and "{" as openers for "}".
+file test.js "function test() \nconst message = `$`"
+launch test.js
+expect screen(.status) "JavaScript"
+
+type End "{"
+expect-all
+    expect screen(.editor) "function test() {}"
+    expect screen(.editor, on-row="function test()", text="}") has-cursor
+end
+
+# Complete the longer opener without inserting the dollar sign twice.
+type Down End Left "{"
+expect-all
+    expect screen(.editor) "const message = `${}`"
+    expect screen(.editor, on-row="const message", text="}") has-cursor
+end
+type "1" Ctrl+S
+expect file("test.js") equals "function test() {}\nconst message = `${1}`"

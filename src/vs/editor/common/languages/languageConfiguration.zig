@@ -203,8 +203,6 @@ pub const StandardAutoClosingPairConditional = struct {
     _inString: bool,
     _inComment: bool,
     _inRegEx: bool,
-    neutralCharacter: ?[]const u8,
-    neutralCharacterSearched: bool,
 
     pub fn init(source: IAutoClosingPairConditional) StandardAutoClosingPairConditional {
         // initially allowed in all tokens
@@ -214,8 +212,6 @@ pub const StandardAutoClosingPairConditional = struct {
             ._inString = true,
             ._inComment = true,
             ._inRegEx = true,
-            .neutralCharacter = null,
-            .neutralCharacterSearched = false,
         };
 
         if (source.notIn) |not_in| {
@@ -241,42 +237,20 @@ pub const StandardAutoClosingPairConditional = struct {
         }
     }
 
-    // pub fn shouldAutoClose(self: *StandardAutoClosingPairConditional, context: ScopedLineTokens, column: usize) bool {
-    //     // Always complete on empty line
-    //     if (context.getTokenCount() == 0) {
-    //         return true;
-    //     }
-
-    //     const tokenIndex = context.findTokenIndexAtOffset(column - 2);
-    //     const standardTokenType = context.getStandardTokenType(tokenIndex);
-    //     return self.isOK(standardTokenType);
-    // }
-
-    fn _findNeutralCharacterInRange(self: *StandardAutoClosingPairConditional, fromCharCode: u8, toCharCode: u8) ?[]const u8 {
-        for (fromCharCode..toCharCode) |charCode| {
-            const character = std.fmt.asBytes(charCode);
-            if (std.mem.indexOf(u8, self.open, character) != null and std.mem.indexOf(u8, self.close, character) != null) {
-                return character;
-            }
-        }
-        return null;
+    pub fn shouldAutoClose(self: *const StandardAutoClosingPairConditional, context: @import("supports.zig").ScopedLineTokens, column: usize) bool {
+        if (context.getTokenCount() == 0) return true;
+        const token_index = context.findTokenIndexAtOffset(column -| 2);
+        return self.isOK(context.getStandardTokenType(token_index));
     }
 
-    // Find a character in the range [0-9a-zA-Z] that does not appear in the open or close
-    pub fn findNeutralCharacter(self: *StandardAutoClosingPairConditional) ?[]const u8 {
-        if (!self._neutralCharacterSearched) {
-            self._neutralCharacterSearched = true;
-            if (!self._neutralCharacter) {
-                self._neutralCharacter = self._findNeutralCharacterInRange('0', '9');
-            }
-            if (!self._neutralCharacter) {
-                self._neutralCharacter = self._findNeutralCharacterInRange('a', 'z');
-            }
-            if (!self._neutralCharacter) {
-                self._neutralCharacter = self._findNeutralCharacterInRange('A', 'Z');
-            }
+    // Probe with a character that cannot itself open or close this pair.
+    pub fn findNeutralCharacter(self: *const StandardAutoClosingPairConditional) ?[]const u8 {
+        const candidates = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        for (candidates, 0..) |ch, i| {
+            if (std.mem.indexOfScalar(u8, self.open, ch) == null and
+                std.mem.indexOfScalar(u8, self.close, ch) == null) return candidates[i..][0..1];
         }
-        return self._neutralCharacter;
+        return null;
     }
 };
 

@@ -15,7 +15,7 @@ const Position = @import("../core/position.zig").Position;
 const language_configuration = @import("./languageConfiguration.zig");
 const IndentAction = language_configuration.IndentAction;
 const EnterAction = language_configuration.EnterAction;
-const StandardAutoClosingPairConditional = language_configuration.StandardAutoClosingPairConditional;
+const CursorConfiguration = @import("../cursorCommon.zig").CursorConfiguration;
 
 const editor_options = @import("../config/editorOptions.zig");
 const EditorAutoIndentStrategy = editor_options.EditorAutoIndentStrategy;
@@ -466,19 +466,12 @@ pub fn getIndentForEnter(
     };
 }
 
-/// Configuration needed by `getIndentActionForType` that upstream reads from
-/// `CursorConfiguration`.
-pub const IndentActionTypeConfig = struct {
-    autoIndent: EditorAutoIndentStrategy,
-    autoClosingPairsOpenByEnd: ?*const std.StringHashMap([]StandardAutoClosingPairConditional) = null,
-};
-
 /// We should always allow intentional indentation. It means, if users change
 /// the indentation of `line_number` and the content of this line doesn't match
 /// `decreaseIndentPattern`, we should not adjust the indentation.
 pub fn getIndentActionForType(
     allocator: Allocator,
-    config: IndentActionTypeConfig,
+    config: *const CursorConfiguration,
     model: ITextModel,
     range: Range,
     ch: []const u8,
@@ -564,15 +557,10 @@ pub fn getIndentActionForType(
                 const inferred_indentation_equals_actual = std.mem.eql(u8, inferred_current_indentation, actual_current_indentation);
                 const text_around_range_contains_only_whitespace = isWhitespaceOnly(text_around_range.items);
 
-                var auto_closing_pair_exists = false;
-                if (config.autoClosingPairsOpenByEnd) |pairs| {
-                    if (pairs.get(ch)) |auto_closing_pairs| {
-                        auto_closing_pair_exists = auto_closing_pairs.len > 0;
+                if (inferred_indentation_equals_actual and text_around_range_contains_only_whitespace) {
+                    for (config.auto_closing_pairs) |pair| {
+                        if (std.mem.endsWith(u8, pair.open, ch)) return try allocator.dupe(u8, inherited_indentation);
                     }
-                }
-                const is_ch_first_non_whitespace_character_and_in_auto_closing_pair = auto_closing_pair_exists and text_around_range_contains_only_whitespace;
-                if (inferred_indentation_equals_actual and is_ch_first_non_whitespace_character_and_in_auto_closing_pair) {
-                    return try allocator.dupe(u8, inherited_indentation);
                 }
             }
         }

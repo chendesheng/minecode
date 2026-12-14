@@ -75,6 +75,7 @@ const MoveOperations = @import("../../../common/cursor/cursorMoveOperations.zig"
 const DeleteOperations = @import("../../../common/cursor/cursorDeleteOperations.zig").DeleteOperations;
 const TypeWithoutInterceptorsOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").TypeWithoutInterceptorsOperation;
 const EnterOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").EnterOperation;
+const AutoClosingOpenCharTypeOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").AutoClosingOpenCharTypeOperation;
 const AutoIndentOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").AutoIndentOperation;
 const EditOperationResult = cursorCommon.EditOperationResult;
 
@@ -1093,16 +1094,7 @@ pub const Editor = struct {
         self.cursor_config.insertSpaces = resolved.insertSpaces;
         self.cursor_config.pageSize = self.textHeight();
         self.cursor_config.languageConfigurationService = self.language_config_service.interface();
-        const default_config: CursorConfiguration = .{ .tabSize = 4, .indentSize = 4, .insertSpaces = true, .pageSize = 1 };
-        self.cursor_config.auto_closing_pairs = &.{};
-        self.cursor_config.auto_close_before_quotes = default_config.auto_close_before_quotes;
-        self.cursor_config.auto_close_before_brackets = default_config.auto_close_before_brackets;
-        self.character_pair = if (self.language_service.getLanguageConfiguration(language_id)) |config| try CharacterPairSupport.init(config) else null;
-        if (self.character_pair) |*pair_support| {
-            self.cursor_config.auto_closing_pairs = pair_support.getAutoClosingPairs();
-            self.cursor_config.auto_close_before_quotes = pair_support.getAutoCloseBeforeSet(true);
-            self.cursor_config.auto_close_before_brackets = pair_support.getAutoCloseBeforeSet(false);
-        }
+        try self.configureCharacterPairs(language_id);
         self.view_layout = try ViewLayout.init(allocator, self.view_lines.getViewLineCount(), text_width, self.textHeight());
         errdefer self.view_layout.deinit();
         self.view_layout.setViewportWrapping(self.getWrappingInfo().is_viewport_wrapping);
@@ -1797,6 +1789,7 @@ pub const Editor = struct {
         self.cursor_config.languageConfigurationService = null;
         self.character_pair = null;
         self.cursor_config.auto_closing_pairs = &.{};
+        self.cursor_config.blockCommentStartToken = null;
         self.line_number_map = null;
         self.gutter_glyph_width = 0;
         self.top_inset_rows = 0;
@@ -2564,15 +2557,24 @@ pub const Editor = struct {
 
     fn applyLanguageState(self: *Editor, language_id: []const u8) !void {
         self.refreshAutoIndent();
-        if (self.language_service.getLanguageConfiguration(language_id)) |resolved_config| {
-            self.character_pair = try CharacterPairSupport.init(resolved_config);
-            if (self.character_pair) |*pair_support| {
-                self.cursor_config.auto_closing_pairs = pair_support.getAutoClosingPairs();
-                self.cursor_config.auto_close_before_quotes = pair_support.getAutoCloseBeforeSet(true);
-                self.cursor_config.auto_close_before_brackets = pair_support.getAutoCloseBeforeSet(false);
-            }
-        } else {
-            self.character_pair = null;
+        try self.configureCharacterPairs(language_id);
+    }
+
+    fn configureCharacterPairs(self: *Editor, language_id: []const u8) !void {
+        const defaults: CursorConfiguration = .{ .tabSize = 4, .indentSize = 4, .insertSpaces = true, .pageSize = 1 };
+        self.cursor_config.auto_closing_pairs = &.{};
+        self.cursor_config.auto_close_before_quotes = defaults.auto_close_before_quotes;
+        self.cursor_config.auto_close_before_brackets = defaults.auto_close_before_brackets;
+        self.cursor_config.blockCommentStartToken = null;
+        self.character_pair = null;
+        const config = self.language_service.getLanguageConfiguration(language_id) orelse return;
+        self.character_pair = try CharacterPairSupport.init(config);
+        const support = &self.character_pair.?;
+        self.cursor_config.auto_closing_pairs = support.getAutoClosingPairs();
+        self.cursor_config.auto_close_before_quotes = support.getAutoCloseBeforeSet(true);
+        self.cursor_config.auto_close_before_brackets = support.getAutoCloseBeforeSet(false);
+        if (config.comments) |comments| {
+            if (comments.blockComment) |block| self.cursor_config.blockCommentStartToken = block[0];
         }
     }
 
@@ -3849,10 +3851,19 @@ pub const Editor = struct {
     }
 
     fn executeTypeResultFor(self: *Editor, result: EditOperationResult, before_selections: []const Selection) !void {
+        const model = self.model;
         if (result.shouldPushStackElementBefore) self.pushUndoStop();
         try self.executeReplaceCommandsFor(before_selections, result.commands);
         if (result.shouldPushStackElementAfter) self.pushUndoStop();
         self.prev_edit_operation_type = result.type;
+        if (result.followUp) |follow_up| {
+            if (!self.hasModel() or self.model != model) return;
+            const selections = try self.getSelectionsCopy();
+            defer self.allocator.free(selections);
+            var next = try follow_up.getEdits(self.allocator, model, selections) orelse return;
+            defer next.deinit(self.allocator);
+            try self.executeTypeResultFor(next, selections);
+        }
     }
 
     pub fn insertText(self: *Editor, text: []const u8) !void {
@@ -4077,23 +4088,10 @@ pub const Editor = struct {
             return;
         }
 
-        if (try auto_closing.findAutoClosingPair(&self.cursor_config, self.model, selections, text, false)) |pair| {
-            const commands = try self.allocator.alloc(auto_closing.TypeWithAutoClosingCommand, selections.len);
-            defer self.allocator.free(commands);
-            const interfaces = try self.allocator.alloc(?ICommand, selections.len);
-            defer self.allocator.free(interfaces);
-
-            for (selections, 0..) |selection, i| {
-                commands[i] = auto_closing.TypeWithAutoClosingCommand.init(
-                    self.allocator,
-                    selection,
-                    pair.open,
-                    pair.close,
-                    true,
-                );
-                interfaces[i] = commands[i].interface();
-            }
-            try self.executeCommands(interfaces);
+        if (try AutoClosingOpenCharTypeOperation.getEdits(self.allocator, &self.cursor_config, self.model, selections, text, false, false)) |edits| {
+            var result = edits;
+            defer result.deinit(self.allocator);
+            try self.executeTypeResultFor(result, selections);
             return;
         }
 

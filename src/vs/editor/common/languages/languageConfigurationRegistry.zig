@@ -4,6 +4,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
+const strings = @import("../../../base/common/strings.zig");
 const RegExp = @import("regexp").RegExp;
 const LanguageConfiguration = @import("./languageConfiguration.zig").LanguageConfiguration;
 const CharacterPairSupport = @import("./supports/characterPair.zig");
@@ -176,16 +177,8 @@ pub const ResolvedLanguageConfiguration = struct {
 pub fn getIndentationAtPosition(allocator: Allocator, model: @import("../model.zig").ITextModel, lineNumber: usize, column: usize) ![]u8 {
     const line_text = try model.getLineContent(lineNumber);
     defer line_text.deinit();
-    return getIndentationAtColumn(allocator, line_text.items, column);
-}
-
-fn getIndentationAtColumn(allocator: Allocator, lineText: []const u8, column: usize) ![]u8 {
-    const end = @min(column -| 1, lineText.len);
-    var start = end;
-    while (start > 0 and (lineText[start - 1] == ' ' or lineText[start - 1] == '\t')) {
-        start -= 1;
-    }
-    return allocator.dupe(u8, lineText[start..end]);
+    const indentation = strings.getLeadingWhitespace(line_text.items);
+    return allocator.dupe(u8, indentation[0..@min(column -| 1, indentation.len)]);
 }
 
 var plaintext_brackets = [_]@import("./languageConfiguration.zig").CharacterPair{

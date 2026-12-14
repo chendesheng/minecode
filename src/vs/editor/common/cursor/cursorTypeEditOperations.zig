@@ -1,3 +1,6 @@
+// Port of `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`. Typed
+// ReplaceCommands carry cursor offsets in UTF-8 bytes. A follow-up captures
+// the pending edit by value instead of closing over the typing operation.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Selection = @import("../core/selection.zig").Selection;
@@ -14,6 +17,7 @@ const text_model = @import("../model/textModel.zig");
 const TextModel = text_model.TextModel;
 const enter_action = @import("../languages/enterAction.zig");
 const auto_indent = @import("../languages/autoIndent.zig");
+const auto_closing = @import("autoClosing.zig");
 const IIndentConverter = auto_indent.IIndentConverter;
 const language_configuration_registry = @import("../languages/languageConfigurationRegistry.zig");
 const shift_command = @import("../commands/shiftCommand.zig");
@@ -156,14 +160,83 @@ fn combinedIndentation(allocator: Allocator, indentation: []const u8, append_tex
     return combined.toOwnedSlice(allocator);
 }
 
-/// Port of `AutoIndentOperation` from
-/// `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`.
-///
-/// Upstream combines the indentation edit with an auto-closing pair when both
-/// apply. The terminal's auto-closing path only opens single-character pairs,
-/// and this operation is reached for the closing character of a bracket pair,
-/// so the combined command is not needed; the indentation edit inserts `ch`
-/// itself.
+pub const AutoClosingOpenCharTypeOperation = struct {
+    pub fn getEdits(
+        allocator: Allocator,
+        config: *const CursorConfiguration,
+        model: *TextModel,
+        selections: []const Selection,
+        ch: []const u8,
+        ch_is_already_typed: bool,
+        is_doing_composition: bool,
+    ) !?EditOperationResult {
+        if (is_doing_composition) return null;
+        const pair = try auto_closing.findAutoClosingPair(config, model, selections, ch, ch_is_already_typed) orelse return null;
+        if (!ch_is_already_typed and pair.open.len > ch.len) {
+            const commands = try allocator.alloc(?ReplaceCommand, selections.len);
+            for (selections, commands) |selection, *command| {
+                command.* = ReplaceCommand.init(rangeFromSelection(selection), ch);
+            }
+            return typeAndAutoCloseWithUndoStop(model, commands, ch, pair.close);
+        }
+        return try autoClosingEdits(allocator, selections, if (ch_is_already_typed) "" else ch, pair.close, true);
+    }
+
+    fn typeAndAutoCloseWithUndoStop(model: *TextModel, commands: []const ?ReplaceCommand, ch: []const u8, close: []const u8) EditOperationResult {
+        return .{
+            .type = .TypingOther,
+            .commands = commands,
+            .shouldPushStackElementBefore = true,
+            .shouldPushStackElementAfter = true,
+            .followUp = .{ .expected_version_id = model.getVersionId() + 1, .count = commands.len, .ch = ch, .close = close },
+        };
+    }
+
+    pub const FollowUp = struct {
+        expected_version_id: u32,
+        count: usize,
+        ch: []const u8,
+        close: []const u8,
+
+        // Content listeners can edit the model or move the cursors during
+        // the first edit. Never close an opener at a stale position.
+        pub fn getEdits(self: FollowUp, allocator: Allocator, model: *TextModel, selections: []const Selection) !?EditOperationResult {
+            if (self.close.len == 0 or model.getVersionId() != self.expected_version_id or selections.len != self.count) return null;
+            for (selections) |selection| {
+                const pos = selection.getPosition();
+                if (!selection.isEmpty() or pos.column <= self.ch.len) return null;
+                const typed = try model.getValueInRange(Range.init(pos.lineNumber, pos.column - self.ch.len, pos.lineNumber, pos.column), null);
+                defer typed.deinit();
+                if (!std.mem.eql(u8, typed.items, self.ch)) return null;
+            }
+            return try autoClosingEdits(allocator, selections, "", self.close, false);
+        }
+    };
+
+    // TypeWithAutoClosingCommand is a ReplaceCommandWithOffsetCursorState.
+    // Only the character just typed is inserted alongside the close.
+    fn autoClosingEdits(allocator: Allocator, selections: []const Selection, ch: []const u8, close: []const u8, push_before: bool) !EditOperationResult {
+        const commands = try allocator.alloc(?ReplaceCommand, selections.len);
+        @memset(commands, null);
+        var result = EditOperationResult{
+            .type = .TypingOther,
+            .commands = commands,
+            .shouldPushStackElementBefore = push_before,
+            .shouldPushStackElementAfter = false,
+        };
+        errdefer result.deinit(allocator);
+        for (selections, commands) |selection, *command| {
+            const range = rangeFromSelection(selection);
+            command.* = if (ch.len == 0)
+                ReplaceCommand.init(range, close)
+            else
+                ReplaceCommand.initOwned(range, try std.mem.concat(allocator, u8, &.{ ch, close }));
+            command.*.?.cursor_column_offset = -@as(isize, @intCast(close.len));
+        }
+        return result;
+    }
+};
+
 pub const AutoIndentOperation = struct {
     pub fn getEdits(
         allocator: Allocator,
@@ -187,6 +260,9 @@ pub const AutoIndentOperation = struct {
             indents[i] = try findActualIndentationForSelection(allocator, config, model, selection, ch) orelse return null;
         }
 
+        const pair = try auto_closing.findAutoClosingPair(config, model, selections, ch, false);
+        const separate_close = if (pair) |p| p.open.len > ch.len else false;
+        const close = if (pair != null and !separate_close) pair.?.close else "";
         const commands = try allocator.alloc(?ReplaceCommand, selections.len);
         errdefer allocator.free(commands);
         var initialized: usize = 0;
@@ -203,11 +279,12 @@ pub const AutoIndentOperation = struct {
                 indents[i].?,
                 selection,
                 ch,
-                true,
+                close,
             );
             initialized += 1;
         }
 
+        if (separate_close) return AutoClosingOpenCharTypeOperation.typeAndAutoCloseWithUndoStop(model, commands, ch, pair.?.close);
         return .{
             .type = .TypingOther,
             .commands = commands,
@@ -236,7 +313,7 @@ pub const AutoIndentOperation = struct {
         var converter = IndentConverter{ .config = config };
         const actual = try auto_indent.getIndentActionForType(
             allocator,
-            .{ .autoIndent = config.autoIndent },
+            config,
             model.interface(),
             rangeFromSelection(selection),
             ch,
@@ -269,7 +346,7 @@ pub const AutoIndentOperation = struct {
         indentation: []const u8,
         selection: Selection,
         ch: []const u8,
-        include_ch: bool,
+        close: []const u8,
     ) !ReplaceCommand {
         const start_line_number = selection.startLineNumber;
         const first_non_whitespace_column = model.getLineFirstNonWhitespaceColumn(start_line_number) catch 0;
@@ -289,12 +366,15 @@ pub const AutoIndentOperation = struct {
             if (end > start) try text.appendSlice(allocator, line.items[start..end]);
         }
 
-        if (include_ch) try text.appendSlice(allocator, ch);
+        try text.appendSlice(allocator, ch);
+        try text.appendSlice(allocator, close);
 
-        return ReplaceCommand.initOwned(
+        var command = ReplaceCommand.initOwned(
             Range.init(start_line_number, 1, selection.endLineNumber, selection.endColumn),
             try text.toOwnedSlice(allocator),
         );
+        command.cursor_column_offset = -@as(isize, @intCast(close.len));
+        return command;
     }
 };
 
