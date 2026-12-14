@@ -159,6 +159,19 @@ test "quickinput: setting items notifies the active-item listener" {
     try std.testing.expectEqualStrings("a", picker.activeItem().?.id);
 }
 
+test "quickinput: itemActivation none leaves no active item after setting items" {
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    const values = items();
+    try picker.setItems(&values);
+    try std.testing.expectEqualStrings("a", picker.activeItem().?.id);
+    picker.item_activation = .none;
+    try picker.setItems(&values);
+    try std.testing.expect(picker.activeItem() == null);
+    try std.testing.expect(picker.active_index == null);
+    try std.testing.expectEqual(quick_input.ItemActivation.first, picker.item_activation);
+}
+
 test "quickinput: input service resolves the typed value on accept" {
     const QuickInputService = @import("../../browser/quickInputService.zig").QuickInputService;
     const State = struct {
