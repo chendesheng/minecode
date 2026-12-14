@@ -540,6 +540,7 @@
 ["togglePreserveCase","Toggle Preserve Case","","",false,true,false,false,false]
 ["editor.action.triggerSuggest","Trigger Suggest","","",true,true,true,false,true]
 ["acceptSelectedSuggestion","Accept Selected Suggestion","","",false,true,true,false,false]
+["acceptAlternativeSelectedSuggestion","Accept Alternative Selected Suggestion","","",false,true,false,false,false]
 ["hideSuggestWidget","Hide Suggest Widget","","",false,true,false,false,false]
 ["selectNextSuggestion","Select Next Suggestion","","",false,true,false,false,false]
 ["selectPrevSuggestion","Select Previous Suggestion","","",false,true,false,false,false]
