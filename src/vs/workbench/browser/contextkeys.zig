@@ -104,6 +104,7 @@ const WindowContextKeys = struct {
     find_widget_visible: contextkeys.IContextKey,
     reference_search_visible: contextkeys.IContextKey,
     selection_has_diagnostics: contextkeys.IContextKey,
+    in_reference_search_editor: contextkeys.IContextKey,
     in_snippet_mode: contextkeys.IContextKey,
     has_next_tabstop: contextkeys.IContextKey,
     has_prev_tabstop: contextkeys.IContextKey,
@@ -181,6 +182,7 @@ const WindowContextKeys = struct {
             .find_widget_visible = try service.createKey("findWidgetVisible", .{ .boolean = false }),
             .reference_search_visible = try service.createKey("referenceSearchVisible", .{ .boolean = false }),
             .selection_has_diagnostics = try service.createKey("editorSelectionHasDiagnostics", .{ .boolean = false }),
+            .in_reference_search_editor = try service.createKey("inReferenceSearchEditor", .{ .boolean = false }),
             .in_snippet_mode = try service.createKey("inSnippetMode", .{ .boolean = false }),
             .has_next_tabstop = try service.createKey("hasNextTabstop", .{ .boolean = false }),
             .has_prev_tabstop = try service.createKey("hasPrevTabstop", .{ .boolean = false }),
@@ -444,6 +446,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.window_keys.find_widget_visible.set(.{ .boolean = active.find_widget_visible });
         self.window_keys.reference_search_visible.set(.{ .boolean = active.reference_search_visible });
         self.window_keys.selection_has_diagnostics.set(.{ .boolean = active.selection_has_diagnostics });
+        self.window_keys.in_reference_search_editor.set(.{ .boolean = active.in_reference_search_editor });
         self.updateSnippetState(active.snippet_state);
         self.window_keys.message_visible.set(.{ .boolean = active.inline_message_visible });
         self.updateCodeActions(active);
@@ -480,6 +483,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.diagnostics_listener = null;
         self.window_keys.reference_search_visible.set(.{ .boolean = false });
         self.window_keys.selection_has_diagnostics.set(.{ .boolean = false });
+        self.window_keys.in_reference_search_editor.set(.{ .boolean = false });
         if (self.snippet_state_listener) |listener| editor.on_did_change_snippet_state.unlisten(listener);
         self.snippet_state_listener = null;
         self.updateSnippetState(.{});

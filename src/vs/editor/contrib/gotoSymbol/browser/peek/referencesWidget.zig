@@ -1,8 +1,8 @@
 // Port of the terminal definitions/references peek widget from
 // `src/vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.ts`.
 //
-// Terminal adaptation: the upstream goto-symbol peek embeds one or more code
-// editors; the terminal surface lists each target with a source-line preview
+// Terminal adaptation: one embedded code editor shares the local model.
+// The terminal surface lists each target with a source-line preview
 // and navigates on click or Enter. It uses the shared `PeekViewWidget`/
 // `ZoneWidget` chrome, so frame/header colors and closing follow upstream.
 const std = @import("std");
@@ -28,6 +28,7 @@ pub const Host = struct {
 pub const DefinitionsPeek = struct {
     allocator: std.mem.Allocator,
     view: *View,
+    preview: @import("../../../../browser/widget/codeEditor/embeddedCodeEditorWidget.zig").EmbeddedCodeEditorWidget,
     host: Host,
     peek: PeekViewWidget = undefined,
     actions: [1]PeekViewWidget.Action = undefined,
@@ -38,7 +39,8 @@ pub const DefinitionsPeek = struct {
     pub fn create(allocator: std.mem.Allocator, view: *View, host: Host) !*DefinitionsPeek {
         const self = try allocator.create(DefinitionsPeek);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .view = view, .host = host, .arena = .init(allocator) };
+        self.* = .{ .allocator = allocator, .view = view, .host = host, .arena = .init(allocator), .preview = try .init(view.editor, view.editor.screen_width, 1) };
+        errdefer self.preview.deinit();
         errdefer self.arena.deinit();
         self.actions = .{.{
             .id = "closeDefinitionsPeek",
@@ -57,6 +59,7 @@ pub const DefinitionsPeek = struct {
     pub fn deinit(self: *DefinitionsPeek) void {
         self.peek.zone.editor.setReferenceSearchVisible(false);
         self.peek.deinit();
+        self.preview.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -69,7 +72,9 @@ pub const DefinitionsPeek = struct {
         const a = scratch.allocator();
         var entries: std.ArrayList(Entry) = .empty;
         defer entries.deinit(self.allocator);
-        const editor = self.view.editor;
+        const editor = self.preview.editor;
+        const parent = self.preview.getParentEditor();
+        try editor.setModel(if (parent.hasModel()) parent.document else null);
         for (links) |link| {
             const parsed = std.Uri.parse(link.uri) catch continue;
             const path = std_uri.path(parsed, a) catch link.uri;
@@ -107,7 +112,7 @@ pub const DefinitionsPeek = struct {
             copies[index].detail = try a.dupe(u8, entry.detail);
         }
         self.entries = copies;
-        self.selected_index = 0;
+        try self.select(0);
         try self.peek.setTitle(title, "");
         const height = @min(@max(entries.len * 2 + 1, 3), 12);
         try self.peek.show(anchor, height);
@@ -121,6 +126,7 @@ pub const DefinitionsPeek = struct {
 
     pub fn hide(self: *DefinitionsPeek) void {
         self.peek.zone.hide();
+        self.preview.editor.setModel(null) catch {};
         self.peek.zone.editor.setReferenceSearchVisible(false);
     }
 
@@ -199,9 +205,22 @@ pub const DefinitionsPeek = struct {
         return @import("../../../../common/editorTheme.zig").resolveColor(self.view.themeColors(), id, fallback);
     }
 
+    fn select(self: *DefinitionsPeek, index: usize) !void {
+        self.selected_index = index;
+        if (index >= self.entries.len) return;
+        const link = self.entries[index].link;
+        const parent = self.preview.getParentEditor();
+        if (!parent.hasModel()) return self.preview.editor.setModel(null);
+        const key = try std_uri.resourceKey(self.allocator, parent.model.uri());
+        defer self.allocator.free(key);
+        if (!std.mem.eql(u8, link.uri, key)) return self.preview.editor.setModel(null);
+        try self.preview.editor.setModel(parent.document);
+        try self.preview.editor.setPosition(link.target_selection_range.getStartPosition());
+    }
+
     fn onEntryFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
         const click: *ClickContext = @ptrCast(@alignCast(context orelse return));
-        click.owner.selected_index = click.index;
+        click.owner.select(click.index) catch {};
     }
 
     fn onEntryClick(context: ?*anyopaque, _: *ui.MouseEvent) void {

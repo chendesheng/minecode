@@ -242,6 +242,16 @@ fn descriptor(comptime id: []const u8, comptime label: []const u8, comptime oper
     return .{
         .command = .{ .id = id, .title = label, .precondition = if (operation != .copy) &EditorCommand.writable else null },
         .f1 = true,
+        .menus = &.{.{
+            .id = actions.menu_ids.EditorContext,
+            .group = "9_cutcopypaste",
+            .order = switch (operation) {
+                .cut => 1,
+                .copy => 2,
+                .paste => 4,
+            },
+            .when = if (operation == .copy) null else &EditorCommand.writable,
+        }},
         .context = @constCast(&{}),
         .run_fn = struct {
             fn run(_: *anyopaque, accessor: Accessor) !void {

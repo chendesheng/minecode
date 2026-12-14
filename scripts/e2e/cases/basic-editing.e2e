@@ -65,6 +65,14 @@ end
 drag .editor, text="sample"
 expect screen(.status) "6 selected"
 expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
+# Right-clicking inside the selection preserves it for the clipboard actions.
+click .editor, text="sample" --right
+expect screen() "Cut"
+expect screen() "Paste"
+click text="Copy"
+expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"
+expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
+expect screen(.status) "6 selected"
 type Ctrl+C
 expect-all
     expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"

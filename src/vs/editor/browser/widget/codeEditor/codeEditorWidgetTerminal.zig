@@ -351,6 +351,7 @@ pub const Editor = struct {
     find_widget_visible: bool = false,
     reference_search_visible: bool = false,
     selection_has_diagnostics: bool = false,
+    in_reference_search_editor: bool = false,
     snippet_state: SnippetState = .{},
     screen_width: usize,
     screen_height: usize,
@@ -365,6 +366,7 @@ pub const Editor = struct {
     word_wrap_indicator: bool = false,
     is_simple_widget: bool = false,
     in_diff_editor: bool = false,
+    embedded_parent: ?*Editor = null,
     is_word_wrap_minified: bool = false,
     is_dominated_by_long_lines: bool = false,
     on_did_change_configuration: Emitter(ConfigurationChangedEvent),
@@ -525,6 +527,7 @@ pub const Editor = struct {
 
     pub const CreateOptions = struct {
         in_diff_editor: bool = false,
+        embedded_parent: ?*Editor = null,
         window: ?*window_dispatch.Queue = null,
         contributions: ContributionsMode = .registered,
         reserve_scrollbar: bool = false,
@@ -676,6 +679,7 @@ pub const Editor = struct {
             .working_copy_save_listeners = .empty,
             .on_did_change_color_theme = .init(allocator),
             .in_diff_editor = options.in_diff_editor,
+            .embedded_parent = options.embedded_parent,
             .window_queue = options.window,
             .on_did_change_window = .init(allocator),
             .on_will_change_model = .init(allocator),
@@ -785,6 +789,7 @@ pub const Editor = struct {
         fn getContext(ctx: *anyopaque, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
             const target = editor(ctx);
             if (std.mem.eql(u8, key, "editorReadonly")) return .{ .boolean = target.isReadOnly() };
+            if (std.mem.eql(u8, key, "editorHasDefinitionProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.definition_provider.has(target.model) };
             if (std.mem.eql(u8, key, "editorHasRenameProvider")) return .{ .boolean = target.rename_available };
             if (std.mem.eql(u8, key, "renameInputVisible")) return .{ .boolean = target.rename_input_visible };
             if (std.mem.eql(u8, key, "config.editor.rename.enablePreview")) return .{ .boolean = target.rename_preview };
@@ -799,6 +804,7 @@ pub const Editor = struct {
             if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
             if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
             if (std.mem.eql(u8, key, "editorSelectionHasDiagnostics")) return .{ .boolean = target.selection_has_diagnostics };
+            if (std.mem.eql(u8, key, "inReferenceSearchEditor") and target.in_reference_search_editor) return .{ .boolean = true };
             if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = target.in_diff_editor };
             if (std.mem.eql(u8, key, "isWordWrapMinified")) return .{ .boolean = target.is_word_wrap_minified };
             if (std.mem.eql(u8, key, "isDominatedByLongLines")) return .{ .boolean = target.is_dominated_by_long_lines };

@@ -1,9 +1,7 @@
 // Portable action metadata for
 // `src/vs/editor/contrib/gotoSymbol/browser/goToCommands.ts`.
 //
-// The terminal workbench has no `IInstantiationService`/`ICodeEditorService`
-// action target, so the contribution exposes the upstream action IDs, labels,
-// preconditions, keybindings, titles and no-result messages as descriptors.
+// Both commands and the mouse gesture invoke the same navigation actions.
 // The native host supplies resource opening and the active editor;
 // the contribution owns provider results, picker lifetime and commands.
 const std = @import("std");
@@ -28,6 +26,7 @@ pub const ActionDescriptor = struct {
     no_result_template: []const u8,
     no_result_generic: []const u8,
     always_show_list: bool = false,
+    mute_message: bool = false,
     open_to_side: bool = false,
     open_in_peek: bool = false,
     compact_references: bool = true,
@@ -221,6 +220,8 @@ pub const GenericLocationsArgs = struct {
 };
 
 pub const SymbolNavigationActionHost = struct {
+    pub const service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(SymbolNavigationActionHost, "symbolNavigationActionHost");
+
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     quick_input: *QuickInputService,
@@ -259,11 +260,14 @@ pub const SymbolNavigationActionHost = struct {
         return result;
     }
 
+    const has_definition = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Defined = "editorHasDefinitionProvider" };
+
     fn actionDescriptor(self: *SymbolNavigationActionHost, comptime action: ActionDescriptor) platform_actions.Action2 {
         return .{
             .command = .{ .id = action.id, .title = action.label, .category = "Go", .tooltip = action.description },
             .f1 = true,
             .keybindings = comptime navigationBindings(action),
+            .menus = if (comptime std.mem.eql(u8, action.id, definition.id)) &.{.{ .id = platform_actions.menu_ids.EditorContext, .group = "navigation", .order = 1.1, .when = &has_definition }} else &.{},
             .context = self,
             .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
@@ -517,7 +521,7 @@ pub const SymbolNavigationActionHost = struct {
         const references = try arena.create(ReferencesModel);
         references.* = try ReferencesModel.init(arena, links, action.title);
         if (references.references.len == 0) {
-            self.setNoResultMessage(editor, action.kind, position);
+            if (!action.mute_message) self.setNoResultMessage(editor, action.kind, position);
             return false;
         }
         if (action.open_in_peek) {

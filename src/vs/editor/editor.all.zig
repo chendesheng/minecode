@@ -70,9 +70,12 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController, .eager);
     try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/dropIntoEditorController.zig").DropIntoEditorController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/gotoError/browser/markerSelectionStatus.zig").MarkerSelectionStatus, .after_first_render);
+    try editor.registerEditorContribution(@import("contrib/peekView/browser/peekView.zig").PeekContextController, .eager);
     try editor.registerEditorContribution(@import("contrib/format/browser/formatActions.zig").FormatOnPaste, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/indentation/browser/indentation.zig").AutoIndentOnPaste, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/multicursor/browser/multicursor.zig").SelectionHighlighter, .after_first_render);
+    try editor.registerEditorContribution(@import("contrib/contextmenu/browser/contextmenu.zig").ContextMenuController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution, .before_first_interaction);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
@@ -217,6 +220,7 @@ pub fn registerDiffEditorActions(registrar: ActionRegistrar) !void {
 }
 
 pub fn registerActions(registrar: ActionRegistrar) !void {
+    try registrar.registerEditorAction(@import("contrib/contextmenu/browser/contextmenu.zig").show_context_menu_action);
     for (@import("browser/coreCommands.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/cursorUndo/browser/cursorUndo.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/clipboard/browser/clipboard.zig").editor_actions) |action| try registrar.registerEditorAction(action);

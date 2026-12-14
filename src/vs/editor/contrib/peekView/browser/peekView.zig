@@ -252,3 +252,23 @@ pub const PeekViewWidget = struct {
         if (self.body_delegate.position) |update_position| update_position(self.body_delegate.context, top);
     }
 };
+
+// The native editor carries the EmbeddedCodeEditorWidget parent explicitly.
+// Opening a peek in the parent never sets this key on the parent itself.
+pub const PeekContextController = struct {
+    pub const ID = "editor.contrib.referenceController";
+    const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    editor: *Editor,
+
+    pub fn create(editor: *Editor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        self.* = .{ .editor = editor };
+        if (editor.embedded_parent != null) editor.in_reference_search_editor = true;
+        return self;
+    }
+
+    pub fn dispose(self: *@This()) void {
+        self.editor.in_reference_search_editor = false;
+        self.editor.allocator.destroy(self);
+    }
+};

@@ -8011,6 +8011,35 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expect(try workbench.revealDefinition());
     try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().lineNumber);
 
+    const editor = tab.editor;
+    editor.onBeforeInteractionEvent();
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    const hit = @import("../vs/editor/browser/editorBrowser.zig").MouseTarget{ .type = .content_text, .position = Position.init(3, 2) };
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .mods = .{ .ctrl = true } };
+    var release = ui.MouseEvent{ .kind = .up, .button = .left, .mods = .{ .ctrl = true } };
+    try editor.setCursorPosition(Position.init(3, 1));
+    try editor.on_did_mouse_event.fire(.{ .target = hit, .event = &press });
+    try editor.on_did_mouse_event.fire(.{ .target = .{ .type = .content_text, .position = Position.init(1, 3) }, .event = &release });
+    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+    try editor.on_did_mouse_event.fire(.{ .target = hit, .event = &press });
+    try editor.on_did_mouse_event.fire(.{ .target = hit, .event = &release });
+    try std.testing.expect(release.default_prevented);
+    try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+    try editor.setSelections(&.{@import("../vs/editor/common/core/selection.zig").Selection.init(3, 1, 3, 6)});
+    var right = ui.MouseEvent{ .kind = .down, .button = .right, .x = 4, .y = 2 };
+    try editor.on_did_mouse_event.fire(.{ .target = hit, .event = &right });
+    try std.testing.expect(right.default_prevented and workbench.context_menu_service.current != null);
+    try std.testing.expect(!editor.getSelection().isEmpty());
+    try chooseContextMenuItem(workbench, "Go to Definition");
+    try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+    try workbench.commands.execute("editor.action.showContextMenu");
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    var wheel = ui.MouseEvent{ .kind = .wheel, .delta_y = 1 };
+    try editor.on_did_mouse_event.fire(.{ .target = hit, .event = &wheel });
+    try std.testing.expect(workbench.context_menu_service.current == null);
+
     const pane = @import("../vs/workbench/services/outline/browser/outline.zig").OutlineEditor{
         .context = tab,
         .control = tab.editor,
@@ -19803,6 +19832,10 @@ test "Workbench: definitions peek lists targets with source previews" {
         wb.definitions_peek = null;
     };
     try std.testing.expect(wb.definitions_peek != null);
+    const preview = wb.definitions_peek.?.preview.editor;
+    try std.testing.expect(preview.in_reference_search_editor);
+    try std.testing.expect(!tab.editor.in_reference_search_editor);
+    try std.testing.expect(preview.model == tab.editor.model);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);

@@ -1967,3 +1967,40 @@ test "CodeEditorWidget: selection diagnostics tracks marker changes, severity, c
     editor.attachLanguageServices(null, null, null);
     try std.testing.expect(!editor.selection_has_diagnostics);
 }
+
+test "CodeEditorWidget: definition gesture decorates the provider origin range until modifier release" {
+    const languages = @import("../../../common/languages.zig");
+    const Provider = struct {
+        fn find(ctx: *anyopaque, a: Allocator, _: model_module.ITextModel, _: Position, _: @import("../../../../base/common/cancellation.zig").CancellationToken) ![]languages.LocationLink {
+            const count: *usize = @ptrCast(@alignCast(ctx));
+            count.* += 1;
+            const result = try a.alloc(languages.LocationLink, 1);
+            const target = Range.init(1, 1, 1, 4);
+            result[0] = .{ .uri = try a.dupe(u8, "file:///test.txt"), .range = target, .target_selection_range = target, .origin_selection_range = Range.init(1, 2, 1, 4) };
+            return result;
+        }
+    };
+    const a = std.testing.allocator;
+    var features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService.init(a);
+    defer features.deinit();
+    var calls: usize = 0;
+    const reg = try features.definition_provider.register(.{ .language = "*" }, .{ .context = &calls, .provide_definition = Provider.find });
+    defer reg.dispose();
+    const editor = try editor_all.createFromText(a, std.testing.io, "foo bar", "test.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.attachLanguageServices(&features, null, null);
+    editor.onBeforeInteractionEvent();
+    const ctrl = editor.getInstantiatedContribution(@import("../../../contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution).?;
+    var move = @import("ui").MouseEvent{ .kind = .move, .mods = .{ .ctrl = true } };
+    const event = @import("../../../browser/editorBrowser.zig").EditorMouseEvent{ .event = &move, .target = .{ .type = .content_text, .position = Position.init(1, 2) } };
+    try editor.on_did_mouse_event.fire(event);
+    try editor.on_did_mouse_event.fire(event);
+    try std.testing.expectEqual(@as(usize, 1), calls);
+    try std.testing.expect(Range.equalsRange(ctrl.link_decorations.getRange(0), Range.init(1, 2, 1, 4)));
+    move.mods.ctrl = false;
+    try editor.on_did_mouse_event.fire(event);
+    try std.testing.expect(ctrl.link_decorations.getRange(0) == null);
+}
