@@ -7,6 +7,9 @@ const ui = @import("ui");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const browser = @import("../../../browser/editorBrowser.zig");
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -35,10 +38,12 @@ pub fn computeLightBulbInfo(actions: *const codeAction.ManagedCodeActionSet) ?Li
 }
 
 pub const LightBulbWidget = struct {
-    pub const ID = "LightBulbWidget";
-    view: *View,
-    context: *anyopaque,
-    on_click: *const fn (*anyopaque, Anchor) void,
+    pub const ID = "editor.contrib.lightbulbWidget";
+    const widget_id = "LightBulbWidget";
+    editor: *Editor,
+    view: ?*View = null,
+    view_listener: ?usize = null,
+    on_click: Emitter(Anchor),
     position: ?Position = null,
     gutter_position: ?Position = null,
     info_observable: *observableModule.ObservableValue(?LightBulbInfo, void),
@@ -46,13 +51,22 @@ pub const LightBulbWidget = struct {
     /// preferred-fix hint, or "Show Code Actions" (keybinding labels are not
     /// available at this terminal layer).
     title: ?[]u8 = null,
-    attached: bool = false,
     only_with_empty_selection: bool = false,
 
-    pub fn init(allocator: std.mem.Allocator, view: *View, context: *anyopaque, on_click: *const fn (*anyopaque, Anchor) void) !LightBulbWidget {
-        const info = try observableModule.observableValue(?LightBulbInfo, void, allocator, "LightBulbWidget.info", null, null);
-        errdefer info.destroy();
-        return .{ .view = view, .context = context, .on_click = on_click, .info_observable = info };
+    pub fn create(editor: *Editor) !*LightBulbWidget {
+        const self = try editor.allocator.create(LightBulbWidget);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{
+            .editor = editor,
+            .on_click = .init(editor.allocator),
+            .info_observable = try observableModule.observableValue(?LightBulbInfo, void, editor.allocator, "LightBulbWidget.info", null, null),
+        };
+        errdefer self.info_observable.destroy();
+        const binding = try ViewBinding.ensure(editor);
+        self.view_listener = try binding.changed.listen(self, onView);
+        errdefer binding.changed.unlisten(self.view_listener.?);
+        try onView(binding.view, self);
+        return self;
     }
 
     pub fn lightBulbInfo(self: *const LightBulbWidget) ?LightBulbInfo {
@@ -63,31 +77,33 @@ pub const LightBulbWidget = struct {
         return self.info_observable.observable();
     }
 
-    pub fn bind(self: *LightBulbWidget) !void {
-        if (self.attached) return;
-        try self.view.addContentWidget(self.contentWidget());
-        self.attached = true;
-    }
-    pub fn deinit(self: *LightBulbWidget) void {
-        self.unbind();
+    fn onView(view: ?*View, self: *LightBulbWidget) !void {
+        if (self.view == view) return;
+        self.hide();
+        if (self.view) |old| old.removeContentWidget(widget_id) catch {};
+        self.view = null;
+        if (view) |next| try next.addContentWidget(self.contentWidget());
+        self.view = view;
     }
 
-    pub fn unbind(self: *LightBulbWidget) void {
+    pub fn dispose(self: *LightBulbWidget) void {
+        if (self.view_listener) |listener| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(listener);
         self.hide();
-        if (self.attached) self.view.removeContentWidget(ID) catch {};
-        self.attached = false;
+        if (self.view) |view| view.removeContentWidget(widget_id) catch {};
+        self.on_click.deinit();
         self.info_observable.destroy();
+        self.editor.allocator.destroy(self);
     }
 
     pub fn hide(self: *LightBulbWidget) void {
-        if (self.gutter_position != null) self.view.terminal_view_host.removeGlyphMarginWidget(ID);
+        if (self.gutter_position != null) self.view.?.terminal_view_host.removeGlyphMarginWidget(widget_id);
         const changed = self.position != null or self.gutter_position != null;
         self.position = null;
         self.gutter_position = null;
         self.info_observable.set(null, null, null);
-        if (self.title) |title| self.view.editor.allocator.free(title);
+        if (self.title) |title| self.editor.allocator.free(title);
         self.title = null;
-        if (changed) self.view.invalidate();
+        if (changed) self.view.?.invalidate();
     }
 
     fn emptyOrIndented(text_model: *TextModel, line: usize) bool {
@@ -110,9 +126,9 @@ pub const LightBulbWidget = struct {
     pub fn update(self: *LightBulbWidget, actions: *const codeAction.ManagedCodeActionSet, at: Position, enabled: model.LightbulbMode, quick_fix_keybinding: []const u8) void {
         self.hide();
         const info = computeLightBulbInfo(actions) orelse return;
-        if (enabled == .off or !self.view.isFocused() or !self.view.hasEditorFocus()) return;
-        if (self.only_with_empty_selection and !self.view.editor.modelSelection().isEmpty()) return;
-        const editor = self.view.editor;
+        if (self.view == null or enabled == .off or !self.view.?.isFocused() or !self.view.?.hasEditorFocus()) return;
+        if (self.only_with_empty_selection and !self.editor.modelSelection().isEmpty()) return;
+        const editor = self.editor;
         const text_model = editor.getModel() orelse return;
         const line = text_model.getLineContent(at.lineNumber) catch return;
         defer line.deinit();
@@ -151,30 +167,30 @@ pub const LightBulbWidget = struct {
         }
         self.info_observable.set(info, null, null);
         const next_title = if (info.auto_run and actions.valid_actions.len > 0)
-            std.fmt.allocPrint(self.view.editor.allocator, "Run: {s}", .{actions.valid_actions[0].action.title}) catch null
+            std.fmt.allocPrint(self.editor.allocator, "Run: {s}", .{actions.valid_actions[0].action.title}) catch null
         else if (info.preferred and quick_fix_keybinding.len > 0)
-            std.fmt.allocPrint(self.view.editor.allocator, "Show Code Actions. Preferred Quick Fix Available ({s})", .{quick_fix_keybinding}) catch null
+            std.fmt.allocPrint(self.editor.allocator, "Show Code Actions. Preferred Quick Fix Available ({s})", .{quick_fix_keybinding}) catch null
         else if (info.preferred)
-            self.view.editor.allocator.dupe(u8, "Show Code Actions. Preferred Quick Fix Available") catch null
+            self.editor.allocator.dupe(u8, "Show Code Actions. Preferred Quick Fix Available") catch null
         else if (quick_fix_keybinding.len > 0)
-            std.fmt.allocPrint(self.view.editor.allocator, "Show Code Actions ({s})", .{quick_fix_keybinding}) catch null
+            std.fmt.allocPrint(self.editor.allocator, "Show Code Actions ({s})", .{quick_fix_keybinding}) catch null
         else
-            self.view.editor.allocator.dupe(u8, "Show Code Actions") catch null;
-        if (self.title) |old| self.view.editor.allocator.free(old);
+            self.editor.allocator.dupe(u8, "Show Code Actions") catch null;
+        if (self.title) |old| self.editor.allocator.free(old);
         self.title = next_title;
         if (gutter) {
             self.gutter_position = Position.init(effective, 1);
-            self.view.terminal_view_host.addGlyphMarginWidget(self.gutterWidget()) catch {
+            self.view.?.terminal_view_host.addGlyphMarginWidget(self.gutterWidget()) catch {
                 self.gutter_position = null;
                 self.info_observable.set(null, null, null);
                 return;
             };
         } else self.position = Position.init(effective, column);
-        self.view.invalidate();
+        self.view.?.invalidate();
     }
 
     fn id(_: *anyopaque) []const u8 {
-        return ID;
+        return widget_id;
     }
     fn positionOf(context: *anyopaque) ?browser.IContentWidgetPosition {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
@@ -196,7 +212,7 @@ pub const LightBulbWidget = struct {
         return .{ .context = self, .get_id = id, .get_position = positionOf, .width = width, .height = height, .build = build, .focus_node = focusNode, .is_focused = focused };
     }
     fn color(self: *LightBulbWidget) ui.Color {
-        const theme = self.view.themeColors();
+        const theme = self.view.?.themeColors();
         const info = self.lightBulbInfo().?;
         const normal = editor_theme.resolveColor(theme, "editorLightBulb.foreground", .{ 235, 200, 62 });
         if (info.all_ai) return editor_theme.resolveColorOr(theme, "editorLightBulbAi.foreground", editor_theme.resolveColorOr(theme, "icon.foreground", editor_theme.resolveForeground(theme)));
@@ -204,7 +220,7 @@ pub const LightBulbWidget = struct {
         return normal;
     }
     fn iconText(self: *const LightBulbWidget, value: icon_presentation.Icon) []const u8 {
-        return if (self.view.themeColors()) |palette| palette.icon(value) else value.fallback;
+        return if (self.view.?.themeColors()) |palette| palette.icon(value) else value.fallback;
     }
 
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
@@ -224,7 +240,7 @@ pub const LightBulbWidget = struct {
     }
     fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context orelse return));
-        self.on_click(self.context, .{ .x = event.x, .y = event.y + 1 });
+        self.on_click.fire(.{ .x = event.x, .y = event.y + 1 }) catch {};
         event.preventDefault();
         event.stopPropagation();
     }
@@ -244,8 +260,8 @@ pub const LightBulbWidget = struct {
     fn gutterMouse(context: *anyopaque, event: *ui.MouseEvent) !bool {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
         if (event.kind == .down) {
-            const mount = self.view.surfaceContext();
-            self.on_click(self.context, .{ .x = mount.x + event.x, .y = mount.y + event.y + 1, .opening_press = true });
+            const mount = self.view.?.surfaceContext();
+            try self.on_click.fire(.{ .x = mount.x + event.x, .y = mount.y + event.y + 1, .opening_press = true });
             return true;
         }
         return false;

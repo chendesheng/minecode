@@ -5,6 +5,7 @@ const std = @import("std");
 const ui = @import("ui");
 const editor_browser = @import("../../../browser/editorBrowser.zig");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -29,51 +30,33 @@ pub const MessageController = struct {
     mouse_bounds: ?Range = null,
     mouse_over_message: bool = false,
     blur_task: dispatch.Task = .{},
+    view_listener: ?usize = null,
     cursor_listener: ?usize = null,
     model_listener: ?usize = null,
     mouse_listener: ?usize = null,
     focus_listener: ?usize = null,
 
-    pub fn getOrCreate(editor: *Editor, view: *View, queue: *dispatch.Queue) !*MessageController {
-        if (editor.getInstantiatedContribution(MessageController)) |existing| {
-            try existing.bind(view, queue);
-            return existing;
-        }
+    pub fn create(editor: *Editor) !*MessageController {
         const self = try editor.allocator.create(MessageController);
         self.* = .{ .allocator = editor.allocator, .editor = editor };
-        errdefer self.dispose();
-        try self.bind(view, queue);
-        try editor.registerOwnedContribution(MessageController, self, dispose);
         return self;
     }
 
-    fn bind(self: *MessageController, view: *View, queue: *dispatch.Queue) !void {
-        if (self.view == view) return;
-        self.unbind();
-        self.view = view;
-        self.blur_task = .{ .queue = queue, .context = self, .run = onBlurTick };
-        errdefer self.unbind();
-        self.cursor_listener = try self.editor.on_did_change_cursor_position.listen(self, onCursor);
-        self.model_listener = try self.editor.on_will_change_model.listen(self, onModel);
-        self.mouse_listener = try self.editor.on_did_mouse_event.listen(self, onMouse);
-        self.focus_listener = try self.editor.on_did_change_text_focus.listen(self, onFocus);
-    }
-
-    pub fn unbind(self: *MessageController) void {
-        self.closeMessage();
+    fn clearListeners(self: *MessageController) void {
+        if (self.view_listener) |id| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(id);
+        self.view_listener = null;
         if (self.cursor_listener) |id| self.editor.on_did_change_cursor_position.unlisten(id);
-        if (self.model_listener) |id| self.editor.on_will_change_model.unlisten(id);
+        if (self.model_listener) |id| self.editor.on_did_change_model.unlisten(id);
         if (self.mouse_listener) |id| self.editor.on_did_mouse_event.unlisten(id);
         if (self.focus_listener) |id| self.editor.on_did_change_text_focus.unlisten(id);
         self.cursor_listener = null;
         self.model_listener = null;
         self.mouse_listener = null;
         self.focus_listener = null;
-        self.view = null;
     }
 
     pub fn dispose(self: *MessageController) void {
-        self.unbind();
+        self.closeMessage();
         self.allocator.destroy(self);
     }
 
@@ -82,22 +65,31 @@ pub const MessageController = struct {
     }
 
     pub fn showMessage(self: *MessageController, message: []const u8, position: Position) !void {
-        const view = self.view orelse return;
+        const binding = ViewBinding.get(self.editor) orelse return;
+        const view = binding.view orelse return;
         if (!self.editor.hasModel()) return;
         self.closeMessage();
         self.message = try self.allocator.dupe(u8, message);
+        self.view = view;
         self.content = markdown.parse(self.allocator, self.editor.clockIo(), message) catch null;
         errdefer self.closeMessage();
         self.position = position;
         _ = self.editor.revealLine(position.lineNumber, .CenterIfOutsideViewport);
         try view.addContentWidget(self.widget());
+        self.blur_task = .{ .queue = self.editor.window_queue, .context = self, .run = onBlurTick };
+        self.focus_listener = try self.editor.on_did_change_text_focus.listen(self, onFocus);
+        self.cursor_listener = try self.editor.on_did_change_cursor_position.listen(self, onCursor);
+        self.model_listener = try self.editor.on_did_change_model.listen(self, onModel);
+        self.mouse_listener = try self.editor.on_did_mouse_event.listen(self, onMouse);
+        self.view_listener = try binding.changed.listen(self, onView);
         self.editor.setInlineMessageVisible(true);
         view.invalidate();
     }
 
     pub fn closeMessage(self: *MessageController) void {
-        self.blur_task.schedule(null);
         const message = self.message orelse return;
+        self.blur_task.schedule(null);
+        self.clearListeners();
         self.message = null;
         self.mouse_bounds = null;
         self.mouse_over_message = false;
@@ -105,12 +97,16 @@ pub const MessageController = struct {
             view.removeContentWidget("messageoverlay") catch {};
             view.invalidate();
         }
+        self.view = null;
         self.allocator.free(message);
         if (self.content) |*content| content.deinit();
         self.content = null;
         self.editor.setInlineMessageVisible(false);
     }
 
+    fn onView(view: ?*View, self: *MessageController) !void {
+        if (self.view != view) self.closeMessage();
+    }
     fn onCursor(_: @import("../../../common/cursorEvents.zig").ICursorPositionChangedEvent, self: *MessageController) !void {
         self.closeMessage();
     }
@@ -205,7 +201,7 @@ const message_visible = context.Expr{ .Defined = "messageVisible" };
 pub const leave_message_action = blk: {
     var action = EditorCommand.action(.{ .id = "leaveEditorMessage", .title = "Close Editor Message", .precondition = &message_visible }, true, struct {
         fn run(editor: editor_browser.ICodeEditor) !void {
-            if (editor.getInstantiatedContribution(MessageController)) |controller| controller.closeMessage();
+            if (editor.getContribution(MessageController)) |controller| controller.closeMessage();
         }
     }.run);
     action.f1 = false;

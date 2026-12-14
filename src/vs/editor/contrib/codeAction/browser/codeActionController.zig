@@ -4,6 +4,7 @@
 // the window context view, not the workbench editor shell.
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const model_types = @import("../../../common/model.zig");
@@ -42,10 +43,11 @@ pub const CodeActionController = struct {
     pub const ID = "editor.contrib.codeActionController";
     allocator: std.mem.Allocator,
     editor: *Editor,
+    view_listeners: ?ViewBinding.Listeners = null,
     view: ?*View = null,
     services: ?Services = null,
     model: ?*model_mod.CodeActionModel = null,
-    lightbulb: ?LightBulbWidget = null,
+    lightbulb_listener: ?usize = null,
     active: ?*codeAction.ManagedCodeActionSet = null,
     apply_request: ?*ApplyRequest = null,
     model_will_listener: ?usize = null,
@@ -63,7 +65,15 @@ pub const CodeActionController = struct {
         break :blk options;
     },
 
-    pub fn canMount(editor: *Editor) bool {
+    pub fn create(editor: *Editor) !*CodeActionController {
+        const self = try editor.allocator.create(CodeActionController);
+        self.* = .{ .allocator = editor.allocator, .editor = editor };
+        errdefer self.dispose();
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
+        return self;
+    }
+
+    fn canMount(editor: *Editor) bool {
         return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
     }
 
@@ -87,35 +97,21 @@ pub const CodeActionController = struct {
         };
     }
 
-    pub fn mountView(editor: *Editor, view: *View) !void {
+    fn onView(self: *CodeActionController) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unmountView();
+        if (!canMount(editor)) return self.unmountView();
         const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor}) catch |err| switch (err) {
-            error.UnknownService => return,
+            error.UnknownService => return self.unmountView(),
             else => return err,
         };
-        _ = try getOrCreate(editor, view, services);
+        try self.bind(view, services);
     }
     pub const unmountView = unbind;
 
     fn onConfiguration(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
         const self: *CodeActionController = @ptrCast(@alignCast(context));
         if (event.hasChanged(.lightbulb)) self.updateSettings();
-    }
-
-    pub fn getOrCreate(editor: *Editor, view: *View, services: Services) !*CodeActionController {
-        if (editor.getInstantiatedContribution(CodeActionController)) |existing| {
-            try existing.bind(view, services);
-            return existing;
-        }
-        const self = try editor.allocator.create(CodeActionController);
-        self.* = .{ .allocator = editor.allocator, .editor = editor };
-        errdefer self.dispose();
-        try self.bind(view, services);
-        try editor.registerOwnedContribution(CodeActionController, self, dispose);
-        return self;
-    }
-
-    pub fn registerFactory(editor: *Editor, context: *anyopaque, instantiate: *const fn (*anyopaque) anyerror!void) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .context = context, .instantiate = instantiate, .instantiation = .eventually });
     }
 
     fn bind(self: *CodeActionController, view: *View, services: Services) !void {
@@ -125,8 +121,6 @@ pub const CodeActionController = struct {
         self.services = services;
         self.bound = true;
         errdefer self.unbind();
-        self.lightbulb = try LightBulbWidget.init(self.allocator, view, self, onLightbulb);
-        try self.lightbulb.?.bind();
         self.model_will_listener = try self.editor.on_will_change_model.listen(self, onWillChangeModel);
         self.model = try model_mod.CodeActionModel.create(self.allocator, self.editor, services.registry, services.markers, services.configuration, services.window, self, onState);
         try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
@@ -142,14 +136,14 @@ pub const CodeActionController = struct {
         if (self.model) |model| model.dispose();
         self.model = null;
         self.clearActive();
-        if (self.lightbulb) |*widget| widget.deinit();
-        self.lightbulb = null;
-        if (self.view != null) if (self.editor.getInstantiatedContribution(MessageController)) |message| message.unbind();
+        if (self.lightbulb_listener) |id| if (self.editor.getInstantiatedContribution(LightBulbWidget)) |widget| widget.on_click.unlisten(id);
+        self.lightbulb_listener = null;
         self.services = null;
         self.view = null;
     }
 
     pub fn dispose(self: *CodeActionController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unbind();
         self.allocator.destroy(self);
     }
@@ -166,14 +160,14 @@ pub const CodeActionController = struct {
     fn clearActive(self: *CodeActionController) void {
         if (self.services) |services| services.action_widget.hide(self);
         self.clearActionHighlight();
-        if (self.lightbulb) |*widget| widget.hide();
+        if (self.editor.getInstantiatedContribution(LightBulbWidget)) |widget| widget.hide();
         if (self.active) |set| set.dispose();
         self.active = null;
     }
 
     pub fn manualTriggerAtCurrentPosition(self: *CodeActionController, not_available: []const u8, source: types.CodeActionTriggerSource, filter: types.CodeActionFilter, auto_apply: ?types.CodeActionAutoApply) void {
         if (!self.editor.hasModel() or self.editor.isReadOnly()) return;
-        if (self.editor.getInstantiatedContribution(MessageController)) |message| message.closeMessage();
+        if (self.editor.getContribution(MessageController)) |message| message.closeMessage();
         if (self.model) |model| model.trigger(.{ .type = .Invoke, .trigger_action = source, .filter = filter, .auto_apply = auto_apply, .context = .{ .not_available_message = not_available, .position = self.editor.modelCursorPosition() } });
     }
 
@@ -229,7 +223,7 @@ pub const CodeActionController = struct {
                     if (current_services.keybinding_label) |resolve| resolve(current_services.keybinding_context, "editor.action.quickFix") orelse "" else ""
                 else
                     "";
-                if (self.lightbulb) |*widget| widget.update(actions, triggered.position, self.view.?.terminal_view_host.options.get(.lightbulb).enabled, quick_fix_keybinding);
+                if (self.lightBulbWidget()) |widget| widget.update(actions, triggered.position, self.view.?.terminal_view_host.options.get(.lightbulb).enabled, quick_fix_keybinding);
                 if (triggered.trigger.type != .Invoke) return;
                 const trigger = triggered.trigger;
                 const scoped = trigger.filter.include != null;
@@ -241,12 +235,12 @@ pub const CodeActionController = struct {
                 }
                 if (scoped and actions.all_actions.len > 0 and ((trigger.auto_apply == .First and actions.valid_actions.len == 0) or (trigger.auto_apply == .IfSingle and actions.all_actions.len == 1))) {
                     for (actions.all_actions) |item| if (item.action.disabled) |reason| {
-                        self.showMessage(reason);
+                        if (trigger.context) |ctx| self.showMessageAt(reason, ctx.position);
                         return;
                     };
                 }
                 if (actions.all_actions.len == 0 or (!scoped and actions.valid_actions.len == 0)) {
-                    if (trigger.context) |message| self.showMessage(message.not_available_message);
+                    if (trigger.context) |message| self.showMessageAt(message.not_available_message, message.position);
                     return;
                 }
                 self.showCodeActionList(self.anchor(), scoped, false) catch |err| self.showMessage(@errorName(err));
@@ -254,11 +248,19 @@ pub const CodeActionController = struct {
         }
     }
 
+    fn lightBulbWidget(self: *CodeActionController) ?*LightBulbWidget {
+        const widget = self.editor.getContribution(LightBulbWidget) orelse return null;
+        if (self.lightbulb_listener == null) self.lightbulb_listener = widget.on_click.listen(self, onLightbulb) catch return null;
+        return widget;
+    }
+
     fn showMessage(self: *CodeActionController, message: []const u8) void {
-        const view = self.view orelse return;
-        const services = self.services orelse return;
-        const controller = MessageController.getOrCreate(self.editor, view, services.window) catch return;
-        controller.showMessage(message, self.editor.modelCursorPosition()) catch {};
+        if (self.editor.hasModel()) self.showMessageAt(message, self.editor.modelCursorPosition());
+    }
+
+    fn showMessageAt(self: *CodeActionController, message: []const u8, position: Position) void {
+        const controller = self.editor.getContribution(MessageController) orelse return;
+        controller.showMessage(message, position) catch {};
     }
 
     fn anchor(self: *CodeActionController) menu.Anchor {
@@ -268,8 +270,7 @@ pub const CodeActionController = struct {
         return .{ .x = mount.x + cursor.col, .y = mount.y + cursor.row + 1 };
     }
 
-    fn onLightbulb(context: *anyopaque, at: menu.Anchor) void {
-        const self: *CodeActionController = @ptrCast(@alignCast(context));
+    fn onLightbulb(at: menu.Anchor, self: *CodeActionController) !void {
         const actions = self.active orelse return;
         if (@import("lightBulbWidget.zig").computeLightBulbInfo(actions)) |info| if (info.auto_run) {
             self.applyCodeAction(actions.valid_actions[0], true, false);
@@ -385,7 +386,7 @@ pub const CodeActionController = struct {
             return;
         };
         self.active = null;
-        if (self.lightbulb) |*widget| widget.hide();
+        if (self.editor.getInstantiatedContribution(LightBulbWidget)) |widget| widget.hide();
         request.* = .{ .allocator = self.allocator, .owner = self, .set = set, .item = item, .action = item.action, .token = token, .retrigger = retrigger, .preview = preview };
         self.apply_request = request;
         request.start();

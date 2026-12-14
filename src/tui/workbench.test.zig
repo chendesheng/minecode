@@ -14189,10 +14189,23 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     const MessageController = @import("../vs/editor/contrib/message/browser/messageController.zig").MessageController;
     const message = widget.original_editor.getInstantiatedContribution(MessageController) orelse return error.MissingEditorMessage;
     try std.testing.expect(message.isVisible());
+    const LightBulb = @import("../vs/editor/contrib/codeAction/browser/lightBulbWidget.zig").LightBulbWidget;
+    const bulb = widget.original_editor.getInstantiatedContribution(LightBulb) orelse return error.MissingLightBulb;
+    try std.testing.expectEqual(1, bulb.on_click.listenerCount());
+    try std.testing.expect(bulb != widget.modified_editor.getInstantiatedContribution(LightBulb).?);
+    const mouse_listeners = widget.original_editor.on_did_mouse_event.listenerCount();
     try std.testing.expectEqualStrings("No organize imports action available", message.message.?);
     try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("messageVisible").boolean);
     try wb.commands.execute("leaveEditorMessage");
     try std.testing.expect(!message.isVisible());
+    try std.testing.expectEqual(mouse_listeners - 1, widget.original_editor.on_did_mouse_event.listenerCount());
+    try message.showMessage("Another message", widget.original_editor.modelCursorPosition());
+    try std.testing.expectEqual(mouse_listeners, widget.original_editor.on_did_mouse_event.listenerCount());
+    original_controller.unbind();
+    try std.testing.expect(message.isVisible());
+    try std.testing.expectEqual(0, bulb.on_click.listenerCount());
+    try std.testing.expectEqual(bulb, widget.original_editor.getContribution(LightBulb).?);
+    try wb.commands.execute("leaveEditorMessage");
     try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("messageVisible").boolean);
 }
 

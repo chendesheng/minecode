@@ -54,7 +54,8 @@ pub fn installContributions(editor: *Editor) !void {
     try @import("contrib/hover/browser/hoverContribution.zig").register(view_binding);
     try view_binding.registerViewContribution(@import("contrib/codelens/browser/codelensController.zig").CodeLensContribution, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/suggest/browser/suggestController.zig").SuggestController, .before_first_interaction);
-    try view_binding.registerViewContribution(@import("contrib/codeAction/browser/codeActionController.zig").CodeActionController, .eventually);
+    try @import("contrib/codeAction/browser/codeActionContributions.zig").register(editor);
+    try editor.registerEditorContribution(@import("contrib/message/browser/messageController.zig").MessageController, .lazy);
     try view_binding.registerViewContribution(@import("contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController, .after_first_render);
     try view_binding.registerViewContribution(@import("contrib/gotoError/browser/gotoError.zig").MarkerController, .lazy);
     try editor.registerEditorContribution(@import("contrib/anchorSelect/browser/anchorSelect.zig").SelectionAnchorController, .lazy);
