@@ -105,6 +105,7 @@ const zen_mode_contribution = @import("../vs/workbench/browser/workbench.zenMode
 
 const ConfigurationService = configuration_mod.ConfigurationService;
 const contributions_mod = @import("../vs/workbench/common/contributions.zig");
+const LanguageStatusContribution = @import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution;
 const working_copy_service_mod = @import("../vs/workbench/services/workingCopy/common/workingCopyService.zig");
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../vs/workbench/services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
@@ -402,7 +403,6 @@ pub const TerminalWorkbench = struct {
     statusbar: StatusbarService,
     language_status: @import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").LanguageStatusService,
     language_status_api: @import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").ILanguageStatusService,
-    language_status_contribution: ?*@import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution,
     statusbar_api: statusbar_types.IStatusbarService,
     notification_storage: *storage_mod.StorageService,
     secrets_service: *secrets_mod.SecretStorageService,
@@ -1520,6 +1520,8 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
+            .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_palette },
+            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_palette, .instance = &self.markers_status },
             .tasks = .{ .allocator = allocator, .service = self.task_service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
@@ -1761,11 +1763,6 @@ pub const TerminalWorkbench = struct {
         self.editor_api = self.editors.interface();
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
-        self.language_status_contribution = try @import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution.create(self.allocator, self.language_status_api, &self.statusbar, self.editors);
-        errdefer {
-            self.language_status_contribution.?.deinit();
-            self.language_status_contribution = null;
-        }
         _ = try self.services.set(@import("../vs/workbench/services/editor/common/editorService.zig").editor_service_id, &self.editor_api);
         const scm_view = try self.scm.ensureViewService(self.editor_api);
         _ = try self.services.set(@import("../vs/workbench/contrib/scm/common/scm.zig").scm_view_service_id, scm_view);
@@ -1978,7 +1975,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.progress_service.deinit();
         self.language_status = .init(self.allocator);
         errdefer self.language_status.deinit();
-        self.language_status_contribution = null;
         try self.statusbar.main_part.base.register(layout_service);
         self.activity_service = ActivityService.init(self.allocator);
         errdefer self.activity_service.deinit();
@@ -2127,7 +2123,6 @@ pub const TerminalWorkbench = struct {
             .name = "Source Control",
             .text = "",
         }, "workbench.hint", .right, .{ .number = 0 });
-        self.markers_status = try MarkersStatusBar.init(self.allocator, &self.statusbar);
     }
 
     fn deinitBulkEditPreview(self: *TerminalWorkbench) void {
@@ -2156,10 +2151,6 @@ pub const TerminalWorkbench = struct {
         if (self.range_highlights) |highlights| {
             highlights.destroy();
             self.range_highlights = null;
-        }
-        if (self.markers_status) |status| {
-            status.deinit();
-            self.markers_status = null;
         }
         if (self.explorer_container) |container| {
             self.sidebar_part.disposeViewPaneContainer(&self.view_descriptor_service, container);
@@ -2512,8 +2503,6 @@ pub const TerminalWorkbench = struct {
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
         self.removeHostLabels();
-        if (self.language_status_contribution) |contribution| contribution.deinit();
-        self.language_status_contribution = null;
         self.cancelJsonActivation();
         // The tracker owns a lifecycle shutdown listener (and, while a save
         // confirmation is open, a veto handle). Detach it before the shell
@@ -5801,7 +5790,7 @@ pub const TerminalWorkbench = struct {
             const icon_presenter = palette.icons;
             if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
             if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
-            if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
+            if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         }
     }
 
@@ -5851,7 +5840,7 @@ pub const TerminalWorkbench = struct {
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.problems_view) |*view| view.setIconPresenter(icon_presenter);
         if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
-        if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
+        if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);
         for (self.part.group_views.items) |pane| {

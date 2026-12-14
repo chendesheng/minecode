@@ -21,6 +21,12 @@ const Allocator = std.mem.Allocator;
 
 pub const LanguageStatusContribution = struct {
     pub const ID = "status.languageStatus";
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, editors: *EditorService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors };
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = try create(args.allocator, (try accessor.get(service_mod.language_status_service_id)).*, args.statusbar, args.editors.*);
+        if (args.theme.*) |theme| self.setIconPresenter(theme.icons);
+        return .from(LanguageStatusContribution, self, deinit);
+    }
     allocator: Allocator,
     service: service_mod.ILanguageStatusService,
     statusbar: *StatusbarService,

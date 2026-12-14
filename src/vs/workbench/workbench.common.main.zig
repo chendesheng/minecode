@@ -18,6 +18,8 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
 
 const WorkspaceWatcher = @import("contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
+const LanguageStatus = @import("contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution;
+const MarkersStatus = @import("contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
 const TaskStatus = @import("contrib/tasks/browser/task.contribution.zig").TaskStatusBar;
 const RunAutomaticTasks = @import("contrib/tasks/browser/runAutomaticTasks.zig").RunAutomaticTasks;
 const TrustHandler = @import("contrib/workspace/browser/workspace.contribution.zig").WorkspaceTrustRequestHandler;
@@ -27,6 +29,8 @@ const ScmResolver = @import("contrib/multiDiffEditor/browser/scmMultiDiffSourceR
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
+    language_status: LanguageStatus.Dependencies,
+    markers: MarkersStatus.Dependencies,
     tasks: TaskStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
     scm_activity: SCMContribution.ActivityDependencies,
@@ -38,6 +42,8 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try registry.registerWorkbenchContribution2(BulkPreview.ID, BulkPreview.createContribution, registry.allocator, .{ .phase = .block_restore });
     try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(LanguageStatus.ID, LanguageStatus.createContribution, bindings.language_status, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(null, MarkersStatus.createContribution, bindings.markers, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
     try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });

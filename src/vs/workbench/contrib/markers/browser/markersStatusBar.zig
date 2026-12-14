@@ -23,6 +23,17 @@ const common = @import("../common/markers.zig");
 pub const STATUS_ENTRY_ID = "status.problems";
 
 pub const MarkersStatusBar = struct {
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, markers: *const ?*MarkerService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors, instance: *?*MarkersStatusBar };
+    pub fn createContribution(_: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = try init(args.allocator, args.statusbar);
+        if (args.theme.*) |theme| self.setIconPresenter(theme.icons);
+        if (args.markers.*) |markers| self.attach(markers);
+        self.instance = args.instance;
+        args.instance.* = self;
+        return .from(MarkersStatusBar, self, deinit);
+    }
+
+    instance: ?*?*MarkersStatusBar = null,
     allocator: Allocator,
     statusbar: *StatusbarService,
     service: ?*MarkerService = null,
@@ -48,6 +59,7 @@ pub const MarkersStatusBar = struct {
     }
 
     pub fn deinit(self: *MarkersStatusBar) void {
+        if (self.instance) |slot| slot.* = null;
         if (self.listener) |listener| {
             if (self.service) |service| service.on_marker_changed.unlisten(listener);
             self.listener = null;
