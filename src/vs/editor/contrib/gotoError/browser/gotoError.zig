@@ -5,6 +5,7 @@
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const code_editors = @import("../../../browser/services/codeEditorService.zig");
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
@@ -35,6 +36,7 @@ pub const MarkerController = struct {
     theme_listener: ?usize = null,
     allocator: std.mem.Allocator,
     editor: *Editor,
+    view_listeners: ?ViewBinding.Listeners = null,
     view: ?*View = null,
     services: ?Services = null,
     model: ?*navigation.MarkerList = null,
@@ -46,7 +48,15 @@ pub const MarkerController = struct {
     pending_menu_action: ?[]u8 = null,
     action_task: dispatch.Task = .{},
 
-    pub fn canMount(editor: *Editor) bool {
+    pub fn create(editor: *Editor) !*MarkerController {
+        const self = try editor.allocator.create(MarkerController);
+        self.* = .{ .allocator = editor.allocator, .editor = editor };
+        errdefer self.dispose();
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
+        return self;
+    }
+
+    fn canMount(editor: *Editor) bool {
         return editor.window_queue != null and editor.language_features != null and editor.contribution_services != null;
     }
     fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, window: *dispatch.Queue) !Services {
@@ -59,34 +69,20 @@ pub const MarkerController = struct {
             .context_keys = (try accessor.get(contextkey.context_key_service_id)).getContext(),
         };
     }
-    pub fn mountView(editor: *Editor, view: *View) !void {
+    fn onView(self: *MarkerController) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unmountView();
+        if (!canMount(editor)) return self.unmountView();
         const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor.window_queue.?}) catch |err| switch (err) {
-            error.UnknownService => return,
+            error.UnknownService => return self.unmountView(),
             else => return err,
         };
-        const self = try getOrCreate(editor, view, services);
+        try self.bind(view, services);
         if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
     }
     pub const unmountView = unbind;
     fn onTheme(_: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme, self: *MarkerController) !void {
         if (self.widget) |widget| widget.applyTheme();
-    }
-
-    pub fn getOrCreate(editor: *Editor, view: *View, services: Services) !*MarkerController {
-        if (editor.getInstantiatedContribution(MarkerController)) |existing| {
-            try existing.bind(view, services);
-            return existing;
-        }
-        const self = try editor.allocator.create(MarkerController);
-        self.* = .{ .allocator = editor.allocator, .editor = editor };
-        errdefer self.dispose();
-        try self.bind(view, services);
-        try editor.registerOwnedContribution(MarkerController, self, dispose);
-        return self;
-    }
-
-    pub fn registerFactory(editor: *Editor, context: *anyopaque, instantiate: *const fn (*anyopaque) anyerror!void) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .context = context, .instantiate = instantiate, .instantiation = .lazy });
     }
 
     fn bind(self: *MarkerController, view: *View, services: Services) !void {
@@ -108,6 +104,7 @@ pub const MarkerController = struct {
     }
 
     pub fn dispose(self: *MarkerController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         self.unbind();
         self.allocator.destroy(self);

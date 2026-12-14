@@ -5304,7 +5304,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var next_attempt = time_compat.milliTimestamp(io) + 5_000;
             while (time_compat.milliTimestamp(io) < deadline) {
                 try dispatchTestWindow(wb);
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
+                for (0..12) |i| if (hover.widget().getAccessibleWidgetContentAtIndex(i)) |content| {
                     if (std.mem.indexOf(u8, content, expected) != null) return;
                 };
                 if (time_compat.milliTimestamp(io) >= next_attempt) {
@@ -6991,7 +6991,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while (!tooltip_found and time_compat.milliTimestamp(std.testing.io) < hint_hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 for (0..12) |index| {
-                    if (hint_hover.wrapper.getAccessibleWidgetContentAtIndex(index)) |content| {
+                    if (hint_hover.widget().getAccessibleWidgetContentAtIndex(index)) |content| {
                         if (std.mem.indexOf(u8, content, "Resolved inlay tooltip") != null) tooltip_found = true;
                     }
                 }
@@ -7235,12 +7235,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.showHover"));
             const hover_controller = workbench.activeTab().?.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?;
             const hover_deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
-            while (!hover_controller.wrapper.operation.isIdle() and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
+            while (!hover_controller.widget().operation.isIdle() and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = extension_host.pump();
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expect(hover_controller.wrapper.operation.isIdle());
+            try std.testing.expect(hover_controller.widget().operation.isIdle());
             try std.testing.expect(hover_controller.isVisible());
             const tab = workbench.activeTab().?;
             try tab.editor.setCursorPosition(Position.init(1, model.getLineMaxColumn(1)));
@@ -7641,7 +7641,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var mock_hover_found = false;
             while (!mock_hover_found and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
+                for (0..12) |i| if (hover.widget().getAccessibleWidgetContentAtIndex(i)) |content| {
                     if (std.mem.indexOf(u8, content, "Mock hover: alpha(1)") != null) mock_hover_found = true;
                 };
                 time_compat.sleepMillis(std.testing.io, 10);
@@ -8304,7 +8304,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     while (time_compat.milliTimestamp(std.testing.io) < limit) {
                         // Both the native JSON provider and extension RPC deliver replies on this queue.
                         _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
-                        if (controller.wrapper.operation.isIdle()) return;
+                        if (controller.widget().operation.isIdle()) return;
                         time_compat.sleepMillis(std.testing.io, 5);
                     }
                     return error.HoverDidNotComplete;
@@ -8316,7 +8316,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!original.isVisible());
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "start", 1);
             try Pump.fire(&original.operation_timer);
-            try std.testing.expect(!original.wrapper.operation.isIdle());
+            try std.testing.expect(!original.widget().operation.isIdle());
             try std.testing.expect(original.isVisible());
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "fixture early hover") != null);
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "semantic HoverOriginal") == null);
@@ -8333,7 +8333,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "start", 2);
             mouse.x = diff.paneWidths().modifiedLeft() + diff.modified_editor.gutterWidth() + 3;
             _ = try tab.handleDiffMouse(&mouse);
-            try std.testing.expect(original.wrapper.operation.isIdle() and !original.isVisible());
+            try std.testing.expect(original.widget().operation.isIdle() and !original.isVisible());
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "cancel", 1);
             try Pump.fire(&modified.operation_timer);
             try Pump.waitFor(extensions, arena, command, "HoverModified", "start", 1);
@@ -8620,9 +8620,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(first_suggest, recycled.modified_editor.getContribution(Suggest).?);
             try std.testing.expectEqual(first_suggest_widget, first_suggest.widget);
             try std.testing.expectEqual(last.modified.model, first_suggest.editor.model);
-            try std.testing.expectEqual(last.modified.model, first_hover.model);
+            try std.testing.expectEqual(last.modified.model, first_hover.model.?);
             try std.testing.expectEqual(last.modified.model, first_lens.editor.model);
-            try std.testing.expectEqual(recycled.modified_view.terminal_view_host, first_lens.view_host);
+            try std.testing.expectEqual(recycled.modified_view, first_lens.view.?);
             try multi.widget.reveal(.{ .original = resources[2].original, .modified = resources[2].modified }, null);
             try multi.widget.setFocused(true);
             const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
@@ -8861,7 +8861,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const hover_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
             while (!hover_found and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
+                for (0..12) |i| if (hover.widget().getAccessibleWidgetContentAtIndex(i)) |content| {
                     hover_found = hover_found or (std.mem.indexOf(u8, content, "fn init") != null and std.mem.indexOf(u8, content, "Position") != null);
                 };
                 time_compat.sleepMillis(std.testing.io, 10);

@@ -298,7 +298,7 @@ pub fn Tests(comptime Workbench: type) type {
             const hover_deadline = time_compat.milliTimestamp(io) + 5_000;
             while (!found and time_compat.milliTimestamp(io) < hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
+                for (0..12) |i| if (hover.widget().getAccessibleWidgetContentAtIndex(i)) |content| {
                     found = found or std.mem.indexOf(u8, content, "Hover from live language extension") != null;
                 };
                 time_compat.sleepMillis(io, 10);

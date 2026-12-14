@@ -1,6 +1,5 @@
 // Port of `src/vs/editor/contrib/hover/browser/hoverContribution.ts`.
 // Native view participants and widget registrations follow the mounted editor.
-const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
@@ -19,9 +18,9 @@ const InlayHintsHover = @import("../../inlayHints/browser/inlayHintsHover.zig").
 const MarkdownHoverParticipant = @import("markdownHoverParticipant.zig").MarkdownHoverParticipant;
 const MarkerHoverParticipant = @import("markerHoverParticipant.zig").MarkerHoverParticipant;
 
-pub fn register(binding: *ViewBinding) !void {
-    try binding.registerViewContribution(ContentHoverController, .before_first_interaction);
-    try binding.registerViewContribution(@import("glyphHoverController.zig").GlyphHoverController, .before_first_interaction);
+pub fn register(editor: *Editor) !void {
+    try editor.registerEditorContribution(ContentHoverController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("glyphHoverController.zig").GlyphHoverController, .before_first_interaction);
 }
 
 pub const MountedHover = struct {
@@ -35,14 +34,14 @@ pub const MountedHover = struct {
     hover: *ContentHoverController,
     theme_listener: ?usize = null,
 
-    pub fn mount(editor: *Editor, view: *View) !void {
-        if (editor.getInstantiatedContribution(ContentHoverController)) |hover| if (hover.mounted) |mounted| {
-            if (mounted.view == view and hover.model == editor.model and hover.wrapper.model_attached) {
+    pub fn mount(hover: *ContentHoverController, editor: *Editor, view: *View) !void {
+        if (hover.mounted) |mounted| {
+            if (mounted.view == view and hover.model == editor.model and hover.isAttached()) {
                 try mounted.updateServices();
                 return;
             }
             mounted.destroy();
-        };
+        }
         const allocator = editor.allocator;
         const self = try allocator.create(MountedHover);
         errdefer allocator.destroy(self);
@@ -65,7 +64,7 @@ pub const MountedHover = struct {
 
         const settings = hoverSettings(view);
         self.hover_participant.show_long_line_warning = settings.show_long_line_warning;
-        const hover = try ContentHoverController.getOrCreate(editor, &self.participants, settings, .{
+        try hover.bindModel(editor.model, &self.participants, settings, .{
             .context = view,
             .decoration_context = self.hover_sink.context(),
             .text_height = viewTextHeight,

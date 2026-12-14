@@ -721,6 +721,7 @@ pub const Editor = struct {
         };
         errdefer editor.deinit();
         if (install) |callback| try callback(editor);
+        editor.contributions.initialize();
         return editor;
     }
 
@@ -2195,7 +2196,7 @@ pub const Editor = struct {
     }
 
     pub fn registerEditorContribution(self: *Editor, comptime T: type, phase: @import("../../editorExtensions.zig").EditorContributionInstantiation) !void {
-        try self.registerContributionFactory(.{ .id = T.ID, .instantiation = phase, .context = self, .instantiate = struct {
+        try self.contributions.registerFactory(self.allocator, .{ .id = T.ID, .instantiation = phase, .context = self, .instantiate = struct {
             fn instantiate(context: *anyopaque) !void {
                 const editor = editorOf(context);
                 const value = try T.create(editor);
@@ -2203,14 +2204,6 @@ pub const Editor = struct {
                 try editor.registerOwnedContribution(T, value, T.dispose);
             }
         }.instantiate });
-    }
-
-    pub fn registerContributionFactory(self: *Editor, description: @import("../../editorExtensions.zig").IEditorContributionDescription) !void {
-        try self.contributions.registerFactory(self.allocator, description);
-    }
-
-    pub fn unregisterContributionFactory(self: *Editor, comptime Contribution: type, context: *anyopaque) void {
-        self.contributions.unregisterFactory(Contribution.ID, context);
     }
 
     pub fn attachContributionWindow(self: *Editor, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {

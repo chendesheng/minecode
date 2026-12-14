@@ -4491,8 +4491,11 @@ test "View: glyph hover contribution renders all lane messages and line number m
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
     view.setThemeColors(palette.interface());
-    const controller = try @import("../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController.getOrCreate(editor, handle, .{ .delay = 4 });
-    defer controller.unbindHost();
+    const Binding = @import("../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+    try Binding.setView(editor, handle);
+    defer Binding.setView(editor, null) catch {};
+    const controller = editor.getContribution(@import("../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController) orelse return error.MissingGlyphHoverController;
+    controller.applySettings(.{ .delay = 4 });
     controller.setTheme(theme_colors_mod.ThemeColors.hoverTheme(&palette), null);
     var queue: @import("../../../base/common/windowDispatch.zig").Queue = .{ .io = io };
     controller.attachWindow(&queue);

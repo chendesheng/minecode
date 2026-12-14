@@ -277,7 +277,8 @@ pub fn Tests(comptime ViewType: type) type {
                 const view = try View.init(a, editor);
                 defer view.deinit();
                 var host = view.stickyScrollHost();
-                retained = try StickyScrollController.getOrCreate(editor, host.interface());
+                retained = editor.getContribution(StickyScrollController) orelse return error.MissingStickyScroll;
+                retained.bindHost(host.interface());
                 defer retained.unbindHost();
                 host.attach(retained);
                 provider_identity = retained.getStickyScrollCandidateProvider();
@@ -293,7 +294,8 @@ pub fn Tests(comptime ViewType: type) type {
             const view = try View.init(a, editor);
             defer view.deinit();
             var host = view.stickyScrollHost();
-            const rebound = try StickyScrollController.getOrCreate(editor, host.interface());
+            const rebound = editor.getContribution(StickyScrollController) orelse return error.MissingStickyScroll;
+            rebound.bindHost(host.interface());
             defer rebound.unbindHost();
             host.attach(rebound);
             try testing.expectEqual(retained, rebound);

@@ -767,43 +767,4 @@ pub const ViewBinding = struct {
         try handler(target);
         return .{ .view = view, .services = services, .features = features, .window = window };
     }
-
-    pub fn registerViewContribution(self: *ViewBinding, comptime T: type, comptime phase: @import("../../editorExtensions.zig").EditorContributionInstantiation) !void {
-        const Binding = struct {
-            fn reconcile(editor: *Editor) !void {
-                if (currentView(editor) == null or !T.canMount(editor)) {
-                    editor.unregisterContributionFactory(T, editor);
-                    if (editor.getInstantiatedContribution(T)) |value| value.unmountView();
-                    return;
-                }
-                if (editor.getInstantiatedContribution(T) != null) return T.mountView(editor, currentView(editor).?);
-                if (!editor.contributions.pending.contains(T.ID)) try editor.registerContributionFactory(.{ .id = T.ID, .instantiation = phase, .context = editor, .instantiate = instantiate });
-            }
-            fn instantiate(context: *anyopaque) !void {
-                const editor: *Editor = @ptrCast(@alignCast(context));
-                try T.mountView(editor, currentView(editor).?);
-            }
-            fn onView(_: ?*IEditorView, editor: *Editor) !void {
-                try reconcile(editor);
-            }
-            fn onServices(_: void, editor: *Editor) !void {
-                try reconcile(editor);
-            }
-            fn onFeatures(_: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService, editor: *Editor) !void {
-                try reconcile(editor);
-            }
-            fn onWindow(_: *@import("../../../../base/common/windowDispatch.zig").Queue, editor: *Editor) !void {
-                try reconcile(editor);
-            }
-        };
-        const view = try self.changed.listen(self.editor, Binding.onView);
-        errdefer self.changed.unlisten(view);
-        const services = try self.editor.on_did_change_contribution_services.listen(self.editor, Binding.onServices);
-        errdefer self.editor.on_did_change_contribution_services.unlisten(services);
-        const features = try self.editor.on_did_change_language_features.listen(self.editor, Binding.onFeatures);
-        errdefer self.editor.on_did_change_language_features.unlisten(features);
-        const window = try self.editor.on_did_change_window.listen(self.editor, Binding.onWindow);
-        errdefer self.editor.on_did_change_window.unlisten(window);
-        try Binding.reconcile(self.editor);
-    }
 };

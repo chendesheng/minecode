@@ -2393,10 +2393,11 @@ pub fn Tests(comptime View: type) type {
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 10, .{ .use_inline_view_when_space_is_limited = false });
             defer widget.destroy();
             const commands = @import("../../../contrib/codelens/browser/codelensWidget.zig").CommandHost{ .context = &provider, .execute = Provider.execute };
-            const left = try Contribution.create(a, widget.original_editor, widget.original_view.terminal_view_host, widget.original_view.viewZones(), features.interface(), &cache, commands, &queue);
-            defer left.dispose();
-            const right = try Contribution.create(a, widget.modified_editor, widget.modified_view.terminal_view_host, widget.modified_view.viewZones(), features.interface(), &cache, commands, &queue);
-            defer right.dispose();
+            const services = Contribution.Services{ .features = features.interface(), .cache = &cache, .commands = commands };
+            const left = widget.original_editor.getContribution(Contribution) orelse return error.MissingCodeLens;
+            const right = widget.modified_editor.getContribution(Contribution) orelse return error.MissingCodeLens;
+            try left.bindView(widget.original_view, services, &queue);
+            try right.bindView(widget.modified_view, services, &queue);
             try testing.expect(!left.enabled and !right.enabled);
             var options = widget.currentOptions();
             options.diff_code_lens = true;

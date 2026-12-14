@@ -90,6 +90,7 @@ fn verbosityAction(comptime id: []const u8, comptime label: []const u8, comptime
 
 fn updateVerbosity(editor: ICodeEditor, action: VerbosityAction, args: HoverVerbosityArgs) void {
     const controller = editor.getContribution(ContentHoverController) orelse return;
+    if (!controller.isAttached()) return;
     const wrapper = controller.widget();
     wrapper.updateHoverVerbosityLevel(action, if (args.index) |index| std.math.cast(usize, index) else wrapper.focusedHoverPartIndex(), args.focus);
 }
@@ -100,6 +101,7 @@ fn hide(editor: ICodeEditor) !void {
 
 pub fn showOrFocusHover(editor: ICodeEditor, focus: HoverFocusBehavior) bool {
     const controller = editor.getContribution(ContentHoverController) orelse return false;
+    if (!controller.isAttached()) return false;
     if (controller.isVisible() and focus != .NoAutoFocus) {
         controller.widget().focus();
     } else {

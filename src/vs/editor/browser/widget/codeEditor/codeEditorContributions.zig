@@ -154,19 +154,12 @@ pub const CodeEditorContributions = struct {
     pub fn registerFactory(self: *CodeEditorContributions, allocator: std.mem.Allocator, description: Description) !void {
         if (self.instances.contains(description.id) or self.pending.contains(description.id)) return error.DuplicateEditorContribution;
         try self.pending.put(allocator, description.id, description);
-        if (description.instantiation == .eager or self.finished_instantiation[@backingInt(description.instantiation)]) {
-            _ = self.instantiateById(description.id);
-        }
-        // Eager contributions are instantiated at registration; the phase is
-        // complete even though no scheduler task runs for it.
-        if (description.instantiation == .eager) self.finished_instantiation[@backingInt(Instantiation.eager)] = true;
     }
 
-    /// Detach a model/view-bound factory before its native context dies. The
-    /// stable widget can bind the descriptor again on the next model.
-    pub fn unregisterFactory(self: *CodeEditorContributions, id: []const u8, context: *anyopaque) void {
-        const pending = self.pending.get(id) orelse return;
-        if (pending.context == context) _ = self.pending.orderedRemove(id);
+    /// All descriptors must be available before an eager constructor can
+    /// request another contribution. Idle work starts when the window binds.
+    pub fn initialize(self: *CodeEditorContributions) void {
+        _ = self.instantiateSome(.eager);
     }
 
     pub fn getById(self: *CodeEditorContributions, id: []const u8, instantiate: bool) ?*anyopaque {
@@ -301,7 +294,7 @@ pub const CodeEditorContributions = struct {
     }
 };
 
-test "CodeEditorContributions: upstream instantiation phases and model-bound factory disposal" {
+test "CodeEditorContributions: upstream instantiation phases across model attachment" {
     const TestContribution = struct {
         fn Type(comptime contribution_id: []const u8) type {
             return struct {
@@ -329,7 +322,6 @@ test "CodeEditorContributions: upstream instantiation phases and model-bound fac
     const Before = TestContribution.Type("test.before");
     const Eventually = TestContribution.Type("test.eventually");
     const Lazy = TestContribution.Type("test.lazy");
-    const Rebound = TestContribution.Type("test.rebound");
     const allocator = std.testing.allocator;
     var queue: dispatch.Queue = .{ .io = std.testing.io };
     var registry: CodeEditorContributions = .{};
@@ -339,36 +331,31 @@ test "CodeEditorContributions: upstream instantiation phases and model-bound fac
     var before: TestContribution.Factory(Before) = .{ .registry = &registry };
     var eventually: TestContribution.Factory(Eventually) = .{ .registry = &registry };
     var lazy: TestContribution.Factory(Lazy) = .{ .registry = &registry };
-    var rebound: TestContribution.Factory(Rebound) = .{ .registry = &registry };
     try registry.registerFactory(allocator, eager.description(.eager));
     try registry.registerFactory(allocator, after.description(.after_first_render));
     try registry.registerFactory(allocator, before.description(.before_first_interaction));
     try registry.registerFactory(allocator, eventually.description(.eventually));
     try registry.registerFactory(allocator, lazy.description(.lazy));
-    try registry.registerFactory(allocator, rebound.description(.after_first_render));
+    registry.initialize();
     try std.testing.expect(registry.getInstantiated(Eager) == &eager.value);
     try std.testing.expect(registry.getInstantiated(Lazy) == null);
     try std.testing.expect(registry.getInstantiated(After) == null);
     registry.attachWindow(&queue);
     registry.onAfterModelAttached();
-    registry.unregisterFactory(Rebound.ID, &rebound);
     registry.onBeforeInteractionEvent();
     try std.testing.expect(registry.getInstantiated(Before) == &before.value);
     try std.testing.expect(registry.getInstantiated(After) == null);
     try std.testing.expect(queue.dispatch(time.milliTimestamp(std.testing.io)));
     try std.testing.expect(registry.getInstantiated(After) == &after.value);
-    try std.testing.expect(registry.getInstantiated(Rebound) == null);
-    // The widget survives model replacement. A factory attached after its
-    // instantiation phase has completed executes as soon as it can bind.
-    try registry.registerFactory(allocator, rebound.description(.after_first_render));
-    try std.testing.expect(registry.getInstantiated(Rebound) == &rebound.value);
+    registry.onAfterModelAttached();
+    try std.testing.expect(registry.get(After) == &after.value);
+    try std.testing.expectEqual(@as(usize, 1), after.value.calls);
     try std.testing.expect(queue.dispatch(time.milliTimestamp(std.testing.io)));
     try std.testing.expect(registry.getInstantiated(Eventually) == &eventually.value);
     try std.testing.expect(registry.getInstantiated(Lazy) == null);
     try std.testing.expect(registry.get(Lazy) == &lazy.value);
     try std.testing.expect(registry.get(Lazy) == &lazy.value);
     try std.testing.expectEqual(@as(usize, 1), lazy.value.calls);
-    try std.testing.expectEqual(@as(usize, 1), rebound.value.calls);
     try std.testing.expect(!queue.dispatch(time.milliTimestamp(std.testing.io)));
 }
 

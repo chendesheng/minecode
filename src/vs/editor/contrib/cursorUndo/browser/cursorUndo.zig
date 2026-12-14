@@ -42,12 +42,7 @@ pub const CursorUndoRedoController = struct {
     redo_stack: std.ArrayList(StackElement),
     is_cursor_undo_redo: bool = false,
 
-    pub fn registerFactory(editor: *Editor) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .instantiation = .eager, .context = editor, .instantiate = instantiate });
-    }
-
-    fn instantiate(context: *anyopaque) !void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
+    pub fn create(editor: *Editor) !*CursorUndoRedoController {
         const self = try editor.allocator.create(CursorUndoRedoController);
         self.* = init(editor.allocator);
         self.editor = editor;
@@ -55,7 +50,7 @@ pub const CursorUndoRedoController = struct {
         self.model_listener = try editor.on_will_change_model.listen(self, onModelChanged);
         self.cursor_listener = try editor.on_did_change_cursor_selection.listen(self, onSelectionChanged);
         editor.addWorkingCopyContentListener(self.contentListener());
-        try editor.registerOwnedContribution(CursorUndoRedoController, self, dispose);
+        return self;
     }
 
     fn contentListener(self: *CursorUndoRedoController) ChangeListener {
@@ -83,7 +78,7 @@ pub const CursorUndoRedoController = struct {
         freeStack(&self.redo_stack, self.allocator);
     }
 
-    fn dispose(self: *CursorUndoRedoController) void {
+    pub fn dispose(self: *CursorUndoRedoController) void {
         if (self.editor) |editor| {
             if (self.model_listener) |id| editor.on_will_change_model.unlisten(id);
             if (self.cursor_listener) |id| editor.on_did_change_cursor_selection.unlisten(id);

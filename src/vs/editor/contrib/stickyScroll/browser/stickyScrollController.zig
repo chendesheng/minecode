@@ -14,6 +14,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../../../common/core/position.zig").Position;
 const view_events = @import("../../../common/viewEvents.zig");
@@ -56,7 +57,7 @@ pub const StickyScrollController = struct {
     pub const ID = "store.contrib.stickyScrollController";
     allocator: Allocator,
     editor: *Editor,
-    host: StickyHost,
+    view_listeners: ?ViewBinding.Listeners = null,
     widget: *StickyScrollWidget,
     provider: *StickyLineCandidateProvider,
     handler: ViewEventHandler = .{},
@@ -71,12 +72,11 @@ pub const StickyScrollController = struct {
     folding_listener: ?usize = null,
     content_listener: ?usize = null,
     mounted_view: ?*@import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView = null,
-    host_bound: bool = true,
     view_handler_attached: bool = false,
     will_change_listener: usize = undefined,
     did_change_listener: usize = undefined,
 
-    pub fn init(allocator: Allocator, editor: *Editor, host: StickyHost) !*StickyScrollController {
+    pub fn init(allocator: Allocator, editor: *Editor, host: ?StickyHost) !*StickyScrollController {
         const self = try allocator.create(StickyScrollController);
         errdefer allocator.destroy(self);
 
@@ -90,7 +90,6 @@ pub const StickyScrollController = struct {
         self.* = .{
             .allocator = allocator,
             .editor = editor,
-            .host = host,
             .widget = widget,
             .provider = provider,
             .scheduler = async_mod.RunOnceScheduler(*StickyScrollController).init(
@@ -112,15 +111,37 @@ pub const StickyScrollController = struct {
         return self;
     }
 
-    pub fn getOrCreate(editor: *Editor, host: StickyHost) !*StickyScrollController {
-        if (editor.getContribution(StickyScrollController)) |self| {
-            self.bindHost(host);
-            return self;
-        }
-        const self = try init(editor.allocator, editor, host);
+    pub fn create(editor: *Editor) !*StickyScrollController {
+        const self = try init(editor.allocator, editor, null);
         errdefer self.deinit();
-        try editor.registerOwnedContribution(StickyScrollController, self, deinit);
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
+    }
+
+    pub const dispose = deinit;
+
+    fn onView(self: *StickyScrollController) !void {
+        if (self.editor.window_queue) |window| self.attachWindow(window);
+        const view = ViewBinding.currentView(self.editor) orelse return self.unmount();
+        if (self.mounted_view == view) {
+            self.bindSymbolFeatures();
+            return;
+        }
+        self.unmount();
+        const host: *@import("stickyScrollHost.zig").StickyScrollHost = @ptrCast(@alignCast(view.stickyScrollHost()));
+        self.bindHost(host.interface());
+        errdefer self.unbindHost();
+        host.attach(self);
+        errdefer host.controller = null;
+        try view.addConfigurationListener(.{ .context = self, .notify = configurationChanged });
+        errdefer view.removeConfigurationListener(.{ .context = self, .notify = configurationChanged });
+        try view.addOverlayWidget(self.widget.interface());
+        self.mounted_view = view;
+    }
+
+    fn configurationChanged(context: *anyopaque, _: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.onConfigurationChanged();
     }
 
     fn bindSymbolFeatures(self: *StickyScrollController) void {
@@ -144,7 +165,7 @@ pub const StickyScrollController = struct {
     }
 
     fn attachModel(self: *StickyScrollController) void {
-        if (!self.host_bound or !self.editor.hasModel()) return;
+        if (self.widget.host == null or !self.editor.hasModel()) return;
         if (!self.view_handler_attached) {
             self.editor.addViewEventHandler(&self.handler);
             self.view_handler_attached = true;
@@ -186,9 +207,7 @@ pub const StickyScrollController = struct {
     }
 
     pub fn bindHost(self: *StickyScrollController, host: StickyHost) void {
-        self.host = host;
         self.widget.host = host;
-        self.host_bound = true;
         self.attachModel();
         if (self.editor.hasModel()) self.refreshState();
     }
@@ -196,7 +215,7 @@ pub const StickyScrollController = struct {
     pub fn unbindHost(self: *StickyScrollController) void {
         self.removeViewHandler();
         self.scheduler.cancel();
-        self.host_bound = false;
+        self.widget.host = null;
         self.widget.focused = false;
         self.widget.focused_index = null;
         self.widget.resetRenderedRows();
@@ -211,13 +230,14 @@ pub const StickyScrollController = struct {
         self.mounted_view = null;
         const widget = self.widget.interface();
         view.removeOverlayWidget(widget.get_id(widget.context)) catch {};
-        view.removeConfigurationListener(.{ .context = self, .notify = @import("stickyScrollContribution.zig").configurationChanged });
-        const host: *@import("stickyScrollHost.zig").StickyScrollHost = @ptrCast(@alignCast(self.host.context));
+        view.removeConfigurationListener(.{ .context = self, .notify = configurationChanged });
+        const host: *@import("stickyScrollHost.zig").StickyScrollHost = @ptrCast(@alignCast(self.widget.host.?.context));
         host.controller = null;
         self.unbindHost();
     }
 
     pub fn deinit(self: *StickyScrollController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unmount();
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
@@ -231,7 +251,7 @@ pub const StickyScrollController = struct {
         self.provider.setUpdateScheduler(null);
         self.provider.dispose();
         self.allocator.destroy(self.provider);
-        if (self.host_bound) self.host.remove_widget(self.host.context);
+        if (self.widget.host) |host| host.remove_widget(host.context);
         self.widget.deinit();
         self.allocator.destroy(self);
     }
@@ -325,7 +345,7 @@ pub const StickyScrollController = struct {
     }
 
     pub fn focus(self: *StickyScrollController) void {
-        if (!self.host_bound or self.widget.lineNumberCount() == 0) return;
+        if (self.widget.host == null or self.widget.lineNumberCount() == 0) return;
         self.widget.focus();
     }
 
@@ -342,18 +362,18 @@ pub const StickyScrollController = struct {
     }
 
     pub fn selectEditor(self: *StickyScrollController) void {
-        if (!self.host_bound) return;
+        const host = self.widget.host orelse return;
         self.widget.clearFocus();
-        self.host.focus_editor(self.host.context);
+        host.focus_editor(host.context);
     }
 
     /// Port of the CLICK listener in _registerMouseListeners.
     pub fn onMouseClick(self: *StickyScrollController, click: sticky_widget.StickyClick) void {
-        if (!self.host_bound or click.button != .left) return;
+        if (self.widget.host == null or click.button != .left) return;
         if (click.mods.ctrl) {
-            if (self.host.go_to_definition) |go| if (click.position) |position| {
+            if (self.widget.host.?.go_to_definition) |go| if (click.position) |position| {
                 self.widget.clearFocus();
-                go(self.host.context, position);
+                go(self.widget.host.?.context, position);
             };
             return;
         }
@@ -363,31 +383,32 @@ pub const StickyScrollController = struct {
         self.setShowEndForLine(null);
         if (click.mods.shift) {
             self.widget.clearFocus();
-            self.host.reveal_line_centered(self.host.context, click.end_line);
+            self.widget.host.?.reveal_line_centered(self.widget.host.?.context, click.end_line);
             return;
         }
         if (click.folding_icon) {
-            self.host.toggle_fold(self.host.context, click.model_line);
+            self.widget.host.?.toggle_fold(self.widget.host.?.context, click.model_line);
             return;
         }
         const position = click.position orelse return;
         self.widget.clearFocus();
-        self.host.reveal_position(self.host.context, position);
+        self.widget.host.?.reveal_position(self.widget.host.?.context, position);
     }
 
     pub fn goToFocused(self: *StickyScrollController) void {
-        if (!self.host_bound) return;
+        const host = self.widget.host orelse return;
         const index = self.widget.focused_index orelse return;
         const line = self.widget.getLineNumberAt(index) orelse return;
         self.widget.clearFocus();
-        self.host.reveal_position(self.host.context, Position.init(line, 1));
-        self.host.focus_editor(self.host.context);
+        host.reveal_position(host.context, Position.init(line, 1));
+        host.focus_editor(host.context);
     }
 
     /// Port of `_readConfiguration`.
     pub fn readConfiguration(self: *StickyScrollController) !void {
-        if (!self.host_bound or !self.editor.hasModel()) return;
-        const options = self.host.options(self.host.context);
+        const host = self.widget.host orelse return;
+        if (!self.editor.hasModel()) return;
+        const options = host.options(host.context);
         self.provider.default_model = options.default_model;
         const effective_enabled = self.editor.sticky_scroll_override orelse self.runtime_enabled_override orelse options.enabled;
         if (!effective_enabled) {
@@ -417,12 +438,12 @@ pub const StickyScrollController = struct {
     }
 
     pub fn onTick(self: *StickyScrollController, now_ms: i64) bool {
-        if (!self.host_bound or !self.enabled or !self.editor.hasModel()) return false;
+        if (self.widget.host == null or !self.enabled or !self.editor.hasModel()) return false;
         return self.scheduler.poll(now_ms);
     }
 
     fn scheduleUpdate(self: *StickyScrollController) void {
-        if (!self.host_bound or !self.enabled or !self.editor.hasModel()) return;
+        if (self.widget.host == null or !self.enabled or !self.editor.hasModel()) return;
         self.scheduler.schedule(time_compat.milliTimestamp(self.editor.clockIo()), null);
     }
 
@@ -431,7 +452,7 @@ pub const StickyScrollController = struct {
     }
 
     fn updateNow(self: *StickyScrollController) !void {
-        if (!self.host_bound or !self.editor.hasModel()) return;
+        if (self.widget.host == null or !self.editor.hasModel()) return;
         self.provider.update() catch {
             self.clearState();
             return;
@@ -441,7 +462,7 @@ pub const StickyScrollController = struct {
 
     /// Port of `_renderStickyScroll`'s version gate and state update.
     pub fn refreshState(self: *StickyScrollController) void {
-        if (!self.host_bound or !self.editor.hasModel()) return;
+        if (self.widget.host == null or !self.editor.hasModel()) return;
         if (!self.enabled) {
             self.clearState();
             return;
@@ -461,7 +482,7 @@ pub const StickyScrollController = struct {
             if (current.equals(&next)) {
                 next.deinit();
                 self.widget.setState(current, self.folding_model, null);
-                self.host.request_frame(self.host.context);
+                if (self.widget.host) |host| host.request_frame(host.context);
                 return;
             }
         }
@@ -478,7 +499,7 @@ pub const StickyScrollController = struct {
             old.deinit();
             self.allocator.destroy(old);
         }
-        self.host.request_frame(self.host.context);
+        if (self.widget.host) |host| host.request_frame(host.context);
     }
 
     fn clearState(self: *StickyScrollController) void {
@@ -489,23 +510,24 @@ pub const StickyScrollController = struct {
             self.allocator.destroy(state);
         }
         self.state = null;
-        if (self.host_bound) self.host.request_frame(self.host.context);
+        if (self.widget.host) |host| host.request_frame(host.context);
     }
 
     pub fn setShowEndForLine(self: *StickyScrollController, index: ?usize) void {
-        if (!self.host_bound or self.show_end_for_line == index) return;
+        if (self.widget.host == null or self.show_end_for_line == index) return;
         self.show_end_for_line = index;
         if (self.state) |state| {
             state.show_end_for_line = index;
             self.widget.setState(state, self.folding_model, null);
         }
-        self.host.request_frame(self.host.context);
+        if (self.widget.host) |host| host.request_frame(host.context);
     }
 
     /// Port of `findScrollWidgetState` with one-cell line geometry.
     pub fn findScrollWidgetState(self: *StickyScrollController) !StickyScrollWidgetState {
-        if (!self.host_bound or !self.editor.hasModel()) return StickyScrollWidgetState.init(self.allocator, &.{}, &.{}, 0, null);
-        const options = self.host.options(self.host.context);
+        const host = self.widget.host orelse return StickyScrollWidgetState.init(self.allocator, &.{}, &.{}, 0, null);
+        if (!self.editor.hasModel()) return StickyScrollWidgetState.init(self.allocator, &.{}, &.{}, 0, null);
+        const options = host.options(host.context);
         const max_by_option: usize = blk: {
             const value = @as(i64, @intFromFloat(@round(options.max_line_count)));
             break :blk @intCast(std.math.clamp(value, 1, 20));
@@ -630,7 +652,7 @@ pub const StickyScrollController = struct {
     fn onLinesChanged(context: *anyopaque, _: *const view_events.ViewLinesChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
         self.widget.invalidateRowsFrom(0);
-        self.host.request_frame(self.host.context);
+        if (self.widget.host) |host| host.request_frame(host.context);
         self.scheduleUpdate();
         return false;
     }
@@ -638,7 +660,7 @@ pub const StickyScrollController = struct {
     fn onThemeChanged(context: *anyopaque, _: *const view_events.ViewThemeChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
         self.widget.invalidateRowsFrom(0);
-        self.host.request_frame(self.host.context);
+        if (self.widget.host) |host| host.request_frame(host.context);
         return false;
     }
 
@@ -649,7 +671,7 @@ pub const StickyScrollController = struct {
                 for (event.ranges) |range| {
                     if (line >= range.fromLineNumber and line <= range.toLineNumber) {
                         self.widget.invalidateRowsFrom(index);
-                        self.host.request_frame(self.host.context);
+                        if (self.widget.host) |host| host.request_frame(host.context);
                         return false;
                     }
                 }
@@ -661,7 +683,7 @@ pub const StickyScrollController = struct {
     fn onCursorStateChanged(context: *anyopaque, _: *const view_events.ViewCursorStateChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
         if (self.state != null and self.provider.getVersionId() != null) {
-            self.host.request_frame(self.host.context);
+            if (self.widget.host) |host| host.request_frame(host.context);
         }
         return false;
     }

@@ -51,13 +51,13 @@ pub fn installContributions(editor: *Editor) !void {
     try @import("contrib/stickyScroll/browser/stickyScrollContribution.zig").install(editor);
     try editor.registerEditorContribution(@import("contrib/find/browser/findController.zig").FindController, .eager);
     try editor.registerEditorContribution(@import("contrib/rename/browser/rename.zig").RenameController, .lazy);
-    try @import("contrib/hover/browser/hoverContribution.zig").register(view_binding);
-    try view_binding.registerViewContribution(@import("contrib/codelens/browser/codelensController.zig").CodeLensContribution, .after_first_render);
+    try @import("contrib/hover/browser/hoverContribution.zig").register(editor);
+    try editor.registerEditorContribution(@import("contrib/codelens/browser/codelensController.zig").CodeLensContribution, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/suggest/browser/suggestController.zig").SuggestController, .before_first_interaction);
     try @import("contrib/codeAction/browser/codeActionContributions.zig").register(editor);
     try editor.registerEditorContribution(@import("contrib/message/browser/messageController.zig").MessageController, .lazy);
-    try view_binding.registerViewContribution(@import("contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController, .after_first_render);
-    try view_binding.registerViewContribution(@import("contrib/gotoError/browser/gotoError.zig").MarkerController, .lazy);
+    try editor.registerEditorContribution(@import("contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController, .after_first_render);
+    try editor.registerEditorContribution(@import("contrib/gotoError/browser/gotoError.zig").MarkerController, .lazy);
     try editor.registerEditorContribution(@import("contrib/anchorSelect/browser/anchorSelect.zig").SelectionAnchorController, .lazy);
     try editor.registerEditorContribution(format.FormatOnType, .before_first_interaction);
     try editor.registerEditorContribution(bracket_matching.BracketMatchingContribution, .after_first_render);
@@ -67,7 +67,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(in_place_replace.InPlaceReplaceController, .lazy);
     try editor.registerEditorContribution(@import("contrib/links/browser/links.zig").LinkDetector, .after_first_render);
     try editor.registerEditorContribution(snippet.SnippetController2, .lazy);
-    try cursor_undo.CursorUndoRedoController.registerFactory(editor);
+    try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
 pub fn createDetached(allocator: Allocator, io: Io, width: usize, height: usize, options: CreateOptions) !*Editor {

@@ -11,8 +11,8 @@ const widget_mod = @import("./codelensWidget.zig");
 const CodeLensWidget = widget_mod.CodeLensWidget;
 const CodeLensCache = @import("./codeLensCache.zig").CodeLensCache;
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const ViewHost = @import("../../../browser/widget/codeEditor/terminalViewHost.zig").TerminalViewHost;
-const ViewZones = @import("../../../browser/viewParts/viewZones/viewZones.zig").ViewZones;
+const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const browser = @import("../../../browser/editorBrowser.zig");
 const events = @import("../../../common/viewEvents.zig");
 const Handler = @import("../../../common/viewEventHandler.zig").ViewEventHandler;
@@ -26,26 +26,19 @@ const quick_input = @import("../../../../platform/quickinput/common/quickInput.z
 const debounce_mod = @import("../../../common/services/languageFeatureDebounce.zig");
 
 pub const CodeLensContribution = struct {
-    pub const ID = "editor.contrib.codeLens";
+    pub const ID = "css.editor.codeLens";
 
-    pub fn registerFactory(editor: *Editor, context: *anyopaque, instantiate: *const fn (*anyopaque) anyerror!void) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .instantiation = .after_first_render, .context = context, .instantiate = instantiate });
-    }
     allocator: Allocator,
     editor: *Editor,
-    view_host: *ViewHost,
-    zones: *ViewZones,
-    features: features_mod.ILanguageFeaturesService,
-    cache: *CodeLensCache,
-    commands: widget_mod.CommandHost,
+    view_listeners: ?ViewBinding.Listeners = null,
+    view: ?*View = null,
+    services: ?Services = null,
     colors: widget_mod.Colors = .{},
     theme_listener: ?usize = null,
     handler: Handler = .{},
     handler_attached: bool = false,
-    view_bound: bool = true,
     will_change_listener: ?usize = null,
     did_change_listener: ?usize = null,
-    contribution_registered: bool = false,
     pending_picker: ?struct { service: quick_input.IQuickInputService, line: usize } = null,
     active_picker: ?*PickSession = null,
     pending_picked_command: ?struct { line: usize, title: []u8 } = null,
@@ -99,7 +92,7 @@ pub const CodeLensContribution = struct {
                 const index = std.fmt.parseInt(usize, selected_item.id, 10) catch return;
                 if (index >= model.lenses.items.len) return;
                 const command = model.lenses.items[index].symbol.command orelse return;
-                if (command.id.len != 0) try owner.commands.execute(owner.commands.context, command);
+                if (command.id.len != 0) try owner.services.?.commands.execute(owner.services.?.commands.context, command);
                 return;
             }
             // getModel() upstream awaits both fetch and resolve before trying
@@ -133,11 +126,7 @@ pub const CodeLensContribution = struct {
 
     const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
     const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-    const Services = struct { features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: languages.CommandHost };
-
-    pub fn canMount(editor: *Editor) bool {
-        return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
-    }
+    pub const Services = struct { features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: languages.CommandHost };
 
     fn resolveServices(accessor: Accessor) !Services {
         return .{
@@ -147,17 +136,19 @@ pub const CodeLensContribution = struct {
         };
     }
 
-    pub fn mountView(editor: *Editor, view: *@import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView) !void {
-        const services = editor.contribution_services.?.invokeFunction(resolveServices, .{}) catch |err| switch (err) {
-            error.UnknownService => return,
+    fn onView(self: *CodeLensContribution) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unbindView();
+        const window = editor.window_queue orelse return self.unbindView();
+        const inst = editor.contribution_services orelse return self.unbindView();
+        if (editor.language_features == null) return self.unbindView();
+        const services = inst.invokeFunction(resolveServices, .{}) catch |err| switch (err) {
+            error.UnknownService => return self.unbindView(),
             else => return err,
         };
-        const self = try getOrCreate(editor, view.terminal_view_host, view.viewZones(), services.features, services.cache, services.commands, editor.window_queue.?);
-        if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+        try self.bindView(view, services, window);
         try onTheme(view.themeColors(), self);
     }
-
-    pub const unmountView = unbindView;
 
     fn onTheme(theme: ?IColorTheme, self: *CodeLensContribution) !void {
         const resolveColor = @import("../../../common/editorTheme.zig").resolveColor;
@@ -167,45 +158,22 @@ pub const CodeLensContribution = struct {
         } else .{});
     }
 
-    pub fn create(allocator: Allocator, editor: *Editor, view_host: *ViewHost, zones: *ViewZones, features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: widget_mod.CommandHost, window: *dispatch.Queue) !*CodeLensContribution {
-        return createInternal(allocator, editor, view_host, zones, features, cache, commands, window, false);
-    }
-
-    pub fn getOrCreate(editor: *Editor, view_host: *ViewHost, zones: *ViewZones, features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: widget_mod.CommandHost, window: *dispatch.Queue) !*CodeLensContribution {
-        if (editor.getContribution(CodeLensContribution)) |self| {
-            try self.bindView(view_host, zones);
-            return self;
-        }
-        return createInternal(editor.allocator, editor, view_host, zones, features, cache, commands, window, true);
-    }
-
-    fn createInternal(allocator: Allocator, editor: *Editor, view_host: *ViewHost, zones: *ViewZones, features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: widget_mod.CommandHost, window: *dispatch.Queue, owned: bool) !*CodeLensContribution {
+    pub fn create(editor: *Editor) !*CodeLensContribution {
+        const allocator = editor.allocator;
         const self = try allocator.create(CodeLensContribution);
-        self.* = .{ .allocator = allocator, .editor = editor, .view_host = view_host, .zones = zones, .features = features, .cache = cache, .commands = commands, .debounce = debounce_mod.LanguageFeatureDebounceService.init(allocator, false) };
+        self.* = .{ .allocator = allocator, .editor = editor, .debounce = debounce_mod.LanguageFeatureDebounceService.init(allocator, false) };
         errdefer self.dispose();
-        const key = @intFromPtr(features.code_lens_provider);
-        self.provide_info = try self.debounce.for_(key, "CodeLensProvide", .{ .min = 250 });
-        self.resolve_info = try self.debounce.for_(key, "CodeLensResolve", .{ .min = 250, .key = "resolve" });
-        self.fetch_task = .{ .queue = window, .context = self, .run = onFetchDeadline };
-        self.resolve_task = .{ .queue = window, .context = self, .run = onResolveDeadline };
-        self.cache_expiry = .{ .queue = window, .context = self, .run = onCacheExpiry };
         self.handler = Handler.init(self, .{ .onConfigurationChanged = onConfiguration, .onScrollChanged = onScroll, .onFocusChanged = onFocus, .onLineMappingChanged = onLineMapping });
-        self.registry_listener = try features.code_lens_provider.on_did_change.listen(self, onProvidersChanged);
         self.layout_listener = try editor.on_did_layout_change.listen(self, onLayout);
         self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onDidChangeModel);
-        try self.attachModel();
-        if (owned) {
-            try editor.registerOwnedContribution(CodeLensContribution, self, dispose);
-        } else {
-            try editor.registerContribution(CodeLensContribution, self);
-            self.contribution_registered = true;
-        }
+        self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
     }
 
     fn attachModel(self: *CodeLensContribution) !void {
-        if (!self.view_bound or !self.editor.hasModel()) return;
+        if (self.view == null or !self.editor.hasModel()) return;
         if (!self.handler_attached) {
             self.editor.addViewEventHandler(&self.handler);
             self.handler_attached = true;
@@ -236,32 +204,43 @@ pub const CodeLensContribution = struct {
         try self.attachModel();
     }
 
-    fn bindView(self: *CodeLensContribution, view_host: *ViewHost, zones: *ViewZones) !void {
-        if (self.view_bound) {
-            if (self.view_host == view_host and self.zones == zones) return;
-            self.unbindView();
-        }
-        self.view_host = view_host;
-        self.zones = zones;
-        self.view_bound = true;
+    pub fn bindView(self: *CodeLensContribution, view: *View, services: Services, window: *dispatch.Queue) !void {
+        if (self.view == view and self.fetch_task.queue == window and
+            self.services.?.features.code_lens_provider == services.features.code_lens_provider and
+            self.services.?.cache == services.cache and std.meta.eql(self.services.?.commands, services.commands)) return;
+        self.unbindView();
+        self.view = view;
+        self.services = services;
         errdefer self.unbindView();
+        const key = @intFromPtr(services.features.code_lens_provider);
+        self.provide_info = try self.debounce.for_(key, "CodeLensProvide", .{ .min = 250 });
+        self.resolve_info = try self.debounce.for_(key, "CodeLensResolve", .{ .min = 250, .key = "resolve" });
+        self.fetch_task = .{ .queue = window, .context = self, .run = onFetchDeadline };
+        self.resolve_task = .{ .queue = window, .context = self, .run = onResolveDeadline };
+        self.cache_expiry = .{ .queue = window, .context = self, .run = onCacheExpiry };
+        self.registry_listener = try services.features.code_lens_provider.on_did_change.listen(self, onProvidersChanged);
         try self.attachModel();
     }
 
-    pub fn unbindView(self: *CodeLensContribution) void {
-        if (!self.view_bound) return;
+    fn unbindView(self: *CodeLensContribution) void {
+        if (self.view == null) return;
         self.detachModel();
-        self.view_bound = false;
+        if (self.registry_listener) |id| self.services.?.features.code_lens_provider.on_did_change.unlisten(id);
+        self.registry_listener = null;
+        self.fetch_task = .{};
+        self.resolve_task = .{};
+        self.cache_expiry = .{};
+        self.services = null;
+        self.view = null;
     }
 
     pub fn dispose(self: *CodeLensContribution) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
-        if (self.contribution_registered) self.editor.unregisterContribution(CodeLensContribution, self);
-        if (self.registry_listener) |id| self.features.code_lens_provider.on_did_change.unlisten(id);
         if (self.layout_listener) |id| self.editor.on_did_layout_change.unlisten(id);
         if (self.will_change_listener) |id| self.editor.on_will_change_model.unlisten(id);
         if (self.did_change_listener) |id| self.editor.on_did_change_model.unlisten(id);
-        self.detachModel();
+        self.unbindView();
         self.provider_listeners.deinit(self.allocator);
         self.widgets.deinit(self.allocator);
         self.old_models.deinit(self.allocator);
@@ -288,9 +267,9 @@ pub const CodeLensContribution = struct {
         self.allocator.free(self.provider_hashes);
         self.provider_hashes = &.{};
         if (self.widgets.items.len != 0) {
-            std.debug.assert(self.view_bound and self.editor.hasModel());
+            std.debug.assert(self.view != null and self.editor.hasModel());
             const anchor = scroll.capture(self.editor);
-            _ = self.zones.changeViewZones(self, removeWidgets) catch {};
+            _ = self.view.?.viewZones().changeViewZones(self, removeWidgets) catch {};
             anchor.restore(self.editor);
         }
         if (self.model) |model| self.disposeModel(model);
@@ -321,7 +300,7 @@ pub const CodeLensContribution = struct {
             if (lens.symbol.range.startLineNumber != line) continue;
             const command = lens.symbol.command orelse continue;
             if (command.id.len != 0 and std.mem.eql(u8, command.title, title)) {
-                try self.commands.execute(self.commands.context, command);
+                try self.services.?.commands.execute(self.services.?.commands.context, command);
                 return;
             }
         }
@@ -337,12 +316,12 @@ pub const CodeLensContribution = struct {
     }
 
     fn onModelChange(self: *CodeLensContribution) !void {
-        if (!self.view_bound or !self.editor.hasModel()) return;
+        if (self.view == null or !self.editor.hasModel()) return;
         self.localDispose();
-        const has_provider = self.features.code_lens_provider.has(self.editor.model);
+        const has_provider = self.services.?.features.code_lens_provider.has(self.editor.model);
         self.editor.setHasCodeLensProvider(has_provider);
-        if (!self.view_host.options.get(.codeLens) or self.editor.model.isTooLargeForTokenization()) return;
-        if (try self.cache.getWithIdentity(self.editor.model)) |cached| {
+        if (!self.view.?.terminal_view_host.options.get(.codeLens) or self.editor.model.isTooLargeForTokenization()) return;
+        if (try self.services.?.cache.getWithIdentity(self.editor.model)) |cached| {
             self.model = cached.model;
             errdefer cached.identity.release();
             try self.renderSymbols(cached.model);
@@ -355,7 +334,7 @@ pub const CodeLensContribution = struct {
         }
         if (!has_provider) return;
         self.enabled = true;
-        self.providers = try self.features.code_lens_provider.ordered(self.allocator, self.editor.model, false);
+        self.providers = try self.services.?.features.code_lens_provider.ordered(self.allocator, self.editor.model, false);
         self.provider_hashes = try self.allocator.alloc(u32, self.providers.len);
         for (self.providers, self.provider_hashes) |provider, *hash| {
             hash.* = @truncate(@intFromPtr(provider.context));
@@ -375,7 +354,7 @@ pub const CodeLensContribution = struct {
         const identity = self.cached_identity orelse return false;
         self.cached_identity = null;
         defer identity.release();
-        if (!self.view_bound or !self.editor.hasModel() or !self.cache.deleteIfSame(self.editor.model, identity)) return false;
+        if (self.view == null or !self.editor.hasModel() or !self.services.?.cache.deleteIfSame(self.editor.model, identity)) return false;
         self.onModelChange() catch {};
         return true;
     }
@@ -422,7 +401,7 @@ pub const CodeLensContribution = struct {
         self.cancelFetch();
         self.resolve_task.schedule(null);
         self.cancelResolves();
-        _ = try self.zones.changeViewZones(self, reanchorWidgets);
+        _ = try self.view.?.viewZones().changeViewZones(self, reanchorWidgets);
         self.scheduleFetch();
     }
 
@@ -488,7 +467,7 @@ pub const CodeLensContribution = struct {
             return;
         };
         self.model = model;
-        self.cache.put(self.editor.model, model) catch {};
+        self.services.?.cache.put(self.editor.model, model) catch {};
         _ = self.provide_info.update(self.debounceRef(), @floatFromInt(@max(0, now(self.editor.clockIo()) - self.fetch_start))) catch 250;
         self.renderSymbols(model) catch {
             self.localDispose();
@@ -504,7 +483,7 @@ pub const CodeLensContribution = struct {
     fn renderSymbols(self: *CodeLensContribution, model: *model_mod.CodeLensModel) !void {
         const anchor = scroll.capture(self.editor);
         defer anchor.restore(self.editor);
-        _ = try self.zones.changeViewZones(.{ self, model }, struct {
+        _ = try self.view.?.viewZones().changeViewZones(.{ self, model }, struct {
             fn run(ctx: struct { *CodeLensContribution, *model_mod.CodeLensModel }, accessor: browser.IViewZoneChangeAccessor) !void {
                 const owner = ctx[0];
                 const items = ctx[1].lenses.items;
@@ -524,7 +503,7 @@ pub const CodeLensContribution = struct {
                         try owner.widgets.items[index].updateSymbols(group, accessor);
                     } else {
                         try owner.widgets.ensureUnusedCapacity(owner.allocator, 1);
-                        const widget = try CodeLensWidget.create(owner.allocator, owner.editor, owner.zones, owner.commands, group, owner.colors, accessor);
+                        const widget = try CodeLensWidget.create(owner.allocator, owner.editor, owner.view.?.viewZones(), owner.services.?.commands, group, owner.colors, accessor);
                         owner.widgets.insertAssumeCapacity(index, widget);
                     }
                     index += 1;
@@ -602,7 +581,7 @@ pub const CodeLensContribution = struct {
     }
     fn didResolve(self: *CodeLensContribution) void {
         _ = self.resolve_info.update(self.debounceRef(), @floatFromInt(@max(0, now(self.editor.clockIo()) - self.resolve_start))) catch 250;
-        if (self.model) |model| self.cache.put(self.editor.model, model) catch {};
+        if (self.model) |model| self.services.?.cache.put(self.editor.model, model) catch {};
         self.clearOldModels();
         self.finishPendingPicker();
     }

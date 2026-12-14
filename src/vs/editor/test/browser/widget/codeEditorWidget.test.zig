@@ -149,6 +149,47 @@ test "Editor: setModel detaches shared cursor tracking and reattaches model upda
     try std.testing.expectEqual(@as(usize, 3), second.viewLineCount());
 }
 
+test "CodeEditorWidget: contribution ownership registers all descriptions before eager construction" {
+    const Later = struct {
+        pub const ID = "test.later";
+        editor: *Editor,
+        pub fn create(editor: *Editor) !*@This() {
+            const self = try editor.allocator.create(@This());
+            self.* = .{ .editor = editor };
+            return self;
+        }
+        pub fn dispose(self: *@This()) void {
+            self.editor.allocator.destroy(self);
+        }
+    };
+    const First = struct {
+        pub const ID = "test.first";
+        editor: *Editor,
+        dependency: ?*Later,
+        pub fn create(editor: *Editor) !*@This() {
+            const self = try editor.allocator.create(@This());
+            self.* = .{ .editor = editor, .dependency = editor.getContribution(Later) };
+            return self;
+        }
+        pub fn dispose(self: *@This()) void {
+            self.editor.allocator.destroy(self);
+        }
+        fn install(editor: *Editor) !void {
+            try editor.registerEditorContribution(@This(), .eager);
+            try editor.registerEditorContribution(Later, .lazy);
+        }
+    };
+    const a = std.testing.allocator;
+    const editor = try Editor.createDetached(a, std.testing.io, 80, 20, .{ .contributions = .{ .custom = First.install } });
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const first = editor.getInstantiatedContribution(First) orelse return error.MissingEagerContribution;
+    try std.testing.expect(first.dependency != null);
+    try std.testing.expectEqual(first.dependency, editor.getInstantiatedContribution(Later));
+}
+
 test "CodeEditorWidget: suggest can initialize while a pooled editor has no model" {
     const a = std.testing.allocator;
     const editor = try editor_all.createDetached(a, std.testing.io, 80, 20, .{});
@@ -167,6 +208,60 @@ test "CodeEditorWidget: suggest can initialize while a pooled editor has no mode
     try std.testing.expectEqual(suggest, editor.getContribution(Suggest).?);
     try editor.setModel(null);
     try std.testing.expectEqual(suggest, editor.getContribution(Suggest).?);
+}
+
+test "CodeEditorWidget: contribution ownership keeps lazy widgets independent of code actions" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "text", "test.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const Message = @import("../../../contrib/message/browser/messageController.zig").MessageController;
+    const LightBulb = @import("../../../contrib/codeAction/browser/lightBulbWidget.zig").LightBulbWidget;
+    const Actions = @import("../../../contrib/codeAction/browser/codeActionController.zig").CodeActionController;
+    try std.testing.expect(editor.getInstantiatedContribution(Message) == null);
+    try std.testing.expect(editor.getInstantiatedContribution(LightBulb) == null);
+    const message = editor.getContribution(Message) orelse return error.MissingMessageController;
+    const lightbulb = editor.getContribution(LightBulb) orelse return error.MissingLightBulb;
+    try std.testing.expect(editor.getInstantiatedContribution(Actions) == null);
+    const Hints = @import("../../../contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+    const Marker = @import("../../../contrib/gotoError/browser/gotoError.zig").MarkerController;
+    const Suggest = @import("../../../contrib/suggest/browser/suggestController.zig").SuggestController;
+    const Snippet = @import("../../../contrib/snippet/browser/snippetController2.zig").SnippetController2;
+    const Hover = @import("../../../contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    const Lens = @import("../../../contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+    const Sticky = @import("../../../contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
+    const GlyphHover = @import("../../../contrib/hover/browser/glyphHoverController.zig").GlyphHoverController;
+    try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(Hover.ID).?.instantiation);
+    try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(Lens.ID).?.instantiation);
+    try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(Sticky.ID).?.instantiation);
+    try std.testing.expectEqual(.eventually, editor.contributions.pending.get(Actions.ID).?.instantiation);
+    try std.testing.expectEqual(.after_first_render, editor.contributions.pending.get(Hints.ID).?.instantiation);
+    try std.testing.expectEqual(.lazy, editor.contributions.pending.get(Marker.ID).?.instantiation);
+    try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(GlyphHover.ID).?.instantiation);
+    try std.testing.expectEqual(.before_first_interaction, editor.contributions.pending.get(Suggest.ID).?.instantiation);
+    editor.onBeforeInteractionEvent();
+    const hover = editor.getInstantiatedContribution(Hover) orelse return error.MissingHoverController;
+    const lens = editor.getContribution(Lens) orelse return error.MissingCodeLens;
+    const sticky = editor.getContribution(Sticky) orelse return error.MissingStickyScroll;
+    try std.testing.expect(!hover.isAttached() and !hover.isVisible());
+    const suggest = editor.getInstantiatedContribution(Suggest) orelse return error.MissingSuggestController;
+    try std.testing.expect(editor.getInstantiatedContribution(Snippet) == null);
+    try std.testing.expect(editor.getInstantiatedContribution(GlyphHover) != null);
+    const actions = editor.getContribution(Actions) orelse return error.MissingCodeActionController;
+    try std.testing.expect(!actions.bound);
+    try editor.setModel(null);
+    try std.testing.expectEqual(hover, editor.getContribution(Hover).?);
+    try std.testing.expectEqual(lens, editor.getContribution(Lens).?);
+    try std.testing.expectEqual(sticky, editor.getContribution(Sticky).?);
+    try std.testing.expectEqual(suggest, editor.getContribution(Suggest).?);
+    try std.testing.expectEqual(actions, editor.getContribution(Actions).?);
+    try std.testing.expectEqual(message, editor.getContribution(Message).?);
+    try std.testing.expectEqual(lightbulb, editor.getContribution(LightBulb).?);
+    try std.testing.expectEqualStrings("editor.contrib.lightbulbWidget", LightBulb.ID);
+    try std.testing.expectEqualStrings("css.editor.codeLens", @import("../../../contrib/codelens/browser/codelensController.zig").CodeLensContribution.ID);
+    try std.testing.expectEqualStrings("editor.contrib.InlayHints", @import("../../../contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController.ID);
 }
 
 test "CodeEditorWidget: contribution ownership cancels only the detached editor's document links" {

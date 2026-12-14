@@ -156,7 +156,7 @@ pub const Host = struct {
 /// Port of the terminal-visible surface of `StickyScrollWidget`.
 pub const StickyScrollWidget = struct {
     allocator: Allocator,
-    host: Host,
+    host: ?Host,
     state: ?*const StickyScrollWidgetState = null,
     folding_model: ?*FoldingModel = null,
     line_numbers: std.ArrayList(usize),
@@ -199,7 +199,7 @@ pub const StickyScrollWidget = struct {
         self.rebuild_from_index = if (self.rebuild_from_index) |current| @min(current, index) else index;
     }
 
-    pub fn init(allocator: Allocator, host: Host) !*StickyScrollWidget {
+    pub fn init(allocator: Allocator, host: ?Host) !*StickyScrollWidget {
         const self = try allocator.create(StickyScrollWidget);
         self.* = .{
             .allocator = allocator,
@@ -249,7 +249,7 @@ pub const StickyScrollWidget = struct {
 
     fn width(context: *anyopaque, cols: usize) usize {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context));
-        self.width_cells = self.host.available_width(self.host.context, cols);
+        self.width_cells = self.host.?.available_width(self.host.?.context, cols);
         return self.width_cells;
     }
 
@@ -295,7 +295,7 @@ pub const StickyScrollWidget = struct {
                         line = value.end_line_numbers[index];
                     }
                 }
-                if (!self.host.is_model_line_visible(self.host.context, line)) continue;
+                if (!self.host.?.is_model_line_visible(self.host.?.context, line)) continue;
                 self.line_numbers.append(self.allocator, line) catch break;
                 const end_line = if (index < value.end_line_numbers.len)
                     value.end_line_numbers[index]
@@ -333,20 +333,20 @@ pub const StickyScrollWidget = struct {
             return;
         }
         self.focused_index = @min(index, self.line_numbers.items.len - 1);
-        self.host.request_frame(self.host.context);
+        self.host.?.request_frame(self.host.?.context);
     }
 
     pub fn focus(self: *StickyScrollWidget) void {
         if (self.line_numbers.items.len == 0) return;
         self.focused = true;
         self.focused_index = self.line_numbers.items.len - 1;
-        self.host.request_frame(self.host.context);
+        self.host.?.request_frame(self.host.?.context);
     }
 
     pub fn clearFocus(self: *StickyScrollWidget) void {
         self.focused = false;
         self.focused_index = null;
-        self.host.request_frame(self.host.context);
+        self.host.?.request_frame(self.host.?.context);
     }
 
     fn beforeNodeRemoved(context: *anyopaque, _: bool) void {
@@ -391,7 +391,7 @@ pub const StickyScrollWidget = struct {
     /// Port of _findIndexToRebuildFrom and _renderRootNode. Keep the
     /// existing prefix as rendered rows; only the changed suffix is replaced.
     fn renderRoot(self: *StickyScrollWidget, doc: *ui.Document, root: *ui.Node) !bool {
-        const host = self.host;
+        const host = self.host.?;
         const ctx = host.context;
         const options = host.options(ctx);
         const geometry = RenderGeometry{
@@ -572,7 +572,7 @@ pub const StickyScrollWidget = struct {
         }
 
         if (content_width > 0) {
-            const host = self.host;
+            const host = self.host.?;
             const scroll_left = if (host.options(host.context).scroll_with_editor)
                 host.scroll_left(host.context)
             else
@@ -630,7 +630,7 @@ pub const StickyScrollWidget = struct {
         background: ui.Color,
         underline: bool,
     ) !?*ui.Node {
-        const host = self.host;
+        const host = self.host.?;
         const ctx = host.context;
         const view_line = host.view_line_for_model_line(ctx, model_line);
         if (view_line == 0 or view_line > host.view_line_count(ctx)) return null;
@@ -692,7 +692,7 @@ pub const StickyScrollWidget = struct {
     const FoldingIcon = struct { collapsed: bool };
 
     fn foldingIcon(self: *StickyScrollWidget, model_line: usize, is_hovered: bool) ?FoldingIcon {
-        const controls = self.host.show_folding_controls(self.host.context);
+        const controls = self.host.?.show_folding_controls(self.host.?.context);
         if (controls == .never) return null;
         const folding = self.folding_model orelse return null;
         const regions = if (folding.regions) |*value| value else return null;
@@ -706,12 +706,12 @@ pub const StickyScrollWidget = struct {
     }
 
     fn lineNumberText(self: *StickyScrollWidget, model_line: usize, buffer: []u8) []const u8 {
-        const options = self.host.line_numbers(self.host.context);
+        const options = self.host.?.line_numbers(self.host.?.context);
         return switch (options.render_type) {
             .On => std.fmt.bufPrint(buffer, "{d}", .{model_line}) catch "",
             .Off => "",
             .Relative => blk: {
-                const cursor = self.host.cursor_model_line(self.host.context);
+                const cursor = self.host.?.cursor_model_line(self.host.?.context);
                 const distance = if (model_line > cursor) model_line - cursor else cursor - model_line;
                 break :blk std.fmt.bufPrint(buffer, "{d}", .{distance}) catch "";
             },
@@ -747,19 +747,19 @@ pub const StickyScrollWidget = struct {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
         switch (event.key) {
             .down => {
-                self.host.focus_next(self.host.context);
+                self.host.?.focus_next(self.host.?.context);
                 event.preventDefault();
             },
             .up => {
-                self.host.focus_previous(self.host.context);
+                self.host.?.focus_previous(self.host.?.context);
                 event.preventDefault();
             },
             .enter => {
-                self.host.go_to_focused(self.host.context);
+                self.host.?.go_to_focused(self.host.?.context);
                 event.preventDefault();
             },
             .escape => {
-                self.host.select_editor(self.host.context);
+                self.host.?.select_editor(self.host.?.context);
                 event.preventDefault();
             },
             else => {},
@@ -773,7 +773,7 @@ pub const StickyScrollWidget = struct {
         if (event.button == .right) {
             if (context) |value| {
                 const self: *StickyScrollWidget = @ptrCast(@alignCast(value));
-                if (self.host.show_context_menu) |show| show(self.host.context, event.x, event.y);
+                if (self.host.?.show_context_menu) |show| show(self.host.?.context, event.x, event.y);
             }
             event.preventDefault();
             event.stopPropagation();
@@ -795,7 +795,7 @@ pub const StickyScrollWidget = struct {
             if (candidate.getAttribute("data-sticky-content") != null) {
                 if (target.kind() == .text) {
                     const offset = @max(0, target.boundingRect().floatX() - candidate.boundingRect().floatX());
-                    return self.host.position_at_cell(self.host.context, model_line, @intFromFloat(@round(offset))) orelse Position.init(model_line, 1);
+                    return self.host.?.position_at_cell(self.host.?.context, model_line, @intFromFloat(@round(offset))) orelse Position.init(model_line, 1);
                 }
                 return Position.init(model_line, 1);
             }
@@ -809,7 +809,7 @@ pub const StickyScrollWidget = struct {
         const index = self.rowIndex(row) orelse return;
         const rect = row.parent.?.boundingRect();
         const model_line = self.line_numbers.items[index];
-        const host = self.host;
+        const host = self.host.?;
         const fold_column = host.fold_cell_column(host.context);
         event.preventDefault();
         event.stopPropagation();
@@ -834,7 +834,7 @@ pub const StickyScrollWidget = struct {
             changed = true;
         }
         var candidate: ?usize = null;
-        if (event.mods.ctrl) if (self.host.has_definition) |has_definition| {
+        if (event.mods.ctrl) if (self.host.?.has_definition) |has_definition| {
             var row: ?*ui.Node = event.current_target;
             while (row) |node| : (row = node.parent) {
                 if (self.rowIndex(node) != null) break;
@@ -842,7 +842,7 @@ pub const StickyScrollWidget = struct {
             if (row) |row_node| {
                 const model_line = self.line_numbers.items[index];
                 if (self.getEditorPositionFromNode(event.current_target, row_node, model_line)) |position| {
-                    if (has_definition(self.host.context, position)) candidate = index;
+                    if (has_definition(self.host.?.context, position)) candidate = index;
                 }
             }
         };
@@ -850,12 +850,12 @@ pub const StickyScrollWidget = struct {
             self.candidate_index = candidate;
             changed = true;
         }
-        if (changed) self.host.request_frame(self.host.context);
+        if (changed) self.host.?.request_frame(self.host.?.context);
         // Shift-hover previews the line after the scope, like upstream's
         // mouse-move/key-up handling. Terminals report no key-up, so moving
         // without shift clears the preview again.
-        self.host.set_show_end_for_line(
-            self.host.context,
+        self.host.?.set_show_end_for_line(
+            self.host.?.context,
             if (event.mods.shift) index else null,
         );
     }

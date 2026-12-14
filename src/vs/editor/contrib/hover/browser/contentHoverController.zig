@@ -1,11 +1,8 @@
 // Port of `src/vs/editor/contrib/hover/browser/contentHoverController.ts`.
 //
-// Terminal adaptation: the browser editor emits `onMouseMove`/`onMouseLeave`
-// and owns timers. Here the TUI event loop forwards mouse/key events and calls
-// window deadlines; two deadline timers drive the react scheduler
-// and the hover operation. Code actions, color pickers, inline suggestions and
-// context menus do not exist in the TUI, so the corresponding "keep the hover
-// visible" branches are not reachable and are omitted.
+// The editor creates the controller before input. Native hover participants
+// and the wrapper attach once the terminal supplies a view and a model.
+// Window deadlines drive the operation, loading and mouse-reaction timers.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -143,21 +140,28 @@ const ContentHoverControllerHost = struct {
 
 pub const ContentHoverController = struct {
     const binding = @import("hoverContribution.zig");
-    pub fn canMount(editor: *Editor) bool {
-        return editor.getModel() != null;
+    const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+
+    fn onView(self: *ContentHoverController) !void {
+        const editor = self.editor.?;
+        if (!editor.hasModel()) return self.unmountView();
+        const view = ViewBinding.currentView(editor) orelse return self.unmountView();
+        try binding.MountedHover.mount(self, editor, view);
     }
-    pub const mountView = binding.MountedHover.mount;
+
     pub fn unmountView(self: *ContentHoverController) void {
         if (self.mounted) |mounted| mounted.destroy();
     }
 
     pub const ID = "editor.contrib.contentHover";
     allocator: Allocator,
-    model: *TextModel,
-    settings: HoverSettings,
-    host: ContentHoverControllerHost,
+    model: ?*TextModel = null,
+    settings: HoverSettings = .{},
+    host: ?ContentHoverControllerHost = null,
     mounted: ?*binding.MountedHover = null,
-    wrapper: *ContentHoverWidgetWrapper,
+    wrapper: ?*ContentHoverWidgetWrapper = null,
+    view_listeners: ?ViewBinding.Listeners = null,
+    did_change_listener: ?usize = null,
     editor: ?*Editor = null,
     will_change_listener: ?usize = null,
     content_listener: ?usize = null,
@@ -173,6 +177,31 @@ pub const ContentHoverController = struct {
     on_hover_contents_changed: Emitter(void),
     on_will_unbind: Emitter(void),
 
+    fn allocate(allocator: Allocator, io: std.Io) !*ContentHoverController {
+        const self = try allocator.create(ContentHoverController);
+        self.* = .{
+            .allocator = allocator,
+            .operation_timer = .{ .io = io },
+            .loading_timer = .{ .io = io },
+            .react_timer = .{ .io = io },
+            .on_hover_contents_changed = .init(allocator),
+            .on_will_unbind = .init(allocator),
+        };
+        return self;
+    }
+
+    pub fn create(editor: *Editor) !*ContentHoverController {
+        const self = try allocate(editor.allocator, editor.clockIo());
+        errdefer self.deinit();
+        self.editor = editor;
+        self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
+        self.did_change_listener = try editor.on_did_change_model.listen(self, onModelAttached);
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
+        return self;
+    }
+
+    pub const dispose = deinit;
+
     pub fn init(
         allocator: Allocator,
         model: *TextModel,
@@ -180,53 +209,30 @@ pub const ContentHoverController = struct {
         settings: HoverSettings,
         host: ContentHoverControllerHost,
     ) !*ContentHoverController {
-        const self = try allocator.create(ContentHoverController);
-        errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .model = model,
-            .operation_timer = .{ .io = model.clockIo() },
-            .loading_timer = .{ .io = model.clockIo() },
-            .react_timer = .{ .io = model.clockIo() },
-            .settings = settings,
-            .host = host,
-            .wrapper = undefined,
-            .on_hover_contents_changed = .init(allocator),
-            .on_will_unbind = .init(allocator),
-        };
-        errdefer self.on_hover_contents_changed.deinit();
-        errdefer self.on_will_unbind.deinit();
-
-        self.wrapper = try ContentHoverWidgetWrapper.init(
-            allocator,
-            model,
-            participants,
-            self.wrapperHost(),
-            settings.sticky,
-            self.operation_timer.interface(),
-        );
-        self.wrapper.operation.setLoadingTimer(self.loading_timer.interface());
-        self.updateSettings(settings);
+        const self = try allocate(allocator, model.clockIo());
+        errdefer self.deinit();
+        try self.bindModel(model, participants, settings, host);
         return self;
     }
 
-    pub fn getOrCreate(editor: *Editor, participants: []const IEditorHoverParticipant, settings: HoverSettings, host: ContentHoverControllerHost) !*ContentHoverController {
-        if (editor.getContribution(ContentHoverController)) |controller| {
-            controller.unbindModel();
-            controller.host = host;
-            controller.model = editor.model;
-            controller.settings = settings;
-            try controller.wrapper.attachModel(editor.model, participants, controller.wrapperHost(), settings.sticky);
-            errdefer controller.unbindModel();
-            try controller.attachModelEvents();
-            controller.updateSettings(settings);
-            return controller;
+    pub fn bindModel(self: *ContentHoverController, model: *TextModel, participants: []const IEditorHoverParticipant, settings: HoverSettings, host: ContentHoverControllerHost) !void {
+        self.unbindModel();
+        self.model = model;
+        self.host = host;
+        errdefer self.unbindModel();
+        if (self.wrapper) |wrapper| {
+            try wrapper.attachModel(model, participants, self.wrapperHost(), settings.sticky);
+        } else {
+            const wrapper = try ContentHoverWidgetWrapper.init(self.allocator, model, participants, self.wrapperHost(), settings.sticky, self.operation_timer.interface());
+            wrapper.operation.setLoadingTimer(self.loading_timer.interface());
+            self.wrapper = wrapper;
         }
-        const self = try init(editor.allocator, editor.model, participants, settings, host);
-        errdefer self.deinit();
-        try self.attachEditorEvents(editor);
-        try editor.registerOwnedContribution(ContentHoverController, self, deinit);
-        return self;
+        try self.attachModelEvents();
+        self.updateSettings(settings);
+    }
+
+    pub fn isAttached(self: *const ContentHoverController) bool {
+        return if (self.wrapper) |wrapper| wrapper.model_attached else false;
     }
 
     fn wrapperHost(self: *ContentHoverController) HoverWidgetWrapperHost {
@@ -242,7 +248,7 @@ pub const ContentHoverController = struct {
                 .state_changed = widgetStateChanged,
                 .update_verbosity = widgetUpdateVerbosity,
             },
-            .coordinates = self.host.coordinates orelse HoverCoordinatesHost{
+            .coordinates = self.host.?.coordinates orelse HoverCoordinatesHost{
                 .context = self,
                 .model_column_at_view_line_start = defaultLineStartColumn,
             },
@@ -251,9 +257,9 @@ pub const ContentHoverController = struct {
             .focus_editor = widgetFocusEditor,
             .set_hover_decoration = widgetSetHoverDecoration,
             .contents_changed = widgetContentsChanged,
-            .clipboard = self.host.clipboard,
-            .keybinding_label = self.host.keybinding_label,
-            .keybinding_context = self.host.keybinding_context,
+            .clipboard = self.host.?.clipboard,
+            .keybinding_label = self.host.?.keybinding_label,
+            .keybinding_context = self.host.?.keybinding_context,
         };
     }
 
@@ -283,19 +289,25 @@ pub const ContentHoverController = struct {
     }
 
     fn onWillChangeModel(_: ModelChange, self: *ContentHoverController) !void {
-        self.unbindModel();
+        if (self.mounted != null) self.unmountView() else self.unbindModel();
+    }
+
+    fn onModelAttached(_: ModelChange, self: *ContentHoverController) !void {
+        try self.onView();
     }
 
     pub fn unbindModel(self: *ContentHoverController) void {
-        if (self.wrapper.model_attached) self.on_will_unbind.fire({}) catch {};
+        if (self.isAttached()) self.on_will_unbind.fire({}) catch {};
         if (self.editor) |editor| {
-            if (self.content_listener) |id| self.model.removeDidChangeContentListener(id);
+            if (self.content_listener) |id| self.model.?.removeDidChangeContentListener(id);
             self.content_listener = null;
             if (self.scroll_handler_attached) editor.removeViewEventHandler(&self.scroll_handler);
             self.scroll_handler_attached = false;
         }
         self.cancelScheduler();
-        self.wrapper.detachModel();
+        if (self.wrapper) |wrapper| wrapper.detachModel();
+        self.model = null;
+        self.host = null;
         self.operation_timer.cancel();
         self.loading_timer.cancel();
         self.is_mouse_down = false;
@@ -304,9 +316,9 @@ pub const ContentHoverController = struct {
 
     /// The workbench clipboard service is attached after construction.
     pub fn setClipboard(self: *ContentHoverController, clipboard: ?ClipboardService) void {
-        self.host.clipboard = clipboard;
-        self.wrapper.host.clipboard = clipboard;
-        self.wrapper.widget.setClipboard(clipboard);
+        self.host.?.clipboard = clipboard;
+        self.wrapper.?.host.clipboard = clipboard;
+        self.wrapper.?.widget.setClipboard(clipboard);
     }
 
     pub fn setKeybindingResolver(
@@ -314,10 +326,10 @@ pub const ContentHoverController = struct {
         context: ?*anyopaque,
         resolve: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
     ) void {
-        self.host.keybinding_context = context;
-        self.host.keybinding_label = resolve;
-        self.wrapper.host.keybinding_context = context;
-        self.wrapper.host.keybinding_label = resolve;
+        self.host.?.keybinding_context = context;
+        self.host.?.keybinding_label = resolve;
+        self.wrapper.?.host.keybinding_context = context;
+        self.wrapper.?.host.keybinding_label = resolve;
     }
 
     pub fn attachWindow(self: *ContentHoverController, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
@@ -327,10 +339,12 @@ pub const ContentHoverController = struct {
     }
 
     pub fn deinit(self: *ContentHoverController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor.?);
+        if (self.did_change_listener) |id| self.editor.?.on_did_change_model.unlisten(id);
         if (self.will_change_listener) |id| self.editor.?.on_will_change_model.unlisten(id);
         self.unmountView();
         self.unbindModel();
-        self.wrapper.deinit();
+        if (self.wrapper) |wrapper| wrapper.deinit();
         self.react_timer.cancel();
         self.operation_timer.cancel();
         self.on_hover_contents_changed.deinit();
@@ -339,11 +353,11 @@ pub const ContentHoverController = struct {
     }
 
     pub fn widget(self: *ContentHoverController) *ContentHoverWidgetWrapper {
-        return self.wrapper;
+        return self.wrapper.?;
     }
 
     pub fn showsOrWillShow(self: *ContentHoverController, event: EditorMouseEvent) bool {
-        return self.wrapper.model_attached and self.wrapper.showsOrWillShow(event);
+        return self.isAttached() and self.wrapper.?.showsOrWillShow(event);
     }
 
     fn defaultLineStartColumn(_: *anyopaque, _: Position) usize {
@@ -352,17 +366,17 @@ pub const ContentHoverController = struct {
 
     fn widgetTextHeight(context: *anyopaque) usize {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        return self.host.text_height(self.host.context);
+        return self.host.?.text_height(self.host.?.context);
     }
 
     fn widgetVisibleRowOf(context: *anyopaque, position: Position) ?usize {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        return self.host.visible_row_of(self.host.context, position);
+        return self.host.?.visible_row_of(self.host.?.context, position);
     }
 
     fn widgetRequestFrame(context: *anyopaque) void {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        self.host.request_frame(self.host.context);
+        self.host.?.request_frame(self.host.?.context);
     }
 
     fn widgetContentsChanged(context: *anyopaque) void {
@@ -377,7 +391,7 @@ pub const ContentHoverController = struct {
 
     fn widgetUpdateVerbosity(context: *anyopaque, action: hoverTypes.HoverVerbosityAction, index: usize, focus: bool) void {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        self.wrapper.updateHoverVerbosityLevel(action, index, focus);
+        self.wrapper.?.updateHoverVerbosityLevel(action, index, focus);
     }
 
     fn widgetStateChanged(context: *anyopaque, visible: bool, focused: bool) void {
@@ -387,12 +401,12 @@ pub const ContentHoverController = struct {
 
     fn widgetFocusEditor(context: *anyopaque) void {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        self.host.focus_editor(self.host.context);
+        self.host.?.focus_editor(self.host.?.context);
     }
 
     fn widgetSetHoverDecoration(context: *anyopaque, range: ?Range) void {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
-        self.host.set_hover_decoration(self.host.decoration_context orelse self.host.context, range);
+        self.host.?.set_hover_decoration(self.host.?.decoration_context orelse self.host.?.context, range);
     }
 
     fn modifierState(mods: ui.Modifiers) ModifierState {
@@ -413,14 +427,14 @@ pub const ContentHoverController = struct {
 
     fn shouldKeepCurrentHover(self: *const ContentHoverController, event: EditorMouseEvent) bool {
         if (self.should_keep_open_on_editor_mouse_move_or_leave) return true;
-        if (self.wrapper.isFocused()) return true;
-        if (self.settings.sticky and self.wrapper.isVisibleFromKeyboard()) return true;
+        if (self.wrapper.?.isFocused()) return true;
+        if (self.settings.sticky and self.wrapper.?.isVisibleFromKeyboard()) return true;
         if (self.settings.sticky and self.shouldKeepHoverWidgetVisible(event)) return true;
         return false;
     }
 
     fn shouldRescheduleHoverComputation(self: *const ContentHoverController) bool {
-        return self.wrapper.isVisible() and self.settings.sticky and self.settings.hiding_delay > 0;
+        return self.wrapper.?.isVisible() and self.settings.sticky and self.settings.hiding_delay > 0;
     }
 
     fn cancelScheduler(self: *ContentHoverController) void {
@@ -434,7 +448,7 @@ pub const ContentHoverController = struct {
     }
 
     pub fn onMouseMove(self: *ContentHoverController, event: EditorMouseEvent) void {
-        if (!self.wrapper.model_attached or self.ignore_mouse_events) return;
+        if (!self.isAttached() or self.ignore_mouse_events) return;
         if (self.is_mouse_down and !self.shouldKeepHoverWidgetVisible(event)) {
             self.cancelSchedulerAndHide();
             return;
@@ -460,7 +474,7 @@ pub const ContentHoverController = struct {
 
     fn reactToEditorMouseMove(self: *ContentHoverController, event: EditorMouseEvent) void {
         if (self.shouldShowHover(event)) {
-            if (self.wrapper.showsOrWillShow(event)) return;
+            if (self.wrapper.?.showsOrWillShow(event)) return;
         }
         self.hideContentHover();
     }
@@ -480,7 +494,7 @@ pub const ContentHoverController = struct {
     /// Called when the pointer leaves the text area (gutter, status row, an
     /// overlay widget) or the terminal sends no more motion over the editor.
     pub fn onEditorMouseLeave(self: *ContentHoverController, event: EditorMouseEvent) void {
-        if (!self.wrapper.model_attached or self.ignore_mouse_events) return;
+        if (!self.isAttached() or self.ignore_mouse_events) return;
         if (self.should_keep_open_on_editor_mouse_move_or_leave) return;
         self.react_timer.cancel();
         if (self.shouldKeepCurrentHover(event)) return;
@@ -495,19 +509,19 @@ pub const ContentHoverController = struct {
     /// Upstream softDispatch keeps a chord prefix and resolved hover actions
     /// from hiding the hover before the normal keybinding dispatcher runs.
     pub fn onKeyDownWithResolution(self: *ContentHoverController, event: *ui.KeyEvent, resolution: ?@import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult) bool {
-        if (!self.wrapper.model_attached or self.ignore_mouse_events) return false;
+        if (!self.isAttached() or self.ignore_mouse_events) return false;
 
         if (self.settings.enabled == .on_keyboard_modifier and
             hoverUtils.isTriggerModifierPressed(self.settings.multi_cursor_modifier, modifierState(event.mods)) and
             self.last_mouse_event != null)
         {
-            if (!self.wrapper.isVisible()) _ = self.wrapper.showsOrWillShow(self.last_mouse_event.?);
+            if (!self.wrapper.?.isVisible()) _ = self.wrapper.?.showsOrWillShow(self.last_mouse_event.?);
             return false;
         }
 
         if (resolution) |resolved| {
             if (resolved.kind == .MoreChordsNeeded) return false;
-            if (resolved.kind == .KbFound and self.wrapper.isVisible()) {
+            if (resolved.kind == .KbFound and self.wrapper.?.isVisible()) {
                 const id = resolved.commandId orelse "";
                 const ids = @import("hoverActionIds.zig");
                 if (std.mem.eql(u8, id, ids.SHOW_OR_FOCUS_HOVER_ACTION_ID) or std.mem.eql(u8, id, ids.INCREASE_HOVER_VERBOSITY_ACTION_ID) or std.mem.eql(u8, id, ids.DECREASE_HOVER_VERBOSITY_ACTION_ID)) return false;
@@ -515,8 +529,8 @@ pub const ContentHoverController = struct {
         }
 
         // A focused hover owns the keyboard through the widget listener.
-        if (self.wrapper.isFocused()) return false;
-        const had_hover = self.wrapper.isVisible() or !self.wrapper.operation.isIdle() or self.react_timer.isScheduled();
+        if (self.wrapper.?.isFocused()) return false;
+        const had_hover = self.wrapper.?.isVisible() or !self.wrapper.?.operation.isIdle() or self.react_timer.isScheduled();
         self.hideContentHover();
         return had_hover and event.key == .escape;
     }
@@ -536,15 +550,15 @@ pub const ContentHoverController = struct {
 
     pub fn hideContentHover(self: *ContentHoverController) void {
         self.react_timer.cancel();
-        if (!self.wrapper.model_attached) return;
-        const had_focus = self.wrapper.isFocused();
-        self.wrapper.hide();
-        if (had_focus) self.host.focus_editor(self.host.context);
+        if (!self.isAttached()) return;
+        const had_focus = self.wrapper.?.isFocused();
+        self.wrapper.?.hide();
+        if (had_focus) self.host.?.focus_editor(self.host.?.context);
     }
 
     pub fn cancel(self: *ContentHoverController) void {
         self.cancelScheduler();
-        if (self.wrapper.model_attached) self.wrapper.hide();
+        if (self.isAttached()) self.wrapper.?.hide();
     }
 
     pub fn showContentHover(
@@ -554,18 +568,18 @@ pub const ContentHoverController = struct {
         source: HoverStartSource,
         focus: bool,
     ) void {
-        if (self.wrapper.model_attached) self.wrapper.startShowingAtRange(range, mode, source, focus);
+        if (self.isAttached()) self.wrapper.?.startShowingAtRange(range, mode, source, focus);
     }
 
     pub fn setTheme(self: *ContentHoverController, theme: @import("./contentHoverWidget.zig").Theme) void {
-        self.wrapper.setTheme(theme);
+        self.wrapper.?.setTheme(theme);
     }
 
     pub fn updateSettings(self: *ContentHoverController, settings: HoverSettings) void {
         self.settings = settings;
-        self.wrapper.sticky = settings.sticky;
-        self.wrapper.operation.hover_time_ms = settings.delay;
-        self.wrapper.widget.prefer_above = settings.above;
+        self.wrapper.?.sticky = settings.sticky;
+        self.wrapper.?.operation.hover_time_ms = settings.delay;
+        self.wrapper.?.widget.prefer_above = settings.above;
         if (settings.enabled == .off) self.hideContentHover();
     }
 
@@ -580,10 +594,10 @@ pub const ContentHoverController = struct {
     }
 
     pub fn isVisible(self: *const ContentHoverController) bool {
-        return self.wrapper.isVisible();
+        return self.isAttached() and self.wrapper.?.isVisible();
     }
 
     pub fn isFocused(self: *const ContentHoverController) bool {
-        return self.wrapper.isFocused();
+        return self.isAttached() and self.wrapper.?.isFocused();
     }
 };

@@ -27,6 +27,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Options = @import("../../../common/config/editorOptions.zig").EditorInlayHintsOptions;
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 pub const LabelMenu = struct {
     context: *anyopaque,
@@ -43,8 +44,9 @@ pub const Services = struct {
     menu_context: ?*anyopaque = null,
 };
 pub const InlayHintsController = struct {
-    pub const ID = "editor.contrib.inlayHints";
+    pub const ID = "editor.contrib.InlayHints";
     editor: *Editor,
+    view_listeners: ?ViewBinding.Listeners = null,
     services: ?Services = null,
     model: ?*TextModel = null,
     mounted_view: ?*View = null,
@@ -88,7 +90,15 @@ pub const InlayHintsController = struct {
     fixed_widths: std.ArrayListUnmanaged(usize) = .empty,
     const ProviderListener = struct { emitter: *Emitter(void), id: usize };
 
-    pub fn canMount(editor: *Editor) bool {
+    pub fn create(editor: *Editor) !*InlayHintsController {
+        const self = try editor.allocator.create(InlayHintsController);
+        self.* = .{ .editor = editor, .on_will_change_hints = .init(editor.allocator) };
+        errdefer self.dispose();
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
+        return self;
+    }
+
+    fn canMount(editor: *Editor) bool {
         return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
     }
 
@@ -98,17 +108,18 @@ pub const InlayHintsController = struct {
         return .{ .registry = features.inlay_hints_provider, .window = window, .opener = (try accessor.get(opener_mod.opener_service_id)).*, .commands = (try accessor.get(languages.provider_command_host_id)).*, .show_context_menu = menu.show, .menu_context = menu.context };
     }
 
-    pub fn mountView(editor: *Editor, view: *View) !void {
+    fn onView(self: *InlayHintsController) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unmountView();
+        if (!canMount(editor)) return self.unmountView();
         const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor.window_queue.?}) catch |err| switch (err) {
-            error.UnknownService => return,
+            error.UnknownService => return self.unmountView(),
             else => return err,
         };
-        if (editor.getInstantiatedContribution(InlayHintsController)) |existing| {
-            if (existing.mounted_view == view and existing.services != null and existing.services.?.registry == services.registry and existing.services.?.window == services.window) return;
-            existing.unmountView();
-        }
+        if (self.mounted_view == view and self.services != null and self.services.?.registry == services.registry and self.services.?.window == services.window) return;
+        self.unmountView();
         const options = &view.terminal_view_host.options;
-        const self = try getOrCreate(editor, services, options.get(.inlayHints));
+        try self.bind(services, options.get(.inlayHints));
         errdefer self.unbind();
         try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
         self.mounted_view = view;
@@ -127,18 +138,6 @@ pub const InlayHintsController = struct {
         self.unbind();
     }
 
-    pub fn getOrCreate(editor: *Editor, services: Services, options: Options) !*InlayHintsController {
-        if (editor.getInstantiatedContribution(InlayHintsController)) |self| {
-            try self.bind(services, options);
-            return self;
-        }
-        const self = try editor.allocator.create(InlayHintsController);
-        self.* = .{ .editor = editor, .on_will_change_hints = .init(editor.allocator) };
-        errdefer self.dispose();
-        try self.bind(services, options);
-        try editor.registerOwnedContribution(InlayHintsController, self, dispose);
-        return self;
-    }
     fn bind(self: *InlayHintsController, services: Services, options: Options) !void {
         self.unbind();
         self.services = services;
@@ -164,7 +163,8 @@ pub const InlayHintsController = struct {
         self.timer.queue = null;
         self.services = null;
     }
-    fn dispose(self: *InlayHintsController) void {
+    pub fn dispose(self: *InlayHintsController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unmountView();
         self.fixed_widths.deinit(self.editor.allocator);
         self.on_will_change_hints.deinit();
@@ -580,7 +580,8 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 fn open(_: *anyopaque, _: @import("../../../../base/common/stdUri.zig").Components, _: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection) void {}
                 fn execute(_: *anyopaque, _: languages.Command) anyerror!void {}
             };
-            const controller = try InlayHintsController.getOrCreate(editor, .{
+            const controller = editor.getContribution(InlayHintsController) orelse return error.MissingInlayHintsController;
+            try controller.bind(.{
                 .registry = &registry,
                 .window = &queue,
                 .opener = .{ .context = @ptrFromInt(@alignOf(usize)), .open_resource = NoopHost.open },

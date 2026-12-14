@@ -6,6 +6,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const ModelChange = @import("../../../common/editorCommon.zig").IModelChangedEvent;
@@ -41,11 +42,13 @@ pub const GlyphHoverController = struct {
 
     theme_listener: ?usize = null,
     config_attached: bool = false,
-    pub fn canMount(editor: *Editor) bool {
-        return editor.getModel() != null;
-    }
-    pub fn mountView(editor: *Editor, view: *View) !void {
-        const self = try getOrCreate(editor, view, @import("hoverContribution.zig").hoverSettings(view));
+    view_listeners: ?ViewBinding.Listeners = null,
+
+    fn onView(self: *GlyphHoverController) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unbindHost();
+        try self.bindHost(view);
+        self.applySettings(@import("hoverContribution.zig").hoverSettings(view));
         errdefer self.unmountView();
         if (!self.config_attached) {
             try view.addConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
@@ -65,27 +68,24 @@ pub const GlyphHoverController = struct {
         self.setTheme(theme_mod.hoverTheme(colors), if (colors) |theme| theme_mod.optionalColor(theme, "textCodeBlock.background") else null);
     }
 
-    pub fn getOrCreate(editor: *Editor, view: *View, settings: HoverSettings) !*GlyphHoverController {
-        if (editor.getContribution(GlyphHoverController)) |existing| {
-            try existing.bindHost(view);
-            existing.applySettings(settings);
-            return existing;
-        }
+    pub fn create(editor: *Editor) !*GlyphHoverController {
         const allocator = editor.allocator;
         const self = try allocator.create(GlyphHoverController);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .editor = editor, .settings = settings, .will_change = undefined, .did_change = undefined };
+        self.* = .{ .allocator = allocator, .editor = editor, .settings = .{}, .will_change = undefined, .did_change = undefined };
         self.will_change = try editor.on_will_change_model.listen(self, onWillChangeModel);
         errdefer editor.on_will_change_model.unlisten(self.will_change);
         self.did_change = try editor.on_did_change_model.listen(self, onDidChangeModel);
         errdefer editor.on_did_change_model.unlisten(self.did_change);
-        try self.bindHost(view);
         errdefer self.unbindHost();
-        try editor.registerOwnedContribution(GlyphHoverController, self, deinit);
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
     }
 
+    pub const dispose = deinit;
+
     pub fn deinit(self: *GlyphHoverController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unbindHost();
         self.editor.on_will_change_model.unlisten(self.will_change);
         self.editor.on_did_change_model.unlisten(self.did_change);
