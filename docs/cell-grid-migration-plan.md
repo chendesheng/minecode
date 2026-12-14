@@ -7,6 +7,16 @@ view.** Removing framebuffer access is one acceptance criterion. A view can
 already use DOM elements and still have the wrong owner, widget, event flow
 or lifetime. This plan tracks both obligations.
 
+**Status after migration.** The framebuffer-ownership migration and the
+boundary enforcement described below are implemented. No view in `src/vs/` or
+`src/extensions/` receives, allocates or paints into a framebuffer, and no
+view test creates one. Verification results are recorded in
+[the baseline notes](cell-grid-migration-baseline.md#post-migration-verification).
+The per-view fidelity comparisons remain the long-lived specification: open
+portable gaps listed in [the view audit](view-audit.md) and the component
+notes keep their entries open, so this status does not claim the final
+criterion "no open portable gaps".
+
 ```text
 View / ViewPart / list renderer → ui.Node and styles
                                → ui.Window → layout boxes → paint
@@ -142,24 +152,24 @@ that forward a grid, hide it in a context or call a painter from a view.
 
 ### 1. Make tests exercise the mounted window
 
-- [ ] Record the current layer test results and representative frames before
+- [x] Record the current layer test results and representative frames before
   changing production code. Include narrow and resized windows, wide glyphs,
   styled blanks, borders, overlays and the focused input cursor. Save a
   `zig build bench-tree` baseline with build mode, fixture sizes and allocator.
-- [ ] Start with independent fixtures in Breadcrumbs, hover, Quick Input,
+- [x] Start with independent fixtures in Breadcrumbs, hover, Quick Input,
   sidebar and terminal tabs. Mount into a test-owned `ui.Window`, update the
   component, call `window.paintFrame()`, then read `window.grid()`. Keep the
   window alive until assertions finish. Copy expected values needed across
   repaints because the buffers are reused.
-- [ ] Convert `terminalRenderer.test.zig` and its callers in
+- [x] Convert `terminalRenderer.test.zig` and its callers in
   `src/tui/workbench.test.zig` together. The terminal renderer already emits
   DOM runs. Preserve emulator scrollback, cursor and focus assertions.
   Make `goldenFrame.zig` and workbench snapshot helpers take the owning window
   or read-only test output. Keep the terminal emulator's own model intact.
-- [ ] Record remaining production symbols and test-only uses separately for
+- [x] Record remaining production symbols and test-only uses separately for
   the boundary check in stage 7. Include inline tests, helper functions and
   extension-host fixtures. Check each stage's diff for new dependencies.
-- [ ] Reuse the input regressions already on main. Run the capture and
+- [x] Reuse the input regressions already on main. Run the capture and
   synthetic key cases in [event.zig](../ui/tests/event.zig), hit testing in
   [box.zig](../ui/tests/box.zig), mounted body and sash capture in
   [viewPaneContainer.test.zig](../src/vs/workbench/test/browser/parts/views/viewPaneContainer.test.zig),
@@ -179,7 +189,7 @@ This is the largest behavior change. Follow pinned `base/browser/ui/list/list.ts
 and `listView.ts`, then `tree/abstractTree.ts` (`TreeRenderer` and
 `StickyScrollWidget`), the concrete trees and their upstream tests.
 
-- [ ] **Lists.** Compare `listWidget.ts`, `listView.ts` and `rowCache.ts` with
+- [x] **Lists.** Compare `listWidget.ts`, `listView.ts` and `rowCache.ts` with
   [ListView.renderDom](../src/vs/base/browser/ui/list/listView.zig)
   and [ui.RowHost](../ui/src/widgets/list_view_dom.zig). Keep portable
   decisions in the corresponding VS Code classes. Restrict the UI helper to
@@ -188,13 +198,13 @@ and `listView.ts`, then `tree/abstractTree.ts` (`TreeRenderer` and
   template disposal. Keep virtualization and scroll geometry in the list.
   Exercise Suggest and Extensions as existing DOM consumers. Retain the old
   contract only while tree consumers still require it.
-- [ ] **Trees.** Connect AbstractTree and IndexTree to DOM row templates.
+- [x] **Trees.** Connect AbstractTree and IndexTree to DOM row templates.
   Cover ObjectTree, DataTree, CompressibleObjectTree and AsyncDataTree.
   The tree owns collapse state, twisties, indent guides, compressed paths,
   focus and sticky row selection. Follow `objectTree.ts` for
   `CompressibleRenderer`, compressed template calls and the sticky delegate.
   Preserve async cancellation, splice ordering and disposal.
-- [ ] **Row targeting.** Trace `ListView.updateItemInDOM` and
+- [x] **Row targeting.** Trace `ListView.updateItemInDOM` and
   `getItemIndexFromEventTarget` through selection and context menus. Main
   already stamps `data-index` and resolves nested targets in
   `ListWidget.eventIndex`. Compare the ancestor walk carefully. The pin
@@ -253,10 +263,10 @@ Start at `workbench/browser/parts/` for workbench parts. Follow the matching
 | Breadcrumbs, hover and Suggest | `base/browser/ui/breadcrumbs/breadcrumbsWidget.ts`, `editor/contrib/hover/browser/contentHoverStatusBar.ts`, hover participants and `editor/contrib/suggest/browser/suggestWidget.ts`. Check keyboard navigation, action lifetime and list focus. |
 | Terminal tabs and terminal surface | `terminalTabsList.ts` uses `WorkbenchList`. Follow `terminalTabbedView.ts`, `terminalInstance.ts` and `xterm/xtermTerminal.ts` for attachment, split handles, resize, scroll and focus. Keep unclaimed input and terminal mouse reporting on the PTY path. |
 
-- [ ] Convert `viewPane.zig` and `viewPaneContainer.zig` together. Start with
+- [x] Convert `viewPane.zig` and `viewPaneContainer.zig` together. Start with
   header hover and action hit testing. Update the host calls that pass
   `null`, then paint the entire mounted container once in tests.
-- [ ] Preserve [ViewBody.mountWithListener](../src/vs/base/browser/ui/viewBody.zig)
+- [x] Preserve [ViewBody.mountWithListener](../src/vs/base/browser/ui/viewBody.zig)
   across reparenting. Verify one listener per mounted body, one delivery
   after redraw and cleanup on disposal. Trace `dispatchKeyTo` through the
   focus scope to `workbench/services/keybinding/browser/keybindingService.ts`.
@@ -265,7 +275,7 @@ Start at `workbench/browser/parts/` for workbench parts. Follow the matching
   separate from `Node.dispatchEvent` for forwarded keys. The latter skips
   Tab and copy defaults. Verify editor-local Tab traversal before workbench
   part navigation.
-- [ ] Convert `statusbarPart`, `statusbarItem`, tooltips, `notificationsCommands`
+- [x] Convert `statusbarPart`, `statusbarItem`, tooltips, `notificationsCommands`
   and `notificationsList`. Remove the unused Activity Bar alias. Preserve
   layout before geometry queries, including early returns and reused nodes.
   Verify notification ownership against the pinned center and toast classes.
@@ -310,7 +320,7 @@ directory. Each row requires its own upstream comparison and regression.
   border clearing with the correct container background, clipping and
   decorations. Exercise both border capability settings. Use the mounted
   geometry for mouse targets, including fixtures with a nonzero origin.
-- [ ] With Explorer and Outline, remove `skipCellRow`, local row loops and
+- [x] With Explorer and Outline, remove `skipCellRow`, local row loops and
   grid fills. Once the last caller moves, delete `list.Row.grid`, the
   cell renderer, grid-taking tree methods and the cell sticky-scroll painter.
 - [ ] Check the whole window after hiding or replacing a view. Verify that
@@ -343,7 +353,7 @@ widget and contribution suites for each pane.
 | Image preview | `mediaPreview/browser/imagePreviewEditor.ts` and `imageViewer.ts`. Match both upstream test suites for loading, reload, zoom, scroll, errors and teardown. Keep terminal image transport at the UI boundary. |
 | Markdown preview | `extensions/markdown-language-features/src/preview/preview.ts`, `documentRenderer.ts`, `preview-src/index.ts`, `preview-src/scroll-sync.ts` and `src/test/preview.test.ts` in that extension. Compare source lifetime, preview reuse, live updates, scroll synchronization and navigation. Isolate the unavailable webview APIs. |
 
-- [ ] **Editor view.** Remove `IEditorView.grid`, its vtable entry and the
+- [x] **Editor view.** Remove `IEditorView.grid`, its vtable entry and the
   standalone `View.grid` forwarding method. Use `Window.textCursor()` for
   the preview's focused-input check and preserve the editor caret fallback.
   Move sticky scroll, editor view, color-picker and diff tests to the owning
@@ -354,14 +364,14 @@ widget and contribution suites for each pane.
   `colorPickerWidget.ts` and port the matching `colorPickerPointerMonitor.test.ts`
   cases. Keep the render scheduling and view-part ordering from the pinned
   `editor/browser/view.ts`.
-- [ ] **Editor integration.** Exercise both standalone and mounted views with
+- [x] **Editor integration.** Exercise both standalone and mounted views with
   the editor, contribution and workbench sheets registered by their owners.
   Check a color picker beside pane headers and a drop overlay. Retain
   `codeEditorWidget.test.zig` coverage of drag and drop, middle scrolling,
   placeholder and Unicode decorations. Verify linked edits remain one undo
   step and model replacement cancels pending language requests. Distinguish
   minimap metadata from the still unavailable raster minimap.
-- [ ] **Diff and Multi Diff.** Convert `accessibleDiffViewer`,
+- [x] **Diff and Multi Diff.** Convert `accessibleDiffViewer`,
   `diffEditorWidget`, `textDiffEditor`, the Multi Diff widget, implementation,
   item template, file list, sash and workbench wrappers. Replace writes
   through `frame.next` with mounted elements. At the outer pane boundary,
@@ -369,7 +379,7 @@ widget and contribution suites for each pane.
   Test side-by-side and inline changes, moved blocks, accessible mode,
   collapsed items, sticky headers,
   file list resizing and stale content after switching inputs.
-- [ ] **Pane contracts.** Remove the frame argument from `editorPane.zig`
+- [x] **Pane contracts.** Remove the frame argument from `editorPane.zig`
   callbacks, `Tab.paint` and all adapters in one buildable change. Include
   Settings and Extension Editor, which currently discard it, plus image
   preview and Markdown's `previewTerminal.zig`. Update the active pane call
@@ -389,17 +399,17 @@ diff navigation and Markdown preview updates in a real terminal.
   bar must leave the active composite unchanged until activation. Resolve
   the source tab from its nested label or badge. The drag can outlive the
   pressed node, so never retain a borrowed event target after dispatch.
-- [ ] Follow pinned `workbench/browser/dnd.ts`,
+- [x] Follow pinned `workbench/browser/dnd.ts`,
   `CompositeDragAndDropObserver.registerDraggable`. On drag start, supply the
   mounted tab element with offset `(0, 0)` before notifying drag listeners.
   Remove `PanelPart.buildDragImage` and its separate text and color drawing.
-- [ ] Let [ui.DragSession](../ui/src/widgets/drag_drop.zig) own the snapshot
+- [x] Let [ui.DragSession](../ui/src/widgets/drag_drop.zig) own the snapshot
   and replacement, cancellation and release. Capture the element while it
   is valid. Keep terminal clipping and composition inside `ui/`. Preserve the
   pinned drag-enter, drag-over, leave, drop and drag-end ordering. Compare
   panel registration and behavior with `workbench/test/browser/dnd.test.ts`
   and add coverage for panel-specific interactions.
-- [ ] Verify the editor drop overlay and its nested text remain transparent
+- [x] Verify the editor drop overlay and its nested text remain transparent
   to hit testing through inherited `pointer_events = .none`. An explicit
   `.auto` descendant can opt back in. Keep this distinct from the local
   `Node.setPointerEvents` switch and from panel drag image capture.
@@ -411,18 +421,18 @@ the final tab order in a terminal.
 
 ### 7. Close the boundary
 
-- [ ] Delete [ViewBody.paint](../src/vs/base/browser/ui/viewBody.zig) after its
+- [x] Delete [ViewBody.paint](../src/vs/base/browser/ui/viewBody.zig) after its
   last caller migrates. Preserve mounting, delegated input, focus scope,
   layout and disposal for remaining DOM consumers.
   Remove unused public framebuffer exports only after checking standalone
   UI consumers.
-- [ ] Extend [check-workbench](../scripts/check-workbench.zig) and its fixtures
+- [x] Extend [check-workbench](../scripts/check-workbench.zig) and its fixtures
   to reject framebuffer types, mutable frame access and explicit paint targets
   in portable code, including aliases and extension adapters. Cover inline
   tests and test helpers. Allow tests to inspect the **presented** window
   read-only. Include passing and failing fixtures. Check for indirect access
   in review as well. A text search alone cannot prove the boundary.
-- [ ] Reconcile [terminal UI](terminal-ui.md), [design](design.md) and
+- [x] Reconcile [terminal UI](terminal-ui.md), [design](design.md) and
   [view audit](view-audit.md) with the implemented ownership. Record any
   remaining terminal adaptations. Verify the inventory again and remove
   temporary migration exceptions.

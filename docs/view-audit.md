@@ -137,17 +137,17 @@ rest of the surface is a valid terminal adaptation.
 | Hover widget | Ported base hover + `ui.ScrollView`, hard 66%/25% caps (`contentHoverWidget.zig:98-104,261-314`) | `ResizableContentWidget` with available-space max dimensions and status-bar/copy chrome (`contentHoverWidget.ts:142-167`; `contentHoverRendered.ts:352-358`) | **P** | Markdown/scroll/focus/verbosity are ported; caps, copy button and status-bar structure/theme are not (R8). |
 | Sticky scroll | Retained rows in a top-left overlay widget (`stickyScrollWidget.zig:207-228,350-460,604-650`) | `TOP_CENTER` overlay with `stackOrdinal` and `.sticky-widget` border/shadow/peek CSS (`stickyScrollWidget.ts:343-348`; `stickyScroll.css`) | **P** | Row data/folding/hover are ported; border, shadow, peek colors and stack ordinal are missing (R8). |
 | Inlay hints | Injected-text model decorations through the normal line renderer; three color classes (`inlayHintsController.zig:238-289`; `inlayHintsContribution.zig:6-31`) | Injected text with per-hint CSS, active-link underline, fixed cursor-line lengths (`inlayHintsController.ts:535-700`) | **P** | Injected text and hit testing work; the controller never applies `inlay-hint-link`, and fixed-length/cap behavior is absent (R8). |
-| Diff editor | Two real editor views in one surface; diff chrome paints glyphs into a private surface and blits (`diffEditorWidget.zig:1340-1427`; `diffEditorChromeSurface.zig:1-18`) | Two code editor widgets with DOM gutter/overview and SVG connectors (`gutterFeature.ts:86-87`; `overviewRulerFeature.ts:53-60`; `movedBlocksLinesFeature.ts:116-160`) | **P** | Fixed-cell gutter/overview/connectors are the documented terminal boundary; missing deletion-revert, multi-diff scrollbar, unchanged-region/inline-gutter/toolbar themes and stale diff-audit claims are D1-D11. |
+| Diff editor | Two real editor views share one mounted container; diff chrome builds retained DOM gutter, toolbar, moved-block connector and overview-ruler nodes in the owning window (`diffEditorWidget.zig`; `diffEditorChromeSurface.zig`) | Two code editor widgets with DOM gutter/overview and SVG connectors (`gutterFeature.ts:86-87`; `overviewRulerFeature.ts:53-60`; `movedBlocksLinesFeature.ts:116-160`) | **P** | Fixed-cell gutter/overview/connectors are the documented terminal boundary; missing deletion-revert, multi-diff scrollbar, unchanged-region/inline-gutter/toolbar themes and stale diff-audit claims are D1-D11. |
 | Content and overlay widgets | Widgets become `ui` nodes, clamped to the editor rect (`contentWidgets.zig:85-144`; `overlayWidgets.zig:89-172`) | Widgets can use `allowEditorOverflow` and separate overflowing hosts; overlays sort by `stackOrdinal` (`contentWidgets.ts:114-120,205,235`; `overlayWidgets.ts:39-67,105,122,232-237`) | **P** | Overflow hosts and stack ordinals are absent; content widgets also paint above overlay widgets locally (R1). |
 | Fallback editor status row | Reverse-video `ui` row painted by `updateStatus` (`editorView.zig:416,2447-2535`) | No editor-view status row; the workbench status bar is a separate part | **A** | TUI-only fallback used by the standalone preview; workbench panes disable it (`editorPane.zig:175`). Its right-aligned text uses a `right` style that `ui` layout ignores (R9). |
 
-Editor-pane content outside the code editor is deliberately cell-based and is
-tracked by its own rows: the integrated terminal (`terminalRenderer.zig`),
-image preview (kitty image cells), Markdown preview (terminal Markdown
-renderer), extension editors/custom editors, and the search-editor query
-header (a `CellGrid` blitted above the results editor at `workbench.zig:522-546`).
-They were not re-audited here because their substitution is the feature's
-implementation, not a code-editor view part.
+Editor-pane content outside the code editor now mounts in the same window
+document: the integrated terminal emits DOM text runs (`terminalRenderer.zig`),
+image preview (kitty image cells), Markdown preview and extension/custom
+editors all own retained DOM under their tab, and the search-editor query
+form is part of the editor view rather than a second grid blitted above it.
+These surfaces were not re-audited for every upstream interaction here;
+their remaining gaps are tracked below and in `docs/terminal-ui.md`.
 
 ### Render findings
 
@@ -636,13 +636,11 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
   first paint, so the ported view-cursor part emits visible render data and
   `syncCursor` places the hardware caret; a standalone regression asserts
   `cursorPresentation()` after focus/paint.
-- **T2 (high) — partly fixed.** `applyTopInset` now shifts
-  `overlay_widgets_root` with the other editor roots, so corner overlays are
-  placed inside the inset and a bottom-right widget no longer floats one inset
-  too high. The search-editor query header is still blitted after the whole
-  editor surface, and that path does not set the editor inset, so overlays in a
-  search editor can still be covered; moving the header into the editor/native
-  container is the remaining step.
+- **T2 (high) — fixed.** `applyTopInset` shifts `overlay_widgets_root` with the
+  other editor roots, so corner overlays are placed inside the inset and a
+  bottom-right widget no longer floats one inset too high. The search-editor
+  query form and editor are siblings in the same mounted document, so the
+  header no longer needs a post-composite blit.
 - **T3 (medium) — fixed.** `paintBlocks` retains one node per visible block
   and restyles/reuses it on subsequent frames, adding only new blocks and
   releasing nodes whose block disappeared; a regression asserts the same node
@@ -662,13 +660,10 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
   `left` (`cols - rightLength`) instead of the ignored `.right = 0`. A test
   with non-empty right text covers the alignment. Workbench panes still
   disable the row; preview still passes an empty right string.
-- **T7 (low) — T, host-composited header.** The search editor’s query form is
-  a retained `CellGrid` composited by the workbench above the mounted editor
-  surface rather than a sibling DOM container; the terminal window has one
-  composited Surface, so a separate grid is the cell equivalent of upstream’s
-  sibling `search-editor` containers (`searchEditor.ts:126-140`). The editor’s
-  top inset and all mouse/cursor paths account for the header (T2 fixed), so
-  behavior matches; no separate DOM root is exposed.
+- **T7 (low) — fixed.** The search editor’s query form and the mounted editor
+  share the window document as sibling containers; there is no second
+  `CellGrid` composited above the editor surface. The editor’s top inset and
+  mouse/cursor paths still account for the header.
 
 ### W — Find, suggest, hover, sticky scroll, inlay hints
 

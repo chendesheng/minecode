@@ -8,7 +8,9 @@ the mounted views and calls `ui.Window.render` once for the document. The UI
 library derives boxes, resolves layout and hover, paints the tree, draws native
 widgets, flushes image placements and presents the ANSI diff. A mounted
 element participates in stacking and hit testing without a host paint call.
-Isolated view tests can still paint a subtree into a snapshot grid.
+Views never receive a paint target: isolated view tests create and mount their
+own `ui.Window`, call `paintFrame()`, and inspect `window.grid()` read-only
+after each repaint.
 
 After painting, `Window.textCursor()` reports the focused DOM input's caret.
 A native view can supply a position, shape and blink setting or hide the
@@ -929,8 +931,10 @@ boundary use the cell-border protocol when the surface supports it and a
 `0x258F` glyph otherwise. The tab drag ghost and the drop-zone preview are
 retained overlay DOM nodes (`EditorDropTarget.renderDom`): the ghost keeps the
 tab icon/label/close or dirty dot and the drop fill/outline tracks the animated
-drop overlay. The generic `ui.drag_drop` image remains cell-based for
-non-editor consumers. The active or hovered tab paints `×`; a modified tab paints `●` in the
+drop overlay. For the generic `ui.drag_drop` session, the mounted source
+element (the panel title tab) is snapshotted into a retained cell image at
+drag start; the session owns the image until cancel, drop or a replacement.
+The active or hovered tab paints `×`; a modified tab paints `●` in the
 same cell (hovering it paints `×`). Clicking that cell or middle-clicking the
 tab closes it; a dirty
 tab first opens the modal save confirmation and `Ctrl-W` takes the same close
@@ -2945,9 +2949,10 @@ The multi-diff widget composes a compressed virtual scroll view, typed item
 template pools and independently owned diff view models. Integer cell geometry
 replaces the browser's pixel-sized headers, spacing and viewport ranges. The
 header uses a retained typed CSS sheet; browser box shadows are not rendered
-but the sticky-header state remains. Child editor views paint through the
-normal diff renderer into clipped viewports; the shared CellGrid copies only
-intersecting rows without changing the child's layout or scroll coordinates.
+but the sticky-header state remains. Child editor views and their diff chrome
+mount as DOM under the same window; the normal diff setup prepares them, and
+the window's box layout clips the visible viewport without changing the child's
+layout or scroll coordinates.
 Each retained template owns its diff widget and both code editor widgets.
 Both editors inherit the template’s window dispatcher at construction, so
 contributions can schedule work before the template binds its first model.
@@ -2992,6 +2997,9 @@ visible rows and chrome are children of that element. ListView and ui.RowHost
 pool row templates. Diff headers, embedded editors, image elements and Markdown
 previews use the same document and geometry provider. The native terminal grid,
 image transport and negotiated border commands share the final terminal frame.
+`ViewBody` is DOM-only: it exposes no paint target. A mounted view is painted
+only by the owning `ui.Window`; tests that need cell assertions present a
+test-owned window and read its grid after `paintFrame()`.
 
 ## 9. POC acceptance
 

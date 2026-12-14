@@ -2779,8 +2779,10 @@ implementation and records remaining differences.
   document and layout tree. The split grid positions the group elements, and
   each group mounts its active editor below the title. The port registers the
   grid, split, group and editor viewport styles on that document. Tabs and
-  breadcrumbs are retained DOM roots under each group's title node; separators
-  and terminal-backed previews keep their cell painters.
+  breadcrumbs are retained DOM roots under each group's title node. Separators,
+  terminal-backed previews, editor panes and their child views are mounted DOM
+  surfaces too; the owning `ui.Window` is the only layer that paints the shared
+  cell frame and presents it.
 
 ### DOM widget migration
 

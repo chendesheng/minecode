@@ -94,3 +94,48 @@ The remaining metric rows and raw logs were retained in the ignored
 `.zig-tmp/cell-grid-baseline/` directory for local comparison; rendering
 benchmark changes must be reported separately from model-only like-for-like
 measurements.
+
+## Post-migration verification
+
+Recorded on the same macOS arm64 host and Zig 0.17.1 after the DOM-owner
+migration. This is local evidence only: the live-terminal walkthrough and
+cross-platform CI were not run in this pass.
+
+`zig build` and `zig build check` passed. `zig build check-tests` and
+`zig build check-workbench` passed; the boundary check reported no
+production or test framebuffer access in `src/vs/` or `src/extensions/`.
+`zig build test --summary all` completed 160/160 steps; the final uncached
+workbench/TUI invocation reported 4,987 passed and 103 skipped tests (5,090
+total), with the previously executed layer binaries also green. Focused runs passed:
+`test-terminal` 1,035/1,037 (2 skipped), `test-view` 912/912, and
+`test-extension-host` 42/44 (2 skipped). Layer reruns during integration
+reported `ui-test` 578/579 (1 skipped), `test-base` 540/553 (13 skipped),
+`test-editor-core` 500/507 (7 skipped), `test-editor` 2,226/2,236 (10 skipped),
+`test-workbench` 2,687/2,695 (8 skipped), and `test-tui` 2,297/2,392
+(95 skipped). The existing golden frame hashes were unchanged; the additional
+coverage is in the list/tree template, drag snapshot, pane-ownership and
+compressed test-result regressions.
+
+`zig build bench-tree --summary all` again completed 5/5 tests (22/22 steps).
+The model-only rows kept the same allocation and byte counts. Two post-change
+samples give these ns/op ranges beside the pre-change value:
+
+| Metric | Baseline ns/op | Post-change ns/op |
+| --- | ---: | ---: |
+| IndexTreeModel.splice(build 1120) | 402729.2 | 285323.6-644830.6 |
+| IndexTreeModel.splice(replace mid 100/500) | 9682.9 | 9519.6-20230.6 |
+| ObjectTreeModel.setChildren(build 1120) | 1662038.9 | 1399493.1-1546690.3 |
+| DataTree.setInput(1120 nodes) | 781254.2 | 716295.8-761736.1 |
+| AsyncDataTree.setInput+expand(20 folders) | 567772.2 | 527775.0-550786.1 |
+| CompressibleAsyncDataTree.setInput+expand(270) | 2084979.1 | 1932733.4-2013912.5 |
+
+The two rendering benchmarks changed work, so they are not a like-for-like
+comparison: `ObjectTree.render(sticky scroll, 30 rows)` became
+`ObjectTree.renderDom+paintFrame(sticky scroll, 30 rows)` (5,115.4 ns/op,
+0 allocs, 0.3 bytes → 172,126.4-182,119.8 ns/op, 1 alloc, 144.7 bytes), and
+`CompressibleObjectTree.render(sticky overflow)` became
+`CompressibleObjectTree.renderDom+paintFrame(sticky overflow)` (2,383.9 ns/op,
+0.01 allocs, 1.8 bytes → 68,224.8-72,446.1 ns/op, 1.01 allocs, 146.2 bytes).
+The new path mounts and paints the owning window instead of calling a
+cell-only row painter; single-sample model timing is noisy, while the retained
+allocation/byte counts match the baseline.
