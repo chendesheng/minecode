@@ -2101,3 +2101,43 @@ test "CodeEditorWidget: definition gesture decorates the provider origin range u
     try editor.on_did_mouse_event.fire(event);
     try std.testing.expect(ctrl.link_decorations.getRange(0) == null);
 }
+
+test "CodeEditorWidget: placeholder, long line click, middle button and read-only message use editor events" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "", "message.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const view = try @import("../../../standalone/browser/terminalEditorView.zig").View.createHandle(a, editor);
+    defer view.deinit();
+    const binding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+    try binding.setView(editor, view);
+    defer binding.setView(editor, null) catch unreachable;
+    editor.onBeforeInteractionEvent();
+    const placeholder = editor.getContribution(@import("../../../contrib/placeholderText/browser/placeholderTextContribution.zig").PlaceholderTextContribution).?;
+    try editor.updateOption(.placeholder, "Type here");
+    try std.testing.expect(placeholder.visible);
+    try view.refresh();
+    try editor.insertText("abcdef");
+    try std.testing.expect(!placeholder.visible);
+    try editor.updateOption(.stopRenderingLineAfter, 3);
+    var mouse = @import("ui").MouseEvent{ .kind = .down, .button = .left };
+    try editor.on_did_mouse_event.fire(.{ .target = .{ .type = .content_text, .position = .init(1, 3) }, .event = &mouse });
+    try std.testing.expectEqual(-1, editor.contribution_options.stop_rendering_line_after);
+    try editor.updateOption(.scrollOnMiddleClick, true);
+    const middle = editor.getContribution(@import("../../../contrib/middleScroll/browser/middleScrollController.zig").MiddleScrollController).?;
+    mouse = .{ .kind = .down, .button = .middle, .x = 3, .y = 4 };
+    try editor.on_did_mouse_event.fire(.{ .target = .{}, .event = &mouse });
+    try std.testing.expect(mouse.default_prevented and middle.origin.?.top == 4);
+    try editor.updateOption(.scrollOnMiddleClick, false);
+    try std.testing.expect(middle.origin == null);
+    editor.setReadOnly(true);
+    try editor.updateOption(.readOnlyMessage, "Locked");
+    try std.testing.expectError(error.ReadOnly, editor.insertText("a"));
+    const msg = editor.getContribution(@import("../../../contrib/message/browser/messageController.zig").MessageController).?;
+    try std.testing.expectEqualStrings("Locked", msg.message.?);
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("abcdef", line.items);
+}
