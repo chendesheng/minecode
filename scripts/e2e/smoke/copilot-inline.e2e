@@ -1,6 +1,6 @@
 # The deterministic LSP fixture records public protocol notifications.
 file example.py ""
-launch example.py --no-workspace
+launch example.py --no-workspace --cols 180
 expect log("copilot-events") contains "initialize"
 type "val"
 expect log("copilot-events") contains "shown val = 42"
@@ -16,6 +16,7 @@ type Enter Ctrl+S
 expect file("example.py") equals "value"
 type Left Right
 expect log("copilot-events") contains "shownEdit const value = 1"
+expect screen(.status) "edit suggestion"
 type Tab Ctrl+S
 expect file("example.py") equals "const value = 1"
 expect log("copilot-events") contains "github.copilot.didAcceptNextEditSuggestionItem fixture-nes"

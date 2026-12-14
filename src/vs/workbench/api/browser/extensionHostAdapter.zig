@@ -738,7 +738,7 @@ pub const Extensions = struct {
             .host_context = self,
             .has_editor_focus = hasEditorFocus,
             .request_frame = requestTerminalFrame,
-            .status_hint = services.common.status_hint,
+            .status_hint = showInlineStatusHint,
             .host = self.host,
             .arena = .init(allocator),
         };
@@ -1376,6 +1376,11 @@ pub const Extensions = struct {
     fn hasEditorFocus(context: *anyopaque) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.services.has_editor_focus(self.services.common.context);
+    }
+
+    fn showInlineStatusHint(context: *anyopaque, message: []const u8) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.services.common.status_hint(self.services.common.context, message);
     }
 
     fn configurationValue(context: *anyopaque, key: []const u8) ?*const @import("../../../platform/configuration/common/configuration.zig").Value {
