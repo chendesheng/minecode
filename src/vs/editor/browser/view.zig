@@ -234,17 +234,6 @@ pub const View = struct {
 
         try self.scrollbar.renderHorizontal(options.doc, options.scrollbar_root, options.margin_context.layout, options.gutter, host);
 
-        try self.overlay_widgets.renderRetainedWithOverflow(
-            options.doc,
-            options.overlay_widgets_root,
-            options.overflowing_overlay_widgets_root,
-            options.allow_overflow,
-            options.cols,
-            options.text_height,
-            host,
-        );
-        self.context.view_layout.setOverlayMinWidth(self.overlay_widgets.maxMinContentWidth());
-
         try self.content_widgets.render(
             options.doc,
             options.content_widgets_root,
@@ -267,6 +256,18 @@ pub const View = struct {
                 }
             }
         }
+
+        // As in View.ts, content widgets establish the anchors for overlays.
+        try self.overlay_widgets.renderRetainedWithOverflow(
+            options.doc,
+            options.overlay_widgets_root,
+            options.overflowing_overlay_widgets_root,
+            options.allow_overflow,
+            options.cols,
+            options.text_height,
+            host,
+        );
+        self.context.view_layout.setOverlayMinWidth(self.overlay_widgets.maxMinContentWidth());
     }
 
     /// Port of upstream `View._getViewPartsToRender`: the view parts that

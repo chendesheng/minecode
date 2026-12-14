@@ -668,6 +668,9 @@ pub const IContentWidget = struct {
     /// is rendered in the overflowing widget host.
     allow_editor_overflow: bool = false,
 
+    /// Upstream afterRender. A cell rect replaces measurement of the laid-out DOM node.
+    after_render: ?*const fn (*anyopaque, ?ui.Rect) void = null,
+
     /// Upstream `useDisplayNone`: hide the node with `display:none` instead of
     /// moving it off-screen.
     use_display_none: bool = false,

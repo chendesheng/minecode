@@ -148,6 +148,12 @@ pub const ViewContentWidgets = struct {
                 root;
             const entry = try self.placeEntry(widget, placement.?, target_root, old_index, used);
             try self.next_entries.append(self.allocator, entry);
+            if (widget.after_render) |after| after(widget.context, ui.Rect.fromFloats(
+                @floatFromInt(entry.left),
+                @floatFromInt(entry.top),
+                @floatFromInt(entry.width),
+                @floatFromInt(entry.height),
+            ));
             if (widget.is_focused(widget.context)) {
                 if (widget.focus_node(widget.context)) |node| _ = doc.focus(node);
             }
@@ -171,6 +177,7 @@ pub const ViewContentWidgets = struct {
     /// focus survives; a focused widget moves off-screen like upstream's
     /// `top: -1000`, otherwise it is display:none.
     fn paintHidden(self: *ViewContentWidgets, widget: IContentWidget, old_index: ?usize, used: []bool) void {
+        if (widget.after_render) |after| after(widget.context, null);
         const index = old_index orelse return;
         used[index] = true;
         const entry = &self.entries.items[index];
