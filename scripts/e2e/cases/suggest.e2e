@@ -1,0 +1,34 @@
+# Explicit completion still offers the JavaScript snippet. Hover and click
+# its focused row without accepting it or moving the editor caret.
+file test.js "function test() {\n    log\n}\n"
+launch test.js --cols 145 --rows 32
+expect screen() "function test"
+type Down End Ctrl+Space
+expect screen() "Log to the console" --timeout 6
+expect-not screen() "Read more"
+hover text="Log to the console"
+expect screen() "›" --timeout 3
+click text="›"
+expect screen() "console.log(" --timeout 3
+click on-row="Log to the console", text="×"
+expect-not screen() "console.log(" --timeout 3
+type Ctrl+Space
+expect screen() "console.log(" --timeout 3
+type Ctrl+Space Escape
+expect-not screen() "Log to the console"
+type Alt+Q
+expect app() stopped
+
+# The optional status action uses the same command as Ctrl+Space.
+settings {"editor.suggest.showStatusBar":true}
+launch test.js --cols 145 --rows 32
+expect screen() "function test"
+click text="log"
+type End Ctrl+Space
+expect screen() "Log to the console"
+click text="Show More"
+expect screen() "console.log("
+click text="Show Less"
+expect-not screen() "console.log("
+click text="Insert"
+expect screen() "console.log("

@@ -16,6 +16,7 @@ import { stock } from "./app";
 export const summaryTotal = stock;
 export function describe(stock: string) { return stock; }
 TS
+file test.js "function test() {\n    console\n}\n"
 file format.ts <<TS
 export const totals=[1,2];
 export const double=(value:number)=>value*2;
@@ -66,8 +67,7 @@ click on-row="export const stock", text="catalog;"
 type End Left
 type "."
 expect screen() "catalog.;"
-type Ctrl+Space
-expect screen() "availableUnits"
+expect screen() "availableUnits" --timeout 15
 type Enter
 expect screen() "catalog.availableUnits;"
 type Ctrl+S
@@ -205,6 +205,31 @@ type Enter
 expect screen() "export const totals = [1, 2];"
 type Ctrl+S
 expect file("format.ts") equals "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
+
+# Trigger a member list with no word after the dot. The focused method
+# resolves through the live extension cache as the list is filtered.
+type Ctrl+P "test.js"
+expect screen(.picker) test.js
+type Enter
+expect screen(.editor) "function test()"
+type Down End "."
+expect screen(.editor) "assert" --timeout 15
+type "log"
+expect screen(.editor) "timeLog"
+expect screen(.editor) "(method) Console.log" --timeout 15
+expect-not screen(.editor) "Log to the con"
+expect-not screen(.editor) "Read more"
+type Down
+expect screen(.editor) "(method) Console.timeLog" --timeout 15
+type Up
+expect screen(.editor) "(method) Console.log"
+hover text="(method) Console.log"
+click text="›"
+expect screen(.editor) "void"
+click on-row="(method)", text="×"
+expect-not screen(.editor) "void"
+type Tab Ctrl+S
+expect file("test.js") equals "function test() {\n    console.log\n}\n"
 
 expect process("extensionHost.mjs") running
 expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running
