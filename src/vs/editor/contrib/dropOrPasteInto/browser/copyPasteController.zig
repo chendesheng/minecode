@@ -54,29 +54,9 @@ pub const PastePayload = struct {
     mode: ?[]const u8 = null,
 };
 
-pub const ClipboardPasteMetadata = struct {
-    mode: ?[]const u8 = null,
-    multicursor_text: ?[]const u8 = null,
-    is_from_empty_selection: bool = false,
-    is_block: bool = false,
-};
-
-pub const ClipboardCopyEvent = struct {
-    source_ranges: []const Range,
-    multicursor_text: ?[]const u8 = null,
-    is_from_empty_selection: bool = false,
-    is_block: bool = false,
-};
-
-pub const ClipboardPasteEvent = struct {
-    data_transfer: *const data_transfer.VSDataTransfer,
-    metadata: ?ClipboardPasteMetadata = null,
-    handled: bool = false,
-
-    pub fn setHandled(self: *ClipboardPasteEvent) void {
-        self.handled = true;
-    }
-};
+pub const ClipboardPasteMetadata = @import("../../../browser/editorBrowser.zig").ClipboardPasteMetadata;
+pub const ClipboardCopyEvent = @import("../../../browser/editorBrowser.zig").ClipboardCopyEvent;
+pub const ClipboardPasteEvent = @import("../../../browser/editorBrowser.zig").ClipboardPasteEvent;
 
 pub const PastePreference = union(enum) {
     only: HierarchicalKind,
@@ -518,7 +498,7 @@ const PickRequest = struct {
 };
 
 const PasteOperation = struct {
-    controller: *CopyPasteController,
+    controller: *ControllerSession,
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     cts: CancellationTokenSource,
@@ -544,7 +524,7 @@ const PasteOperation = struct {
     retired: bool = false,
     kind: enum { paste_inline, pick } = .paste_inline,
 
-    fn create(controller: *CopyPasteController, model: *TextModel, selections: []const Selection, transfer: *const data_transfer.VSDataTransfer) !*PasteOperation {
+    fn create(controller: *ControllerSession, model: *TextModel, selections: []const Selection, transfer: *const data_transfer.VSDataTransfer) !*PasteOperation {
         const allocator = controller.allocator;
         const operation = try allocator.create(PasteOperation);
         errdefer allocator.destroy(operation);
@@ -1021,7 +1001,7 @@ const PasteOperation = struct {
     }
 
     fn resolveFunction(self: *PasteOperation) post_edit.ResolveFn(PasteEditWithProvider) {
-        return .{ .context = self.controller, .resolve = CopyPasteController.resolvePasteEdit };
+        return .{ .context = self.controller, .resolve = ControllerSession.resolvePasteEdit };
     }
 
     fn disposeStateWatch(self: *PasteOperation) void {
@@ -1049,7 +1029,7 @@ const PasteOperation = struct {
     }
 };
 
-pub const CopyPasteController = struct {
+const ControllerSession = struct {
     allocator: Allocator,
     io: std.Io,
     host: PasteEditorHost,
@@ -1064,7 +1044,7 @@ pub const CopyPasteController = struct {
     retired_requests: std.array_list.Managed(*PasteEditsRequest),
 
     const PasteResolveAdapter = struct {
-        controller: *CopyPasteController,
+        controller: *ControllerSession,
         provider: languages.DocumentPasteEditProvider,
         callback: post_edit.ResolveCallback(PasteEditWithProvider),
 
@@ -1087,7 +1067,7 @@ pub const CopyPasteController = struct {
         host: PasteEditorHost,
         shared: *CopyPasteControllerShared,
         language_features: *features.ILanguageFeaturesService,
-    ) !CopyPasteController {
+    ) !ControllerSession {
         const post_manager = try allocator.create(PastePostManager);
         errdefer allocator.destroy(post_manager);
         post_manager.* = PastePostManager.init(allocator, "pasteIntoEditor", host.post_edit, .{
@@ -1109,7 +1089,7 @@ pub const CopyPasteController = struct {
         };
     }
 
-    pub fn deinit(self: *CopyPasteController) void {
+    pub fn deinit(self: *ControllerSession) void {
         if (self.current_paste) |operation| {
             self.current_paste = null;
             operation.destroy();
@@ -1125,31 +1105,31 @@ pub const CopyPasteController = struct {
         self.retired_operations.deinit();
     }
 
-    pub fn finishedPaste(self: *CopyPasteController) ?bool {
+    pub fn finishedPaste(self: *ControllerSession) ?bool {
         if (self.current_paste != null) return null;
         return self.last_finished orelse true;
     }
 
-    pub fn changePasteType(self: *CopyPasteController) void {
+    pub fn changePasteType(self: *ControllerSession) void {
         self.post_manager.tryShowSelector();
     }
 
-    pub fn clearWidgets(self: *CopyPasteController) void {
+    pub fn clearWidgets(self: *ControllerSession) void {
         self.post_manager.clear();
     }
 
-    pub fn selectPasteEdit(self: *CopyPasteController, index: usize) void {
+    pub fn selectPasteEdit(self: *ControllerSession, index: usize) void {
         self.post_manager.selectEdit(index);
     }
 
-    pub fn pasteAs(self: *CopyPasteController, preferred: ?PastePreference) !void {
+    pub fn pasteAs(self: *ControllerSession, preferred: ?PastePreference) !void {
         self.host.focus(self.host.context);
         self.paste_as_action_context = preferred;
         defer self.paste_as_action_context = null;
         try self.host.execute_command(self.host.context, "editor.action.clipboardPasteAction");
     }
 
-    pub fn handleCopy(self: *CopyPasteController, event: ClipboardCopyEvent) void {
+    pub fn handleCopy(self: *ControllerSession, event: ClipboardCopyEvent) void {
         if (!self.host.has_text_focus(self.host.context)) return;
         self.host.clear_clipboard_internal_state(self.host.context);
         if (!self.host.is_paste_as_enabled(self.host.context)) return;
@@ -1252,7 +1232,7 @@ pub const CopyPasteController = struct {
         }
     };
 
-    fn setCopyMetadata(self: *CopyPasteController, payload: PastePayloadMetadata, id: ?[]const u8, copy_mime_types: []const []const u8) void {
+    fn setCopyMetadata(self: *ControllerSession, payload: PastePayloadMetadata, id: ?[]const u8, copy_mime_types: []const []const u8) void {
         const json = CopyMetadataJson{
             .id = id,
             .providerCopyMimeTypes = copy_mime_types,
@@ -1268,7 +1248,7 @@ pub const CopyPasteController = struct {
         self.host.write_clipboard_metadata(self.host.context, vscodeClipboardMime, serialized) catch {};
     }
 
-    fn fetchCopyMetadata(self: *CopyPasteController, raw: ?[]const u8, event_metadata: ?ClipboardPasteMetadata, arena: Allocator) ?CopyMetadata {
+    fn fetchCopyMetadata(self: *ControllerSession, raw: ?[]const u8, event_metadata: ?ClipboardPasteMetadata, arena: Allocator) ?CopyMetadata {
         _ = self;
         if (raw) |text| {
             const json = std.json.parseFromSliceLeaky(CopyMetadataJson, arena, text, .{}) catch return null;
@@ -1296,7 +1276,7 @@ pub const CopyPasteController = struct {
         return null;
     }
 
-    pub fn handlePaste(self: *CopyPasteController, event: *ClipboardPasteEvent) void {
+    pub fn handlePaste(self: *ControllerSession, event: *ClipboardPasteEvent) void {
         if (!self.host.has_text_focus(self.host.context)) return;
         if (self.current_paste) |operation| {
             self.current_paste = null;
@@ -1368,7 +1348,7 @@ pub const CopyPasteController = struct {
     }
 
     pub fn doPasteInline(
-        self: *CopyPasteController,
+        self: *ControllerSession,
         providers: []const languages.DocumentPasteEditProvider,
         selections: []const Selection,
         transfer: *const data_transfer.VSDataTransfer,
@@ -1386,7 +1366,7 @@ pub const CopyPasteController = struct {
     }
 
     pub fn showPasteAsPick(
-        self: *CopyPasteController,
+        self: *ControllerSession,
         preferred: ?PastePreference,
         providers: []const languages.DocumentPasteEditProvider,
         selections: []const Selection,
@@ -1408,7 +1388,7 @@ pub const CopyPasteController = struct {
         operation.startPick(providers, preferred);
     }
 
-    fn showPasteAsNoEditMessage(self: *CopyPasteController, selections: []const Selection, preference: PastePreference) void {
+    fn showPasteAsNoEditMessage(self: *ControllerSession, selections: []const Selection, preference: PastePreference) void {
         const label = switch (preference) {
             .only => |kind| kind.value,
             .preferences => |preferences| blk: {
@@ -1428,7 +1408,7 @@ pub const CopyPasteController = struct {
         if (selections.len > 0) self.host.post_edit.notification.err(self.host.post_edit.notification.context, message);
     }
 
-    pub fn providerMatchesPreference(self: *CopyPasteController, provider: languages.DocumentPasteEditProvider, preference: PastePreference) bool {
+    pub fn providerMatchesPreference(self: *ControllerSession, provider: languages.DocumentPasteEditProvider, preference: PastePreference) bool {
         _ = self;
         switch (preference) {
             .only => |kind| {
@@ -1448,12 +1428,12 @@ pub const CopyPasteController = struct {
         return false;
     }
 
-    fn isDefaultTextProvider(self: *CopyPasteController, provider: languages.DocumentPasteEditProvider) bool {
+    fn isDefaultTextProvider(self: *ControllerSession, provider: languages.DocumentPasteEditProvider) bool {
         _ = self;
         return provider.id != null and std.mem.eql(u8, provider.id.?, "text");
     }
 
-    pub fn getInitialActiveEditIndex(self: *CopyPasteController, model: *TextModel, edits: []const PasteEditWithProvider) usize {
+    pub fn getInitialActiveEditIndex(self: *ControllerSession, model: *TextModel, edits: []const PasteEditWithProvider) usize {
         const preferred = self.host.get_paste_as_preferences(self.host.context, model);
         for (preferred) |configuration| {
             const desired_kind = HierarchicalKind.init(configuration);
@@ -1465,7 +1445,7 @@ pub const CopyPasteController = struct {
     }
 
     fn resolvePasteEdit(context: *anyopaque, edit: PasteEditWithProvider, token: CancellationToken, callback: post_edit.ResolveCallback(PasteEditWithProvider)) anyerror!?IDisposable {
-        const controller: *CopyPasteController = @ptrCast(@alignCast(context));
+        const controller: *ControllerSession = @ptrCast(@alignCast(context));
         if (edit.provider.resolve_document_paste_edit) |resolve| {
             const adapter = try controller.allocator.create(PasteResolveAdapter);
             errdefer controller.allocator.destroy(adapter);
@@ -1513,3 +1493,78 @@ test "generateUuid: version 4 shape" {
     try std.testing.expectEqual(@as(u8, '4'), value[14]);
     try std.testing.expectEqual(@as(u8, '-'), value[8]);
 }
+
+// Native clipboard and picker services can detach independently of the
+// editor. End their requests on detach, keeping the contribution alive.
+pub const CopyPasteController = struct {
+    pub const ID = "editor.contrib.copyPasteActionController";
+    const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    pub const Session = ControllerSession;
+    editor: *Editor,
+    session: ?Session = null,
+    services: usize = 0,
+    will_change_model: usize = 0,
+    did_change_model: usize = 0,
+    on_will_paste: usize = 0,
+    on_will_copy: usize = 0,
+    on_will_cut: usize = 0,
+
+    pub fn create(editor: *Editor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor };
+        self.on_will_paste = try editor.on_will_paste.listen(self, paste);
+        errdefer editor.on_will_paste.unlisten(self.on_will_paste);
+        self.on_will_copy = try editor.on_will_copy.listen(self, copy);
+        errdefer editor.on_will_copy.unlisten(self.on_will_copy);
+        self.on_will_cut = try editor.on_will_cut.listen(self, copy);
+        errdefer editor.on_will_cut.unlisten(self.on_will_cut);
+        self.services = try editor.on_did_change_paste_drop_boundary.listen(self, bind);
+        errdefer editor.on_did_change_paste_drop_boundary.unlisten(self.services);
+        self.will_change_model = try editor.on_will_change_model.listen(self, willChangeModel);
+        errdefer editor.on_will_change_model.unlisten(self.will_change_model);
+        self.did_change_model = try editor.on_did_change_model.listen(self, didChangeModel);
+        errdefer editor.on_did_change_model.unlisten(self.did_change_model);
+        try bind({}, self);
+        return self;
+    }
+
+    fn detach(self: *@This()) void {
+        if (self.session) |*current| current.deinit();
+        self.session = null;
+    }
+
+    fn willChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *@This()) !void {
+        self.detach();
+    }
+
+    fn didChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *@This()) !void {
+        try bind({}, self);
+    }
+
+    fn bind(_: void, self: *@This()) !void {
+        self.detach();
+        if (!self.editor.hasModel()) return;
+        const binding = @import("pasteDropHost.zig").Binding.get(self.editor) orelse return;
+        self.session = try Session.init(self.editor.allocator, binding.host.services.io, binding.pasteEditorHost(), &binding.host.shared, binding.host.language_features);
+    }
+
+    fn paste(e: *ClipboardPasteEvent, self: *@This()) !void {
+        if (self.session) |*s| s.handlePaste(e);
+    }
+
+    fn copy(e: ClipboardCopyEvent, self: *@This()) !void {
+        if (self.session) |*s| s.handleCopy(e);
+    }
+
+    pub fn dispose(self: *@This()) void {
+        self.editor.on_will_change_model.unlisten(self.will_change_model);
+        self.editor.on_did_change_model.unlisten(self.did_change_model);
+        self.editor.on_did_change_paste_drop_boundary.unlisten(self.services);
+        self.editor.on_will_paste.unlisten(self.on_will_paste);
+        self.editor.on_will_copy.unlisten(self.on_will_copy);
+        self.editor.on_will_cut.unlisten(self.on_will_cut);
+        self.detach();
+        self.editor.allocator.destroy(self);
+    }
+};

@@ -96,7 +96,7 @@ const Setup = struct {
     allocator: Allocator,
     lf: *features.LanguageFeaturesService,
     iface: *@import("../../../../common/services/languageFeatures.zig").ILanguageFeaturesService,
-    controller: *controller_mod.DropIntoEditorController,
+    controller: *controller_mod.DropIntoEditorController.Session,
 
     fn deinit(self: *Setup) void {
         self.controller.deinit();
@@ -116,9 +116,9 @@ fn setup(host: *TestHost) !Setup {
     const iface = try allocator.create(@import("../../../../common/services/languageFeatures.zig").ILanguageFeaturesService);
     errdefer allocator.destroy(iface);
     iface.* = lf.interface();
-    const controller = try allocator.create(controller_mod.DropIntoEditorController);
+    const controller = try allocator.create(controller_mod.DropIntoEditorController.Session);
     errdefer allocator.destroy(controller);
-    controller.* = try controller_mod.DropIntoEditorController.init(allocator, dropHost(host), iface);
+    controller.* = try controller_mod.DropIntoEditorController.Session.init(allocator, dropHost(host), iface);
     return .{ .allocator = allocator, .lf = lf, .iface = iface, .controller = controller };
 }
 

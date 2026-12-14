@@ -176,7 +176,7 @@ const Setup = struct {
     lf: *features.LanguageFeaturesService,
     iface: *@import("../../../../common/services/languageFeatures.zig").ILanguageFeaturesService,
     shared: *controller_mod.CopyPasteControllerShared,
-    controller: *controller_mod.CopyPasteController,
+    controller: *controller_mod.CopyPasteController.Session,
 
     fn deinit(self: *Setup) void {
         self.controller.deinit();
@@ -202,9 +202,9 @@ fn setup(host: *TestHost) !Setup {
     errdefer allocator.destroy(shared);
     shared.* = controller_mod.CopyPasteControllerShared.init(allocator);
     errdefer shared.deinit();
-    const controller = try allocator.create(controller_mod.CopyPasteController);
+    const controller = try allocator.create(controller_mod.CopyPasteController.Session);
     errdefer allocator.destroy(controller);
-    controller.* = try controller_mod.CopyPasteController.init(allocator, std.testing.io, pasteHost(host), shared, iface);
+    controller.* = try controller_mod.CopyPasteController.Session.init(allocator, std.testing.io, pasteHost(host), shared, iface);
     return .{ .allocator = allocator, .lf = lf, .iface = iface, .shared = shared, .controller = controller };
 }
 

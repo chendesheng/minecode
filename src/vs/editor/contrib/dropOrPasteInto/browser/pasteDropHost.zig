@@ -128,18 +128,16 @@ pub const PasteDropHost = struct {
         return null;
     }
 
-    /// Attaches the per-editor controllers. Idempotent: the workbench calls
+    /// Attaches native services to the editor-owned controllers. Idempotent: the workbench calls
     /// this for freshly created, restored and refreshed editors.
     pub fn attach(self: *PasteDropHost, editor: *Editor) !void {
         if (self.findBinding(editor) != null or editor.paste_drop_boundary != null) return;
         const binding = try Binding.create(self, editor);
         errdefer binding.destroy();
         try self.bindings.append(self.allocator, binding);
-        binding.dispose_listener = editor.on_will_dispose.listen(binding, Binding.onEditorWillDispose) catch |err| {
-            _ = self.bindings.pop();
-            return err;
-        };
-        editor.attachPasteDropBoundary(.{ .context = binding, .paste = Binding.boundaryPaste });
+        errdefer self.removeBinding(binding);
+        binding.dispose_listener = try editor.on_will_dispose.listen(binding, Binding.onEditorWillDispose);
+        try editor.attachPasteDropBoundary(.{ .context = binding, .paste = Binding.boundaryPaste });
     }
 
     /// Detaches one editor. Normally the editor's `on_will_dispose` event does
@@ -179,7 +177,7 @@ pub const PasteDropHost = struct {
     /// `editor.action.clipboardCutAction`). The plain text is written first,
     /// then the controller writes the copy metadata for the same text.
     pub fn copy(self: *PasteDropHost, editor: *Editor, cut: bool) !void {
-        const binding = self.findBinding(editor) orelse return;
+        _ = self.findBinding(editor) orelse return;
         if (cut and editor.isReadOnly()) return;
         const empty_selection_clipboard = if (self.services.configuration) |config|
             config.getBool("editor.emptySelectionClipboard", true)
@@ -188,7 +186,8 @@ pub const PasteDropHost = struct {
         var data = try editor.getDataToCopy(self.allocator, empty_selection_clipboard);
         defer data.deinit();
         try self.services.clipboard.interface().writeText(data.text);
-        binding.paste_controller.handleCopy(.{
+        const emitter = if (cut) &editor.on_will_cut else &editor.on_will_copy;
+        try emitter.fire(.{
             .source_ranges = data.source_ranges,
             .is_from_empty_selection = data.is_from_empty_selection,
             .is_block = data.is_block,
@@ -197,41 +196,50 @@ pub const PasteDropHost = struct {
     }
 
     pub fn changePasteType(self: *PasteDropHost, editor: *Editor) void {
-        const binding = self.findBinding(editor) orelse return;
-        binding.paste_controller.changePasteType();
+        _ = self.findBinding(editor) orelse return;
+        const controller = editor.getContribution(controller_mod.CopyPasteController) orelse return;
+        if (controller.session) |*s| s.changePasteType();
     }
 
     pub fn changeDropType(self: *PasteDropHost, editor: *Editor) void {
-        const binding = self.findBinding(editor) orelse return;
-        binding.drop_controller.changeDropType();
+        _ = self.findBinding(editor) orelse return;
+        const controller = editor.getContribution(drop_mod.DropIntoEditorController) orelse return;
+        if (controller.session) |*s| s.changeDropType();
     }
 
     pub fn selectPasteEdit(self: *PasteDropHost, editor: *Editor, index: usize) void {
-        const binding = self.findBinding(editor) orelse return;
-        binding.paste_controller.selectPasteEdit(index);
+        _ = self.findBinding(editor) orelse return;
+        const controller = editor.getContribution(controller_mod.CopyPasteController) orelse return;
+        if (controller.session) |*s| s.selectPasteEdit(index);
     }
 
     pub fn selectDropEdit(self: *PasteDropHost, editor: *Editor, index: usize) void {
-        const binding = self.findBinding(editor) orelse return;
-        binding.drop_controller.selectDropEdit(index);
+        _ = self.findBinding(editor) orelse return;
+        const controller = editor.getContribution(drop_mod.DropIntoEditorController) orelse return;
+        if (controller.session) |*s| s.selectDropEdit(index);
     }
 
     pub fn finishedPaste(self: *PasteDropHost, editor: *Editor) ?bool {
-        const binding = self.findBinding(editor) orelse return true;
-        return binding.paste_controller.finishedPaste();
+        _ = self.findBinding(editor) orelse return true;
+        const controller = editor.getContribution(controller_mod.CopyPasteController) orelse return true;
+        if (controller.session) |*s| return s.finishedPaste();
+        return true;
     }
 
     pub fn finishedDrop(self: *PasteDropHost, editor: *Editor) ?bool {
-        const binding = self.findBinding(editor) orelse return true;
-        return binding.drop_controller.finishedDrop();
+        _ = self.findBinding(editor) orelse return true;
+        const controller = editor.getContribution(drop_mod.DropIntoEditorController) orelse return true;
+        if (controller.session) |*s| return s.finishedDrop();
+        return true;
     }
 
     /// Host entry point for a `text/uri-list` or `text/plain` drop. The
     /// terminal has no OS drag source yet, so tests and a future drag adapter
     /// call this with a `VSDataTransfer`.
     pub fn dropAt(self: *PasteDropHost, editor: *Editor, position: Position, transfer: *const data_transfer.VSDataTransfer) void {
-        const binding = self.findBinding(editor) orelse return;
-        binding.drop_controller.onDropIntoEditor(position, transfer);
+        _ = self.findBinding(editor) orelse return;
+        editor.onBeforeInteractionEvent();
+        editor.on_drop_into_editor.fire(.{ .position = position, .transfer = transfer }) catch {};
     }
 };
 
@@ -242,12 +250,16 @@ pub const Binding = struct {
     allocator: Allocator,
     host: *PasteDropHost,
     editor: *Editor,
-    paste_controller: controller_mod.CopyPasteController,
-    drop_controller: drop_mod.DropIntoEditorController,
     dispose_listener: usize = 0,
     preferences_arena: std.heap.ArenaAllocator,
     picker_session: ?*PickerSession = null,
     disposed: bool = false,
+
+    pub fn get(editor: *Editor) ?*Binding {
+        const boundary = editor.paste_drop_boundary orelse return null;
+        if (boundary.paste != boundaryPaste) return null;
+        return @ptrCast(@alignCast(boundary.context));
+    }
 
     fn create(host: *PasteDropHost, editor: *Editor) !*Binding {
         const allocator = host.allocator;
@@ -255,30 +267,12 @@ pub const Binding = struct {
         errdefer allocator.destroy(self);
         var preferences_arena = std.heap.ArenaAllocator.init(allocator);
         errdefer preferences_arena.deinit();
-        // The host callbacks below read `editor`/`host` while the controllers
-        // initialize (the post-edit manager registers its model watcher), so
-        // the fields must be live before `init`.
         self.* = .{
             .allocator = allocator,
             .host = host,
             .editor = editor,
-            .paste_controller = undefined,
-            .drop_controller = undefined,
             .preferences_arena = preferences_arena,
         };
-        self.paste_controller = try controller_mod.CopyPasteController.init(
-            allocator,
-            host.services.io,
-            self.pasteEditorHost(),
-            &host.shared,
-            host.language_features,
-        );
-        errdefer self.paste_controller.deinit();
-        self.drop_controller = try drop_mod.DropIntoEditorController.init(
-            allocator,
-            self.dropEditorHost(),
-            host.language_features,
-        );
         return self;
     }
 
@@ -296,8 +290,6 @@ pub const Binding = struct {
             self.dispose_listener = 0;
         }
         if (self.picker_session) |session| session.hide();
-        self.paste_controller.deinit();
-        self.drop_controller.deinit();
         self.preferences_arena.deinit();
         const allocator = self.allocator;
         allocator.destroy(self);
@@ -356,13 +348,14 @@ pub const Binding = struct {
             );
         }
         var event = controller_mod.ClipboardPasteEvent{ .data_transfer = &transfer };
-        self.paste_controller.handlePaste(&event);
+        self.editor.onBeforeInteractionEvent();
+        try self.editor.on_will_paste.fire(&event);
         return event.handled;
     }
 
     // ─── PasteEditorHost ───────────────────────────────────────────────────
 
-    fn pasteEditorHost(self: *Binding) controller_mod.PasteEditorHost {
+    pub fn pasteEditorHost(self: *Binding) controller_mod.PasteEditorHost {
         return .{
             .context = self,
             .has_text_focus = hasTextFocusCallback,
@@ -416,7 +409,7 @@ pub const Binding = struct {
 
     fn triggerPasteCallback(context: *anyopaque, payload: controller_mod.PastePayload) anyerror!void {
         const self: *Binding = @ptrCast(@alignCast(context));
-        try self.editor.insertPastePayload(payload.text);
+        try self.editor.insertPasteWithMode(payload.text, payload.mode);
     }
 
     fn executeCommandCallback(context: *anyopaque, command_id: []const u8) anyerror!void {
@@ -426,7 +419,7 @@ pub const Binding = struct {
             return;
         }
         if (std.mem.eql(u8, command_id, controller_mod.changePasteTypeCommandId)) {
-            self.paste_controller.changePasteType();
+            self.host.changePasteType(self.editor);
             return;
         }
         return error.UnsupportedPasteCommand;
@@ -446,7 +439,7 @@ pub const Binding = struct {
 
     // ─── DropEditorHost ────────────────────────────────────────────────────
 
-    fn dropEditorHost(self: *Binding) drop_mod.DropEditorHost {
+    pub fn dropEditorHost(self: *Binding) drop_mod.DropEditorHost {
         return .{
             .context = self,
             .get_model = getModelCallback,

@@ -425,6 +425,12 @@ pub const Editor = struct {
     on_did_change_cursor_position: Emitter(ICursorPositionChangedEvent),
     on_did_change_cursor_selection: Emitter(ICursorSelectionChangedEvent),
     on_will_type: Emitter([]const u8),
+    on_will_copy: Emitter(@import("../../editorBrowser.zig").ClipboardCopyEvent),
+    on_will_cut: Emitter(@import("../../editorBrowser.zig").ClipboardCopyEvent),
+    on_will_paste: Emitter(*@import("../../editorBrowser.zig").ClipboardPasteEvent),
+    on_drop_into_editor: Emitter(@import("../../editorBrowser.zig").IEditorDropEvent),
+    on_did_paste: Emitter(@import("../../editorBrowser.zig").IPasteEvent),
+    on_did_change_paste_drop_boundary: Emitter(void),
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
     on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
     on_did_change_view_focus: Emitter(bool),
@@ -709,6 +715,12 @@ pub const Editor = struct {
             .on_did_change_cursor_position = .init(allocator),
             .on_did_change_cursor_selection = .init(allocator),
             .on_will_type = .init(allocator),
+            .on_will_copy = .init(allocator),
+            .on_will_cut = .init(allocator),
+            .on_will_paste = .init(allocator),
+            .on_drop_into_editor = .init(allocator),
+            .on_did_paste = .init(allocator),
+            .on_did_change_paste_drop_boundary = .init(allocator),
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
             .on_did_change_view_focus = .init(allocator),
@@ -1724,6 +1736,12 @@ pub const Editor = struct {
         self.on_did_change_cursor_position.deinit();
         self.on_did_change_cursor_selection.deinit();
         self.on_will_type.deinit();
+        self.on_will_copy.deinit();
+        self.on_will_cut.deinit();
+        self.on_will_paste.deinit();
+        self.on_drop_into_editor.deinit();
+        self.on_did_paste.deinit();
+        self.on_did_change_paste_drop_boundary.deinit();
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();
         self.on_did_change_view_focus.deinit();
@@ -3902,6 +3920,7 @@ pub const Editor = struct {
     /// portable controller sees the payload first; if no provider handles it,
     /// the exact previous insertion path runs.
     pub fn pasteText(self: *Editor, text: []const u8) !void {
+        self.onBeforeInteractionEvent();
         if (self.paste_drop_boundary) |boundary| {
             if (try boundary.paste(boundary.context, text)) return;
         }
@@ -3912,6 +3931,13 @@ pub const Editor = struct {
     /// `trigger_paste` host callback. Kept separate so a host-triggered default
     /// paste cannot re-enter the controller.
     pub fn insertPastePayload(self: *Editor, text: []const u8) !void {
+        return self.insertPasteWithMode(text, null);
+    }
+
+    pub fn insertPasteWithMode(self: *Editor, text: []const u8, mode: ?[]const u8) !void {
+        if (!self.hasModel()) return;
+        self.onBeforeInteractionEvent();
+        const start = self.getSelection().getStartPosition();
         const previous_source = self.cursor_event_source;
         const previous_reason = self.cursor_event_reason;
         self.cursor_event_source = "paste";
@@ -3921,17 +3947,25 @@ pub const Editor = struct {
             self.cursor_event_reason = previous_reason;
         }
         try self.insertText(text);
+        if (self.hasModel()) try self.on_did_paste.fire(.{
+            .range = Range.fromPositions(start, self.getSelection().getStartPosition()),
+            .language_id = mode,
+        });
     }
 
-    pub fn attachPasteDropBoundary(self: *Editor, boundary: PasteDropBoundary) void {
+    pub fn attachPasteDropBoundary(self: *Editor, boundary: PasteDropBoundary) !void {
         self.paste_drop_boundary = boundary;
+        errdefer self.detachPasteDropBoundary(boundary.context);
+        try self.on_did_change_paste_drop_boundary.fire({});
     }
 
     /// Detaches only when the same host still owns the boundary, so a stale
     /// disposal cannot remove a newer attachment.
     pub fn detachPasteDropBoundary(self: *Editor, context: *anyopaque) void {
         if (self.paste_drop_boundary) |boundary| {
-            if (boundary.context == context) self.paste_drop_boundary = null;
+            if (boundary.context != context) return;
+            self.paste_drop_boundary = null;
+            self.on_did_change_paste_drop_boundary.fire({}) catch {};
         }
     }
 

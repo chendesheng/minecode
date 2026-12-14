@@ -69,7 +69,7 @@ pub const DropEditorHost = struct {
 };
 
 pub const DropOperation = struct {
-    controller: *DropIntoEditorController,
+    controller: *ControllerSession,
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     cts: CancellationTokenSource,
@@ -84,7 +84,7 @@ pub const DropOperation = struct {
     canceled: bool = false,
     retired: bool = false,
 
-    fn create(controller: *DropIntoEditorController, model: *TextModel, position: Position, transfer: *const data_transfer.VSDataTransfer) !*DropOperation {
+    fn create(controller: *ControllerSession, model: *TextModel, position: Position, transfer: *const data_transfer.VSDataTransfer) !*DropOperation {
         const allocator = controller.allocator;
         const operation = try allocator.create(DropOperation);
         errdefer allocator.destroy(operation);
@@ -423,7 +423,7 @@ const DropEditsRequest = struct {
     }
 };
 
-pub const DropIntoEditorController = struct {
+const ControllerSession = struct {
     allocator: Allocator,
     host: DropEditorHost,
     language_features: *features.ILanguageFeaturesService,
@@ -437,7 +437,7 @@ pub const DropIntoEditorController = struct {
         allocator: Allocator,
         host: DropEditorHost,
         language_features: *features.ILanguageFeaturesService,
-    ) !DropIntoEditorController {
+    ) !ControllerSession {
         const post_manager = try allocator.create(DropPostManager);
         errdefer allocator.destroy(post_manager);
         post_manager.* = DropPostManager.init(allocator, "dropIntoEditor", host.post_edit, .{
@@ -456,7 +456,7 @@ pub const DropIntoEditorController = struct {
         };
     }
 
-    pub fn deinit(self: *DropIntoEditorController) void {
+    pub fn deinit(self: *ControllerSession) void {
         if (self.current_drop) |operation| {
             self.current_drop = null;
             operation.destroy();
@@ -469,24 +469,24 @@ pub const DropIntoEditorController = struct {
         self.retired_operations.deinit();
     }
 
-    pub fn finishedDrop(self: *DropIntoEditorController) ?bool {
+    pub fn finishedDrop(self: *ControllerSession) ?bool {
         if (self.current_drop != null) return null;
         return self.last_finished orelse true;
     }
 
-    pub fn changeDropType(self: *DropIntoEditorController) void {
+    pub fn changeDropType(self: *ControllerSession) void {
         self.post_manager.tryShowSelector();
     }
 
-    pub fn clearWidgets(self: *DropIntoEditorController) void {
+    pub fn clearWidgets(self: *ControllerSession) void {
         self.post_manager.clear();
     }
 
-    pub fn selectDropEdit(self: *DropIntoEditorController, index: usize) void {
+    pub fn selectDropEdit(self: *ControllerSession, index: usize) void {
         self.post_manager.selectEdit(index);
     }
 
-    pub fn onDropIntoEditor(self: *DropIntoEditorController, position: Position, transfer: *const data_transfer.VSDataTransfer) void {
+    pub fn onDropIntoEditor(self: *ControllerSession, position: Position, transfer: *const data_transfer.VSDataTransfer) void {
         if (self.current_drop) |operation| {
             self.current_drop = null;
             operation.cancel();
@@ -507,7 +507,7 @@ pub const DropIntoEditorController = struct {
         operation.start(providers.items);
     }
 
-    pub fn getInitialActiveEditIndex(self: *DropIntoEditorController, model: *TextModel, edits: []const DropEditWithProvider) usize {
+    pub fn getInitialActiveEditIndex(self: *ControllerSession, model: *TextModel, edits: []const DropEditWithProvider) usize {
         const preferred = self.host.get_drop_preferences(self.host.context, model);
         for (preferred) |configuration| {
             const desired_kind = HierarchicalKind.init(configuration);
@@ -525,3 +525,66 @@ fn destroyStore(store: *DisposableStore) void {
     store.deinit();
     store.allocator.destroy(store);
 }
+
+// Native clipboard and picker services can detach independently of the
+// editor. End their requests on detach, keeping the contribution alive.
+pub const DropIntoEditorController = struct {
+    pub const ID = "editor.contrib.dropIntoEditorController";
+    const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    pub const Session = ControllerSession;
+    editor: *Editor,
+    session: ?Session = null,
+    services: usize = 0,
+    will_change_model: usize = 0,
+    did_change_model: usize = 0,
+    on_drop_into_editor: usize = 0,
+
+    pub fn create(editor: *Editor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor };
+        self.on_drop_into_editor = try editor.on_drop_into_editor.listen(self, drop);
+        errdefer editor.on_drop_into_editor.unlisten(self.on_drop_into_editor);
+        self.services = try editor.on_did_change_paste_drop_boundary.listen(self, bind);
+        errdefer editor.on_did_change_paste_drop_boundary.unlisten(self.services);
+        self.will_change_model = try editor.on_will_change_model.listen(self, willChangeModel);
+        errdefer editor.on_will_change_model.unlisten(self.will_change_model);
+        self.did_change_model = try editor.on_did_change_model.listen(self, didChangeModel);
+        errdefer editor.on_did_change_model.unlisten(self.did_change_model);
+        try bind({}, self);
+        return self;
+    }
+
+    fn detach(self: *@This()) void {
+        if (self.session) |*current| current.deinit();
+        self.session = null;
+    }
+
+    fn willChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *@This()) !void {
+        self.detach();
+    }
+
+    fn didChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *@This()) !void {
+        try bind({}, self);
+    }
+
+    fn bind(_: void, self: *@This()) !void {
+        self.detach();
+        if (!self.editor.hasModel()) return;
+        const binding = @import("pasteDropHost.zig").Binding.get(self.editor) orelse return;
+        self.session = try Session.init(self.editor.allocator, binding.dropEditorHost(), binding.host.language_features);
+    }
+
+    fn drop(e: @import("../../../browser/editorBrowser.zig").IEditorDropEvent, self: *@This()) !void {
+        if (self.session) |*s| s.onDropIntoEditor(e.position, e.transfer);
+    }
+
+    pub fn dispose(self: *@This()) void {
+        self.editor.on_will_change_model.unlisten(self.will_change_model);
+        self.editor.on_did_change_model.unlisten(self.did_change_model);
+        self.editor.on_did_change_paste_drop_boundary.unlisten(self.services);
+        self.editor.on_drop_into_editor.unlisten(self.on_drop_into_editor);
+        self.detach();
+        self.editor.allocator.destroy(self);
+    }
+};

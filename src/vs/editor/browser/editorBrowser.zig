@@ -849,3 +849,33 @@ pub const DecorationSink = struct {
     context: ?*anyopaque = null,
     set: ?*const fn (context: ?*anyopaque, decorations: []const Decoration) void = null,
 };
+
+pub const ClipboardPasteMetadata = struct {
+    mode: ?[]const u8 = null,
+    multicursor_text: ?[]const u8 = null,
+    is_from_empty_selection: bool = false,
+    is_block: bool = false,
+};
+
+pub const ClipboardCopyEvent = struct {
+    source_ranges: []const Range,
+    multicursor_text: ?[]const u8 = null,
+    is_from_empty_selection: bool = false,
+    is_block: bool = false,
+};
+
+pub const ClipboardPasteEvent = struct {
+    data_transfer: *const @import("../../base/common/dataTransfer.zig").VSDataTransfer,
+    metadata: ?ClipboardPasteMetadata = null,
+    handled: bool = false,
+
+    pub fn setHandled(self: *ClipboardPasteEvent) void {
+        self.handled = true;
+    }
+};
+
+pub const IPasteEvent = struct { range: Range, language_id: ?[]const u8 };
+pub const IEditorDropEvent = struct {
+    position: Position,
+    transfer: *const @import("../../base/common/dataTransfer.zig").VSDataTransfer,
+};

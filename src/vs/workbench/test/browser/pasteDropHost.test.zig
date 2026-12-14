@@ -787,7 +787,7 @@ test "paste/drop host: media paste creates the destination file and link edit" {
     defer transfer.deinit();
     try appendImage(&transfer, "image/png", "pasted.png", &payload);
     var event = @import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").ClipboardPasteEvent{ .data_transfer = &transfer };
-    fixture.host.findBinding(editor).?.paste_controller.handlePaste(&event);
+    try editor.on_will_paste.fire(&event);
     try testing.expect(event.handled);
     try expectValue(editor, "![alt text](pasted.png)");
 
@@ -920,4 +920,29 @@ test "paste/drop host: drop variant picker selects a non-default drop edit" {
     picker.setActiveIndex(custom_row.?);
     picker.accept();
     try expectValue(editor, "customdrop");
+}
+
+test "paste/drop host: editor controllers outlive the model and the native binding" {
+    const fixture = try Fixture.init(testing.allocator);
+    defer fixture.deinit();
+    const editor = try createEditor(fixture, "/workspace/docs/model.md", "old");
+    defer destroyEditor(fixture, editor);
+    const Copy = @import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController;
+    const Drop = @import("../../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig").DropIntoEditorController;
+    const copy = editor.getInstantiatedContribution(Copy).?;
+    editor.onBeforeInteractionEvent();
+    const drop = editor.getInstantiatedContribution(Drop).?;
+    try testing.expect(copy.session != null and drop.session != null);
+    const document = editor.document;
+    document.retain();
+    defer document.release();
+    try editor.setModel(null);
+    try testing.expect(copy.session == null and drop.session == null);
+    try editor.setModel(document);
+    try testing.expect(copy.session != null and drop.session != null);
+    fixture.host.detach(editor);
+    try testing.expect(copy.session == null and drop.session == null);
+    try fixture.host.attach(editor);
+    try testing.expect(copy == editor.getContribution(Copy).? and drop == editor.getContribution(Drop).?);
+    try testing.expect(copy.session != null and drop.session != null);
 }
