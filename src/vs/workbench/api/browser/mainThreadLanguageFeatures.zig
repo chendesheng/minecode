@@ -920,6 +920,8 @@ pub const MainThreadLanguageFeatures = struct {
         registration.disposable = try self.features.completion_provider.register(parsed, .{
             .context = state,
             .provide_completion_items = provideCompletion,
+            .resolve_completion_item = if (state.supports_resolve) resolveCompletionItem else null,
+            .request_resolve_completion_item = if (state.supports_resolve and self.proxy.request_async != null) requestResolveCompletionItem else null,
             .provide_completion_items_deferred = if (self.proxy.request_async != null) requestCompletion else null,
             .trigger_characters = triggers,
         });
@@ -1467,20 +1469,31 @@ pub const MainThreadLanguageFeatures = struct {
         return parseCompletionReply(allocator, self.proxy, state.registration.handle, model, reply);
     }
 
+    const CompletionCache = struct {
+        proxy: HostProxy,
+        handle: u32,
+        id: i64,
+
+        fn release(self: *CompletionCache) void {
+            const args = [_]rpc.Arg{ .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = self.id } } };
+            self.proxy.notify(self.proxy.context, "$releaseCompletionItems", &args) catch {};
+        }
+    };
+
     fn parseCompletionReply(allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !completion.CompletionList {
         if (reply != .object) return .{};
         const object = reply.object;
+        var disposable: IDisposable = .none;
         if (object.get("x")) |cache| {
             if (cache == .integer) {
-                var release = [_]rpc.Arg{
-                    .{ .json = .{ .integer = handle } },
-                    .{ .json = cache },
-                };
-                proxy.notify(proxy.context, "$releaseCompletionItems", &release) catch {};
+                const owner = try allocator.create(CompletionCache);
+                owner.* = .{ .proxy = proxy, .handle = handle, .id = cache.integer };
+                disposable = .from(CompletionCache, owner, CompletionCache.release);
             }
         }
-        const items_value = object.get("b") orelse return .{};
-        if (items_value != .array) return .{};
+        errdefer disposable.dispose();
+        const items_value = object.get("b") orelse return .{ .disposable = disposable };
+        if (items_value != .array) return .{ .disposable = disposable };
         const default_range = object.get("a");
         var items = std.array_list.Managed(completion.CompletionItem).init(allocator);
         for (items_value.array.items) |item_value| {
@@ -1490,8 +1503,68 @@ pub const MainThreadLanguageFeatures = struct {
         const owned = try items.toOwnedSlice();
         return .{
             .items = owned,
+            .disposable = disposable,
             .is_incomplete = if (object.get("c")) |value| value == .bool and value.bool else false,
         };
+    }
+
+    fn resolveCompletionArgs(a: Allocator, handle: u32, id: [2]u32) ![2]rpc.Arg {
+        var ids = std.json.Array.init(a);
+        for (id) |part| try ids.append(.{ .integer = part });
+        return .{ .{ .json = .{ .integer = handle } }, .{ .json = .{ .array = ids } } };
+    }
+
+    fn inflateResolvedCompletion(a: Allocator, model: ITextModel, original: completion.CompletionItem, reply: std.json.Value) !completion.CompletionItem {
+        if (reply != .object) return original;
+        var result = try parseCompletionItem(a, reply.object, null, model);
+        // CompletionItem computes editStart and both edit ends when the
+        // list is created, before the user continues typing.
+        result.range = original.range;
+        result.insert_range = original.insert_range;
+        result.provider_index = original.provider_index;
+        return result;
+    }
+
+    fn resolveCompletionItem(context: *anyopaque, allocator: Allocator, model: ITextModel, item: completion.CompletionItem) !completion.CompletionItem {
+        const id = item.cache_id orelse return item;
+        const state: *CompletionState = @ptrCast(@alignCast(context));
+        var scratch = std.heap.ArenaAllocator.init(state.registration.owner.allocator);
+        defer scratch.deinit();
+        const args = try resolveCompletionArgs(scratch.allocator(), state.registration.handle, id);
+        const reply = try state.registration.owner.call(scratch.allocator(), "$resolveCompletionItem", &args, .None, timeout_default_ms);
+        return inflateResolvedCompletion(allocator, model, item, reply);
+    }
+
+    const ResolveCompletionRequest = struct {
+        allocator: Allocator,
+        model: ITextModel,
+        item: completion.CompletionItem,
+        callback: completion.ResolveCompletionCallback,
+
+        fn ready(context: *anyopaque, reply: rpc.Reply) void {
+            const self: *ResolveCompletionRequest = @ptrCast(@alignCast(context));
+            self.callback.complete(self.callback.context, switch (reply) {
+                .json => |value| inflateResolvedCompletion(self.allocator, self.model, self.item, value),
+                .err => error.RequestFailed,
+                else => self.item,
+            });
+        }
+    };
+
+    fn requestResolveCompletionItem(context: *anyopaque, allocator: Allocator, model: ITextModel, item: completion.CompletionItem, token: CancellationToken, callback: completion.ResolveCompletionCallback) !?IDisposable {
+        try token.throwIfCancellationRequested();
+        const id = item.cache_id orelse {
+            callback.complete(callback.context, item);
+            return null;
+        };
+        const state: *CompletionState = @ptrCast(@alignCast(context));
+        const proxy = state.registration.owner.proxy;
+        var scratch = std.heap.ArenaAllocator.init(state.registration.owner.allocator);
+        defer scratch.deinit();
+        const args = try resolveCompletionArgs(scratch.allocator(), state.registration.handle, id);
+        const pending = try allocator.create(ResolveCompletionRequest);
+        pending.* = .{ .allocator = allocator, .model = model, .item = item, .callback = callback };
+        return try proxy.request_async.?(proxy.context, "$resolveCompletionItem", &args, .{ .context = pending, .callback = ResolveCompletionRequest.ready });
     }
 
     const CompletionAsyncRequest = struct {
@@ -2525,7 +2598,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     const insert_text = if (object.get("h")) |value| if (value == .string) try allocator.dupe(u8, value.string) else label else label;
     const kind_value = object.get("b");
     const parsed_kind: ?completion.CompletionItemKind = if (kind_value) |value| if (value == .integer) std.enums.fromInt(completion.CompletionItemKind, @as(u32, @intCast(value.integer))) else null else null;
-    const kind: completion.CompletionItemKind = parsed_kind orelse .Text;
+    const kind: completion.CompletionItemKind = parsed_kind orelse .Property;
 
     var additional = std.array_list.Managed(completion.TextEdit).init(allocator);
     if (object.get("l")) |value| {
@@ -2563,19 +2636,26 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
         }
     }
 
-    const range = if (object.get("j")) |value| completionRange(value, model) orelse defaultCompletionRange(default_range, model) else defaultCompletionRange(default_range, model);
+    const edit = object.get("j") orelse default_range;
+    const range = if (edit) |value| completionRange(value, model, "replace") else null;
+    const insert_range = if (edit) |value| completionRange(value, model, "insert") else null;
     return .{
         .label = label,
+        .structured_label = label_value == .object,
+        .cache_id = if (object.get("x")) |id| MainThreadLanguageFeatures.parseChainedCacheId(id) else null,
         .label_detail = detail,
         .label_description = description,
         .kind = kind,
         .detail = try optionalJsonString(allocator, object.get("c")),
         .documentation = try documentationText(allocator, object.get("d")),
+        .documentation_is_markdown = if (object.get("d")) |d| d == .object else false,
+        .deprecated = tags & (1 << @backingInt(completion.CompletionItemTag.Deprecated)) != 0,
         .sort_text = try optionalJsonString(allocator, object.get("e")),
         .filter_text = try optionalJsonString(allocator, object.get("f")),
         .insert_text = insert_text,
         .insert_text_rules = if (object.get("i")) |value| if (value == .integer) @intCast(value.integer) else 0 else 0,
-        .range = range,
+        .range = range orelse insert_range,
+        .insert_range = insert_range,
         .additional_text_edits = try additional.toOwnedSlice(),
         .commit_characters = try commit.toOwnedSlice(allocator),
         .preselect = boolValue(object.get("g")),
@@ -2593,19 +2673,10 @@ fn documentationText(allocator: Allocator, value: ?std.json.Value) !?[]const u8 
     return null;
 }
 
-fn completionRange(value: std.json.Value, model: ITextModel) ?Range {
+fn completionRange(value: std.json.Value, model: ITextModel, part: []const u8) ?Range {
     if (value != .object) return null;
-    if (value.object.get("replace")) |replace| return rangeFromJson(model, replace);
+    if (value.object.get(part)) |range| return rangeFromJson(model, range);
     return rangeFromJson(model, value);
-}
-
-fn defaultCompletionRange(value: ?std.json.Value, model: ITextModel) ?Range {
-    if (value) |item| {
-        if (item != .object) return null;
-        if (item.object.get("replace")) |replace| return rangeFromJson(model, replace);
-        if (item.object.get("insert")) |insert| return rangeFromJson(model, insert);
-    }
-    return null;
 }
 
 fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: ITextModel) !languages.DocumentSymbol {

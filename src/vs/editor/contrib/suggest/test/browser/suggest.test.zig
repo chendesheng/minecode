@@ -865,8 +865,7 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expect(try controller.handleKey(&enter, 10));
             const line = try editor.model.getLineContent(2);
             defer line.deinit();
-            // The typed `a` stays and the completion is inserted after it.
-            try std.testing.expectEqualStrings("aalpha", line.items);
+            try std.testing.expectEqualStrings("alpha", line.items);
         }
     };
 }

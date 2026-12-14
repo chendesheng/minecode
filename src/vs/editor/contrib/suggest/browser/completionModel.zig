@@ -2,7 +2,7 @@
 // `src/vs/editor/contrib/suggest/browser/completionModel.ts`.
 //
 // Terminal adaptation: fuzzy subsequence scoring replaces upstream's full
-// word-distance/snippet ranking. Items are ordered by preselect, score,
+// word-distance/snippet ranking. Items are ordered by score,
 // sortText and label. Items borrow the suggest session's strings. The model
 // owns its filter prefix, like the immutable string in upstream LineContext.
 
@@ -72,7 +72,7 @@ pub const CompletionModel = struct {
             try self.filtered.append(item);
         }
         self.sortFiltered(owned_prefix);
-        self.selection = @min(self.selection, self.filtered.items.len -| 1);
+        self.selection = 0;
     }
 
     pub fn move(self: *CompletionModel, delta: isize) void {
@@ -116,7 +116,6 @@ fn lessThan(context: SortContext, a: *const completion.CompletionItem, b: *const
         const b_snippet = isSnippet(b);
         if (a_snippet != b_snippet) return if (context.policy == .top) a_snippet else b_snippet;
     }
-    if (a.preselect != b.preselect) return a.preselect;
     const a_score = fuzzyScore(prefix, a.filter_text orelse a.label) orelse std.math.minInt(i32);
     const b_score = fuzzyScore(prefix, b.filter_text orelse b.label) orelse std.math.minInt(i32);
     if (a_score != b_score) return a_score > b_score;
@@ -165,7 +164,7 @@ test "completionModel: keeps snippets and additional edits, honors preselect" {
     var model = try CompletionModel.init(allocator, &items);
     defer model.deinit();
     try std.testing.expectEqual(@as(usize, 4), model.count());
-    try std.testing.expectEqualStrings("a", model.filtered.items[0].label);
+    try std.testing.expectEqualStrings("a", model.filtered.items[@import("suggestMemory.zig").SuggestMemory.first("", model.filtered.items)].label);
 }
 
 test "completionModel: disabled selection keeps the list but selects nothing" {

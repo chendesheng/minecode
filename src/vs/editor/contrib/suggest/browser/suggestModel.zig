@@ -36,18 +36,29 @@ pub const Trigger = enum {
     explicit,
 };
 
+const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+
 const PendingRequest = struct {
     provider_index: usize,
     request: completion.CompletionRequest,
 };
 
 const Session = struct {
+    position: Position,
     allocator: Allocator,
     items: std.ArrayList(completion.CompletionItem),
     pending: std.ArrayList(PendingRequest),
+    lists: std.ArrayList(IDisposable) = .empty,
 
-    fn init(allocator: Allocator) Session {
+    fn retainList(self: *Session, list: completion.CompletionList) !void {
+        if (list.disposable.isNone()) return;
+        errdefer list.dispose();
+        try self.lists.append(self.allocator, list.disposable);
+    }
+
+    fn init(allocator: Allocator, position: Position) Session {
         return .{
+            .position = position,
             .allocator = allocator,
             .items = .empty,
             .pending = .empty,
@@ -55,6 +66,8 @@ const Session = struct {
     }
 
     fn deinit(self: *Session) void {
+        for (self.lists.items) |list| list.dispose();
+        self.lists.deinit(self.allocator);
         self.items.deinit(self.allocator);
         self.pending.deinit(self.allocator);
     }
@@ -69,6 +82,9 @@ pub const SuggestModel = struct {
     arena: std.heap.ArenaAllocator,
     completion: ?CompletionModel = null,
     session: ?Session = null,
+    resolving: ?*const completion.CompletionItem = null,
+    resolve_request: ?IDisposable = null,
+    remember_selection: bool = false,
     memory: SuggestMemory,
     open: bool = false,
     trigger: Trigger = .quick,
@@ -79,7 +95,7 @@ pub const SuggestModel = struct {
     quick_suggestions_delay_ms: i64 = quick_suggest_delay_ms,
     suggest_on_trigger_characters: bool = true,
     /// `editor.suggest.insertMode` and `editor.suggest.showDeprecated`.
-    insert_mode_replace: bool = true,
+    insert_mode_replace: bool = false,
     show_deprecated: bool = true,
     suggest_filters: @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestFilters = .{},
     selection_mode: @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestSelection = .first,
@@ -346,7 +362,7 @@ pub const SuggestModel = struct {
     pub fn showChoice(self: *SuggestModel, options: []const []const u8, range: Range) !void {
         self.cancel();
         const arena = self.arena.allocator();
-        var session = Session.init(self.allocator);
+        var session = Session.init(self.allocator, self.editor.modelCursorPosition());
         errdefer session.deinit();
         for (options, 0..) |option, index| {
             var sort_buffer: [32]u8 = undefined;
@@ -372,7 +388,7 @@ pub const SuggestModel = struct {
     }
 
     pub fn triggerCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
-        if (!self.isProviderTriggerCharacter(ch)) return false;
+        if (!self.suggest_on_trigger_characters or !self.isProviderTriggerCharacter(ch)) return false;
         self.setDeadline(null);
         return try self.triggerNow(now_ms, .character, ch);
     }
@@ -388,12 +404,42 @@ pub const SuggestModel = struct {
         return model.selected();
     }
 
+    fn cancelResolve(self: *SuggestModel) void {
+        self.resolving = null;
+        if (self.resolve_request) |request| request.dispose();
+        self.resolve_request = null;
+    }
+
+    fn onResolved(context: *anyopaque, result: anyerror!completion.CompletionItem) void {
+        const self: *SuggestModel = @ptrCast(@alignCast(context));
+        const item = self.resolving orelse return;
+        self.resolving = null;
+        self.resolve_request = null;
+        if (item != self.selectedItem()) return;
+        var resolved = result catch item.*;
+        resolved.resolved = true;
+        resolved.provider_index = item.provider_index;
+        @constCast(item).* = resolved;
+        self.notifyChanged();
+    }
+
     pub fn resolveSelected(self: *SuggestModel) !bool {
-        const model = if (self.completion) |*value| value else return false;
-        const item = model.selected() orelse return false;
-        if (item.resolved) return false;
-        if (item.provider_index >= self.active_providers.len) return false;
+        const selected = self.selectedItem();
+        if (self.resolving != null and self.resolving == selected) return false;
+        self.cancelResolve();
+        const item = selected orelse return false;
+        if (item.resolved or item.provider_index >= self.active_providers.len) return false;
         const provider = self.active_providers[item.provider_index];
+        if (provider.request_resolve_completion_item) |request| {
+            self.resolving = item;
+            errdefer self.cancelResolve();
+            const pending = try request(provider.context, self.arena.allocator(), self.editor.model.interface(), item.*, .None, .{
+                .context = self,
+                .complete = onResolved,
+            });
+            if (self.resolving == item) self.resolve_request = pending;
+            return true;
+        }
         const resolve = provider.resolve_completion_item orelse return false;
         var resolved = try resolve(
             provider.context,
@@ -418,6 +464,7 @@ pub const SuggestModel = struct {
     pub fn select(self: *SuggestModel, index: usize) bool {
         const model = if (self.completion) |*value| value else return false;
         if (index >= model.count()) return false;
+        model.selection_enabled = true;
         model.selection = index;
         return true;
     }
@@ -433,16 +480,43 @@ pub const SuggestModel = struct {
         snippet_anchor: ?Position = null,
     };
 
+    // SuggestController.getOverwriteInfo: provider ranges refer to the
+    // request position. Keep the start fixed as the prefix grows and
+    // preserve the original amount of text to overwrite after the caret.
+    fn overwriteRange(self: *const SuggestModel, replace: bool, item: *const completion.CompletionItem, position: Position, line: []const u8) Range {
+        const request = self.session.?.position;
+        const edit = if (replace) item.range else item.insert_range orelse item.range;
+        if (edit) |range| {
+            if (range.startLineNumber == request.lineNumber and range.endLineNumber == request.lineNumber and
+                range.startColumn <= request.column and request.column <= range.endColumn and position.column >= range.startColumn)
+            {
+                const after = range.endColumn - request.column;
+                return Range.init(position.lineNumber, range.startColumn, position.lineNumber, @min(position.column + after, line.len + 1));
+            }
+        }
+        const start = wordStartColumn(line, position.column);
+        var end = position.column;
+        if (replace) {
+            while (end <= line.len and isWordChar(line[end - 1])) end += 1;
+        }
+        return Range.init(position.lineNumber, start, position.lineNumber, end);
+    }
+
     pub fn accept(self: *SuggestModel) !?AcceptResult {
+        return self.acceptWithMode(false);
+    }
+
+    pub fn acceptWithMode(self: *SuggestModel, toggle_mode: bool) !?AcceptResult {
+        const replace = self.insert_mode_replace != toggle_mode;
         const old_suspend = self.suspend_events;
         self.suspend_events = true;
         defer self.suspend_events = old_suspend;
         const completion_model = if (self.completion) |*value| value else return null;
         const item = completion_model.selected() orelse return null;
-        self.memory.memorize(self.editor.model.getLanguageId(), item.label) catch {};
+        if (self.remember_selection) self.memory.memorize(self.editor.model.getLanguageId(), item.label) catch {};
 
         if (item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0) {
-            return self.acceptSnippet(item);
+            return self.acceptSnippet(item, replace);
         }
 
         const insert_text: []const u8 = item.insert_text;
@@ -462,30 +536,7 @@ pub const SuggestModel = struct {
             const position = selection.getPosition();
             var line = try self.editor.model.getLineContent(position.lineNumber);
             defer line.deinit();
-            const current_range = if (self.insert_mode_replace)
-                Range.init(
-                    position.lineNumber,
-                    wordStartColumn(line.items, position.column),
-                    position.lineNumber,
-                    position.column,
-                )
-            else
-                Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
-            const range = if (!self.insert_mode_replace)
-                current_range
-            else if (selections.len == 1)
-                if (item.range) |candidate|
-                    if (candidate.startLineNumber == position.lineNumber and
-                        candidate.endLineNumber == position.lineNumber and
-                        candidate.startColumn <= position.column and
-                        candidate.endColumn >= position.column)
-                        candidate
-                    else
-                        current_range
-                else
-                    current_range
-            else
-                current_range;
+            const range = if (selections.len == 1) self.overwriteRange(replace, item, position, line.items) else Range.init(position.lineNumber, wordStartColumn(line.items, position.column), position.lineNumber, position.column);
             try main_indices.append(self.allocator, edits.items.len);
             try edits.append(.{ .range = range, .text = insert_text });
         }
@@ -543,7 +594,7 @@ pub const SuggestModel = struct {
         return .{};
     }
 
-    fn acceptSnippet(self: *SuggestModel, item: *const completion.CompletionItem) !?AcceptResult {
+    fn acceptSnippet(self: *SuggestModel, item: *const completion.CompletionItem, replace: bool) !?AcceptResult {
         const selections = try self.editor.getModelSelections();
         defer self.allocator.free(selections);
         if (selections.len == 0) return null;
@@ -552,25 +603,7 @@ pub const SuggestModel = struct {
         const position = primary.getPosition();
         var line = try self.editor.model.getLineContent(position.lineNumber);
         defer line.deinit();
-        const current_range = Range.init(
-            position.lineNumber,
-            wordStartColumn(line.items, position.column),
-            position.lineNumber,
-            position.column,
-        );
-        const range = if (selections.len == 1)
-            if (item.range) |candidate|
-                if (candidate.startLineNumber == position.lineNumber and
-                    candidate.endLineNumber == position.lineNumber and
-                    candidate.startColumn <= position.column and
-                    candidate.endColumn >= position.column)
-                    candidate
-                else
-                    current_range
-            else
-                current_range
-        else
-            current_range;
+        const range = self.overwriteRange(replace, item, position, line.items);
 
         const overwrite_before = if (range.startLineNumber == position.lineNumber)
             position.column -| range.startColumn
@@ -602,7 +635,7 @@ pub const SuggestModel = struct {
         defer line.deinit();
         const start_column = wordStartColumn(line.items, position.column);
         const prefix = line.items[start_column - 1 .. position.column - 1];
-        if (prefix.len == 0 and trigger != .explicit) return false;
+        if (prefix.len == 0 and trigger == .quick) return false;
 
         self.resetSession();
         const arena_allocator = self.arena.allocator();
@@ -610,7 +643,7 @@ pub const SuggestModel = struct {
             registry.ordered(arena_allocator, self.editor.model, false) catch self.providers
         else
             self.providers;
-        var session = Session.init(self.allocator);
+        var session = Session.init(self.allocator, position);
         var transferred = false;
         errdefer if (transferred) {
             self.resetSession();
@@ -623,6 +656,9 @@ pub const SuggestModel = struct {
         if (trigger_character) |character| trigger_buffer[0] = character;
         const trigger_text: ?[]const u8 = if (trigger_character != null) trigger_buffer[0..1] else null;
         for (self.active_providers, 0..) |provider, provider_index| {
+            if (trigger_character) |ch| {
+                if (!provider.is_snippet_provider and !triggerCharIn(&.{provider}, ch)) continue;
+            }
             const context = completion.CompletionContext{
                 .trigger_kind = switch (trigger) {
                     .quick => .Invoke,
@@ -656,6 +692,7 @@ pub const SuggestModel = struct {
                 context,
                 CancellationToken.None,
             ) catch continue;
+            try session.retainList(list);
             for (list.items) |item| {
                 if (!self.show_deprecated and item.deprecated) continue;
                 if (!self.suggest_filters.allows(item.kind)) continue;
@@ -695,17 +732,22 @@ pub const SuggestModel = struct {
         errdefer model.deinit();
         model.snippet_policy = self.snippet_policy;
         try model.filter(prefix);
+        self.selectOnSuggest(&model);
+        self.completion = model;
+        self.empty_explicit = self.trigger == .explicit and model.isEmpty();
+    }
+
+    fn selectOnSuggest(self: *SuggestModel, model: *CompletionModel) void {
         model.selection_enabled = switch (self.selection_mode) {
             .never => self.trigger == .explicit,
             .trigger => self.trigger == .character or self.trigger == .explicit,
             .quick => self.trigger == .quick or self.trigger == .explicit,
             .first, .always => true,
         };
-        if (model.selection_enabled) {
+        model.selection = SuggestMemory.first(model.prefix, model.filtered.items);
+        if (self.remember_selection and model.selection_enabled) {
             if (self.memory.select(self.editor.model.getLanguageId(), model.filtered.items)) |index| model.selection = index;
         }
-        self.completion = model;
-        self.empty_explicit = self.trigger == .explicit and model.isEmpty();
     }
 
     fn onRequestCompleted(context: *anyopaque, request_context: *anyopaque, result: anyerror!completion.CompletionList) void {
@@ -721,6 +763,10 @@ pub const SuggestModel = struct {
             _ = session.pending.orderedRemove(index);
             pending.request.cancel(request_context);
             if (result) |list| {
+                // Appending may move the backing items. The new focus event
+                // resolves the selected item on the rebuilt list.
+                self.cancelResolve();
+                try session.retainList(list);
                 for (list.items) |item| {
                     if (!self.show_deprecated and item.deprecated) continue;
                     if (!self.suggest_filters.allows(item.kind)) continue;
@@ -736,7 +782,7 @@ pub const SuggestModel = struct {
         var line = try self.editor.model.getLineContent(position.lineNumber);
         defer line.deinit();
         const start_column = wordStartColumn(line.items, position.column);
-        if (start_column == position.column and self.trigger != .explicit) {
+        if (start_column == position.column and self.trigger == .quick) {
             self.cancel();
             return;
         }
@@ -752,17 +798,19 @@ pub const SuggestModel = struct {
         var line = try self.editor.model.getLineContent(position.lineNumber);
         defer line.deinit();
         const start_column = wordStartColumn(line.items, position.column);
-        if (start_column == position.column and self.trigger != .explicit) {
+        if (start_column == position.column and self.trigger == .quick) {
             self.cancel();
             return;
         }
         const prefix = line.items[@min(start_column - 1, position.column - 1) .. position.column - 1];
         try model.filter(prefix);
+        self.selectOnSuggest(model);
         self.anchor = position;
         self.empty_explicit = self.trigger == .explicit and model.isEmpty();
     }
 
     fn resetSession(self: *SuggestModel) void {
+        self.cancelResolve();
         self.refilter_task.schedule(null);
         if (self.completion) |*model| model.deinit();
         self.completion = null;

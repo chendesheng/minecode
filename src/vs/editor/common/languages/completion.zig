@@ -10,6 +10,7 @@ const ITextModel = @import("../model.zig").ITextModel;
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
 const CancellationToken = @import("../../../base/common/cancellation.zig").CancellationToken;
+const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 const standalone = @import("../standalone/standaloneEnums.zig");
 
 pub const CompletionItemKind = standalone.CompletionItemKind;
@@ -37,16 +38,22 @@ pub const CompletionCommand = struct {
 
 pub const CompletionItem = struct {
     label: []const u8,
+    cache_id: ?[2]u32 = null,
+    structured_label: bool = false,
     label_detail: ?[]const u8 = null,
     label_description: ?[]const u8 = null,
     kind: CompletionItemKind = .Text,
     detail: ?[]const u8 = null,
     documentation: ?[]const u8 = null,
+    documentation_is_markdown: bool = false,
     sort_text: ?[]const u8 = null,
     filter_text: ?[]const u8 = null,
     insert_text: []const u8,
     insert_text_rules: u32 = 0,
+    // A simple range supplies both ends. InsertReplaceEdit can supply
+    // a shorter insert end while sharing the same edit start.
     range: ?Range = null,
+    insert_range: ?Range = null,
     additional_text_edits: []const TextEdit = &.{},
     commit_characters: []const []const u8 = &.{},
     preselect: bool = false,
@@ -60,6 +67,12 @@ pub const CompletionItem = struct {
 pub const CompletionList = struct {
     items: []const CompletionItem = &.{},
     is_incomplete: bool = false,
+    /// The provider owns the backing cache until this list is disposed.
+    disposable: IDisposable = .none,
+
+    pub fn dispose(self: CompletionList) void {
+        self.disposable.dispose();
+    }
 };
 
 pub const CompletionContext = struct {
@@ -77,7 +90,15 @@ pub const CompletionRequest = struct {
     cancel: *const fn (context: *anyopaque) void,
 };
 
+pub const ResolveCompletionCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!CompletionItem) void,
+};
+
 pub const CompletionItemProvider = struct {
+    /// The snippet provider participates in every trigger-character group.
+    is_snippet_provider: bool = false,
+    request_resolve_completion_item: ?*const fn (*anyopaque, Allocator, ITextModel, CompletionItem, CancellationToken, ResolveCompletionCallback) anyerror!?IDisposable = null,
     context: *anyopaque,
     provide_completion_items: *const fn (
         context: *anyopaque,

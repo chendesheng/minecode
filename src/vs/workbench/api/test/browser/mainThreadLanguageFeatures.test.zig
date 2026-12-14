@@ -11,11 +11,11 @@ const TestModel = @import("../../../../editor/test/common/port/testSupport.zig")
 
 const Fake = struct {
     request_calls: usize = 0,
+    released: ?i64 = null,
     arena: std.heap.ArenaAllocator,
 
     fn request(context: *anyopaque, allocator: std.mem.Allocator, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../../base/common/cancellation.zig").CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
         _ = allocator;
-        _ = args;
         _ = token;
         _ = timeout_ms;
         const self: *Fake = @ptrCast(@alignCast(context));
@@ -42,13 +42,24 @@ const Fake = struct {
         if (std.mem.eql(u8, method, "$provideReferences")) {
             return try locationsJson(self.arena.allocator());
         }
+        if (std.mem.eql(u8, method, "$resolveCompletionItem")) {
+            try std.testing.expect(self.released == null);
+            try std.testing.expectEqual(@as(i64, 2), args[0].json.integer);
+            try std.testing.expectEqual(@as(i64, 7), args[1].json.array.items[0].integer);
+            try std.testing.expectEqual(@as(i64, 0), args[1].json.array.items[1].integer);
+            return try std.json.parseFromSliceLeaky(std.json.Value, self.arena.allocator(),
+                \\{"a":"fake","c":"(method) fake(): void","d":{"value":"method docs"},"x":[7,0]}
+            , .{});
+        }
         if (std.mem.eql(u8, method, "$provideCompletionItems")) {
             var item: std.json.ObjectMap = .empty;
+            try item.put(self.arena.allocator(), "x", try std.json.parseFromSliceLeaky(std.json.Value, self.arena.allocator(), "[7,0]", .{}));
             try item.put(self.arena.allocator(), "a", .{ .string = "fake" });
             try item.put(self.arena.allocator(), "h", .{ .string = "fake" });
             var items = std.json.Array.init(self.arena.allocator());
             try items.append(.{ .object = item });
             var object: std.json.ObjectMap = .empty;
+            try object.put(self.arena.allocator(), "x", .{ .integer = 7 });
             try object.put(self.arena.allocator(), "b", .{ .array = items });
             try object.put(self.arena.allocator(), "c", .{ .bool = false });
             return rpc.cloneJsonValue(self.arena.allocator(), .{ .object = object });
@@ -56,7 +67,13 @@ const Fake = struct {
         return .null;
     }
 
-    fn notify(_: *anyopaque, _: []const u8, _: []const rpc.Arg) anyerror!void {}
+    fn notify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
+        const self: *Fake = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, method, "$releaseCompletionItems")) {
+            try std.testing.expect(self.released == null);
+            self.released = args[1].json.integer;
+        }
+    }
 
     fn uriJson(arena: std.mem.Allocator, path: []const u8) !std.json.Value {
         var uri: std.json.ObjectMap = .empty;
@@ -154,7 +171,7 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
         .{ .json = .{ .integer = 2 } },
         .{ .json = selectors },
         .{ .json = .{ .array = std.json.Array.init(arena.allocator()) } },
-        .{ .json = .{ .bool = false } },
+        .{ .json = .{ .bool = true } },
         .{ .json = .{ .object = .empty } },
     };
     _ = try actor.invoke("$registerCompletionsProvider", &register_args, null, arena.allocator());
@@ -170,6 +187,13 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
     );
     try std.testing.expectEqual(@as(usize, 1), list.items.len);
     try std.testing.expectEqualStrings("fake", list.items[0].label);
+    try std.testing.expect(fake.released == null);
+    const item = try providers[0].resolve_completion_item.?(providers[0].context, arena.allocator(), model.model.interface(), list.items[0]);
+    try std.testing.expectEqualStrings("(method) fake(): void", item.detail.?);
+    try std.testing.expectEqualStrings("method docs", item.documentation.?);
+    try std.testing.expect(item.documentation_is_markdown);
+    list.dispose();
+    try std.testing.expectEqual(@as(?i64, 7), fake.released);
 }
 
 test "mainThreadLanguageFeatures: declaration, implementation and type definition conversion" {

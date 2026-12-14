@@ -25,6 +25,18 @@ pub const SuggestMemory = struct {
         self.labels.deinit(self.allocator);
     }
 
+    /// Upstream Memory.select only considers preselection among top scores.
+    pub fn first(prefix: []const u8, items: []const *const completion.CompletionItem) usize {
+        if (items.len == 0) return 0;
+        const score = @import("../../../../base/common/filters.zig").fuzzyScore;
+        const top = score(prefix, items[0].filter_text orelse items[0].label);
+        for (items, 0..) |item, index| {
+            if (score(prefix, item.filter_text orelse item.label) != top) break;
+            if (item.preselect) return index;
+        }
+        return 0;
+    }
+
     /// Records the label accepted for `language_id`, replacing the previous
     /// memory for that language.
     pub fn memorize(self: *SuggestMemory, language_id: []const u8, label: []const u8) !void {

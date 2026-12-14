@@ -64,7 +64,17 @@ pub const SnippetCompletionProvider = struct {
     }
 
     pub fn interface(self: *SnippetCompletionProvider) completion.CompletionItemProvider {
-        return .{ .context = self, .provide_completion_items = provide };
+        return .{ .context = self, .is_snippet_provider = true, .provide_completion_items = provide, .resolve_completion_item = resolve };
+    }
+
+    fn resolve(_: *anyopaque, allocator: Allocator, _: ITextModel, item: completion.CompletionItem) !completion.CompletionItem {
+        const parser = @import("../../../../editor/contrib/snippet/browser/snippetParser.zig");
+        const insert = try parser.asInsertText(allocator, item.insert_text);
+        defer allocator.free(insert);
+        var result = item;
+        result.documentation = try std.fmt.allocPrint(allocator, "```\n{s}\n```", .{insert});
+        result.documentation_is_markdown = true;
+        return result;
     }
 
     fn forLanguage(self: *SnippetCompletionProvider, language: []const u8) ![]const completion.CompletionItem {
@@ -129,6 +139,7 @@ pub const SnippetCompletionProvider = struct {
             // Suggest sessions outlive extension-point cache replacement.
             item.label = try allocator.dupe(u8, snippet.label);
             item.insert_text = try allocator.dupe(u8, snippet.insert_text);
+            item.label_description = if (snippet.label_description) |value| try allocator.dupe(u8, value) else null;
             item.detail = if (snippet.detail) |value| try allocator.dupe(u8, value) else null;
             item.documentation = if (snippet.documentation) |value| try allocator.dupe(u8, value) else null;
             item.sort_text = if (snippet.sort_text) |value| try allocator.dupe(u8, value) else null;
@@ -161,8 +172,9 @@ fn addSnippet(arena: Allocator, items: *std.ArrayList(completion.CompletionItem)
         try items.append(arena, .{
             .label = p.string,
             .kind = .Snippet,
-            .detail = name,
-            .documentation = description,
+            .structured_label = true,
+            .label_description = name,
+            .detail = description orelse name,
             .insert_text = body,
             .insert_text_rules = @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet),
             .sort_text = try std.fmt.allocPrint(arena, "z-{s}", .{p.string}),
