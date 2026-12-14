@@ -16,6 +16,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     return services;
 }
 
+const OutlineCreator = @import("contrib/codeEditor/browser/outline/documentSymbolsOutline.zig").DocumentSymbolsOutlineCreator;
 const WorkspaceWatcher = @import("contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
 const LanguageStatus = @import("contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution;
@@ -31,6 +32,7 @@ const ScmResolver = @import("contrib/multiDiffEditor/browser/scmMultiDiffSourceR
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
+    outline: OutlineCreator.Dependencies,
     language_status: LanguageStatus.Dependencies,
     markers: MarkersStatus.Dependencies,
     tasks: TaskStatus.Dependencies,
@@ -52,6 +54,7 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try registry.registerWorkbenchContribution2(ImageContext.ID, ImageContext.createContribution, registry.allocator, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
     try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(null, OutlineCreator.createContribution, bindings.outline, .{ .phase = .eventually });
     try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.tasks.service, .{ .phase = .eventually });
 }
 

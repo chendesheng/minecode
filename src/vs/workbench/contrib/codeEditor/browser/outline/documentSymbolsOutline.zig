@@ -253,7 +253,7 @@ pub const DocumentSymbolsOutline = struct {
         }
         if (!model.isEmpty()) if (self.creator) |creator| {
             self.applyMarkersToOutline(model) catch {};
-            self.marker_listener = creator.markers.on_did_change_marker.listen(self, onMarkersChanged) catch null;
+            self.marker_listener = creator.markers.*.?.on_did_change_marker.listen(self, onMarkersChanged) catch null;
         };
         if (self.model == model) model.deinit();
         self.published_version = self.version;
@@ -262,7 +262,7 @@ pub const DocumentSymbolsOutline = struct {
     }
 
     fn removeMarkerListener(self: *DocumentSymbolsOutline) void {
-        if (self.marker_listener) |id| self.creator.?.markers.on_did_change_marker.unlisten(id);
+        if (self.marker_listener) |id| self.creator.?.markers.*.?.on_did_change_marker.unlisten(id);
         self.marker_listener = null;
     }
 
@@ -279,7 +279,7 @@ pub const DocumentSymbolsOutline = struct {
             try model.updateMarker(&.{});
             return;
         }
-        const live = try creator.markers.getLiveMarkers(self.allocator, self.buffer.?);
+        const live = try creator.markers.*.?.getLiveMarkers(self.allocator, self.buffer.?);
         defer self.allocator.free(live);
         var markers: std.ArrayList(outline_model_mod.OutlineMarker) = .empty;
         defer markers.deinit(self.allocator);
@@ -449,6 +449,7 @@ pub const DocumentSymbolsOutline = struct {
         self.tree_arena.deinit();
         self.emitter.deinit();
         self.model.deinit();
+        if (self.creator) |creator| creator.release();
         self.allocator.destroy(self);
     }
 };
@@ -456,11 +457,29 @@ pub const DocumentSymbolsOutline = struct {
 /// The terminal returns its outline handle immediately. The shared model
 /// service publishes the first result through on_did_change.
 pub const DocumentSymbolsOutlineCreator = struct {
+    pub const Dependencies = struct {
+        service: *OutlineService,
+        features: *const ?*Features,
+        configuration: *const ?*ConfigurationService,
+        markers: *const ?*MarkerDecorationsService,
+        window: *@import("../../../../../base/common/windowDispatch.zig").Queue,
+    };
+    pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !Disposable {
+        const models = try outline_model_mod.getOutlineModelService(accessor);
+        models.attachWindow(args.window);
+        const self = try models.allocator.create(DocumentSymbolsOutlineCreator);
+        errdefer models.allocator.destroy(self);
+        self.* = .{ .models = models, .features = args.features, .configuration = args.configuration, .markers = args.markers };
+        try self.register(args.service);
+        return .from(DocumentSymbolsOutlineCreator, self, dispose);
+    }
+
     models: *Service,
-    features: *Features,
+    features: *const ?*Features,
     // Configuration can be installed after language services during startup.
     configuration: *const ?*ConfigurationService,
-    markers: *MarkerDecorationsService,
+    markers: *const ?*MarkerDecorationsService,
+    references: usize = 1,
     registration: ?Disposable = null,
 
     pub fn register(self: *@This(), service: *OutlineService) !void {
@@ -470,6 +489,11 @@ pub const DocumentSymbolsOutlineCreator = struct {
     pub fn dispose(self: *@This()) void {
         if (self.registration) |registration| registration.dispose();
         self.registration = null;
+        self.release();
+    }
+    fn release(self: *@This()) void {
+        self.references -= 1;
+        if (self.references == 0) self.models.allocator.destroy(self);
     }
 
     pub fn interface(self: *@This()) outline.IOutlineCreator {
@@ -483,6 +507,7 @@ pub const DocumentSymbolsOutlineCreator = struct {
     fn createOutline(context: *anyopaque, pane: outline.OutlineEditor, target: outline.OutlineTarget) !?*IOutline {
         const self: *@This() = @ptrCast(@alignCast(context));
         const editor = pane.control orelse return null;
+        const features = self.features.* orelse return null;
         const model = try OutlineModel.empty(self.models.allocator);
         const instance = DocumentSymbolsOutline.create(self.models.allocator, model, .{
             .context = editor,
@@ -500,10 +525,11 @@ pub const DocumentSymbolsOutlineCreator = struct {
         };
         const result = instance.interfacePtr();
         errdefer result.dispose();
+        self.references += 1;
         instance.creator = self;
         result.uri = pane.resource;
         result.config.collapse_by_default = target == .Breadcrumbs or (target == .OutlinePane and self.initiallyCollapsed(pane.resource));
-        try instance.bind(self.models, editor, self.features);
+        try instance.bind(self.models, editor, features);
         return result;
     }
 

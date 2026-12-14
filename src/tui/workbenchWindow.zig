@@ -137,7 +137,6 @@ const OutlineService = outline_service_mod.OutlineService;
 const outline_mod = @import("../vs/workbench/services/outline/browser/outline.zig");
 const OutlineEditor = outline_mod.OutlineEditor;
 const IOutlineCreator = outline_mod.IOutlineCreator;
-const DocumentSymbolsOutlineCreator = @import("../vs/workbench/contrib/codeEditor/browser/outline/documentSymbolsOutline.zig").DocumentSymbolsOutlineCreator;
 const outline_model = @import("../vs/editor/contrib/documentSymbols/browser/outlineModel.zig");
 const Emitter = @import("../vs/base/common/event.zig").Emitter;
 const lifecycle_mod = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig");
@@ -593,7 +592,6 @@ pub const TerminalWorkbench = struct {
     word_completion_provider: ?*WordBasedCompletionProvider = null,
     word_completion_registration: ?IDisposable = null,
     textual_highlight_feature: ?*@import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature = null,
-    outline_creator: ?DocumentSymbolsOutlineCreator = null,
     code_lens_cache: ?*@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache = null,
     focus: Focus = .editor,
     focus_hints: ?hint_overlay.Overlay = null,
@@ -862,7 +860,6 @@ pub const TerminalWorkbench = struct {
         self.word_completion_provider = null;
         self.word_completion_registration = null;
         self.textual_highlight_feature = null;
-        self.outline_creator = null;
         self.outline_view = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
             try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
@@ -1491,7 +1488,7 @@ pub const TerminalWorkbench = struct {
                 .outline_models = struct {
                     fn models(context: *anyopaque) ?*outline_model.OutlineModelService {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return if (host.outline_creator) |creator| creator.models else null;
+                        return host.instantiation.invokeFunction(outline_model.getOutlineModelService, .{}) catch null;
                     }
                 }.models,
                 .reveal_editor = struct {
@@ -1516,6 +1513,7 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
+            .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_palette },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_palette, .instance = &self.markers_status },
@@ -2553,7 +2551,6 @@ pub const TerminalWorkbench = struct {
         self.editor_resolver.deinit();
         self.symbol_navigation.deinit();
         self.symbol_quick_access.deinit();
-        if (self.outline_creator) |*creator| creator.dispose();
         self.action_widget_service.deinit();
         self.context_menu_service.deinit();
         self.clipboard_service.deinit();
@@ -4088,15 +4085,8 @@ pub const TerminalWorkbench = struct {
         errdefer words.dispose();
         const listener = try marker_service.on_marker_changed.listen(self, onMarkersChanged);
         errdefer marker_service.on_marker_changed.unlisten(listener);
-        self.outline_creator = .{
-            .models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{}),
-            .features = features,
-            .configuration = &self.configuration,
-            .markers = marker_decorations,
-        };
-        errdefer self.outline_creator = null;
-        try self.outline_creator.?.register(&self.outline_service);
-        self.outline_creator.?.models.attachWindow(&self.window_events);
+        const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
+        outline_models.attachWindow(&self.window_events);
         const json_features = try @import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
         errdefer json_features.deinit();
         if (self.json_client) |client| json_features.setClient(client);
@@ -4135,6 +4125,7 @@ pub const TerminalWorkbench = struct {
         if (self.task_service) |service| service.host.marker_service = marker_service;
         self.files_configuration.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
+        self.outline_service.notifyOutlineChanged();
         self.json_features = json_features;
         self.markdown_features = markdown_features;
         self.syncMarkdownWorkspaceFolders();
