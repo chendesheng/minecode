@@ -81,6 +81,7 @@ const EditOperationResult = cursorCommon.EditOperationResult;
 
 const WordCharacterClassifier = @import("../../../common/core/wordCharacterClassifier.zig").WordCharacterClassifier;
 const DefaultWordSeparators = @import("../../../common/core/wordCharacterClassifier.zig").DefaultWordSeparators;
+const ModelLanguageChangedEvent = @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent;
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const ModelDecorationsChangedEvent = @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent;
 const String = @import("../../../../base/common/strings.zig").String;
@@ -265,6 +266,7 @@ pub const Editor = struct {
     undo_redo: *UndoRedoService,
     codec: *LanguageIdCodec,
     language_service: *LanguageService,
+    language_listener_id: usize = 0,
     content_listener_id: Emitter(InternalModelContentChangeEvent).ListenerId = 0,
     decorations_listener_id: Emitter(ModelDecorationsChangedEvent).ListenerId = 0,
     injected_text_listener_id: usize = 0,
@@ -295,7 +297,7 @@ pub const Editor = struct {
     flash_ranges: std.ArrayList(Range) = .empty,
     on_did_change_window: Emitter(*window_dispatch.Queue),
     pending_format: ?*FormatRequest = null,
-    format_on_type_enabled: bool = false,
+    contribution_options: @import("../../config/editorConfiguration.zig").ComputedEditorOptions = .{},
     language_config_service: *LanguageConfigurationService,
     character_pair: ?CharacterPairSupport,
     after_edit: AfterEditComputer,
@@ -423,6 +425,9 @@ pub const Editor = struct {
     on_did_change_cursor_position: Emitter(ICursorPositionChangedEvent),
     on_did_change_cursor_selection: Emitter(ICursorSelectionChangedEvent),
     on_will_type: Emitter([]const u8),
+    on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
+    on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
+    on_did_change_view_focus: Emitter(bool),
     on_did_type: Emitter([]const u8),
     cursor_event_model_version: u32 = 0,
     cursor_event_source: ?[]const u8 = null,
@@ -704,6 +709,9 @@ pub const Editor = struct {
             .on_did_change_cursor_position = .init(allocator),
             .on_did_change_cursor_selection = .init(allocator),
             .on_will_type = .init(allocator),
+            .on_did_change_model_language = .init(allocator),
+            .on_did_change_model_content = .init(allocator),
+            .on_did_change_view_focus = .init(allocator),
             .on_did_type = .init(allocator),
             .status = undefined,
             .status_len = 0,
@@ -1115,6 +1123,8 @@ pub const Editor = struct {
             self.cursors = null;
         }
         self.refreshAutoIndent();
+        self.language_listener_id = try model.listenDidChangeLanguage(self, languageChangedCallback);
+        errdefer model.removeDidChangeLanguageListener(self.language_listener_id);
         self.content_listener_id = try model.onDidChangeContentWithContextId(self, contentChangedCallback);
         errdefer model.removeDidChangeContentListener(self.content_listener_id);
         self.decorations_listener_id = try model.onDidChangeDecorationsWithContextId(self, decorationChangedCallback);
@@ -1714,6 +1724,9 @@ pub const Editor = struct {
         self.on_did_change_cursor_position.deinit();
         self.on_did_change_cursor_selection.deinit();
         self.on_will_type.deinit();
+        self.on_did_change_model_language.deinit();
+        self.on_did_change_model_content.deinit();
+        self.on_did_change_view_focus.deinit();
         self.on_did_type.deinit();
         self.on_did_change_read_only.deinit();
         self.on_did_change_configuration.deinit();
@@ -1750,6 +1763,7 @@ pub const Editor = struct {
         if (!self.hasModel()) return;
         // Unregister the shared-model listeners first: the model may outlive
         // this view while a split copy stays open.
+        self.model.removeDidChangeLanguageListener(self.language_listener_id);
         self.model.removeDidChangeContentListener(self.content_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
@@ -1820,8 +1834,14 @@ pub const Editor = struct {
         self.dirty_diff_visible = false;
     }
 
+    fn languageChangedCallback(e: ModelLanguageChangedEvent, editor: *Editor) !void {
+        editor.refreshCursorOptions();
+        try editor.on_did_change_model_language.fire(e);
+    }
+
     fn contentChangedCallback(event: InternalModelContentChangeEvent, editor: *Editor) anyerror!void {
         editor.onModelContentChanged(event);
+        try editor.on_did_change_model_content.fire(event);
     }
 
     fn decorationChangedCallback(event: @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent, editor: *Editor) anyerror!void {
@@ -2237,7 +2257,9 @@ pub const Editor = struct {
     }
 
     pub fn setViewFocus(self: *Editor, focused: bool) void {
+        if (self.view_focus == focused) return;
         self.view_focus = focused;
+        self.on_did_change_view_focus.fire(focused) catch {};
     }
 
     pub fn hasViewFocus(self: *const Editor) bool {
@@ -4213,7 +4235,8 @@ pub const Editor = struct {
             config.indentationRules != null
         else
             false;
-        self.cursor_config.autoIndent = if (has_rules) .Full else .Keep;
+        const configured = self.contribution_options.auto_indent;
+        self.cursor_config.autoIndent = if (!has_rules and configured == .Full) .Keep else configured;
     }
 
     pub fn applyEditOperations(self: *Editor, operations: []const ISingleEditOperation) !void {
@@ -4281,16 +4304,12 @@ pub const Editor = struct {
         language_id: ?[]const u8,
         resource: ?[]const u8,
     ) !bool {
-        const enabled = terminal_editor_config.formatOnType(reader, language_id, resource);
-        const formatting_changed = enabled != self.format_on_type_enabled;
-        self.format_on_type_enabled = enabled;
-        if (formatting_changed) {
-            var changed: [@typeInfo(EditorOption).@"enum".field_names.len]bool = @splat(false);
-            changed[@backingInt(EditorOption.formatOnType)] = true;
-            try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));
-        }
-        if (!terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource)) return formatting_changed;
-        self.refreshCursorOptions();
+        var changed: terminal_editor_config.ChangeSet = @splat(false);
+        const options_changed = terminal_editor_config.applyContributionSettings(&self.contribution_options, reader, language_id, resource, &changed);
+        const model_changed = terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource);
+        if (model_changed or changed[@backingInt(EditorOption.autoIndent)]) self.refreshCursorOptions();
+        if (options_changed) try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));
+        if (!model_changed) return options_changed;
         _ = try self.view_lines.setTabSize(self.model.getOptions().tabSize);
         try self.refreshLayout();
         self.ensureCursorVisible();

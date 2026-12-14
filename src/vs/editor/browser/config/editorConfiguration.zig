@@ -52,6 +52,16 @@ const supported_options = [_]EditorOption{
     .allowOverflow,
     .columnSelection,
     .codeLens,
+    .formatOnPaste,
+    .autoIndent,
+    .autoIndentOnPaste,
+    .autoIndentOnPasteWithinString,
+    .definitionLinkOpensInPeek,
+    .contextmenu,
+    .selectionHighlight,
+    .selectionHighlightMultiline,
+    .selectionHighlightMaxLength,
+    .selectedTextMatchMode,
     .formatOnType,
     .occurrencesHighlightFromAllProviders,
     .disableLayerHinting,
@@ -151,6 +161,16 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .allowOverflow => "allow_overflow",
         .columnSelection => "column_selection",
         .codeLens => "code_lens",
+        .formatOnPaste => "format_on_paste",
+        .autoIndent => "auto_indent",
+        .autoIndentOnPaste => "auto_indent_on_paste",
+        .autoIndentOnPasteWithinString => "auto_indent_on_paste_within_string",
+        .definitionLinkOpensInPeek => "definition_link_opens_in_peek",
+        .contextmenu => "contextmenu",
+        .selectionHighlight => "selection_highlight",
+        .selectionHighlightMultiline => "selection_highlight_multiline",
+        .selectionHighlightMaxLength => "selection_highlight_max_length",
+        .selectedTextMatchMode => "selected_text_match_mode",
         .formatOnType => "format_on_type",
         .occurrencesHighlightFromAllProviders => "occurrences_highlight_from_all_providers",
         .disableLayerHinting => "disable_layer_hinting",
@@ -258,6 +278,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
 /// that has no configuration service yet can use `init()` and then write the
 /// values it supports.
 pub const ComputedEditorOptions = struct {
+    pub const SelectedTextMatchMode = editorOptions.SelectedTextMatchMode;
     allow_overflow: bool = true,
     column_selection: bool = false,
     disable_layer_hinting: bool = false,
@@ -266,6 +287,16 @@ pub const ComputedEditorOptions = struct {
     fixed_overflow_widgets: bool = false,
     glyph_margin: bool = true,
     code_lens: bool = true,
+    format_on_paste: bool = false,
+    auto_indent: editorOptions.EditorAutoIndentStrategy = .Full,
+    auto_indent_on_paste: bool = false,
+    auto_indent_on_paste_within_string: bool = true,
+    definition_link_opens_in_peek: bool = false,
+    contextmenu: bool = true,
+    selection_highlight: bool = true,
+    selection_highlight_multiline: bool = false,
+    selection_highlight_max_length: usize = 200,
+    selected_text_match_mode: SelectedTextMatchMode = .findOptions,
     format_on_type: bool = false,
     hide_cursor_in_overview_ruler: bool = false,
     inertial_scroll: bool = false,
@@ -462,7 +493,17 @@ test "ComputedEditorOptions exposes the supported options" {
         _ = options.read(option);
         _ = view.get(option);
     }
-    try std.testing.expectEqual(@as(usize, 91), supported_options.len);
+    try std.testing.expectEqual(@as(usize, 101), supported_options.len);
+    try std.testing.expectEqual(.Full, options.get(.autoIndent));
+    try std.testing.expect(!options.get(.formatOnPaste));
+    try std.testing.expect(!options.get(.autoIndentOnPaste));
+    try std.testing.expect(options.get(.autoIndentOnPasteWithinString));
+    try std.testing.expect(options.get(.selectionHighlight));
+    try std.testing.expect(!options.get(.selectionHighlightMultiline));
+    try std.testing.expectEqual(@as(usize, 200), options.get(.selectionHighlightMaxLength));
+    try std.testing.expectEqual(.findOptions, options.get(.selectedTextMatchMode));
+    try std.testing.expect(options.get(.contextmenu));
+    try std.testing.expect(!options.get(.definitionLinkOpensInPeek));
     try std.testing.expect(options.get(.selectOnLineNumbers));
     try std.testing.expectEqual(editorOptions.FoldingStrategy.auto, options.get(.foldingStrategy));
     try std.testing.expect(options.get(.foldingHighlight));

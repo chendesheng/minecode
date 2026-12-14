@@ -185,10 +185,6 @@ pub fn readSuggestInsertMode(reader: Reader, language_id: ?[]const u8, resource:
     return std.mem.eql(u8, text, "replace");
 }
 
-pub fn formatOnType(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
-    return readBool(reader, "editor.formatOnType", language_id, resource) orelse false;
-}
-
 pub fn readInt(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?i64 {
     const value = reader.get_value(reader.context, key, language_id, resource) orelse return null;
     return switch (value.*) {
@@ -301,6 +297,40 @@ pub fn lineNumbersSetting(
     return parseLineNumbers(text);
 }
 
+fn autoIndent(value: []const u8) editorOptions.EditorAutoIndentStrategy {
+    if (std.mem.eql(u8, value, "none")) return .None;
+    if (std.mem.eql(u8, value, "keep")) return .Keep;
+    if (std.mem.eql(u8, value, "brackets")) return .Brackets;
+    if (std.mem.eql(u8, value, "advanced")) return .Advanced;
+    return .Full;
+}
+
+pub fn applyContributionSettings(options: *ComputedEditorOptions, reader: Reader, language_id: ?[]const u8, resource: ?[]const u8, changed: *ChangeSet) bool {
+    var any = false;
+    const defaults = ComputedEditorOptions.init();
+    inline for (.{
+        .formatOnType,                .formatOnPaste,               .autoIndent,            .autoIndentOnPaste,    .autoIndentOnPasteWithinString,
+        .definitionLinkOpensInPeek,   .contextmenu,                 .multiCursorModifier,   .occurrencesHighlight, .selectionHighlight,
+        .selectionHighlightMultiline, .selectionHighlightMaxLength, .selectedTextMatchMode,
+    }) |id| {
+        const key = "editor." ++ @tagName(id);
+        const value = switch (id) {
+            .autoIndent => autoIndent(readString(reader, key, language_id, resource) orelse "full"),
+            .occurrencesHighlight => occurrencesHighlight(reader, language_id, resource),
+            .selectionHighlightMaxLength => @as(usize, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 200, 0, 1073741823))),
+            .multiCursorModifier => parseMultiCursorModifier(readString(reader, key, language_id, resource) orelse "alt") orelse .alt_key,
+            .selectedTextMatchMode => std.meta.stringToEnum(ComputedEditorOptions.SelectedTextMatchMode, readString(reader, key, language_id, resource) orelse "") orelse .findOptions,
+            else => readBool(reader, key, language_id, resource) orelse defaults.get(id),
+        };
+        if (options.get(id) != value) {
+            mark(changed, id, true);
+            any = true;
+            options.set(id, value);
+        }
+    }
+    return any;
+}
+
 fn mark(changed: *ChangeSet, comptime option: EditorOption, is_changed: bool) void {
     if (is_changed) changed[@backingInt(option)] = true;
 }
@@ -359,7 +389,6 @@ pub fn applyViewSettings(
     options.set(.lightbulb, lightbulb);
 
     inline for (.{
-        .{ .option = EditorOption.occurrencesHighlight, .value = occurrencesHighlight(reader, language_id, resource) },
         .{ .option = EditorOption.occurrencesHighlightDelay, .value = occurrencesDelay(reader, language_id, resource) },
         .{ .option = EditorOption.occurrencesHighlightFromAllProviders, .value = findBoolean(reader.get_value(reader.context, "editor.occurrencesHighlightFromAllProviders", language_id, resource), false) },
     }) |setting| {
@@ -420,11 +449,7 @@ pub fn applyViewSettings(
         options.set(.allowVariableLineHeights, value);
     }
 
-    const on_type = formatOnType(reader, language_id, resource);
-    const on_type_changed = options.get(.formatOnType) != on_type;
-    mark(changed, .formatOnType, on_type_changed);
-    any = any or on_type_changed;
-    options.set(.formatOnType, on_type);
+    any = applyContributionSettings(options, reader, language_id, resource, changed) or any;
 
     if (readInt(reader, "editor.overviewRulerLanes", language_id, resource)) |value| {
         const clamped: i32 = @intCast(std.math.clamp(value, 0, 3));
@@ -780,14 +805,6 @@ pub fn applyViewSettings(
         mark(changed, .columnSelection, previous != value);
         any = any or previous != value;
         options.set(.columnSelection, value);
-    }
-    if (readString(reader, "editor.multiCursorModifier", language_id, resource)) |text| {
-        if (parseMultiCursorModifier(text)) |value| {
-            const previous = options.get(.multiCursorModifier);
-            mark(changed, .multiCursorModifier, previous != value);
-            any = any or previous != value;
-            options.set(.multiCursorModifier, value);
-        }
     }
     if (readString(reader, "editor.matchBrackets", language_id, resource)) |text| {
         if (parseMatchBrackets(text)) |value| {

@@ -71,6 +71,8 @@ pub const WrappingIndent = enum(u8) {
 ///
 /// The order of the members is significant: it is used as index into the
 /// values array carried by `ConfigurationChangedEvent`.
+pub const SelectedTextMatchMode = enum { findOptions, caseSensitive, caseInsensitive };
+
 pub const EditorOption = enum(u8) {
     acceptSuggestionOnCommitCharacter,
     acceptSuggestionOnEnter,
@@ -576,6 +578,36 @@ pub const editorOptionsRegistry = blk: {
     schemas[@backingInt(EditorOption.foldingMaximumRegions)] = &.{
         .{ .key = "editor.foldingMaximumRegions", .value_type = "integer", .default = .{ .integer = 5000 }, .minimum = 10, .maximum = 65000, .description = "The maximum number of foldable regions. Increasing this value may result in the editor becoming less responsive when the current source has a large number of foldable regions.", .scope = .LANGUAGE_OVERRIDABLE },
     };
+    schemas[@backingInt(EditorOption.formatOnPaste)] = &.{
+        .{ .key = "editor.formatOnPaste", .value_type = "boolean", .default = .{ .bool = false }, .description = "Format pasted text when a range formatter is available.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.autoIndent)] = &.{
+        .{ .key = "editor.autoIndent", .value_type = "string", .default = .{ .string = "full" }, .enum_values = &.{ .{ .string = "none" }, .{ .string = "keep" }, .{ .string = "brackets" }, .{ .string = "advanced" }, .{ .string = "full" } }, .description = "Control automatic indentation when typing, pasting, moving or indenting lines.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.autoIndentOnPaste)] = &.{
+        .{ .key = "editor.autoIndentOnPaste", .value_type = "boolean", .default = .{ .bool = false }, .description = "Adjust indentation when pasting text.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.autoIndentOnPasteWithinString)] = &.{
+        .{ .key = "editor.autoIndentOnPasteWithinString", .value_type = "boolean", .default = .{ .bool = true }, .description = "Adjust indentation when pasting into strings.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.definitionLinkOpensInPeek)] = &.{
+        .{ .key = "editor.definitionLinkOpensInPeek", .value_type = "boolean", .default = .{ .bool = false }, .description = "Open Go to Definition mouse gestures in a peek editor.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.contextmenu)] = &.{
+        .{ .key = "editor.contextmenu", .value_type = "boolean", .default = .{ .bool = true }, .description = "Enable the editor context menu.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.selectionHighlight)] = &.{
+        .{ .key = "editor.selectionHighlight", .value_type = "boolean", .default = .{ .bool = true }, .description = "Highlight matches of the current selection.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.selectionHighlightMultiline)] = &.{
+        .{ .key = "editor.selectionHighlightMultiline", .value_type = "boolean", .default = .{ .bool = false }, .description = "Highlight selection matches across multiple lines.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.selectionHighlightMaxLength)] = &.{
+        .{ .key = "editor.selectionHighlightMaxLength", .value_type = "integer", .default = .{ .integer = 200 }, .minimum = 0, .description = "Maximum selection length to highlight. Zero removes the limit.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.selectedTextMatchMode)] = &.{
+        .{ .key = "editor.selectedTextMatchMode", .value_type = "string", .default = .{ .string = "findOptions" }, .enum_values = &.{ .{ .string = "findOptions" }, .{ .string = "caseSensitive" }, .{ .string = "caseInsensitive" } }, .description = "Match selected text using the Find settings or an explicit case mode.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
     schemas[@backingInt(EditorOption.formatOnType)] = &.{
         .{ .key = "editor.formatOnType", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor should automatically format the line after typing.", .scope = .LANGUAGE_OVERRIDABLE },
     };
@@ -743,10 +775,20 @@ pub const editorOptionsRegistry = blk: {
 /// any other option is a compile error rather than a silent default.
 pub fn OptionValueType(comptime option: EditorOption) type {
     return switch (option) {
+        .autoIndent => EditorAutoIndentStrategy,
+        .selectionHighlightMaxLength => usize,
+        .selectedTextMatchMode => SelectedTextMatchMode,
         .quickSuggestions => QuickSuggestionsOptions,
         .allowOverflow,
         .columnSelection,
         .codeLens,
+        .formatOnPaste,
+        .autoIndentOnPaste,
+        .autoIndentOnPasteWithinString,
+        .definitionLinkOpensInPeek,
+        .contextmenu,
+        .selectionHighlight,
+        .selectionHighlightMultiline,
         .formatOnType,
         .occurrencesHighlightFromAllProviders,
         .disableLayerHinting,

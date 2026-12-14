@@ -53,16 +53,16 @@ pub const FormatOnType = struct {
         errdefer editor.on_did_change_language_features.unlisten(self.features_listener);
         self.config_listener = try editor.on_did_change_configuration.listen(self, configChanged);
         errdefer editor.on_did_change_configuration.unlisten(self.config_listener);
-        try self.bind(editor.language_features, editor.format_on_type_enabled);
+        try self.bind(editor.language_features, editor.contribution_options.format_on_type);
         return self;
     }
 
     fn featuresChanged(features: ?*Features, self: *FormatOnType) !void {
-        try self.bind(features, self.editor.format_on_type_enabled);
+        try self.bind(features, self.editor.contribution_options.format_on_type);
     }
 
     fn configChanged(event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *FormatOnType) !void {
-        if (event.hasChanged(.formatOnType)) try self.setEnabled(self.editor.format_on_type_enabled);
+        if (event.hasChanged(.formatOnType)) try self.setEnabled(self.editor.contribution_options.format_on_type);
     }
 
     pub fn bind(self: *FormatOnType, features: ?*Features, enabled: bool) !void {
