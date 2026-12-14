@@ -1833,3 +1833,78 @@ test "wrapped view lines retain immutable text through edits and undo" {
     try std.testing.expectEqualStrings(before.items, undone.items);
     try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
 }
+
+const PasteOptions = struct {
+    key: []const u8,
+    value: std.json.Value = .{ .bool = true },
+    fn get(ctx: *anyopaque, key: []const u8, _: ?[]const u8, _: ?[]const u8) ?*const std.json.Value {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        return if (std.mem.eql(u8, key, self.key)) &self.value else null;
+    }
+    fn apply(self: *@This(), editor: *Editor) !void {
+        _ = try editor.applyEditorSettings(.{ .context = self, .get_value = get }, editor.languageId(), null);
+    }
+};
+
+test "CodeEditorWidget: format on paste follows range provider registration and the exact pasted range" {
+    const languages = @import("../../../common/languages.zig");
+    const Probe = struct {
+        range: ?Range = null,
+        fn provide(context: *anyopaque, a: Allocator, _: model_module.ITextModel, r: Range, _: languages.FormattingOptions, _: @import("../../../../base/common/cancellation.zig").CancellationToken) ![]const languages.TextEdit {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.range = r;
+            const edits = try a.alloc(languages.TextEdit, 1);
+            edits[0] = .{ .range = r, .text = "formatted" };
+            return edits;
+        }
+    };
+    const a = std.testing.allocator;
+    var features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService.init(a);
+    defer features.deinit();
+    const editor = try editor_all.createFromText(a, std.testing.io, "!", "test.js", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.attachLanguageServices(&features, null, null);
+    var settings = PasteOptions{ .key = "editor.formatOnPaste" };
+    try settings.apply(editor);
+    editor.onBeforeInteractionEvent();
+    var probe = Probe{};
+    const registration = try features.document_range_formatting_edit_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_document_range_formatting_edits = Probe.provide });
+    {
+        defer registration.dispose();
+        try editor.pasteText("one\ntwo");
+        try std.testing.expect(Range.equalsRange(Range.init(1, 1, 2, 4), probe.range));
+        const line = try editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("formatted!", line.items);
+    }
+    probe.range = null;
+    try editor.pasteText("unchanged");
+    try std.testing.expect(probe.range == null);
+}
+
+test "CodeEditorWidget: auto indent on paste reindents a block and preserves relative indentation" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromTextWithLanguageCatalog(a, std.testing.io, "{\n\n}", "test.json", 80, 20, &test_language_catalog);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    var settings = PasteOptions{ .key = "editor.autoIndentOnPaste" };
+    try settings.apply(editor);
+    try editor.setCursorPosition(Position.init(2, 1));
+    try std.testing.expectEqual(.Full, editor.cursor_config.autoIndent);
+    try editor.pasteText("\"nested\": {\n    \"number\": 1\n}");
+    const first = try editor.model.getLineContent(2);
+    defer first.deinit();
+    try std.testing.expectEqualStrings("    \"nested\": {", first.items);
+    const second = try editor.model.getLineContent(3);
+    defer second.deinit();
+    try std.testing.expectEqualStrings("        \"number\": 1", second.items);
+    try editor.undo();
+    const previous = try editor.model.getLineContent(2);
+    defer previous.deinit();
+    try std.testing.expectEqualStrings("\"nested\": {", previous.items);
+}

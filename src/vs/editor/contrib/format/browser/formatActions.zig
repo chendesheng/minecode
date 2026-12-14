@@ -294,3 +294,55 @@ const format_document_action = blk: {
     }};
     break :blk action;
 };
+
+pub const FormatOnPaste = struct {
+    pub const ID = "editor.contrib.formatOnPaste";
+    const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+    editor: *ActionEditor,
+    listeners: [4]?Subscription = @splat(null),
+    registry: ?Subscription = null,
+    paste: ?Subscription = null,
+
+    pub fn create(editor: *ActionEditor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        self.* = .{ .editor = editor };
+        errdefer self.dispose();
+        self.listeners[0] = try editor.on_did_change_configuration.listenSignal(self, update);
+        self.listeners[1] = try editor.on_did_change_model.listenSignal(self, update);
+        self.listeners[2] = try editor.on_did_change_model_language.listenSignal(self, update);
+        self.listeners[3] = try editor.on_did_change_language_features.listenSignal(self, bind);
+        try self.bind();
+        return self;
+    }
+
+    fn bind(self: *@This()) !void {
+        if (self.registry) |sub| sub.dispose();
+        self.registry = null;
+        if (self.editor.language_features) |features| {
+            self.registry = try features.document_range_formatting_edit_provider.on_did_change.listenSignal(self, update);
+        }
+        try self.update();
+    }
+
+    fn update(self: *@This()) !void {
+        if (self.paste) |sub| sub.dispose();
+        self.paste = null;
+        if (!self.editor.contribution_options.format_on_paste) return;
+        const model = self.editor.getModel() orelse return;
+        const features = self.editor.language_features orelse return;
+        if (!features.document_range_formatting_edit_provider.has(model)) return;
+        self.paste = try self.editor.on_did_paste.listenDisposable(self, trigger);
+    }
+
+    fn trigger(e: @import("../../../browser/editorBrowser.zig").IPasteEvent, self: *@This()) !void {
+        if (self.editor.getModel() == null or self.editor.cursorCount() != 1) return;
+        try self.editor.formatPastedRange(e.range);
+    }
+
+    pub fn dispose(self: *@This()) void {
+        if (self.paste) |sub| sub.dispose();
+        if (self.registry) |sub| sub.dispose();
+        for (self.listeners) |listener| if (listener) |sub| sub.dispose();
+        self.editor.allocator.destroy(self);
+    }
+};

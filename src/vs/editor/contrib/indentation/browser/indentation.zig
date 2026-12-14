@@ -455,3 +455,159 @@ pub const shortcuts = [_]ActionEditor.ShortcutAction{
     ActionEditor.ShortcutAction.init("editor.action.indentationToSpaces", indentationToSpaces),
     ActionEditor.ShortcutAction.init("editor.action.indentationToTabs", indentationToTabs),
 };
+
+const indent_utils = @import("../common/indentUtils.zig");
+const auto_indent = @import("../../../common/languages/autoIndent.zig");
+const strings = @import("../../../../base/common/strings.zig");
+const line_tokens = @import("../../../common/tokens/lineTokens.zig");
+
+pub const AutoIndentOnPasteCommand = struct {
+    const Edit = struct { range: Range, text: []const u8 };
+    edits: []const Edit,
+    selection: Selection,
+    selection_id: u64 = undefined,
+
+    pub fn interface(self: *@This()) ICommand {
+        return commandOf(@This()).of(self);
+    }
+
+    pub fn getEditOperations(self: *@This(), _: *TextModel, builder: IEditOperationBuilder) !void {
+        for (self.edits) |edit| try builder.addEditOperation(edit.range, edit.text, false);
+        self.selection_id = builder.trackSelection(self.selection);
+    }
+
+    pub fn computeCursorState(self: *@This(), _: *TextModel, helper: ICursorStateComputerData) !Selection {
+        if (self.edits.len == 1 and self.selection.isEmpty()) {
+            const edit = self.edits[0];
+            const r = edit.range;
+            if (r.startLineNumber == self.selection.endLineNumber and r.startColumn == self.selection.endColumn) return self.selection;
+            if (r.endLineNumber == self.selection.startLineNumber and r.endColumn == self.selection.startColumn) {
+                const col = r.startColumn + edit.text.len;
+                return Selection.init(r.startLineNumber, col, r.startLineNumber, col);
+            }
+        }
+        return helper.getTrackedSelection(self.selection_id);
+    }
+};
+
+pub const AutoIndentOnPaste = struct {
+    pub const ID = "editor.contrib.autoIndentOnPaste";
+    const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+    editor: *ActionEditor,
+    listeners: [3]?Subscription = @splat(null),
+    paste: ?Subscription = null,
+
+    pub fn create(editor: *ActionEditor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        self.* = .{ .editor = editor };
+        errdefer self.dispose();
+        self.listeners[0] = try editor.on_did_change_configuration.listenSignal(self, update);
+        self.listeners[1] = try editor.on_did_change_model.listenSignal(self, update);
+        self.listeners[2] = try editor.on_did_change_model_language.listenSignal(self, update);
+        try self.update();
+        return self;
+    }
+
+    fn update(self: *@This()) !void {
+        if (self.paste) |sub| sub.dispose();
+        self.paste = null;
+        if (!self.editor.contribution_options.auto_indent_on_paste or self.editor.getModel() == null or self.editor.contribution_options.auto_indent != .Full) return;
+        self.paste = try self.editor.on_did_paste.listenDisposable(self, didPaste);
+    }
+
+    fn didPaste(e: @import("../../../browser/editorBrowser.zig").IPasteEvent, self: *@This()) !void {
+        try self.trigger(e.range);
+    }
+
+    // Use the corrected first line while consulting the original tokenization.
+    const VirtualModel = struct {
+        model: @import("../../../common/model.zig").ITextModel,
+        first: usize,
+        text: []const u8,
+        fn from(ctx: *anyopaque) *VirtualModel {
+            return @ptrCast(@alignCast(ctx));
+        }
+        fn tokens(ctx: *anyopaque, _: Allocator, n: usize) anyerror!line_tokens.LineTokens {
+            return from(ctx).model.getLineTokens(n);
+        }
+        fn language(ctx: *anyopaque) []const u8 {
+            return from(ctx).model.getLanguageId();
+        }
+        fn languageAt(ctx: *anyopaque, n: usize, col: usize) []const u8 {
+            return from(ctx).model.getLanguageIdAtPosition(n, col);
+        }
+        fn content(ctx: *anyopaque, a: Allocator, n: usize) anyerror![]u8 {
+            const self = from(ctx);
+            if (n == self.first) return a.dupe(u8, self.text);
+            return self.model.getLineContentAlloc(a, n);
+        }
+        fn interface(self: *VirtualModel) auto_indent.IVirtualModel {
+            return .{ .modified = .{ .context = self, .getLineTokensFn = tokens, .getLanguageIdFn = language, .getLanguageIdAtPositionFn = languageAt, .getLineContentFn = content } };
+        }
+    };
+
+    pub fn trigger(self: *@This(), range: Range) !void {
+        const editor = self.editor;
+        const model = editor.getModel() orelse return;
+        if (editor.cursorCount() != 1 or editor.read_only) return;
+        const pasted = try model.getValueInRange(range, null);
+        defer pasted.deinit();
+        if (std.mem.trim(u8, pasted.items, " \t\r\n").len == 0) return;
+        const text = model.interface();
+        if (!editor.contribution_options.auto_indent_on_paste_within_string and
+            (try line_tokens.getStandardTokenTypeAtPosition(text, range.getStartPosition()) == .String or
+                try line_tokens.getStandardTokenTypeAtPosition(text, range.getEndPosition()) == .String)) return;
+        const first = range.startLineNumber;
+        if (!model.isCheapToTokenize(first)) return;
+        var arena = std.heap.ArenaAllocator.init(editor.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var edits: std.ArrayList(AutoIndentOnPasteCommand.Edit) = .empty;
+        const options = model.getOptions();
+        const size = options.tabSize;
+        const service = editor.language_config_service.interface();
+        var converter = @import("../../../common/cursor/cursorTypeEditOperations.zig").IndentConverter{ .config = &editor.cursor_config };
+        var virtual = VirtualModel{ .model = text, .first = first, .text = try text.getLineContentAlloc(a, first) };
+        const leading = strings.getLeadingWhitespace(virtual.text);
+        if (range.startColumn <= leading.len + 1) {
+            if (try auto_indent.getGoodIndentForLine(a, .Full, .{ .text = text }, model.getLanguageId(), first, converter.interface(), service)) |indent| {
+                const next = indent_utils.getSpaceCnt(indent, size);
+                if (next != indent_utils.getSpaceCnt(leading, size)) {
+                    const new = try indent_utils.generateIndent(a, next, size, options.insertSpaces);
+                    try edits.append(a, .{ .range = Range.init(first, 1, first, leading.len + 1), .text = new });
+                    virtual.text = try std.mem.concat(a, u8, &.{ new, virtual.text[leading.len..] });
+                } else if (auto_indent.getIndentMetadata(text, first, service)) |metadata| {
+                    if (!metadata.increase and !metadata.decrease and !metadata.indentNextLine) return;
+                }
+            }
+        }
+        var second = first + 1;
+        while (second <= range.endLineNumber and (try model.getLineFirstNonWhitespaceColumn(second)) == 0) second += 1;
+        if (second <= range.endLineNumber) {
+            if (try auto_indent.getGoodIndentForLine(a, .Full, virtual.interface(), model.getLanguageId(), second, converter.interface(), service)) |indent| {
+                const next = indent_utils.getSpaceCnt(indent, size);
+                const old = indent_utils.getSpaceCnt(strings.getLeadingWhitespace(try text.getLineContentAlloc(a, second)), size);
+                if (next != old) {
+                    for (second..range.endLineNumber + 1) |n| {
+                        const original = strings.getLeadingWhitespace(try text.getLineContentAlloc(a, n));
+                        const count = (indent_utils.getSpaceCnt(original, size) + next) -| old;
+                        const new = try indent_utils.generateIndent(a, count, size, options.insertSpaces);
+                        if (!std.mem.eql(u8, new, original)) try edits.append(a, .{ .range = Range.init(n, 1, n, original.len + 1), .text = new });
+                    }
+                }
+            }
+        }
+        if (edits.items.len != 0) {
+            editor.pushUndoStop();
+            var command = AutoIndentOnPasteCommand{ .edits = edits.items, .selection = editor.getSelection() };
+            try editor.executeCommand(command.interface());
+            editor.pushUndoStop();
+        }
+    }
+
+    pub fn dispose(self: *@This()) void {
+        if (self.paste) |sub| sub.dispose();
+        for (self.listeners) |listener| if (listener) |sub| sub.dispose();
+        self.editor.allocator.destroy(self);
+    }
+};

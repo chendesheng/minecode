@@ -91,7 +91,7 @@ pub const SimpleCharacterTypeOperation = struct {
     }
 };
 
-const IndentConverter = struct {
+pub const IndentConverter = struct {
     config: *const CursorConfiguration,
 
     fn shift(context: *anyopaque, allocator: Allocator, indentation: []const u8) anyerror![]u8 {
@@ -118,7 +118,7 @@ const IndentConverter = struct {
         );
     }
 
-    fn interface(self: *IndentConverter) IIndentConverter {
+    pub fn interface(self: *IndentConverter) IIndentConverter {
         return .{
             .context = self,
             .shiftIndentFn = shift,

@@ -1441,7 +1441,7 @@ pub const Editor = struct {
         }
     }
 
-    const FormatKind = enum { document, selection };
+    const FormatKind = enum { document, selection, paste };
 
     // The formatting action owns a cancellable window-fiber request. Model
     // and registry events invalidate it before the provider result is applied.
@@ -1449,6 +1449,7 @@ pub const Editor = struct {
         editor: *Editor,
         window: *window_dispatch.Queue,
         kind: FormatKind,
+        paste_range: ?Range,
         source: CancellationTokenSource,
         future: Io.Future(anyerror!void),
         completion: window_dispatch.Task,
@@ -1475,6 +1476,7 @@ pub const Editor = struct {
             switch (self.kind) {
                 .document => try self.editor.formatDocumentWithToken(token),
                 .selection => try self.editor.formatSelectionWithToken(token),
+                .paste => try self.editor.formatRangeWithToken(self.paste_range.?, token),
             }
         }
 
@@ -1516,17 +1518,22 @@ pub const Editor = struct {
 
     pub fn formatDocument(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
-        if (try self.requestFormat(.document)) return;
+        if (try self.requestFormat(.document, null)) return;
         return self.formatDocumentWithToken(.None);
     }
 
     pub fn formatSelection(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
-        if (try self.requestFormat(.selection)) return;
+        if (try self.requestFormat(.selection, null)) return;
         return self.formatSelectionWithToken(.None);
     }
 
-    fn requestFormat(self: *Editor, kind: FormatKind) !bool {
+    pub fn formatPastedRange(self: *Editor, range: Range) !void {
+        if (self.read_only or try self.requestFormat(.paste, range)) return;
+        try self.formatRangeWithToken(range, .None);
+    }
+
+    fn requestFormat(self: *Editor, kind: FormatKind, paste_range: ?Range) !bool {
         self.cancelFormat();
         const window = self.window_queue orelse return false;
         if (window.scheduler == null) return false;
@@ -1542,6 +1549,7 @@ pub const Editor = struct {
             .editor = self,
             .window = window,
             .kind = kind,
+            .paste_range = paste_range,
             .source = source,
             .future = undefined,
             .completion = .{ .queue = window, .context = request, .run = FormatRequest.complete, .progress = true },
@@ -1656,13 +1664,10 @@ pub const Editor = struct {
     fn formatSelectionWithToken(self: *Editor, token: CancellationToken) !void {
         if (self.read_only) return error.ReadOnly;
         const features = self.language_features orelse return;
+        if (!features.document_range_formatting_edit_provider.has(self.model)) return;
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len == 0) return;
-
-        const providers = try features.document_range_formatting_edit_provider.ordered(self.allocator, self.model, false);
-        defer self.allocator.free(providers);
-        if (providers.len == 0) return;
 
         for (selections) |selection| {
             const range = Range.init(
@@ -1671,29 +1676,38 @@ pub const Editor = struct {
                 selection.endLineNumber,
                 selection.endColumn,
             );
-            for (providers) |provider| {
-                try token.throwIfCancellationRequested();
-                var arena = std.heap.ArenaAllocator.init(self.allocator);
-                defer arena.deinit();
-                const edits = provider.provide_document_range_formatting_edits(
-                    provider.context,
-                    arena.allocator(),
-                    self.model.interface(),
-                    range,
-                    .{ .tab_size = @intCast(self.cursor_config.tabSize), .insert_spaces = self.cursor_config.insertSpaces },
-                    token,
-                ) catch continue;
-                try token.throwIfCancellationRequested();
-                if (edits.len == 0) continue;
-                const text_edits = try self.allocator.alloc(TextEdit, edits.len);
-                defer self.allocator.free(text_edits);
-                for (edits, 0..) |edit, index| text_edits[index] = .{ .range = edit.range, .text = edit.text };
-                try self.applyFormatEdits(text_edits);
-                break;
-            }
+            try self.formatRangeWithToken(range, token);
         }
         try token.throwIfCancellationRequested();
         self.setMessage("Formatted selection", .{});
+    }
+
+    fn formatRangeWithToken(self: *Editor, range: Range, token: CancellationToken) !void {
+        const features = self.language_features orelse return;
+        const providers = try features.document_range_formatting_edit_provider.ordered(self.allocator, self.model, false);
+        defer self.allocator.free(providers);
+        if (providers.len == 0) return;
+
+        for (providers) |provider| {
+            try token.throwIfCancellationRequested();
+            var arena = std.heap.ArenaAllocator.init(self.allocator);
+            defer arena.deinit();
+            const edits = provider.provide_document_range_formatting_edits(
+                provider.context,
+                arena.allocator(),
+                self.model.interface(),
+                range,
+                .{ .tab_size = @intCast(self.cursor_config.tabSize), .insert_spaces = self.cursor_config.insertSpaces },
+                token,
+            ) catch continue;
+            try token.throwIfCancellationRequested();
+            if (edits.len == 0) continue;
+            const text_edits = try self.allocator.alloc(TextEdit, edits.len);
+            defer self.allocator.free(text_edits);
+            for (edits, 0..) |edit, index| text_edits[index] = .{ .range = edit.range, .text = edit.text };
+            try self.applyFormatEdits(text_edits);
+            break;
+        }
     }
 
     /// Applies a late workbench language catalog (the extension scan runs
