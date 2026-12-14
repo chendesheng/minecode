@@ -74,14 +74,17 @@ pub const Repl = struct {
         description: ui.Color,
         prompt: []const u8,
     ) !void {
-        const root = try self.body.update(x, y, width, height, background);
+        const root = try self.body.layout(x, y, width, height, background);
         const doc = root.ownerDocument();
         const row = height - 1;
         // Upstream `.repl-input-chevron` has 8px/6px horizontal padding; one
         // leading cell and a one-cell gap place the input text at cell 3.
-        _ = try domText.append(doc, root, 1, row, width -| 1, prompt, .{ .color = foreground });
+        _ = try domText.updateAt(doc, root, 0, 1, row, width -| 1, prompt, .{ .color = foreground });
         if (focused) {
-            _ = try domText.append(doc, root, 3, row, width -| 3, placeholder_text, .{ .color = description, .dim = true });
+            _ = try domText.updateAt(doc, root, 1, 3, row, width -| 3, placeholder_text, .{ .color = description, .dim = true });
+            domText.hideFrom(root, 2);
+        } else {
+            domText.hideFrom(root, 1);
         }
     }
 
@@ -134,6 +137,8 @@ test "repl: no-session shell draws the prompt and focused placeholder" {
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "▸") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, placeholder_text) != null);
+    const prompt_span = repl.body.element.?.firstChild().?;
+    const placeholder_span = prompt_span.nextSibling().?;
 
     // The empty tree region stays blank above the input row.
     const first = try window.grid().rowText(allocator, 0);
@@ -147,4 +152,14 @@ test "repl: no-session shell draws the prompt and focused placeholder" {
     defer allocator.free(unfocused);
     try std.testing.expect(std.mem.indexOf(u8, unfocused, placeholder_text) == null);
     try std.testing.expect(std.mem.indexOf(u8, unfocused, "▸") != null);
+    try std.testing.expectEqual(prompt_span, repl.body.element.?.firstChild().?);
+    try std.testing.expectEqual(placeholder_span, prompt_span.nextSibling().?);
+    try std.testing.expect(placeholder_span.style().display == .none);
+
+    // Re-focusing reuses the retained prompt and placeholder spans.
+    repl.render(ui.Rect.fromFloats(0, 0, 60, 4), true, null);
+    try window.paintFrame();
+    try std.testing.expectEqual(prompt_span, repl.body.element.?.firstChild().?);
+    try std.testing.expectEqual(placeholder_span, prompt_span.nextSibling().?);
+    try std.testing.expect(placeholder_span.style().display != .none);
 }

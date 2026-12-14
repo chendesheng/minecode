@@ -109,9 +109,9 @@ workbench/TUI invocation reported 4,987 passed and 103 skipped tests (5,090
 total), with the previously executed layer binaries also green. Focused runs passed:
 `test-terminal` 1,035/1,037 (2 skipped), `test-view` 912/912, and
 `test-extension-host` 42/44 (2 skipped). Layer reruns during integration
-reported `ui-test` 578/579 (1 skipped), `test-base` 540/553 (13 skipped),
+reported `ui-test` 578/579 (1 skipped), `test-base` 542/555 (13 skipped),
 `test-editor-core` 500/507 (7 skipped), `test-editor` 2,226/2,236 (10 skipped),
-`test-workbench` 2,687/2,695 (8 skipped), and `test-tui` 2,297/2,392
+`test-workbench` 2,689/2,697 (8 skipped), and `test-tui` 2,298/2,393
 (95 skipped). The existing golden frame hashes were unchanged; the additional
 coverage is in the list/tree template, drag snapshot, pane-ownership and
 compressed test-result regressions.

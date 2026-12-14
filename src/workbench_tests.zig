@@ -288,6 +288,7 @@ comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocuments.test.zig");
     _ = @import("./vs/workbench/contrib/output/test/common/outputChannelModel.test.zig");
     _ = @import("./vs/workbench/contrib/output/test/browser/outputServices.test.zig");
+    _ = @import("./vs/workbench/contrib/output/browser/outputView.zig");
 }
 comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadWorkspace.test.zig");

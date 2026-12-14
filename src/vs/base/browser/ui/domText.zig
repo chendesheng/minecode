@@ -88,6 +88,73 @@ pub fn append(
     return fitted.width;
 }
 
+/// Updates the text span at `index` in place, or appends it when the parent
+/// has fewer children. This is the reusable counterpart of `append`: repeated
+/// renders keep the span and text node identities while changing geometry,
+/// text and paint. An existing span that no longer fits is hidden instead of
+/// removed so a later resize can reuse it.
+pub fn updateAt(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    index: usize,
+    left: usize,
+    top: usize,
+    max_width: usize,
+    text: []const u8,
+    paint: Paint,
+) !usize {
+    const fitted = fit(doc, text, max_width);
+    var child = parent.firstChild();
+    var current: usize = 0;
+    while (current < index) : (current += 1) {
+        child = if (child) |node| node.nextSibling() else null;
+    }
+    if (fitted.width == 0) {
+        if (child) |span| try span.setStyle(.{ .display = .none });
+        return 0;
+    }
+    const span = child orelse blk: {
+        const node = try doc.createElement(.span);
+        _ = try parent.appendChild(node);
+        break :blk node;
+    };
+    try span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(fitted.width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .background = paint.background,
+        .pointer = paint.pointer,
+    });
+    const node = span.firstChild() orelse blk: {
+        const created = try doc.createText(fitted.text);
+        _ = try span.appendChild(created);
+        break :blk created;
+    };
+    try node.setTextContent(fitted.text);
+    try node.setStyle(.{
+        .color = paint.color,
+        .bold = paint.bold,
+        .dim = paint.dim,
+        .underline = paint.underline,
+    });
+    return fitted.width;
+}
+
+/// Hides every child at or after `first`, keeping the nodes and their text
+/// objects available for the next render.
+pub fn hideFrom(parent: *ui.Node, first: usize) void {
+    var child = parent.firstChild();
+    var index: usize = 0;
+    while (child) |node| : (child = node.nextSibling()) {
+        if (index >= first) node.setStyle(.{ .display = .none }) catch {};
+        index += 1;
+    }
+}
+
 test "domText: fit never splits a wide glyph and append builds a retained span" {
     const allocator = std.testing.allocator;
     var surface = try ui.Window.init(allocator, .{ .cols = 8, .rows = 2 });
@@ -120,4 +187,46 @@ test "domText: fit never splits a wide glyph and append builds a retained span" 
     const row = try surface.grid().rowText(allocator, 0);
     defer allocator.free(row);
     try std.testing.expect(std.mem.startsWith(u8, row, "ab漢"));
+}
+
+test "domText: updateAt keeps span and text identities through repaint and reuse" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 12, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 12 },
+        .height = .{ .cells = 2 },
+    });
+    doc.setRoot(root);
+
+    _ = try updateAt(doc, root, 0, 0, 0, 12, "first", .{ .color = .{ .r = 1, .g = 2, .b = 3 } });
+    _ = try updateAt(doc, root, 1, 0, 1, 12, "second", .{});
+    const first_span = root.firstChild().?;
+    const second_span = first_span.nextSibling().?;
+    const first_text = first_span.firstChild().?;
+    const second_text = second_span.firstChild().?;
+
+    _ = try updateAt(doc, root, 0, 0, 0, 12, "changed", .{ .color = .{ .r = 4, .g = 5, .b = 6 } });
+    try std.testing.expectEqual(first_span, root.firstChild().?);
+    try std.testing.expectEqual(first_text, first_span.firstChild().?);
+    try std.testing.expectEqualStrings("changed", first_text.textData());
+
+    // A row that no longer fits is hidden, then the same node and text child
+    // are reused when a later width fits it again.
+    try std.testing.expectEqual(@as(usize, 0), try updateAt(doc, root, 1, 0, 1, 0, "second", .{}));
+    try std.testing.expect(second_span.style().display == .none);
+    _ = try updateAt(doc, root, 1, 0, 1, 12, "again", .{});
+    try std.testing.expectEqual(second_span, first_span.nextSibling().?);
+    try std.testing.expectEqual(second_text, second_span.firstChild().?);
+    try std.testing.expectEqualStrings("again", second_text.textData());
+    try std.testing.expect(second_span.style().display != .none);
+    try std.testing.expect(second_span.nextSibling() == null);
+
+    hideFrom(root, 1);
+    try std.testing.expect(second_span.style().display == .none);
 }

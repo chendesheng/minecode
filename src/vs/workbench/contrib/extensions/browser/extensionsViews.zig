@@ -886,9 +886,13 @@ pub const ExtensionsListView = struct {
     /// The no-results message is body text like a row, so it is built on the
     /// DOM body surface instead of painting the grid directly.
     fn renderEmptyMessage(self: *ExtensionsListView, x: usize, y: usize, width: usize, height: usize, message: []const u8, palette: list_renderer.Colors) !void {
-        const root = try self.empty_body.update(x, y, width, height, palette.background);
+        const root = try self.empty_body.layout(x, y, width, height, palette.background);
         const doc = root.ownerDocument();
-        const span = try doc.createElement(.span);
+        const span = root.firstChild() orelse blk: {
+            const created = try doc.createElement(.span);
+            _ = try root.appendChild(created);
+            break :blk created;
+        };
         try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 2 },
@@ -899,10 +903,15 @@ pub const ExtensionsListView = struct {
             .overflow = .hidden,
             .text_overflow = .ellipsis,
         });
-        const text = try doc.createText(message);
+        const text = span.firstChild() orelse blk: {
+            const created = try doc.createText(message);
+            _ = try span.appendChild(created);
+            break :blk created;
+        };
+        try text.setTextContent(message);
         try text.setStyle(.{ .color = palette.dim });
-        _ = try span.appendChild(text);
-        _ = try root.appendChild(span);
+        var extra = span.nextSibling();
+        while (extra) |node| : (extra = node.nextSibling()) try node.setStyle(.{ .display = .none });
     }
 
     /// Renders the virtualized extension list as native DOM rows inside a

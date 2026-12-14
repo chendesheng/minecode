@@ -299,7 +299,7 @@ pub const OutputViewPane = struct {
         fg: ui.Color,
         bg: ui.Color,
     ) !void {
-        const root = try self.body.update(x, y, width, height, bg);
+        const root = try self.body.layout(x, y, width, height, bg);
         if (self.auto_scroll) self.scroll = 0;
         const active = self.service.active;
         var title_buffer: [256]u8 = undefined;
@@ -369,12 +369,17 @@ fn renderBodyDom(
     const width = rect.w.snap();
     const height = rect.h.snap();
     if (width == 0 or height == 0) return;
+    var cursor = root.firstChild();
     const label = title orelse {
-        try appendTextSpan(doc, root, left, top, width, "No output channels", fg, false);
+        _ = try reuseTextSpan(doc, root, &cursor, left, top, width, "No output channels", fg, false);
+        hideAfter(cursor);
         return;
     };
-    try appendTextSpan(doc, root, left, top, width, label, fg, focused);
-    if (height <= 1) return;
+    _ = try reuseTextSpan(doc, root, &cursor, left, top, width, label, fg, focused);
+    if (height <= 1) {
+        hideAfter(cursor);
+        return;
+    }
     page_rows.* = height - 1;
     var visible: usize = 0;
     var counter = std.mem.splitScalar(u8, text, '\n');
@@ -395,19 +400,34 @@ fn renderBodyDom(
             continue;
         }
         if (rendered >= page_rows.*) break;
-        try appendTextSpan(doc, root, left, top + 1 + rendered, width, trimmed, fg, false);
-        if (trimmed.len != 0 and width != 0) try dom_list.setRowIndex(root.lastChild().?, rendered);
+        const line_span = try reuseTextSpan(doc, root, &cursor, left, top + 1 + rendered, width, trimmed, fg, false);
+        if (trimmed.len != 0 and width != 0) try dom_list.setRowIndex(line_span, rendered);
         rendered += 1;
         visible_index += 1;
     }
+    hideAfter(cursor);
 }
 
-/// Appends one absolutely positioned, single-cell-high text span. The span
-/// clips at `width` without an ellipsis, matching the cell painter's hard
-/// truncation at the line width.
-fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, bold: bool) !void {
-    if (width == 0) return;
-    const span = try doc.createElement(.span);
+/// Reuses the next child span (or appends one when the visible row count
+/// grows). The span keeps its identity and clips at `width` without an
+/// ellipsis, matching the cell painter's hard truncation at the line width.
+fn reuseTextSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    cursor: *?*ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    value: []const u8,
+    fg: ui.Color,
+    bold: bool,
+) !*ui.Node {
+    const span = cursor.* orelse blk: {
+        const created = try doc.createElement(.span);
+        _ = try parent.appendChild(created);
+        break :blk created;
+    };
+    cursor.* = span.nextSibling();
     try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -421,10 +441,19 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
     });
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(doc.allocator);
-    const text = try doc.createText(try visibleLine(doc.allocator, &buffer, value));
+    const text = span.firstChild() orelse blk: {
+        const created = try doc.createText("");
+        _ = try span.appendChild(created);
+        break :blk created;
+    };
+    try text.setTextContent(try visibleLine(doc.allocator, &buffer, value));
     try text.setStyle(.{ .color = fg, .bold = bold });
-    _ = try span.appendChild(text);
-    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn hideAfter(cursor: ?*ui.Node) void {
+    var node = cursor;
+    while (node) |span| : (node = span.nextSibling()) span.setStyle(.{ .display = .none }) catch {};
 }
 
 /// Drops ASCII control bytes from a line before it becomes a DOM text run.
@@ -480,7 +509,8 @@ test "View: output body builds the title, lines and no-channel message" {
         row += 1;
     }
     try std.testing.expectEqual(@as(usize, 4), row);
-    try std.testing.expectEqualStrings("two", title.nextSibling().?.firstChild().?.textData());
+    const first_line = title.nextSibling().?;
+    try std.testing.expectEqualStrings("two", first_line.firstChild().?.textData());
 
     // Hit testing resolves the visible span at its row, not the root.
     try std.testing.expectEqual(title, (try surface.elementFromPoint(0, 0)).?);
@@ -488,22 +518,26 @@ test "View: output body builds the title, lines and no-channel message" {
 
     // Scrolling up keeps the existing offset semantics: one line per unit.
     scroll = 1;
-    root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{});
     try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.textData());
+    try std.testing.expectEqual(title, root.firstChild().?);
+    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
 
     // Without an active channel the body is the no-channel message only.
-    root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg, .{});
     try std.testing.expect(root.firstChild() != null);
-    try std.testing.expect(root.firstChild().?.nextSibling() == null);
+    try std.testing.expectEqual(title, root.firstChild().?);
+    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
+    try std.testing.expect(first_line.style().display == .none);
     try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.textData());
 
     // Filtered rendering keeps only matching lines and clamps scrolling to the
     // filtered count.
     scroll = 0;
-    root.clearChildren();
     try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{ .text = "two" });
     try std.testing.expectEqual(@as(usize, 3), page_rows);
     try std.testing.expectEqualStrings("two", root.firstChild().?.nextSibling().?.firstChild().?.textData());
+    try std.testing.expectEqual(title, root.firstChild().?);
+    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
+    try std.testing.expect(first_line.style().display != .none);
 }
