@@ -37,6 +37,7 @@ expect screen(.picker) "Open User Settings (JSON)"
 type Enter
 expect screen() "unknownUserPreference"
 click text="unknownUserPreference"
+expect screen(on-row="unknownUserPreference") has-cursor
 type "gh"
 expect screen() "Unknown Configuration Setting"
 expect screen(.status) "⚠ 0"
