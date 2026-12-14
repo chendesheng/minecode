@@ -184,7 +184,11 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
         editor.deinit();
         allocator.destroy(editor);
     }
-    _ = try toggle.ToggleWordWrapController.attach(allocator, editor, api);
+    try editor.attachCodeEditorService(api, null);
+    if (editor.getContribution(toggle.ToggleWordWrapController) == null) {
+        try editor.registerEditorContribution(toggle.ToggleWordWrapController, .eager);
+        try testing.expect(editor.getContribution(toggle.ToggleWordWrapController) != null);
+    }
     code_editors.active = editor;
 
     // Default wrap is on -> long line wraps across multiple view lines.
@@ -203,7 +207,11 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
         split.deinit();
         allocator.destroy(split);
     }
-    _ = try toggle.ToggleWordWrapController.attach(allocator, split, api);
+    try split.attachCodeEditorService(api, null);
+    if (split.getContribution(toggle.ToggleWordWrapController) == null) {
+        try split.registerEditorContribution(toggle.ToggleWordWrapController, .eager);
+        try testing.expect(split.getContribution(toggle.ToggleWordWrapController) != null);
+    }
     try testing.expectEqual(@as(usize, 1), split.viewLineCount());
 
     // Second toggle clears transient state and re-wraps BOTH editors.
@@ -251,8 +259,16 @@ test "ToggleWordWrap: syncs both sides of side-by-side diff editor and skips hid
     defer diff.deinit();
     try code_editors.diff_editors.append(allocator, diff.interface());
 
-    _ = try toggle.ToggleWordWrapController.attach(allocator, original, api);
-    _ = try toggle.ToggleWordWrapController.attach(allocator, modified, api);
+    try original.attachCodeEditorService(api, null);
+    if (original.getContribution(toggle.ToggleWordWrapController) == null) {
+        try original.registerEditorContribution(toggle.ToggleWordWrapController, .eager);
+        try testing.expect(original.getContribution(toggle.ToggleWordWrapController) != null);
+    }
+    try modified.attachCodeEditorService(api, null);
+    if (modified.getContribution(toggle.ToggleWordWrapController) == null) {
+        try modified.registerEditorContribution(toggle.ToggleWordWrapController, .eager);
+        try testing.expect(modified.getContribution(toggle.ToggleWordWrapController) != null);
+    }
 
     // Side-by-side diff: toggling modified also toggles original and refreshes diff layout.
     try toggle.ToggleWordWrapAction.runForEditor(api, modified.interface());
@@ -348,7 +364,11 @@ test "EditorWordWrapContextKeyTracker and menus mirror upstream contracts" {
     try testing.expect(!keys_api.getContextKeyValue(toggle.editor_word_wrap_key).boolean);
 
     const editor = try editor_all.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyz", "ctx.txt", 20, 4);
-    _ = try toggle.ToggleWordWrapController.attach(allocator, editor, code_api);
+    try editor.attachCodeEditorService(code_api, null);
+    if (editor.getContribution(toggle.ToggleWordWrapController) == null) {
+        try editor.registerEditorContribution(toggle.ToggleWordWrapController, .eager);
+        try testing.expect(editor.getContribution(toggle.ToggleWordWrapController) != null);
+    }
     code_editors.active = editor;
     try on_active_change.fire(null);
 

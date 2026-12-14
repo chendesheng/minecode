@@ -229,29 +229,42 @@ const UserSettingsRenderer = @import("preferencesRenderers.zig").UserSettingsRen
 pub const SettingsEditorContribution = struct {
     pub const ID = "editor.contrib.settings";
     editor: *Editor,
-    service: preferences.IPreferencesService,
-    workspace: *workspace_context.WorkspaceContextService,
-    config: configuration.IConfigurationService,
+    service: preferences.IPreferencesService = undefined,
+    workspace: *workspace_context.WorkspaceContextService = undefined,
+    config: configuration.IConfigurationService = undefined,
+    services_listener: ?Subscription = null,
     current_renderer: ?*UserSettingsRenderer = null,
     model_listener: ?Subscription = null,
     workspace_listener: ?Subscription = null,
     profile_listener: ?Subscription = null,
     language_listener: ?Subscription = null,
 
-    pub fn attach(accessor: ServicesAccessor, editor: *Editor) !void {
-        if (editor.getContribution(SettingsEditorContribution) != null) return;
-        const prefs = try accessor.get(preferences.preferences_service_id);
-        const workspace = try accessor.get(workspace_context.workspace_context_service_id);
-        const config = try accessor.get(configuration.configuration_service_id);
+    pub fn create(editor: *Editor) !*SettingsEditorContribution {
         const self = try editor.allocator.create(SettingsEditorContribution);
-        self.* = .{ .editor = editor, .service = prefs.*, .workspace = workspace, .config = config.* };
+        self.* = .{ .editor = editor };
         errdefer self.dispose();
+        self.services_listener = try editor.on_did_change_contribution_services.listenSignal(self, bindServices);
+        try self.bindServices();
+        return self;
+    }
+
+    fn bindServices(self: *SettingsEditorContribution) !void {
+        self.detachServices();
+        const services = self.editor.contribution_services orelse return;
+        try services.invokeFunction(bind, .{self});
+    }
+
+    fn bind(accessor: ServicesAccessor, self: *SettingsEditorContribution) !void {
+        const prefs = try accessor.get(preferences.preferences_service_id);
+        self.service = prefs.*;
+        self.workspace = try accessor.get(workspace_context.workspace_context_service_id);
+        self.config = (try accessor.get(configuration.configuration_service_id)).*;
+        errdefer self.detachServices();
         try self.createPreferencesRenderer();
-        self.model_listener = try editor.on_did_change_model.listenSignal(self, createPreferencesRenderer);
-        self.workspace_listener = try workspace.on_did_change_workbench_state.listenSignal(self, createPreferencesRenderer);
+        self.model_listener = try self.editor.on_did_change_model.listenSignal(self, createPreferencesRenderer);
+        self.workspace_listener = try self.workspace.on_did_change_workbench_state.listenSignal(self, createPreferencesRenderer);
         if (prefs.on_did_change_settings_resource) |event| self.profile_listener = try event.listenSignal(self, createPreferencesRenderer);
-        self.language_listener = try editor.on_did_change_language_features.listenSignal(self, changeLanguageServices);
-        try editor.registerOwnedContribution(SettingsEditorContribution, self, dispose);
+        self.language_listener = try self.editor.on_did_change_language_features.listenSignal(self, changeLanguageServices);
     }
 
     fn changeLanguageServices(self: *SettingsEditorContribution) !void {
@@ -280,9 +293,17 @@ pub const SettingsEditorContribution = struct {
         self.current_renderer = try UserSettingsRenderer.init(self.editor, settings_model, self.config, .{ .io = self.editor.io, .workspace = self.workspace });
     }
 
-    fn dispose(self: *SettingsEditorContribution) void {
+    fn detachServices(self: *SettingsEditorContribution) void {
         inline for (.{ self.model_listener, self.workspace_listener, self.profile_listener, self.language_listener }) |listener| if (listener) |l| l.dispose();
+        self.model_listener = null;
+        self.workspace_listener = null;
+        self.profile_listener = null;
+        self.language_listener = null;
         self.clear();
+    }
+    pub fn dispose(self: *SettingsEditorContribution) void {
+        if (self.services_listener) |listener| listener.dispose();
+        self.detachServices();
         self.editor.allocator.destroy(self);
     }
 };

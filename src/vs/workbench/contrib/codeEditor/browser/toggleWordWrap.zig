@@ -155,38 +155,30 @@ pub const ToggleWordWrapController = struct {
 
     allocator: Allocator,
     editor: *Editor,
-    code_editor_service: ICodeEditorService,
+    services_listener: ?event.SignalSubscription = null,
     currently_applying_editor_config: bool = false,
     config_listener: ?event.SignalSubscription = null,
     model_listener: ?event.SignalSubscription = null,
     transient_listener: ?event.SignalSubscription = null,
 
-    pub fn attach(allocator: Allocator, editor: *Editor, code_editor_service: ICodeEditorService) !*ToggleWordWrapController {
-        if (editor.getInstantiatedContribution(ToggleWordWrapController)) |existing| return existing;
-
-        const self = try allocator.create(ToggleWordWrapController);
-        errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .editor = editor,
-            .code_editor_service = code_editor_service,
-        };
-
+    pub fn create(editor: *Editor) !*ToggleWordWrapController {
+        const self = try editor.allocator.create(ToggleWordWrapController);
+        self.* = .{ .allocator = editor.allocator, .editor = editor };
+        errdefer self.dispose();
         self.syncContextKeys();
-
         self.config_listener = try editor.on_did_change_configuration.listenDisposable(self, onDidChangeConfiguration);
-        errdefer self.detachListeners();
-
         self.model_listener = try editor.on_did_change_model.listenDisposable(self, onDidChangeModel);
-        if (code_editor_service.on_did_change_transient_model_property) |emitter| {
-            self.transient_listener = try emitter.listenDisposable(self, onDidChangeTransientModelProperty);
-        }
-
-        try editor.registerOwnedContribution(ToggleWordWrapController, self, dispose);
-        // Apply any existing transient state on the currently attached model
-        // (e.g. a split editor opening a model that was already toggled).
-        self.ensureWordWrapSettings();
+        self.services_listener = try editor.on_did_change_contribution_services.listenSignal(self, bindService);
+        try self.bindService();
         return self;
+    }
+
+    fn bindService(self: *ToggleWordWrapController) !void {
+        if (self.transient_listener) |listener| listener.dispose();
+        self.transient_listener = null;
+        const service = self.editor.code_editor_service orelse return;
+        if (service.on_did_change_transient_model_property) |emitter| self.transient_listener = try emitter.listenDisposable(self, onDidChangeTransientModelProperty);
+        self.ensureWordWrapSettings();
     }
 
     fn detachListeners(self: *ToggleWordWrapController) void {
@@ -198,7 +190,8 @@ pub const ToggleWordWrapController = struct {
         self.transient_listener = null;
     }
 
-    fn dispose(self: *ToggleWordWrapController) void {
+    pub fn dispose(self: *ToggleWordWrapController) void {
+        if (self.services_listener) |listener| listener.dispose();
         self.detachListeners();
         self.allocator.destroy(self);
     }
@@ -228,12 +221,13 @@ pub const ToggleWordWrapController = struct {
     }
 
     fn ensureWordWrapSettings(self: *ToggleWordWrapController) void {
-        if (!canToggleWordWrap(self.code_editor_service, self.editor.interface())) {
+        const service = self.editor.code_editor_service orelse return;
+        if (!canToggleWordWrap(service, self.editor.interface())) {
             return;
         }
 
         const model = self.editor.getModel() orelse return;
-        const transient_state = readTransientState(model, self.code_editor_service);
+        const transient_state = readTransientState(model, service);
 
         // Apply the state
         self.currently_applying_editor_config = true;
@@ -315,6 +309,20 @@ pub const DiffToggleWordWrapController = struct {
 pub const EditorWordWrapContextKeyTracker = struct {
     pub const ID = "workbench.contrib.editorWordWrapContextKeyTracker";
 
+    pub fn createContribution(accessor: ServicesAccessor, a: *Allocator) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = try a.create(EditorWordWrapContextKeyTracker);
+        self.* = .{ .allocator = a.* };
+        errdefer self.destroy();
+        try self.start((try accessor.get(editor_service_mod.editor_service_id)).*, (try accessor.get(code_editor_service_mod.code_editor_service_id)).*, (try accessor.get(contextkey.context_key_service_id)).*);
+        return .from(EditorWordWrapContextKeyTracker, self, destroy);
+    }
+
+    fn destroy(self: *EditorWordWrapContextKeyTracker) void {
+        self.deinit();
+        self.allocator.destroy(self);
+    }
+
+    allocator: Allocator = undefined,
     editor_service: IEditorService = undefined,
     code_editor_service: ICodeEditorService = undefined,
     can_toggle_word_wrap: ?contextkey.IContextKey = null,
@@ -322,6 +330,7 @@ pub const EditorWordWrapContextKeyTracker = struct {
     is_word_wrap_minified: ?contextkey.IContextKey = null,
     is_dominated_by_long_lines: ?contextkey.IContextKey = null,
     active_editor: ?ICodeEditor = null,
+    active_pane_listener: ?event.SignalSubscription = null,
     active_editor_change_listener: ?event.SignalSubscription = null,
     editor_model_listener: ?event.SignalSubscription = null,
     editor_config_listener: ?event.SignalSubscription = null,
@@ -330,6 +339,7 @@ pub const EditorWordWrapContextKeyTracker = struct {
 
     pub fn start(self: *EditorWordWrapContextKeyTracker, editor_service: IEditorService, code_editor_service: ICodeEditorService, context_service: contextkey.IContextKeyService) !void {
         if (self.started) return;
+        errdefer self.deinit();
         self.editor_service = editor_service;
         self.code_editor_service = code_editor_service;
         self.can_toggle_word_wrap = try context_service.createKey(can_toggle_word_wrap_key, .{ .boolean = false });
@@ -338,13 +348,19 @@ pub const EditorWordWrapContextKeyTracker = struct {
         self.is_dominated_by_long_lines = try context_service.createKey(is_dominated_by_long_lines_key, .{ .boolean = false });
         self.active_editor_change_listener = try editor_service.on_did_active_editor_change.listenSignal(self, onDidActiveEditorChange);
         self.started = true;
-        self.update();
+        try self.onDidActiveEditorChange();
     }
 
     pub fn deinit(self: *EditorWordWrapContextKeyTracker) void {
         self.detachActiveEditor();
         if (self.active_editor_change_listener) |listener| listener.dispose();
         self.active_editor_change_listener = null;
+        if (self.active_pane_listener) |listener| listener.dispose();
+        self.active_pane_listener = null;
+        inline for (.{ "can_toggle_word_wrap", "editor_word_wrap", "is_word_wrap_minified", "is_dominated_by_long_lines" }) |name| {
+            if (@field(self, name)) |key| key.dispose();
+            @field(self, name) = null;
+        }
         self.started = false;
     }
 
@@ -371,6 +387,15 @@ pub const EditorWordWrapContextKeyTracker = struct {
     }
 
     fn onDidActiveEditorChange(self: *EditorWordWrapContextKeyTracker) !void {
+        if (self.active_pane_listener) |listener| listener.dispose();
+        self.active_pane_listener = null;
+        if (self.editor_service.activeEditorPane()) |pane| if (pane.on_did_change_control) |control| {
+            self.active_pane_listener = try control.listenSignal(self, onControlChange);
+        };
+        self.update();
+    }
+
+    fn onControlChange(self: *EditorWordWrapContextKeyTracker) !void {
         self.update();
     }
 

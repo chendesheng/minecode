@@ -458,9 +458,6 @@ pub const EditorGroupsService = struct {
             if (group.model.count() != 0) return error.GroupAlreadyRestored;
             try group.model.deserialize(serialized, registry);
         }
-        // The restored active input is a model transition, just as opening an
-        // editor is; mounted-pane events follow when the view is materialized.
-        if (self.active.model.activeEditor()) |input| try self.on_did_active_editor_change.fire(input);
     }
 
     pub fn initFromSerializedPart(allocator: Allocator, data: SerializedEditorPart, registry: *editor_factory.EditorFactoryRegistry, config: group_mod.Configuration) !*EditorGroupsService {
@@ -489,9 +486,6 @@ pub const EditorGroupsService = struct {
     }
 
     fn onGroupModelChange(event: group_mod.GroupModelChangeEvent, group: *EditorGroup) anyerror!void {
-        if (event == .EDITOR_ACTIVE and group.service.active == group) {
-            try group.service.on_did_active_editor_change.fire(group.model.activeEditor());
-        }
         try group.service.on_did_change_group_model.fire(.{ .group_id = group.id, .event = event });
     }
 

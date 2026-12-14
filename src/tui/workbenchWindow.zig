@@ -496,7 +496,6 @@ pub const TerminalWorkbench = struct {
     tab_focus: @import("../vs/editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../vs/platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     workbench_context: @import("../vs/workbench/browser/contextkeys.zig").WorkbenchContextKeysHandler,
-    word_wrap_context_tracker: @import("../vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker = .{},
     terminal_context: @import("../vs/workbench/contrib/terminal/browser/terminalContextKeys.zig").TerminalContextKeysHandler,
     terminal_action_services: terminal_actions.TerminalActionServices,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
@@ -697,7 +696,6 @@ pub const TerminalWorkbench = struct {
         self.global_service = null;
         self.context_keys = null;
         self.workbench_context_bound = false;
-        self.word_wrap_context_tracker = .{};
         self.secret_backend = null;
         self.history_initialized = false;
         self.editor_status = null;
@@ -919,7 +917,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.contributions.deinit();
         try self.contributions.register(.after_restored, self, initAfterRestoredWorkspaceWatcher);
         try self.contributions.register(.after_restored, self, runAutomaticTaskGroup);
-        try self.contributions.register(.after_restored, self, initAfterRestoredWordWrapContextTracker);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
         errdefer freeOwnedPaths(allocator, self.user_settings_paths);
@@ -1275,7 +1272,6 @@ pub const TerminalWorkbench = struct {
                         // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
-                        host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{editor}) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         if (host.paste_drop) |paste_drop| paste_drop.attach(editor) catch {};
                         host.configured_languages.applyToEditor(editor);
@@ -1525,7 +1521,9 @@ pub const TerminalWorkbench = struct {
             .menus = &self.menu_service,
             .context_keys = &self.core.context_keys,
         };
-        try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, &self.quick_diff);
+        try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
+            .quick_diff = &self.quick_diff,
+        });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
         self.files_change_listener = try self.file_service_api.on_did_files_change.listen(self, onWorkspaceFileChanges);
@@ -2565,7 +2563,6 @@ pub const TerminalWorkbench = struct {
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
         if (self.context_keys != null) {
-            self.word_wrap_context_tracker.deinit();
             self.terminal_context.deinit();
             // Closing the breadcrumb picker during teardown must not touch the
             // disposed window context handler.
@@ -3200,11 +3197,6 @@ pub const TerminalWorkbench = struct {
     fn initAfterRestoredWorkspaceWatcher(context: *anyopaque) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         try self.ensureWorkspaceWatcher();
-    }
-
-    fn initAfterRestoredWordWrapContextTracker(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.word_wrap_context_tracker.start(self.editor_api, self.code_editor_api, self.core.context_keys);
     }
 
     fn ensureWorkspaceWatcher(self: *TerminalWorkbench) !void {
@@ -5542,7 +5534,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.editor_configuration.applyToTab(tab);
         self.attachLanguageContributionServices(tab);
-        self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{tab.editor}) catch {};
         // Copied panes are fresh editor views, not fresh inputs: they bypass
         // `configure_editor`, so attach the per-editor paste/drop binding here
         // as well. It is idempotent.
@@ -5552,10 +5543,6 @@ pub const TerminalWorkbench = struct {
                 paste_drop.attach(diff.widget.original_editor) catch {};
                 paste_drop.attach(diff.widget.modified_editor) catch {};
             }
-        }
-        if (tab.diff) |diff| {
-            self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.original_editor}) catch {};
-            self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.modified_editor}) catch {};
         }
         self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
@@ -5773,7 +5760,6 @@ pub const TerminalWorkbench = struct {
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
-        self.word_wrap_context_tracker.update();
     }
 
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {

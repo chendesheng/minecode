@@ -208,6 +208,11 @@ pub fn EditorExtensionsRegistry(comptime Widget: type) type {
         var installer: std.atomic.Value(?Installer) = .init(null);
 
         pub fn registerDefaultContributions(callback: Installer) void {
+            // Standalone editor entry points may run after workbench composition.
+            _ = installer.cmpxchgStrong(null, callback, .acq_rel, .acquire);
+        }
+
+        pub fn registerContributions(callback: Installer) void {
             installer.store(callback, .release);
         }
 

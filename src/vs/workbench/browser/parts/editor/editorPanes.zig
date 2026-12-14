@@ -44,6 +44,15 @@ pub fn EditorPanes(comptime Pane: type) type {
         active: ?Pane = null,
         page_position: ?Dimension = null,
 
+        // doHideActiveEditorPane clears focus while the active element is
+        // still attached. The retained terminal pane keeps its document.
+        pub fn hideActiveEditorPane(self: *Self) void {
+            if (self.active) |previous| {
+                if (@hasDecl(@typeInfo(Pane).pointer.child, "setEditorFocused")) previous.setEditorFocused(false);
+            }
+            self.clearActive();
+        }
+
         pub fn setActive(self: *Self, pane: ?Pane) void {
             self.active = pane;
             if (pane) |value| self.layoutPane(value);

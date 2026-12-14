@@ -378,7 +378,6 @@ pub const Entry = struct {
     decorator: QuickDiffDecorator,
     diff_listener: usize = undefined,
     peek_controller: ?*QuickDiffEditorController = null,
-    peek_reference: ?quick_diff_model_mod.QuickDiffModelReference = null,
 
     fn onDiffChanged(_: void, self: *Entry) !void {
         try self.decorator.update();
@@ -493,10 +492,11 @@ pub const QuickDiffWorkbenchController = struct {
                 if (self.view_factory) |factory| for (self.entries.items) |entry| {
                     if (entry.editor != pane.editor) continue;
                     if (entry.peek_controller == null) {
+                        const controller = pane.editor.getContribution(QuickDiffEditorController) orelse continue;
                         var reference = (try self.model_service.createQuickDiffModelReference(pane.editor.model.uri(), .{})) orelse continue;
                         errdefer reference.dispose();
-                        entry.peek_controller = try QuickDiffEditorController.create(self.allocator, pane.view, reference.object, factory, &self.model_service.worker, self.window);
-                        entry.peek_reference = reference;
+                        try controller.attach(pane.view, reference, factory, &self.model_service.worker, self.window);
+                        entry.peek_controller = controller;
                     }
                     entry.peek_controller.?.gutter_action = self.gutter_action;
                     entry.peek_controller.?.quick_input = self.quick_input;
@@ -604,11 +604,10 @@ pub const QuickDiffWorkbenchController = struct {
     }
 
     fn destroyEntry(self: *QuickDiffWorkbenchController, entry: *Entry) void {
-        if (entry.peek_controller) |controller| controller.destroy();
+        if (entry.peek_controller) |controller| controller.detach();
         entry.editor.setQuickDiffDecorationCount(0);
         entry.model.on_did_change.unlisten(entry.diff_listener);
         entry.decorator.deinit();
-        if (entry.peek_reference) |*reference| reference.dispose();
         entry.reference.dispose();
         entry.editor.setLineDecorationsWidth(0);
         self.allocator.destroy(entry);

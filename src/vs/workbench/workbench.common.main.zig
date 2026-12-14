@@ -10,13 +10,20 @@ pub const registerFileEditorFactory = @import("contrib/files/browser/files.contr
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
-    editor_all.registerBuiltInContributions();
+    errdefer services.deinit();
+    @import("../editor/browser/editorExtensions.zig").EditorExtensionsRegistry(Editor).registerContributions(installEditorContributions);
     try editor_all.registerServices(&services);
     return services;
 }
 
-pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration) !void {
-    try quick_diff.register(registry);
+const WordWrapTracker = @import("contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker;
+pub const WorkbenchRegistration = struct {
+    quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
+};
+
+pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, bindings: WorkbenchRegistration) !void {
+    try registry.registerWorkbenchContribution2(WordWrapTracker.ID, WordWrapTracker.createContribution, registry.allocator, .{ .phase = .after_restored });
+    try bindings.quick_diff.register(registry);
 }
 
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {
@@ -77,11 +84,13 @@ const diff_editor_contributions = [_]@import("../editor/browser/editorExtensions
     @import("contrib/codeEditor/browser/toggleWordWrap.zig").DiffToggleWordWrapController.registration,
 };
 
-pub fn attachCodeEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *@import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) !void {
-    const code_editors = (try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*;
-    try @import("contrib/preferences/browser/preferences.contribution.zig").SettingsEditorContribution.attach(accessor, editor);
-    _ = try @import("contrib/codeEditor/browser/toggleColumnSelection.zig").ModeChange.attach(editor);
-    _ = try @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController.attach(editor.allocator, editor, code_editors);
+const Editor = @import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+
+fn installEditorContributions(editor: *Editor) !void {
+    try editor_all.installContributions(editor);
+    try editor.registerEditorContribution(@import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController, .eager);
+    try editor.registerEditorContribution(@import("contrib/preferences/browser/preferences.contribution.zig").SettingsEditorContribution, .after_first_render);
+    try editor.registerEditorContribution(@import("contrib/scm/browser/quickDiffWidget.zig").QuickDiffEditorController, .after_first_render);
 }
 
 pub fn attachDiffEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, tab: *@import("browser/parts/editor/editorPane.zig").Tab) !void {

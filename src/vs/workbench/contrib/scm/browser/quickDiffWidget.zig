@@ -461,11 +461,13 @@ pub const QuickDiffWidget = struct {
 pub const QuickDiffEditorController = struct {
     pub const ID = "editor.contrib.quickdiff";
     allocator: std.mem.Allocator,
-    view: *views.IEditorView,
-    model: *model_mod.QuickDiffModel,
-    factory: views.EditorViewFactory,
-    worker: *Worker,
-    queue: *Queue,
+    editor: *editor_mod.Editor,
+    reference: ?model_mod.QuickDiffModelReference = null,
+    view: *views.IEditorView = undefined,
+    model: *model_mod.QuickDiffModel = undefined,
+    factory: views.EditorViewFactory = undefined,
+    worker: *Worker = undefined,
+    queue: *Queue = undefined,
     quick_input: ?*QuickInputService = null,
     menu_host: ?MenuHost = null,
     widget: ?*QuickDiffWidget = null,
@@ -475,26 +477,43 @@ pub const QuickDiffEditorController = struct {
     mouse_down_line: ?usize = null,
     gutter_action: bool = true,
 
-    pub fn create(allocator: std.mem.Allocator, view: *views.IEditorView, model: *model_mod.QuickDiffModel, factory: views.EditorViewFactory, worker: *Worker, queue: *Queue) !*QuickDiffEditorController {
-        const self = try allocator.create(QuickDiffEditorController);
-        errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .view = view, .model = model, .factory = factory, .worker = worker, .queue = queue };
-        try view.editor.registerContribution(QuickDiffEditorController, self);
-        errdefer view.editor.unregisterContribution(QuickDiffEditorController, self);
-        self.mouse_listener = try view.editor.on_did_mouse_event.listen(self, onMouse);
-        errdefer view.editor.on_did_mouse_event.unlisten(self.mouse_listener);
-        self.key_listener = try view.editor.on_did_key_down.listen(self, onKey);
-        errdefer view.editor.on_did_key_down.unlisten(self.key_listener);
-        self.model_listener = try model.on_did_change.listen(self, onModelChange);
+    pub fn create(editor: *editor_mod.Editor) !*QuickDiffEditorController {
+        const self = try editor.allocator.create(QuickDiffEditorController);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .allocator = editor.allocator, .editor = editor };
+        self.mouse_listener = try editor.on_did_mouse_event.listen(self, onMouse);
+        errdefer editor.on_did_mouse_event.unlisten(self.mouse_listener);
+        self.key_listener = try editor.on_did_key_down.listen(self, onKey);
         return self;
     }
 
-    pub fn destroy(self: *QuickDiffEditorController) void {
-        self.close();
-        self.model.on_did_change.unlisten(self.model_listener);
-        self.view.editor.on_did_key_down.unlisten(self.key_listener);
-        self.view.editor.on_did_mouse_event.unlisten(self.mouse_listener);
-        self.view.editor.unregisterContribution(QuickDiffEditorController, self);
+    pub fn attach(self: *QuickDiffEditorController, view: *views.IEditorView, reference: model_mod.QuickDiffModelReference, factory: views.EditorViewFactory, worker: *Worker, queue: *Queue) !void {
+        self.detach();
+        self.model_listener = try reference.object.on_did_change.listen(self, onModelChange);
+        self.reference = reference;
+        self.view = view;
+        self.model = reference.object;
+        self.factory = factory;
+        self.worker = worker;
+        self.queue = queue;
+    }
+
+    pub fn detach(self: *QuickDiffEditorController) void {
+        if (self.reference) |*ref| {
+            self.close();
+            self.model.on_did_change.unlisten(self.model_listener);
+            ref.dispose();
+            self.reference = null;
+        }
+        self.mouse_down_line = null;
+        self.quick_input = null;
+        self.menu_host = null;
+    }
+
+    pub fn dispose(self: *QuickDiffEditorController) void {
+        self.detach();
+        self.editor.on_did_key_down.unlisten(self.key_listener);
+        self.editor.on_did_mouse_event.unlisten(self.mouse_listener);
         self.allocator.destroy(self);
     }
 
@@ -508,6 +527,7 @@ pub const QuickDiffEditorController = struct {
     }
 
     pub fn navigate(self: *QuickDiffEditorController, forward: bool, line: ?usize) !void {
+        if (self.reference == null) return;
         if (self.model.changes.items.len == 0) {
             self.close();
             return;
@@ -564,6 +584,7 @@ pub const QuickDiffEditorController = struct {
     }
 
     fn onMouse(value: browser.EditorMouseEvent, self: *QuickDiffEditorController) !void {
+        if (self.reference == null) return;
         const event = value.event;
         if (self.widget) |widget| {
             var local = event.*;
@@ -645,7 +666,10 @@ pub const widget_actions = [_]actions.Action2{
 fn getController(accessor: Accessor) !?*QuickDiffEditorController {
     const service = try accessor.get(code_editor_service.code_editor_service_id);
     const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return null;
-    return editor.getContribution(QuickDiffEditorController) orelse if (service.getActiveCodeEditor()) |outer| outer.getContribution(QuickDiffEditorController) else null;
+    if (editor.getContribution(QuickDiffEditorController)) |controller| if (controller.reference != null) return controller;
+    const outer = service.getActiveCodeEditor() orelse return null;
+    const controller = outer.getContribution(QuickDiffEditorController) orelse return null;
+    return if (controller.reference != null) controller else null;
 }
 
 fn navigationAction(comptime id: []const u8, title: []const u8, comptime forward: bool, comptime goto: bool) actions.Action2 {

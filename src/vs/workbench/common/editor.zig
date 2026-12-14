@@ -106,6 +106,8 @@ pub const IMultiDiffEditorFileListHost = struct {
 };
 
 pub const IVisibleEditorPane = struct {
+    on_will_dispose: ?*@import("../../base/common/event.zig").Emitter(void) = null,
+    on_did_change_control: ?*@import("../../base/common/event.zig").Emitter(void) = null,
     context: *anyopaque,
     input: *@import("editor/editorInput.zig").EditorInput,
     id: []const u8,

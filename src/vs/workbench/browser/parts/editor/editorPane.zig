@@ -255,6 +255,7 @@ pub const Tab = struct {
     multi_diff_listener: ?usize = null,
     multi_diff_resources_listener: ?usize = null,
     multi_diff_documents_listener: ?usize = null,
+    on_did_change_control: ?@import("../../../../base/common/event.zig").Emitter(void) = null,
     control_change_service: ?*groups.EditorGroupsService = null,
     markdown_preview: ?PreviewSurface = null,
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
@@ -447,6 +448,7 @@ pub const Tab = struct {
     }
 
     fn onMultiDiffChanged(_: void, self: *Tab) !void {
+        if (self.on_did_change_control) |*changed| try changed.fire({});
         if (self.control_change_service) |service| try service.on_did_visible_editors_change.fire({});
     }
 
@@ -649,6 +651,7 @@ pub const Tab = struct {
     }
 
     fn onDiffFocusedSideChanged(_: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, self: *Tab) !void {
+        if (self.on_did_change_control) |*changed| try changed.fire({});
         if (self.control_change_service) |service| try service.on_did_visible_editors_change.fire({});
     }
 
@@ -679,6 +682,9 @@ pub const Tab = struct {
         if (changed and self.selection_handler_added) self.editor.addViewEventHandler(&self.selection_handler);
         if (self.window) |window| diff.widget.attachWindow(window);
         if (changed and had_controllers) self.ensureControllers() catch {};
+        if (changed) if (self.on_did_change_control) |*event| {
+            event.fire({}) catch {};
+        };
         if (changed) if (self.control_change_service) |service| {
             service.on_did_change_input_resources.fire(self.input) catch {};
             service.on_did_visible_editors_change.fire({}) catch {};
@@ -900,7 +906,11 @@ pub const Tab = struct {
     /// The tab's entry in the ported `EditorGroupModel`; the group view maps
     /// model editors to tab views through this accessor.
     pub fn interface(self: *Tab) editor_common.IVisibleEditorPane {
+        if (self.on_will_dispose == null) self.on_will_dispose = .init(self.allocator);
+        if (self.on_did_change_control == null) self.on_did_change_control = .init(self.allocator);
         return .{
+            .on_will_dispose = &self.on_will_dispose.?,
+            .on_did_change_control = &self.on_did_change_control.?,
             .context = self,
             .input = self.input,
             .id = self.pane_id orelse self.input.editor_id orelse self.input.type_id,
@@ -1143,6 +1153,8 @@ pub const Tab = struct {
             event.deinit();
             self.on_will_dispose = null;
         }
+        if (self.on_did_change_control) |*event| event.deinit();
+        self.on_did_change_control = null;
         const instance_element = self.element;
         defer if (instance_element) |element| {
             element.remove();

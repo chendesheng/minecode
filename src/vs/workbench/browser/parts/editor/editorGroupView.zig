@@ -883,6 +883,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn setActivePane(self: *Self, pane: ?View) void {
             const previous = self.panes.activePane();
+            if (pane != previous) self.panes.hideActiveEditorPane();
             if (pane != previous) if (pane) |tab| {
                 self.mountPane(tab) catch {};
                 if (@hasDecl(@typeInfo(View).pointer.child, "ensureControllers")) tab.ensureControllers() catch {};
@@ -901,7 +902,12 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (self.updateBreadcrumbsVisibility() and self.panes.page_position != null) self.layout();
             }
             if (pane != previous) {
+                // doShowEditor publishes the change after opening the pane.
+                // Model activation alone cannot provide an editor control.
                 self.on_did_change_active_editor_pane.fire(pane) catch {};
+                if (self.group.service.active == self.group) {
+                    self.group.service.on_did_active_editor_change.fire(if (pane) |tab| tab.editorInput() else null) catch {};
+                }
                 self.group.service.on_did_visible_editors_change.fire({}) catch {};
             }
         }

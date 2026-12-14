@@ -1,6 +1,6 @@
 // Port of src/vs/workbench/contrib/codeEditor/browser/toggleColumnSelection.ts.
-// The configuration write completes on the window dispatcher. The pending
-// selection conversion is owned by the editor contribution, not the window.
+// The action keeps its selection conversion until the configuration callback
+// completes. Editor disposal detaches the continuation.
 const std = @import("std");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ColumnSelection = @import("../../../../editor/common/cursor/cursorColumnSelection.zig").ColumnSelection;
@@ -42,44 +42,42 @@ fn toggle(_: *anyopaque, accessor: Accessor) !void {
         try config.requestUpdateValue(setting, .{ .bool = !old }, .USER);
         return;
     };
-    const controller = editor.getContribution(ModeChange) orelse return;
-    if (controller.pending) |pending| pending.dispose();
-    controller.pending = null;
-    controller.old = old;
-    controller.config = config.*;
-    controller.service = service.*;
-    controller.model = editor.getModel();
-    controller.pending = try config.requestUpdateResourceValue(setting, .{ .bool = !old }, .{}, .USER, .{ .context = controller, .complete = ModeChange.complete });
+    const widget = Editor.fromInterface(editor) orelse {
+        try config.requestUpdateValue(setting, .{ .bool = !old }, .USER);
+        return;
+    };
+    const request = try editor.allocator.create(ModeChange);
+    request.* = .{ .editor = widget, .old = old, .config = config.*, .service = service.* };
+    errdefer request.dispose();
+    request.listener = try editor.onWillDispose().listenSignal(request, onDispose);
+    // A synchronous update invokes complete before returning null.
+    if (try config.requestUpdateResourceValue(setting, .{ .bool = !old }, .{}, .USER, .{ .context = request, .complete = ModeChange.complete })) |handle| request.pending = handle;
 }
 
-pub const ModeChange = struct {
-    pub const ID = "workbench.contrib.toggleColumnSelection";
-    editor: *Editor,
-    model: ?*@import("../../../../editor/common/model/textModel.zig").TextModel = null,
-    old: bool = false,
-    config: configuration.IConfigurationService = undefined,
-    service: editor_service.ICodeEditorService = undefined,
-    pending: ?Disposable = null,
+fn onDispose(request: *ModeChange) !void {
+    request.dispose();
+}
 
-    pub fn attach(editor: *Editor) !*ModeChange {
-        if (editor.getContribution(ModeChange)) |controller| return controller;
-        const controller = try editor.allocator.create(ModeChange);
-        errdefer editor.allocator.destroy(controller);
-        controller.* = .{ .editor = editor };
-        try editor.registerOwnedContribution(ModeChange, controller, dispose);
-        return controller;
-    }
+const ModeChange = struct {
+    editor: *Editor,
+    old: bool,
+    config: configuration.IConfigurationService,
+    service: editor_service.ICodeEditorService,
+    pending: ?Disposable = null,
+    listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     fn dispose(self: *ModeChange) void {
         if (self.pending) |pending| pending.dispose();
+        if (self.listener) |listener| listener.dispose();
         self.editor.allocator.destroy(self);
     }
 
     fn complete(context: *anyopaque, result: anyerror!void) void {
         const self: *ModeChange = @ptrCast(@alignCast(context));
         self.pending = null;
+        defer self.dispose();
         result catch return;
-        if (!ICodeEditor.same(activeEditor(self.service), self.editor.interface()) or self.editor.getModel() != self.model or self.model == null) return;
+        if (!ICodeEditor.same(activeEditor(self.service), self.editor.interface()) or !self.editor.hasModel()) return;
         const enabled = configEnabled(self.config);
         if (enabled == self.old) return;
         self.convert(enabled) catch |err| self.editor.setMessage("Column selection: {s}", .{@errorName(err)});

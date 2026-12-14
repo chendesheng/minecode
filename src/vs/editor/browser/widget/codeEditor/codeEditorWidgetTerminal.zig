@@ -1373,6 +1373,7 @@ pub const Editor = struct {
     /// Attaches the workbench's shared language services. Idempotent so both
     /// pre-existing and newly opened tabs can be wired.
     pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, services: ?*@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService) !void {
+        const changed = self.code_editor_service == null or self.code_editor_service.?.context != service.context;
         if (self.code_editor_service) |previous| {
             if (previous.context != service.context) {
                 try service.addCodeEditor(self.interface());
@@ -1380,7 +1381,7 @@ pub const Editor = struct {
             }
         } else try service.addCodeEditor(self.interface());
         self.code_editor_service = service;
-        if (self.contribution_services != services) {
+        if (changed or self.contribution_services != services) {
             self.contribution_services = services;
             self.on_did_change_contribution_services.fire({}) catch {};
         }
