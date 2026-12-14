@@ -383,6 +383,7 @@ pub const View = struct {
     /// the text pass and reset the pending-part collection.
     pub fn prepareRenderText(self: *View, viewport: *const ViewportData) void {
         self.pending_parts.clearRetainingCapacity();
+        self.context.view_model.setViewport(viewport.startLineNumber, viewport.endLineNumber, viewport.centeredLineNumber);
         for (self.view_parts.items) |part| {
             if (part.handler.shouldRender()) part.onBeforeRender(viewport);
         }
@@ -610,6 +611,7 @@ const Fixture = struct {
             .selections = &.{},
             .startLineNumber = 1,
             .endLineNumber = 1,
+            .centeredLineNumber = 1,
             .relativeVerticalOffset = &self.offsets,
             .visibleRange = Range.init(1, 1, 1, content.len + 1),
             .bigNumbersDelta = 0,
@@ -820,6 +822,10 @@ test "view keeps an event raised during rendering for the next frame" {
     var sb = try StringBuilder.init(allocator, 16);
     defer sb.deinit();
     view.prepareRenderText(&fixture.viewport);
+    try testing.expectEqual(@as(usize, 1), fixture.view_model.viewport_hint_calls);
+    try testing.expectEqual(fixture.viewport.startLineNumber, fixture.view_model.viewport_hint_start);
+    try testing.expectEqual(fixture.viewport.endLineNumber, fixture.view_model.viewport_hint_end);
+    try testing.expectEqual(fixture.viewport.centeredLineNumber, fixture.view_model.viewport_hint_centered);
     try view.renderTextLines(&fixture.viewport, &sb);
     // A render stage may emit a view event after upstream has released the
     // current frame's scheduling token (for example a deferred horizontal

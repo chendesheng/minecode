@@ -88,6 +88,8 @@ test "view model: selections, focus and viewport" {
 
     instance.setViewport(2, 3, 2, Viewport.init(0, 0, 80, 40));
     try testing.expectEqual(@as(usize, 2), instance.viewportStartLine());
+    instance.interface().setViewport(1, 2, 1);
+    try testing.expectEqual(@as(usize, 1), instance.viewportStartLine());
     try testing.expectEqual(@as(f64, 19), instance.lineHeight());
 }
 

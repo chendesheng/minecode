@@ -225,6 +225,10 @@ pub const TerminalViewHost = struct {
     /// Start line of the viewport currently being painted, used to look up
     /// per-view-line word-wrap indicator data.
     current_viewport_start: usize = 1,
+    /// Last viewport hint supplied through `IViewModel.setViewport`.
+    viewport_hint_start: usize = 1,
+    viewport_hint_end: usize = 0,
+    viewport_hint_centered: usize = 0,
     wrap_indicator_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 },
     folding_decorations: FoldingDecorationProvider = .{},
     /// Geometry snapshot for `ComputedEditorOptions.compute`. Upstream
@@ -1346,6 +1350,7 @@ pub const TerminalViewHost = struct {
             .remove_view_event_handler = removeViewEventHandler,
             .get_selections = getSelections,
             .set_focus = setViewFocus,
+            .set_viewport = setViewportHint,
             .getLineMinColumn = getLineMinColumn,
             .getLineMaxColumn = getLineMaxColumn,
             .getLineCount = getLineCount,
@@ -1434,6 +1439,13 @@ pub const TerminalViewHost = struct {
 
     fn setViewFocus(context: *anyopaque, focused: bool) void {
         host(context).editor.setViewFocus(focused);
+    }
+
+    fn setViewportHint(context: *anyopaque, start_line: usize, end_line: usize, centered_line: usize) void {
+        const self = host(context);
+        self.viewport_hint_start = start_line;
+        self.viewport_hint_end = end_line;
+        self.viewport_hint_centered = centered_line;
     }
 
     fn getSelections(context: *anyopaque) []const Selection {

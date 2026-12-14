@@ -25,6 +25,8 @@ pub const ViewportData = struct {
     startLineNumber: usize,
     /// The line number at which to end rendering (inclusive).
     endLineNumber: usize,
+    /// The centered line handed to the view model viewport hint.
+    centeredLineNumber: usize = 0,
     /// `relativeVerticalOffset[i]` is the `top` position for the line at
     /// `i + startLineNumber`.
     relativeVerticalOffset: []const f64,
@@ -50,6 +52,7 @@ pub const ViewportData = struct {
             .selections = selections,
             .startLineNumber = partialData.startLineNumber,
             .endLineNumber = partialData.endLineNumber,
+            .centeredLineNumber = partialData.centeredLineNumber,
             .relativeVerticalOffset = partialData.relativeVerticalOffset,
             .bigNumbersDelta = @trunc(partialData.bigNumbersDelta),
             .lineHeight = @trunc(partialData.lineHeight),

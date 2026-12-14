@@ -356,6 +356,7 @@ pub const ViewModel = struct {
             .remove_view_event_handler = removeViewEventHandlerFn,
             .get_selections = getSelectionsFn,
             .set_focus = setFocusFn,
+            .set_viewport = setViewportInterface,
             .getLineMinColumn = getLineMinColumnFn,
             .getLineMaxColumn = getLineMaxColumnFn,
             .getLineCount = getLineCountFn,
@@ -506,6 +507,11 @@ pub const ViewModel = struct {
     fn setFocusFn(context: *anyopaque, focused: bool) void {
         const self: *ViewModel = @ptrCast(@alignCast(context));
         self.setFocus(focused);
+    }
+
+    fn setViewportInterface(context: *anyopaque, start_line: usize, end_line: usize, centered_line: usize) void {
+        const self: *ViewModel = @ptrCast(@alignCast(context));
+        self.setViewport(start_line, end_line, centered_line, self.viewport);
     }
 
     fn getLineMinColumnFn(context: *anyopaque, line_number: usize) usize {

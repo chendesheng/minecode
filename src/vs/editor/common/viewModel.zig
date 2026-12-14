@@ -272,6 +272,10 @@ pub const IViewModel = struct {
     /// Upstream `IViewModel.setFocus`. Optional because the terminal host's
     /// projection may not own a separate view model.
     set_focus: ?*const fn (context: *anyopaque, focused: bool) void = null,
+    /// Upstream `IViewModel.setViewport`. The view supplies the current
+    /// visible-line hint before the view parts render so the model can keep
+    /// its viewport-start anchor across changes.
+    set_viewport: ?*const fn (context: *anyopaque, startLineNumber: usize, endLineNumber: usize, centeredLineNumber: usize) void = null,
     getLineMinColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     getLineMaxColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     /// Upstream `IViewModel.getLineCount`.
@@ -316,6 +320,10 @@ pub const IViewModel = struct {
 
     pub fn setFocus(self: IViewModel, focused: bool) void {
         if (self.set_focus) |set_focus| set_focus(self.context, focused);
+    }
+
+    pub fn setViewport(self: IViewModel, start_line_number: usize, end_line_number: usize, centered_line_number: usize) void {
+        if (self.set_viewport) |set_viewport| set_viewport(self.context, start_line_number, end_line_number, centered_line_number);
     }
 
     pub fn lineMinColumn(self: IViewModel, line_number: usize) usize {

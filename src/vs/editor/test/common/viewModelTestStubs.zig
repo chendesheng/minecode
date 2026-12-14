@@ -138,6 +138,10 @@ pub const TestViewModel = struct {
     wrapped_lines: []const bool = &.{},
     view_line_data: ?view_model.ViewLineRenderingData = null,
     viewport_data_calls: usize = 0,
+    viewport_hint_start: usize = 0,
+    viewport_hint_end: usize = 0,
+    viewport_hint_centered: usize = 0,
+    viewport_hint_calls: usize = 0,
     added_handlers: usize = 0,
     removed_handlers: usize = 0,
     handlers: [64]*ViewEventHandler = undefined,
@@ -170,11 +174,20 @@ pub const TestViewModel = struct {
             .getBracketGuidesInRangeByLine = getBracketGuidesInRangeByLine,
             .add_view_event_handler = addViewEventHandler,
             .remove_view_event_handler = removeViewEventHandler,
+            .set_viewport = setViewport,
         };
     }
 
     fn getIndentSize(_: *anyopaque) usize {
         return 4;
+    }
+
+    fn setViewport(context: *anyopaque, start_line: usize, end_line: usize, centered_line: usize) void {
+        const model: *TestViewModel = @ptrCast(@alignCast(context));
+        model.viewport_hint_start = start_line;
+        model.viewport_hint_end = end_line;
+        model.viewport_hint_centered = centered_line;
+        model.viewport_hint_calls += 1;
     }
 
     fn getActiveIndentGuide(_: *anyopaque, line_number: usize, _: usize, _: usize) anyerror!text_model_guides.IActiveIndentGuideInfo {
