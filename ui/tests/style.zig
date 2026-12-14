@@ -113,8 +113,8 @@ test "compact layout and style payloads" {
     try std.testing.expectEqual(@as(usize, 20), @sizeOf(ui.box.LineEllipsis));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(ui.style.CompactPaint));
     try std.testing.expect(@sizeOf(ui.style.StoredStyle) <= 144);
-    try std.testing.expect(@sizeOf(Style) <= 364);
-    try std.testing.expect(@sizeOf(ComputedStyle) <= 156);
+    try std.testing.expect(@sizeOf(Style) <= 368);
+    try std.testing.expect(@sizeOf(ComputedStyle) <= 160);
     try std.testing.expectEqual(@as(usize, 56), @sizeOf(ui.LayoutBox));
     try std.testing.expect(@sizeOf(ui.box.TextLayoutBox) <= 104);
     try std.testing.expect(@sizeOf(ui.box.ElementLayoutBox) <= 280);
@@ -166,6 +166,7 @@ test "StoredStyle round-trips all Style fields losslessly" {
         .dim = true,
         .reverse = false,
         .pointer = .pointer,
+        .pointer_events = .none,
         .user_select = .text,
         .z_index = 42,
         .translate_x = -3.5,

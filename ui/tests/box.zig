@@ -458,7 +458,7 @@ fn refRectContains(rect: style_mod.Rect, x: ui.LayoutUnit, y: ui.LayoutUnit) boo
 fn refHitTestBox(tree: *const BoxTree, current: *const ui.LayoutBox, x: ui.LayoutUnit, y: ui.LayoutUnit, clip: style_mod.Rect) ?*const ui.LayoutBox {
     switch (current.kind()) {
         .text => {
-            if (current.owner == null) return null;
+            if (current.owner == null or !current.bits.text_pointer_events) return null;
             if (!refRectContains(clip, x, y)) return null;
             if (current.bits.has_text_layout) {
                 for (current.asTextConst().text_fragments) |fragment| {
@@ -492,7 +492,7 @@ fn refHitTestBox(tree: *const BoxTree, current: *const ui.LayoutBox, x: ui.Layou
                 }
             }
             if (current.owner) |owner| {
-                if (current.kind() == .element and owner.pointerEvents()) {
+                if (current.kind() == .element and elem.style.pointer_events != .none and owner.pointerEvents()) {
                     if (elem.inline_fragments.len > 0) {
                         for (elem.inline_fragments) |fragment| {
                             if (refRectContains(.{ .x = fragment.x, .y = fragment.y, .w = fragment.w, .h = fragment.h }, x, y)) return current;
@@ -724,6 +724,37 @@ test "BoxTree: hit test parity across overflow, z-index, pointer-events, inline 
     // Out of bounds returns null.
     try std.testing.expectEqual(@as(?*dom.Node, null), try window.elementFromPoint(30, 0));
     try std.testing.expectEqual(@as(?style_mod.Pointer, null), try window.pointerAt(0, 30));
+}
+
+test "BoxTree: pointer-events passes through nested drag labels and allows opt-in descendants" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 16, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const back = try root.appendChild(try doc.createElement(.div));
+    try back.setStyle(.{ .width = .{ .cells = 12 }, .height = .{ .cells = 2 }, .pointer = .text });
+    const overlay = try root.appendChild(try doc.createElement(.div));
+    try overlay.setStyle(.{
+        .position = .absolute,
+        .top = .{ .cells = 0 },
+        .left = .{ .cells = 0 },
+        .width = .{ .cells = 12 },
+        .height = .{ .cells = 2 },
+        .pointer_events = .none,
+        .pointer = .move,
+    });
+    const label = try overlay.appendChild(try doc.createElement(.span));
+    _ = try label.appendText("drag");
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(back, (try window.elementFromPoint(1, 0)).?);
+    try std.testing.expectEqual(style_mod.Pointer.text, (try window.pointerAt(1, 0)).?);
+    try label.setStyle(.{ .pointer_events = .auto });
+    try expectWindowHitParity(&window);
+    try std.testing.expectEqual(label, (try window.elementFromPoint(1, 0)).?);
+    try std.testing.expectEqual(back, (try window.elementFromPoint(9, 1)).?);
+    try label.setStyle(.{});
+    try std.testing.expectEqual(back, (try window.elementFromPoint(1, 0)).?);
 }
 
 test "BoxTree: hit test invalidates after setPointerEvents, incremental subtree edits, resize and clear" {

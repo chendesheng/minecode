@@ -133,7 +133,8 @@ pub const BoxBits = packed struct(u32) {
     /// out-of-flow (`position: absolute` or `.fixed`). Lets `layoutOutOfFlow`
     /// skip static subtrees in O(1).
     has_out_of_flow_descendant: bool = false,
-    _pad: u4 = 0,
+    text_pointer_events: bool = true,
+    _pad: u3 = 0,
 };
 
 /// Common 56-byte header embedded as `base` in `ElementLayoutBox` and `TextLayoutBox`.
@@ -1276,7 +1277,7 @@ const HitCache = struct {
     ) void {
         switch (current.kind()) {
             .text => {
-                if (current.owner == null) return;
+                if (current.owner == null or !current.bits.text_pointer_events) return;
                 if (clip.intersectRect(current.rect).isEmpty()) return;
                 if (current.bits.has_text_layout) {
                     for (current.asTextConst().text_fragments) |fragment| {
@@ -1301,7 +1302,7 @@ const HitCache = struct {
                 }
 
                 if (current.owner) |owner| {
-                    if (current.kind() == .element and owner.pointerEvents()) {
+                    if (current.kind() == .element and elem.style.pointer_events != .none and owner.pointerEvents()) {
                         if (elem.inline_fragments.len > 0) {
                             for (elem.inline_fragments) |fragment| {
                                 fillRect(cells, cols, clip, .{
@@ -1356,7 +1357,7 @@ inline fn cellRectContains(rect: style_mod.Rect, cell_x: i32, cell_y: i32) bool 
 fn hitTestBoxAt(tree: *const BoxTree, current: *const LayoutBox, cell_x: i32, cell_y: i32, clip: CellClip) ?*const LayoutBox {
     switch (current.kind()) {
         .text => {
-            if (current.owner == null) return null;
+            if (current.owner == null or !current.bits.text_pointer_events) return null;
             if (!cellRectContains(current.rect, cell_x, cell_y)) return null;
             if (current.bits.has_text_layout) {
                 for (current.asTextConst().text_fragments) |fragment| {
@@ -1408,7 +1409,7 @@ fn hitTestBoxAt(tree: *const BoxTree, current: *const LayoutBox, cell_x: i32, ce
             }
 
             if (current.owner) |owner| {
-                if (current.kind() == .element and owner.pointerEvents()) {
+                if (current.kind() == .element and elem.style.pointer_events != .none and owner.pointerEvents()) {
                     if (elem.inline_fragments.len > 0) {
                         for (elem.inline_fragments) |fragment| {
                             if (cellRectContains(.{
@@ -1704,6 +1705,7 @@ fn createTextBox(
             .bits = .{
                 .kind = .text,
                 .pointer = inherited.pointer,
+                .text_pointer_events = inherited.pointer_events != .none,
                 .white_space = resolved.white_space,
                 .word_break = resolved.word_break,
                 .overflow_wrap = resolved.overflow_wrap,
@@ -1934,6 +1936,7 @@ fn appendAltTextBox(
             .bits = .{
                 .kind = .text,
                 .pointer = inherited.pointer,
+                .text_pointer_events = inherited.pointer_events != .none,
                 .white_space = resolved.white_space,
                 .word_break = resolved.word_break,
                 .overflow_wrap = resolved.overflow_wrap,

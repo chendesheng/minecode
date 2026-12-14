@@ -750,7 +750,19 @@ fn invokeUiListener(listener: Listener, event: *UiEvent) void {
 /// focus controller, a scope without a next stop yields to its outer owner
 /// before wrapping. TermDOM likewise lets focus leave a completed sequence.
 pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node) bool {
-    event.target = activeElement(document);
+    return dispatchKeyAt(document, activeElement(document), event, scope, true);
+}
+
+/// EventTarget.dispatchEvent uses the receiver as the target. A synthetic
+/// key follows the same path without running the native keyboard defaults
+/// (such as moving focus on Tab or copying a selection).
+pub fn dispatchSyntheticKey(target: *dom.Node, event: *KeyEvent) bool {
+    _ = dispatchKeyAt(target.ownerDocument(), target, event, null, false);
+    return !event.default_prevented;
+}
+
+fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent, scope: ?*dom.Node, native: bool) bool {
+    event.target = receiver;
     event.current_target = null;
     event.phase = .target;
     event.default_prevented = false;
@@ -773,7 +785,7 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
         if (!isWithinScope(target, root)) return false;
     }
     if (document.selection_clipboard orelse document.copy_support.clipboard) |clipboard| {
-        if (document.text_selection.handleKey(document, event, clipboard)) return true;
+        if (native and document.text_selection.handleKey(document, event, clipboard)) return true;
     }
     if (document.active_capture_listeners != 0) {
         dispatchCapture(target, event, lifetime);
@@ -783,7 +795,7 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
     if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) dispatchBubble(target, event, lifetime);
     if (!lifetime.isCurrent()) return false;
-    const default_handled = if (!event.default_prevented) runDefaultAction(document, event, scope) else false;
+    const default_handled = if (native and !event.default_prevented) runDefaultAction(document, event, scope) else false;
     return event.default_prevented or event.propagation_stopped or default_handled;
 }
 

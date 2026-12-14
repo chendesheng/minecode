@@ -91,6 +91,10 @@ pub const EdgeDecl = struct {
 /// Rounded is the terminal representation of a single stroke with rounded corners.
 pub const BorderStyle = enum { none, single, rounded };
 
+/// Inherited CSS pointer-events for HTML boxes. SVG shape tests are
+/// outside the terminal renderer.
+pub const PointerEvents = enum { auto, none };
+
 /// The mouse pointer shape requested by an element, matching the CSS `cursor`
 /// names that kitty's OSC 22 protocol standardizes. `Style.pointer` is
 /// inherited: `null` keeps the parent's computed shape, `.default` overrides
@@ -680,8 +684,9 @@ pub const StoredStyle = struct {
         align_content: u3 = 0,
         underline_style: u3 = 0,
         pointer: u5 = 0,
+        pointer_events: u2 = 0,
         user_select: u2 = 0,
-        _pad: u16 = 0,
+        _pad: u14 = 0,
     };
 
     // Dimension payloads: [top, right, bottom, left, width, height, min_width, max_width, flex_basis]
@@ -839,6 +844,7 @@ pub const StoredStyle = struct {
             .align_content = encodeOptEnum(u3, style.align_content),
             .underline_style = encodeOptEnum(u3, style.underline_style),
             .pointer = encodeOptEnum(u5, style.pointer),
+            .pointer_events = encodeOptEnum(u2, style.pointer_events),
             .user_select = encodeOptEnum(u2, style.user_select),
         };
         return s;
@@ -908,6 +914,7 @@ pub const StoredStyle = struct {
             .dim = decodeOptBool(self.tags.dim),
             .reverse = decodeOptBool(self.tags.reverse),
             .pointer = decodeOptEnum(Pointer, self.enums.pointer),
+            .pointer_events = decodeOptEnum(PointerEvents, self.enums.pointer_events),
             .user_select = decodeOptEnum(UserSelect, self.enums.user_select),
             .z_index = if (self.tags.has_z_index) self.z_index else null,
             .translate_x = if (self.tags.has_translate_x) self.translate_x else null,
@@ -1006,6 +1013,7 @@ pub const StoredStyle = struct {
         }
         if (mask.other) {
             if (decodeOptEnum(Pointer, self.enums.pointer)) |v| result.pointer = v;
+            if (decodeOptEnum(PointerEvents, self.enums.pointer_events)) |v| result.pointer_events = v;
             if (decodeOptEnum(UserSelect, self.enums.user_select)) |v| result.user_select = v;
             if (self.tags.has_z_index) result.z_index = self.z_index;
             if (self.tags.has_translate_x) result.translate_x = LayoutUnit.fromFloat(self.translate_x);
@@ -1071,6 +1079,7 @@ pub const Style = struct {
     dim: ?bool = null,
     reverse: ?bool = null,
     pointer: ?Pointer = null,
+    pointer_events: ?PointerEvents = null,
     user_select: ?UserSelect = null,
 
     z_index: ?i32 = null,
@@ -1200,6 +1209,7 @@ pub const Style = struct {
         }
         if (mask.other) {
             if (self.pointer) |v| result.pointer = v;
+            if (self.pointer_events) |v| result.pointer_events = v;
             if (self.user_select) |v| result.user_select = v;
             if (self.z_index) |v| result.z_index = v;
             if (self.translate_x) |v| result.translate_x = LayoutUnit.fromFloat(v);
@@ -1215,7 +1225,7 @@ pub const Style = struct {
         if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap" })) return .text_flow;
         if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
         if (comptime inList(name, &.{ "color", "background", "background_pattern", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
-        if (comptime inList(name, &.{ "pointer", "user_select", "z_index", "translate_x", "translate_y" })) return .other;
+        if (comptime inList(name, &.{ "pointer", "pointer_events", "user_select", "z_index", "translate_x", "translate_y" })) return .other;
         @compileError("unmapped Style field: " ++ name);
     }
 
@@ -1274,6 +1284,7 @@ pub const ComputedStyle = struct {
     paint_flags: PaintFlags = .{},
 
     pointer: Pointer = .default,
+    pointer_events: PointerEvents = .auto,
     /// Terminal default: selection is opt-in. Unset descendants follow
     /// the parent used value; explicit none opts a subtree out.
     user_select: UserSelect = .none,
@@ -1333,6 +1344,7 @@ pub const ComputedStyle = struct {
         result.word_break = parent.word_break;
         result.overflow_wrap = parent.overflow_wrap;
         result.pointer = parent.pointer;
+        result.pointer_events = parent.pointer_events;
         result.user_select = parent.user_select;
         return result;
     }

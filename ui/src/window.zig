@@ -339,6 +339,15 @@ pub const Window = struct {
     /// Returns whether hover changed, so a host can repaint after idle motion.
     pub fn dispatchMouseAt(self: *Window, event: *dom.MouseEvent) !bool {
         const moving = event.kind == .move;
+        // Pointer capture overrides event targeting, never elementFromPoint.
+        // The captured node may be detached by the listener during dispatch.
+        if (moving or event.kind == .up) if (self.doc.pointer_capture) |captured| {
+            self.setPressedControl(null);
+            const changed = moving and self.doc.hoverTarget() != captured;
+            self.doc.dispatchMouse(captured, event);
+            if (event.kind == .up) self.doc.pointer_capture = null;
+            return changed;
+        };
         const changed = moving and try self.updateHoverAt(event.x, event.y);
         const target = (if (moving) self.doc.hoverTarget() else try self.elementFromPoint(event.x, event.y)) orelse {
             self.setPressedControl(null);

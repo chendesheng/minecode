@@ -67,6 +67,32 @@ test "event: key dispatch runs capture, target and bubble" {
     try std.testing.expectEqual(@as(usize, 1), target_log.count);
 }
 
+test "event: synthetic key targets its receiver and leaves focus and Tab defaults alone" {
+    var doc = try dom.Document.init(std.testing.allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const first = try root.appendChild(try doc.createElement(.button));
+    const second = try root.appendChild(try doc.createElement(.button));
+    first.setFocusable(true);
+    second.setFocusable(true);
+    try std.testing.expect(first.focus());
+    var log = TestLog{};
+    try root.addEventListener(.{ .context = &log, .key_down = TestLog.onKey });
+    var key = KeyEvent{ .key = .tab };
+    try std.testing.expect(second.dispatchEvent(&key));
+    try std.testing.expectEqual(second, key.target.?);
+    try std.testing.expectEqual(Phase.bubble, log.phases[0]);
+    try std.testing.expectEqual(first, doc.focusedElement().?);
+    try root.addEventListener(.{ .key_down = struct {
+        fn cancel(_: ?*anyopaque, e: *KeyEvent) void {
+            e.preventDefault();
+        }
+    }.cancel });
+    try std.testing.expect(!second.dispatchEvent(&key));
+    try std.testing.expectEqual(first, doc.focusedElement().?);
+}
+
 test "event: dispatchEvent forwards a decoded event and resets flags" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 5 });
@@ -1460,11 +1486,11 @@ test "event: Tab focus traversal matches naive reference oracle across mixed tab
     trailing_zero.setFocusable(true);
 
     const all_nodes = [_]?*dom.Node{
-        null,       root,           a_zero,       a_pos2,         a_neg,
-        plain,      scope,          s_zero1,      vis_hidden,     vis_invis,
-        vis_override, none_child,   none_cls_child, first_summary, second_summary,
-        closed_body, open_summary,  open_body,    s_pos1,         s_pos200,
-        s_zero2,    trailing_pos2,  trailing_zero,
+        null,         root,          a_zero,         a_pos2,        a_neg,
+        plain,        scope,         s_zero1,        vis_hidden,    vis_invis,
+        vis_override, none_child,    none_cls_child, first_summary, second_summary,
+        closed_body,  open_summary,  open_body,      s_pos1,        s_pos200,
+        s_zero2,      trailing_pos2, trailing_zero,
     };
 
     const directions = [_]ui.FocusDirection{ .forward, .backward };
@@ -1608,4 +1634,30 @@ test "event: capture dynamically adding descendant listener, removing last liste
     try root.addEventListener(.{ .context = &hider, .capture = true, .focus_out = Hider.onFocusOut });
     try std.testing.expect(!doc.focus(next_target));
     try std.testing.expect(doc.focusedElement() == null);
+}
+
+test "mouse capture targets an element across viewport boundaries and releases on up or removal" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 30, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const child = try root.appendChild(try doc.createElement(.div));
+    _ = child.retain();
+    defer child.release();
+    try child.setPointerCapture();
+    try std.testing.expect(child.hasPointerCapture());
+    root.releasePointerCapture();
+    var move: MouseEvent = .{ .kind = .move, .x = 200, .y = 30 };
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expect(move.target == child);
+    try std.testing.expect(try window.elementFromPoint(move.x, move.y) == null);
+    var up: MouseEvent = .{ .kind = .up, .button = .left, .x = 200, .y = 30 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expect(up.target == child);
+    try std.testing.expect(!child.hasPointerCapture());
+    try child.setPointerCapture();
+    child.remove();
+    try std.testing.expect(!child.hasPointerCapture());
+    try std.testing.expectError(error.InvalidState, child.setPointerCapture());
 }

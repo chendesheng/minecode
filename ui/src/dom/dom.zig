@@ -390,6 +390,9 @@ pub const Document = struct {
     /// The element last hit by pointer motion. `Node.isHovered` derives the
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,
+    /// Target override for the terminal's one implicit mouse pointer.
+    /// Like active_element this is cleared before the target is detached.
+    pointer_capture: ?*Node = null,
     text_selection: @import("selection.zig").Controller = .{},
     copy_support: *const @import("selection.zig").CopySupport = &.{},
     selection_clipboard: ?@import("selection.zig").Clipboard = null,
@@ -585,6 +588,7 @@ pub const Document = struct {
         self.active_element = null;
         self.text_cursor = null;
         self.hover_target = null;
+        self.pointer_capture = null;
         self.text_selection = .{};
         self.selected_text_rows = 0;
         self.active_capture_listeners = 0;
@@ -679,6 +683,9 @@ pub const Document = struct {
     /// Clears hover after the root changed, when the target is no longer
     /// connected to the new tree.
     fn clearDetachedHover(self: *Document) void {
+        if (self.pointer_capture) |target| {
+            if (self.root == null or !isAncestorOf(self.root.?, target)) self.pointer_capture = null;
+        }
         if (self.text_selection.scope) |scope| {
             if (self.root == null or !isAncestorOf(self.root.?, scope)) self.text_selection.clear();
         }
@@ -1178,6 +1185,7 @@ pub const Node = struct {
             if (doc.text_selection.scope == current) doc.text_selection = .{};
             if (doc.focus_start == current) doc.focus_start = null;
             if (doc.active_element == current) doc.active_element = null;
+            if (doc.pointer_capture == current) doc.pointer_capture = null;
             doc.clearTextCursor(current);
             current.destroyToPool(doc);
         }
@@ -1253,6 +1261,28 @@ pub const Node = struct {
         if (!self.bits.has_listeners and !self.bits.has_rare) return &.{};
         const rare = self.rareData() orelse return &.{};
         return rare.listeners.items;
+    }
+
+    /// Element.setPointerCapture for the terminal's single mouse stream.
+    /// Called by a press listener. There are no touch IDs or pointer lock.
+    pub fn setPointerCapture(self: *Node) !void {
+        const doc = self.ownerDocument();
+        const root = doc.root orelse return error.InvalidState;
+        if (!self.isElement() or !isAncestorOf(root, self)) return error.InvalidState;
+        doc.pointer_capture = self;
+    }
+
+    pub fn hasPointerCapture(self: *const Node) bool {
+        return self.ownerDocument().pointer_capture == self;
+    }
+
+    pub fn releasePointerCapture(self: *Node) void {
+        if (self.hasPointerCapture()) self.ownerDocument().pointer_capture = null;
+    }
+
+    /// Dispatch a synthetic key at this node, returning false when canceled.
+    pub fn dispatchEvent(self: *Node, key_event: *KeyEvent) bool {
+        return event.dispatchSyntheticKey(self, key_event);
     }
 
     /// Registers a listener. Adding is O(1) amortized; dispatch walks the list
@@ -2332,6 +2362,9 @@ pub const Node = struct {
         if (clear_focus) {
             event.clearFocusWithin(doc, child);
             doc.text_selection.detach(child);
+            if (doc.pointer_capture) |target| {
+                if (isAncestorOf(child, target)) doc.pointer_capture = null;
+            }
         }
         // Hover follows the pointer when a node leaves its parent.
         doc.clearHoverWithin(child);
