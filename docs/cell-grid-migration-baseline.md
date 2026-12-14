@@ -104,17 +104,21 @@ cross-platform CI were not run in this pass.
 `zig build` and `zig build check` passed. `zig build check-tests` and
 `zig build check-workbench` passed; the boundary check reported no
 production or test framebuffer access in `src/vs/` or `src/extensions/`.
-`zig build test --summary all` completed 160/160 steps; the final uncached
-workbench/TUI invocation reported 4,987 passed and 103 skipped tests (5,090
-total), with the previously executed layer binaries also green. Focused runs passed:
+The follow-up retention audit moved the view bodies and row lists to retained
+DOM reconciliation (`RowHost`/`ScrollView` now reflow geometry in place), so
+repaint and resize no longer dispose visible row templates. The test count
+grew with the added identity, disposal and hit-testing regressions.
+`zig build test --summary all` completed 160/160 steps with 10,471 passed and
+139 skipped tests (10,610 total). Focused runs passed:
 `test-terminal` 1,035/1,037 (2 skipped), `test-view` 912/912, and
 `test-extension-host` 42/44 (2 skipped). Layer reruns during integration
-reported `ui-test` 578/579 (1 skipped), `test-base` 542/555 (13 skipped),
-`test-editor-core` 500/507 (7 skipped), `test-editor` 2,226/2,236 (10 skipped),
-`test-workbench` 2,689/2,697 (8 skipped), and `test-tui` 2,298/2,393
+reported `ui-test` 586/587 (1 skipped), `test-base` 542/555 (13 skipped),
+`test-editor-core` 500/507 (7 skipped), `test-editor` 2,230/2,240 (10 skipped),
+`test-workbench` 2,694/2,702 (8 skipped), and `test-tui` 2,300/2,395
 (95 skipped). The existing golden frame hashes were unchanged; the additional
-coverage is in the list/tree template, drag snapshot, pane-ownership and
-compressed test-result regressions.
+coverage is in the list/tree template, drag snapshot, pane-ownership,
+compressed test-result, diff-chrome reconciliation and resize-retention
+regressions.
 
 `zig build bench-tree --summary all` again completed 5/5 tests (22/22 steps).
 The model-only rows kept the same allocation and byte counts. Two post-change
