@@ -99,6 +99,170 @@ fn measuredElement(
     try content.setStyle(style);
 }
 
+const AnchorItem = struct {
+    id: usize,
+    height: f64,
+};
+
+fn anchorGetHeight20(_: *anyopaque, _: list.Element) f64 {
+    return 20;
+}
+
+fn anchorGetHeight200(_: *anyopaque, _: list.Element) f64 {
+    return 200;
+}
+
+fn anchorTemplateId(_: *anyopaque, _: list.Element) usize {
+    return 0;
+}
+
+fn anchorElementHeight(_: *anyopaque, element: list.Element) ?f64 {
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    return item.height;
+}
+
+fn anchorConstant20(_: *anyopaque, _: list.Element) ?f64 {
+    return 20;
+}
+
+const AnchorTemplate = struct {
+    text: *ui.Node,
+    element_id: ?usize = null,
+};
+
+const AnchorRenderContext = struct {
+    allocator: std.mem.Allocator,
+    rendered: std.array_list.Managed(usize),
+    disposed: std.array_list.Managed(usize),
+
+    fn init(allocator: std.mem.Allocator) AnchorRenderContext {
+        return .{
+            .allocator = allocator,
+            .rendered = std.array_list.Managed(usize).init(allocator),
+            .disposed = std.array_list.Managed(usize).init(allocator),
+        };
+    }
+
+    fn deinit(self: *AnchorRenderContext) void {
+        self.rendered.deinit();
+        self.disposed.deinit();
+    }
+
+    fn renderer(self: *AnchorRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = anchorTemplate,
+            .render_element = anchorRenderElement,
+            .dispose_element = anchorDisposeElement,
+            .dispose_template = anchorDisposeTemplate,
+        };
+    }
+};
+
+fn anchorTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *AnchorRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(AnchorTemplate);
+    errdefer self.allocator.destroy(template);
+    const text = try container.ownerDocument().createText("");
+    _ = try container.appendChild(text);
+    template.* = .{ .text = text };
+    return @ptrCast(template);
+}
+
+fn anchorRenderElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *AnchorRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    const anchor: *AnchorTemplate = @ptrCast(@alignCast(template));
+    var buffer: [32]u8 = undefined;
+    const text = try std.fmt.bufPrint(&buffer, "{d}", .{item.id});
+    try anchor.text.setTextContent(text);
+    // The terminal row host re-renders every visible placement; log the first
+    // element binding per row template so snapshots count newly materialized
+    // rows like upstream's renderer calls.
+    if (anchor.element_id == null) {
+        anchor.element_id = item.id;
+        try self.rendered.append(item.id);
+    }
+}
+
+fn anchorDisposeElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    _: *anyopaque,
+) void {
+    const self: *AnchorRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    self.disposed.append(item.id) catch {};
+}
+
+fn anchorDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *AnchorRenderContext = @ptrCast(@alignCast(context));
+    const anchor: *AnchorTemplate = @ptrCast(@alignCast(template));
+    self.allocator.destroy(anchor);
+}
+
+const AnchorSpliceContext = struct {
+    view: *ListView,
+    index: usize,
+    delete_count: usize,
+    elements: []const list.Element,
+};
+
+fn anchorSpliceCallback(context: *anyopaque) anyerror!void {
+    const splice: *AnchorSpliceContext = @ptrCast(@alignCast(context));
+    try splice.view.splice(splice.index, splice.delete_count, splice.elements);
+}
+
+const AnchorUpdateContext = struct {
+    view: *ListView,
+    index: usize,
+    size: ?f64,
+    anchor_index: ?usize = null,
+};
+
+fn anchorUpdateCallback(context: *anyopaque) anyerror!void {
+    const update: *AnchorUpdateContext = @ptrCast(@alignCast(context));
+    try update.view.updateElementHeight(update.index, update.size, update.anchor_index);
+}
+
+fn anchorFailureCallback(_: *anyopaque) anyerror!void {
+    return error.AnchorFailure;
+}
+
+fn expectAnchorSnapshot(
+    context: *AnchorRenderContext,
+    view: *ListView,
+    expected_rendered: []const usize,
+    expected_disposed: []const usize,
+    expected_rows: []const usize,
+    expected_scroll_top: f64,
+) !void {
+    std.mem.sort(usize, context.rendered.items, {}, std.sort.asc(usize));
+    std.mem.sort(usize, context.disposed.items, {}, std.sort.asc(usize));
+    try testing.expectEqualSlices(usize, expected_rendered, context.rendered.items);
+    try testing.expectEqualSlices(usize, expected_disposed, context.disposed.items);
+    try testing.expectEqual(expected_scroll_top, view.scroll_top);
+
+    var rows: std.array_list.Managed(usize) = .init(testing.allocator);
+    defer rows.deinit();
+    for (view.dom_host.?.rows.items) |row| {
+        const item: *const AnchorItem = @ptrCast(@alignCast(row.element));
+        try rows.append(item.id);
+    }
+    std.mem.sort(usize, rows.items, {}, std.sort.asc(usize));
+    try testing.expectEqualSlices(usize, expected_rows, rows.items);
+
+    context.rendered.clearRetainingCapacity();
+    context.disposed.clearRetainingCapacity();
+}
+
 fn makeView(allocator: std.mem.Allocator) ListView {
     return ListView.init(allocator, .{
         .context = @ptrCast(&renderer_context),
@@ -524,6 +688,174 @@ test "ListView: rerender without dynamic heights is a no-op" {
     try view.rerender();
     try testing.expectEqual(@as(f64, 20), view.elementHeight(0));
     try testing.expectEqual(@as(f64, 40), view.range_map.size());
+}
+
+test "ListView: keeps the last row rendered while measuring taller preceding rows with a bottom anchor" {
+    const allocator = testing.allocator;
+    for ([_]f64{ 1500, 2999, 3000, 3001 }) |preceding_height| {
+        var render_context = AnchorRenderContext.init(allocator);
+        defer render_context.deinit();
+        var view = ListView.init(allocator, .{
+            .context = @ptrCast(&renderer_context),
+            .get_height = anchorGetHeight20,
+            .get_template_id = anchorTemplateId,
+            .has_dynamic_height = alwaysDynamicHeight,
+            .get_dynamic_height = anchorElementHeight,
+        });
+        view.support_dynamic_heights = true;
+        view.setDomRenderer(render_context.renderer());
+
+        var elements = [_]AnchorItem{
+            .{ .id = 1, .height = 1000 },
+            .{ .id = 2, .height = 2000 },
+        };
+        var refs: [elements.len]list.Element = undefined;
+        for (&elements, 0..) |*item, i| refs[i] = @ptrCast(item);
+
+        var fixture: WindowFixture = undefined;
+        try fixture.init(allocator, 20, 100);
+        defer fixture.deinit();
+        defer view.deinit();
+        try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+        var splice = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 0, .elements = &refs };
+        try view.withScrollAnchorAtBottom(&splice, anchorSpliceCallback);
+        try testing.expectEqual(@as(f64, 2900), view.scroll_top);
+        try testing.expectEqual(@as(f64, 3000), view.range_map.size());
+        try testing.expectEqualSlices(usize, &.{ 1, 2 }, render_context.rendered.items);
+        try expectDomRowText(&view, allocator, 1, "2");
+
+        var last_row_node: ?*ui.Node = null;
+        for (view.dom_host.?.rows.items) |row| {
+            if (row.index == 1) last_row_node = row.node;
+        }
+        try testing.expect(last_row_node != null);
+        const disposed_before = render_context.disposed.items.len;
+
+        elements[0].height = preceding_height;
+        var update = AnchorUpdateContext{ .view = &view, .index = 0, .size = preceding_height };
+        try view.withScrollAnchorAtBottom(&update, anchorUpdateCallback);
+        try testing.expectEqual(preceding_height + 1900, view.scroll_top);
+        try testing.expectEqual(preceding_height + 2000, view.range_map.size());
+        try testing.expectEqualSlices(usize, &.{ 1, 2 }, render_context.rendered.items);
+        try testing.expectEqual(disposed_before, render_context.disposed.items.len);
+        for (view.dom_host.?.rows.items) |row| {
+            if (row.index == 1) try testing.expect(row.node == last_row_node.?);
+        }
+
+        view.setScrollTop(0);
+        try testing.expectError(
+            error.AnchorFailure,
+            view.withScrollAnchorAtBottom(@ptrCast(&renderer_context), anchorFailureCallback),
+        );
+        try testing.expect(!view.scroll_anchor_at_bottom);
+        elements[0].height = 2000;
+        try view.updateElementHeight(0, 2000, null);
+        try testing.expectEqual(@as(f64, 0), view.scroll_top);
+    }
+}
+
+test "ListView: renders bottom-anchored content that replaces every row only at its final position" {
+    const allocator = testing.allocator;
+    var render_context = AnchorRenderContext.init(allocator);
+    defer render_context.deinit();
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = anchorGetHeight20,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+        .get_dynamic_height = anchorConstant20,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    var first: [50]AnchorItem = undefined;
+    for (&first, 0..) |*item, i| item.* = .{ .id = i, .height = 20 };
+    var first_refs: [first.len]list.Element = undefined;
+    for (&first, &first_refs) |*item, *ref| ref.* = @ptrCast(item);
+    var open = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 0, .elements = &first_refs };
+    try view.withScrollAnchorAtBottom(&open, anchorSpliceCallback);
+    try expectAnchorSnapshot(
+        &render_context,
+        &view,
+        &.{ 45, 46, 47, 48, 49 },
+        &.{},
+        &.{ 45, 46, 47, 48, 49 },
+        900,
+    );
+
+    var appended = [_]AnchorItem{
+        .{ .id = 50, .height = 20 },
+        .{ .id = 51, .height = 20 },
+    };
+    var appended_refs = [_]list.Element{ @ptrCast(&appended[0]), @ptrCast(&appended[1]) };
+    var append = AnchorSpliceContext{ .view = &view, .index = 50, .delete_count = 0, .elements = &appended_refs };
+    try view.withScrollAnchorAtBottom(&append, anchorSpliceCallback);
+    try expectAnchorSnapshot(
+        &render_context,
+        &view,
+        &.{ 50, 51 },
+        &.{ 45, 46 },
+        &.{ 47, 48, 49, 50, 51 },
+        940,
+    );
+
+    var replacement: [60]AnchorItem = undefined;
+    for (&replacement, 0..) |*item, i| item.* = .{ .id = 100 + i, .height = 20 };
+    var replacement_refs: [replacement.len]list.Element = undefined;
+    for (&replacement, &replacement_refs) |*item, *ref| ref.* = @ptrCast(item);
+    var replace = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 52, .elements = &replacement_refs };
+    try view.withScrollAnchorAtBottom(&replace, anchorSpliceCallback);
+    try expectAnchorSnapshot(
+        &render_context,
+        &view,
+        &.{ 155, 156, 157, 158, 159 },
+        &.{ 47, 48, 49, 50, 51 },
+        &.{ 155, 156, 157, 158, 159 },
+        1100,
+    );
+}
+
+test "ListView: renders the bottom when an anchored replacement ends at the previous scroll position" {
+    const allocator = testing.allocator;
+    var render_context = AnchorRenderContext.init(allocator);
+    defer render_context.deinit();
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = anchorGetHeight200,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+        .get_dynamic_height = anchorElementHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    var first = [_]AnchorItem{.{ .id = 1, .height = 400 }};
+    var first_refs = [_]list.Element{@ptrCast(&first[0])};
+    var open = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 0, .elements = &first_refs };
+    try view.withScrollAnchorAtBottom(&open, anchorSpliceCallback);
+    try testing.expectEqual(@as(f64, 300), view.scroll_top);
+    try expectDomRowText(&view, allocator, 0, "1");
+
+    var replacement = [_]AnchorItem{.{ .id = 2, .height = 400 }};
+    var replacement_refs = [_]list.Element{@ptrCast(&replacement[0])};
+    var replace = AnchorSpliceContext{ .view = &view, .index = 0, .delete_count = 1, .elements = &replacement_refs };
+    try view.withScrollAnchorAtBottom(&replace, anchorSpliceCallback);
+    try testing.expectEqual(@as(f64, 300), view.scroll_top);
+    try testing.expectEqual(@as(f32, -300), view.dom_host.?.scroll_view.content.style().translate_y);
+    try expectDomRowText(&view, allocator, 0, "2");
 }
 
 test "ListView: splice replaces and deletes rows" {

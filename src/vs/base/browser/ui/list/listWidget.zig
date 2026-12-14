@@ -56,6 +56,14 @@ pub const ListWidget = struct {
         try self.view.rerender();
     }
 
+    pub fn withScrollAnchorAtBottom(
+        self: *ListWidget,
+        context: *anyopaque,
+        callback: *const fn (context: *anyopaque) anyerror!void,
+    ) anyerror!void {
+        return self.view.withScrollAnchorAtBottom(context, callback);
+    }
+
     pub fn setFocus(self: *ListWidget, focused: bool) void {
         self.focused = focused;
         self.view.focused = focused;

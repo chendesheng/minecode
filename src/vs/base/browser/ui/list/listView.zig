@@ -12,8 +12,8 @@
 // `getDynamicHeight` values probe the render range, and rendered rows with
 // `hasDynamicHeight` have their row height cleared, measured through the
 // terminal box tree, and published via `setDynamicHeight`. Bulk offscreen
-// measurement rows retained across renders and bottom-anchored rerenders are
-// not part of this slice.
+// measurement rows retained across renders and hidden-list measurement are not
+// part of this slice.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -65,6 +65,9 @@ pub const ListView = struct {
     /// Mirrors upstream `supportDynamicHeights`. When enabled, rendered rows
     /// are measured and `get_dynamic_height` results update row geometry.
     support_dynamic_heights: bool = false,
+    /// Mirrors upstream `scrollAnchorAtBottom`; scoped by
+    /// `withScrollAnchorAtBottom`.
+    scroll_anchor_at_bottom: bool = false,
     /// Upstream `renderWidth`; dynamic measurements are invalidated when the
     /// list width changes.
     render_width: usize = 0,
@@ -205,6 +208,7 @@ pub const ListView = struct {
         self.items.deinit();
         self.items = next;
         self.clampScroll();
+        if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) try self.refreshDom();
     }
 
     fn entryFor(self: *const ListView, element: Element) ItemState {
@@ -312,7 +316,11 @@ pub const ListView = struct {
         }
 
         try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
-        self.setScrollTop(@max(0, self.scroll_top + height_diff));
+        if (self.scroll_anchor_at_bottom) {
+            self.scroll_top = self.bottomScrollTop(self.viewport_height);
+        } else {
+            self.setScrollTop(@max(0, self.scroll_top + height_diff));
+        }
         try self.refreshDom();
     }
 
@@ -322,6 +330,23 @@ pub const ListView = struct {
         if (!self.support_dynamic_heights) return;
         for (self.items.items) |*entry| entry.last_dynamic_height_width = null;
         try self.refreshDom();
+    }
+
+    /// Port of `ListView.withScrollAnchorAtBottom`: keeps the viewport at the
+    /// bottom while dynamic row heights are updated or measured.
+    pub fn withScrollAnchorAtBottom(
+        self: *ListView,
+        context: *anyopaque,
+        callback: *const fn (context: *anyopaque) anyerror!void,
+    ) anyerror!void {
+        const previous = self.scroll_anchor_at_bottom;
+        self.scroll_anchor_at_bottom = true;
+        defer self.scroll_anchor_at_bottom = previous;
+        try callback(context);
+    }
+
+    fn bottomScrollTop(self: *const ListView, render_height: f64) f64 {
+        return @max(0, self.range_map.size() - render_height);
     }
 
     pub fn setSelection(self: *ListView, index: ?usize) void {
@@ -450,6 +475,9 @@ pub const ListView = struct {
             return;
         }
         self.setViewportHeight(@floatFromInt(height));
+        if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) {
+            self.scroll_top = self.bottomScrollTop(self.viewport_height);
+        }
         // `rect` is in viewport coordinates for input and virtualization, while
         // the row host's root is positioned inside `parent`. Resolve the
         // parent's origin so views mounted below nested panes keep the same
@@ -515,6 +543,13 @@ pub const ListView = struct {
             var geometry_changed = false;
             if (self.support_dynamic_heights) {
                 geometry_changed = try self.probeDynamicHeights(doc);
+            }
+            if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) {
+                const bottom = self.bottomScrollTop(self.viewport_height);
+                if (bottom != self.scroll_top) {
+                    self.scroll_top = bottom;
+                    geometry_changed = true;
+                }
             }
             // A renderer can splice, scroll or collapse the viewport
             // synchronously. Like the model-change retry in ListView._rerender,
