@@ -149,6 +149,26 @@ test "Editor: setModel detaches shared cursor tracking and reattaches model upda
     try std.testing.expectEqual(@as(usize, 3), second.viewLineCount());
 }
 
+test "CodeEditorWidget: suggest can initialize while a pooled editor has no model" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createDetached(a, std.testing.io, 80, 20, .{});
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const Suggest = @import("../../../contrib/suggest/browser/suggestController.zig").SuggestController;
+    editor.onBeforeInteractionEvent();
+    const suggest = editor.getInstantiatedContribution(Suggest) orelse return error.MissingSuggestController;
+    try std.testing.expectEqual(Selection.init(1, 1, 1, 1), suggest.model.current_selection);
+    try std.testing.expect(!suggest.isOpen());
+    const document = try EditorDocument.createFromText(a, std.testing.io, "pooled.txt", "test", null);
+    defer document.release();
+    try editor.setModel(document);
+    try std.testing.expectEqual(suggest, editor.getContribution(Suggest).?);
+    try editor.setModel(null);
+    try std.testing.expectEqual(suggest, editor.getContribution(Suggest).?);
+}
+
 test "CodeEditorWidget: contribution ownership cancels only the detached editor's document links" {
     const links = @import("../../../contrib/links/browser/links.zig");
     const languages = @import("../../../common/languages.zig");

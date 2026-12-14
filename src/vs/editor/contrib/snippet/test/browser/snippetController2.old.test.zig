@@ -18,7 +18,7 @@ const Fixture = struct {
             a.destroy(editor);
         }
         editor.model.updateOptions(.{ .insertSpaces = false, .tabSize = 4, .indentSize = .{ .number = 4 }, .trimAutoWhitespace = true, .bracketColorizationOptions = null });
-        return .{ .editor = editor, .ctrl = try Controller.getOrCreate(editor) };
+        return .{ .editor = editor, .ctrl = editor.getContribution(Controller) orelse return error.MissingSnippetController };
     }
 
     fn deinit(self: Fixture) void {

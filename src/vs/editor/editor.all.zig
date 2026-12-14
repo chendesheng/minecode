@@ -53,7 +53,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/rename/browser/rename.zig").RenameController, .lazy);
     try @import("contrib/hover/browser/hoverContribution.zig").register(view_binding);
     try view_binding.registerViewContribution(@import("contrib/codelens/browser/codelensController.zig").CodeLensContribution, .after_first_render);
-    try view_binding.registerViewContribution(@import("contrib/suggest/browser/suggestController.zig").SuggestController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/suggest/browser/suggestController.zig").SuggestController, .before_first_interaction);
     try view_binding.registerViewContribution(@import("contrib/codeAction/browser/codeActionController.zig").CodeActionController, .eventually);
     try view_binding.registerViewContribution(@import("contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController, .after_first_render);
     try view_binding.registerViewContribution(@import("contrib/gotoError/browser/gotoError.zig").MarkerController, .lazy);
@@ -65,7 +65,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(folding.FoldingController, .eager);
     try editor.registerEditorContribution(in_place_replace.InPlaceReplaceController, .lazy);
     try editor.registerEditorContribution(@import("contrib/links/browser/links.zig").LinkDetector, .after_first_render);
-    try snippet.SnippetController2.registerFactory(editor);
+    try editor.registerEditorContribution(snippet.SnippetController2, .lazy);
     try cursor_undo.CursorUndoRedoController.registerFactory(editor);
 }
 

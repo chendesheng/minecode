@@ -1,4 +1,5 @@
-// Terminal controller for the suggest contribution.
+// Port of `src/vs/editor/contrib/suggest/browser/suggestController.ts`.
+// The editor constructs the controller before native widget attachment.
 //
 // Upstream `suggestController.ts` wires a large editor contribution and
 // actions. The terminal forwards keys through the editor and adapts timers
@@ -8,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
 const Position = @import("../../../common/core/position.zig").Position;
@@ -45,21 +47,17 @@ pub const SuggestControllerHost = struct {
 pub const SuggestController = struct {
     pub const ID = "editor.contrib.suggestController";
 
-    pub fn registerFactory(editor: *Editor, context: *anyopaque, instantiate: *const fn (*anyopaque) anyerror!void) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .instantiation = .before_first_interaction, .context = context, .instantiate = instantiate });
-    }
     allocator: Allocator,
     editor: *Editor,
     model: SuggestModel,
     widget: *SuggestWidget,
-    snippet_choice_listener: ?usize = null,
+    view_listeners: ?ViewBinding.Listeners = null,
     choice_active: bool = false,
     overtyping_capturer: OvertypingCapturer,
-    host: SuggestControllerHost,
+    host: ?SuggestControllerHost,
     will_type_listener: ?usize = null,
     will_change_listener: ?usize = null,
     did_change_listener: ?usize = null,
-    host_bound: bool = true,
     model_attached: bool = false,
     mounted_view: ?*View = null,
     theme_listener: ?usize = null,
@@ -71,16 +69,16 @@ pub const SuggestController = struct {
         allocator: Allocator,
         editor: *Editor,
         providers: []const completion.CompletionItemProvider,
-        host: SuggestControllerHost,
+        host: ?SuggestControllerHost,
     ) !*SuggestController {
         return initWithRegistry(allocator, editor, providers, host, null);
     }
 
-    pub fn initWithRegistry(
+    fn initWithRegistry(
         allocator: Allocator,
         editor: *Editor,
         providers: []const completion.CompletionItemProvider,
-        host: SuggestControllerHost,
+        host: ?SuggestControllerHost,
         registry: ?*@import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider),
     ) !*SuggestController {
         const self = try allocator.create(SuggestController);
@@ -114,28 +112,14 @@ pub const SuggestController = struct {
         return self;
     }
 
-    pub fn getOrCreate(editor: *Editor, providers: []const completion.CompletionItemProvider, host: SuggestControllerHost, registry: ?*@import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(completion.CompletionItemProvider)) !*SuggestController {
-        if (editor.getContribution(SuggestController)) |self| {
-            self.unbindHost();
-            self.host = host;
-            self.host_bound = true;
-            self.model.providers = providers;
-            self.model.active_providers = providers;
-            self.model.registry = registry;
-            errdefer self.unbindHost();
-            self.syncOptions();
-            try self.attachModel();
-            return self;
-        }
-        const self = try initWithRegistry(editor.allocator, editor, providers, host, registry);
+    pub fn create(editor: *Editor) !*SuggestController {
+        const self = try initWithRegistry(editor.allocator, editor, &.{}, null, null);
         errdefer self.deinit();
-        try editor.registerOwnedContribution(SuggestController, self, deinit);
+        self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
     }
 
-    pub fn canMount(_: *Editor) bool {
-        return true;
-    }
+    pub const dispose = deinit;
 
     fn commandHost(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !@import("../../../common/languages.zig").CommandHost {
         return (try accessor.get(@import("../../../common/languages.zig").provider_command_host_id)).*;
@@ -145,15 +129,13 @@ pub const SuggestController = struct {
         widget.status.service = accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id) catch null;
     }
 
-    pub fn mountView(editor: *Editor, view: *View) !void {
+    fn onView(self: *SuggestController) !void {
+        const editor = self.editor;
+        const view = ViewBinding.currentView(editor) orelse return self.unmountView();
+        if (self.mounted_view != view) self.unmountView();
         const commands = if (editor.contribution_services) |services| services.invokeFunction(commandHost, .{}) catch null else null;
         const registry = if (editor.language_features) |service| &service.completion_provider else null;
-        const self = if (editor.getInstantiatedContribution(SuggestController)) |existing| blk: {
-            if (existing.mounted_view == view) break :blk existing;
-            existing.unmountView();
-            break :blk try getOrCreate(editor, &.{}, viewHost(view, commands), registry);
-        } else try getOrCreate(editor, &.{}, viewHost(view, commands), registry);
-        self.setCommands(commands);
+        self.host = viewHost(view, commands);
         self.model.registry = registry;
         self.fallback_providers[0] = self.word_provider.interface();
         self.model.providers = if (registry == null) &self.fallback_providers else &.{};
@@ -167,7 +149,7 @@ pub const SuggestController = struct {
             errdefer view.removeOverlayWidget("editor.contrib.suggestWidgetDetails") catch {};
             self.mounted_view = view;
             errdefer self.mounted_view = null;
-            self.syncOptions();
+            try self.attachModel();
             if (self.config_listener == null) self.config_listener = try editor.on_did_change_configuration.listen(self, onConfigurationChanged);
             if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
             try onTheme(view.themeColors(), self);
@@ -220,16 +202,14 @@ pub const SuggestController = struct {
     }
 
     fn attachModel(self: *SuggestController) !void {
-        if (!self.host_bound or !self.editor.hasModel() or self.model_attached) return;
+        if (self.host == null or !self.editor.hasModel() or self.model_attached) return;
         try self.model.registerListeners();
         errdefer self.model.unregisterListeners();
         self.will_type_listener = try self.editor.on_will_type.listen(self, onWillType);
         errdefer self.editor.on_will_type.unlisten(self.will_type_listener.?);
-        const snippet = try SnippetController2.getOrCreate(self.editor);
-        self.snippet_choice_listener = try snippet.on_did_change_choice.listen(self, onSnippetChoiceChanged);
         self.model_attached = true;
         self.syncOptions();
-        if (snippet.state.in_snippet_choice) try self.maybeShowChoice();
+        if (self.editor.snippet_state.in_snippet_choice) try self.maybeShowChoice();
     }
 
     fn detachModel(self: *SuggestController) void {
@@ -238,8 +218,6 @@ pub const SuggestController = struct {
         self.will_type_listener = null;
         self.model.unregisterListeners();
         self.model.cancel();
-        if (self.snippetController()) |snippet| if (self.snippet_choice_listener) |id| snippet.on_did_change_choice.unlisten(id);
-        self.snippet_choice_listener = null;
         self.choice_active = false;
         self.overtyping_capturer.reset();
         self.hideWidget();
@@ -249,13 +227,14 @@ pub const SuggestController = struct {
 
     pub fn unbindHost(self: *SuggestController) void {
         self.detachModel();
-        self.host_bound = false;
+        self.host = null;
         self.model.providers = &.{};
         self.model.active_providers = &.{};
         self.model.registry = null;
     }
 
     pub fn deinit(self: *SuggestController) void {
+        if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unmountView();
         if (self.config_listener) |id| self.editor.on_did_change_configuration.unlisten(id);
         if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
@@ -280,10 +259,10 @@ pub const SuggestController = struct {
         return self.editor.getInstantiatedContribution(SnippetController2);
     }
 
-    fn onSnippetChoiceChanged(_: void, self: *SuggestController) !void {
+    pub fn onSnippetChoiceChanged(self: *SuggestController) !void {
         if (!self.model_attached or self.model.suspend_events) return;
         try self.maybeShowChoice();
-        self.host.request_frame(self.host.context);
+        if (self.host) |host| host.request_frame(host.context);
     }
 
     pub fn nextSnippetPlaceholder(self: *SuggestController) !bool {
@@ -322,7 +301,7 @@ pub const SuggestController = struct {
     fn onModelChanged(context: *anyopaque) void {
         const self: *SuggestController = @ptrCast(@alignCast(context));
         if (!self.model_attached) return;
-        if (!self.host.has_editor_focus(self.host.context)) {
+        if (!self.host.?.has_editor_focus(self.host.?.context)) {
             self.cancel();
         } else if (self.model.isOpen()) {
             self.showWidget();
@@ -333,7 +312,7 @@ pub const SuggestController = struct {
 
     pub fn onTick(self: *SuggestController, now_ms: i64) !bool {
         if (!self.model_attached or !self.model.hasPendingTrigger()) return false;
-        if (!self.host.has_editor_focus(self.host.context)) {
+        if (!self.host.?.has_editor_focus(self.host.?.context)) {
             self.cancel();
             return false;
         }
@@ -344,14 +323,15 @@ pub const SuggestController = struct {
 
     /// Allows isolated controller tests to deliver typed line context.
     fn syncOptions(self: *SuggestController) void {
-        if (self.host.quick_suggestions) |get| self.model.quick_suggestions = get(self.host.context);
-        if (self.host.quick_suggestions_delay) |get| self.model.quick_suggestions_delay_ms = @max(0, get(self.host.context));
-        if (self.host.suggest_on_trigger_characters) |get| self.model.suggest_on_trigger_characters = get(self.host.context);
-        if (self.host.suggest_insert_mode_replace) |get| self.model.insert_mode_replace = get(self.host.context);
-        if (self.host.show_deprecated) |get| self.model.show_deprecated = get(self.host.context);
-        if (self.host.suggest_filters) |get| self.model.suggest_filters = get(self.host.context);
-        if (self.host.suggest_selection) |get| self.model.selection_mode = get(self.host.context);
-        if (self.host.suggest_show_status_bar) |get| self.widget.setShowStatusBar(get(self.host.context));
+        const host = self.host orelse return;
+        if (host.quick_suggestions) |get| self.model.quick_suggestions = get(host.context);
+        if (host.quick_suggestions_delay) |get| self.model.quick_suggestions_delay_ms = @max(0, get(host.context));
+        if (host.suggest_on_trigger_characters) |get| self.model.suggest_on_trigger_characters = get(host.context);
+        if (host.suggest_insert_mode_replace) |get| self.model.insert_mode_replace = get(host.context);
+        if (host.show_deprecated) |get| self.model.show_deprecated = get(host.context);
+        if (host.suggest_filters) |get| self.model.suggest_filters = get(host.context);
+        if (host.suggest_selection) |get| self.model.selection_mode = get(host.context);
+        if (host.suggest_show_status_bar) |get| self.widget.setShowStatusBar(get(host.context));
         if (self.mounted_view) |view| {
             const options = view.terminal_view_host;
             self.widget.show_inline_details = options.suggest_show_inline_details;
@@ -359,21 +339,21 @@ pub const SuggestController = struct {
             self.widget.fit_width_to_details = options.suggest_fit_width_to_details;
             self.model.remember_selection = options.suggest_remember_selection;
         }
-        if (self.host.snippet_suggestions) |get| self.model.snippet_policy = get(self.host.context);
+        if (host.snippet_suggestions) |get| self.model.snippet_policy = get(host.context);
     }
 
     fn acceptsOnEnter(self: *const SuggestController) bool {
-        return if (self.host.accept_suggestion_on_enter) |get| get(self.host.context) else true;
+        return if (self.host.?.accept_suggestion_on_enter) |get| get(self.host.?.context) else true;
     }
 
     fn acceptsOnCommitCharacter(self: *const SuggestController) bool {
-        return if (self.host.accept_suggestion_on_commit_character) |get| get(self.host.context) else true;
+        return if (self.host.?.accept_suggestion_on_commit_character) |get| get(self.host.?.context) else true;
     }
 
     pub fn onTypedCharacter(self: *SuggestController, ch: u8, now_ms: i64) !bool {
-        self.syncOptions();
         if (!self.model_attached) return false;
-        if (!self.host.has_editor_focus(self.host.context)) {
+        self.syncOptions();
+        if (!self.host.?.has_editor_focus(self.host.?.context)) {
             self.cancel();
             return false;
         }
@@ -394,6 +374,7 @@ pub const SuggestController = struct {
 
     /// Returns true when suggest consumed the key.
     pub fn handleKey(self: *SuggestController, event: *ui.KeyEvent, now_ms: i64) !bool {
+        const host = self.host orelse return false;
         if (!self.model_attached) return false;
         if (self.choice_active and self.model.isOpen()) {
             switch (event.key) {
@@ -427,29 +408,29 @@ pub const SuggestController = struct {
                         self.choice_active = false;
                         self.hideWidget();
                     }
-                    self.host.focus_editor(self.host.context);
-                    self.host.request_frame(self.host.context);
+                    host.focus_editor(host.context);
+                    host.request_frame(host.context);
                     return true;
                 },
                 .backtab => {
                     _ = try self.previousSnippetPlaceholder();
-                    self.host.focus_editor(self.host.context);
-                    self.host.request_frame(self.host.context);
+                    host.focus_editor(host.context);
+                    host.request_frame(host.context);
                     return true;
                 },
                 .escape => {
                     if (self.snippetController()) |snippet| snippet.cancel(true);
                     self.choice_active = false;
                     self.hideWidget();
-                    self.host.request_frame(self.host.context);
+                    host.request_frame(host.context);
                     return true;
                 },
                 else => {},
             }
         }
         if (isCtrlSpace(event)) {
-            if (!self.model.isOpen() and !self.host.has_editor_focus(self.host.context)) return false;
-            self.host.focus_editor(self.host.context);
+            if (!self.model.isOpen() and !host.has_editor_focus(host.context)) return false;
+            host.focus_editor(host.context);
             if (self.model.isOpen()) {
                 self.widget.toggleDetails();
             } else {
@@ -519,7 +500,7 @@ pub const SuggestController = struct {
                 // Typing continues to edit the document and refilter. Return
                 // the keyboard to the editor if a mouse click focused the row.
                 self.widget.details.widget.focused = false;
-                self.host.focus_editor(self.host.context);
+                host.focus_editor(host.context);
                 return false;
             },
             .left, .right, .home, .end => {
@@ -528,7 +509,7 @@ pub const SuggestController = struct {
             },
             else => {
                 self.widget.details.widget.focused = false;
-                self.host.focus_editor(self.host.context);
+                host.focus_editor(host.context);
                 return false;
             },
         }
@@ -537,7 +518,7 @@ pub const SuggestController = struct {
     pub fn triggerSuggest(self: *SuggestController, now_ms: i64) !void {
         if (!self.model_attached or self.editor.isReadOnly() or self.model.isOpen()) return;
         self.syncOptions();
-        self.host.focus_editor(self.host.context);
+        self.host.?.focus_editor(self.host.?.context);
         _ = try self.model.triggerExplicit(now_ms);
         if (self.model.isOpen()) self.showWidget();
     }
@@ -557,10 +538,11 @@ pub const SuggestController = struct {
         self.overtyping_capturer.unlock();
         self.model.cancel();
         self.hideWidget();
-        self.host.request_frame(self.host.context);
+        if (self.host) |host| host.request_frame(host.context);
     }
 
     fn acceptSelected(self: *SuggestController, toggle_mode: bool) !bool {
+        const host = self.host orelse return false;
         const selected_item = self.model.selectedItem();
         const completion_command = if (selected_item) |item| item.command else null;
         const old_suspend = self.model.suspend_events;
@@ -577,8 +559,8 @@ pub const SuggestController = struct {
                     self.model.cancel();
                     self.hideWidget();
                     try self.maybeShowChoice();
-                    self.host.focus_editor(self.host.context);
-                    self.host.request_frame(self.host.context);
+                    host.focus_editor(host.context);
+                    host.request_frame(host.context);
                     return true;
                 }
             }
@@ -587,7 +569,7 @@ pub const SuggestController = struct {
             self.runCompletionCommand(completion_command);
             self.overtyping_capturer.unlock();
             self.hideWidget();
-            self.host.focus_editor(self.host.context);
+            host.focus_editor(host.context);
             if (was_choice) {
                 self.choice_active = false;
                 if (self.hasSnippetSession()) _ = try self.nextSnippetPlaceholder();
@@ -595,7 +577,7 @@ pub const SuggestController = struct {
             } else if (self.hasSnippetSession()) {
                 try self.maybeShowChoice();
             }
-            self.host.request_frame(self.host.context);
+            host.request_frame(host.context);
             return true;
         }
         self.cancel();
@@ -604,12 +586,8 @@ pub const SuggestController = struct {
 
     fn runCompletionCommand(self: *SuggestController, command: ?completion.CompletionCommand) void {
         const value = command orelse return;
-        const commands = self.host.commands orelse return;
+        const commands = self.host.?.commands orelse return;
         commands.execute(commands.context, .{ .id = value.id, .title = value.title, .arguments = value.arguments }) catch {};
-    }
-
-    pub fn setCommands(self: *SuggestController, commands: ?@import("../../../common/languages.zig").CommandHost) void {
-        self.host.commands = commands;
     }
 
     fn maybeShowChoice(self: *SuggestController) !void {
@@ -635,13 +613,13 @@ pub const SuggestController = struct {
         self.overtyping_capturer.lock();
         const anchor = self.model.anchor orelse self.editor.modelCursorPosition();
         self.widget.show(anchor);
-        self.host.request_frame(self.host.context);
+        if (self.host) |host| host.request_frame(host.context);
     }
 
     fn hideWidget(self: *SuggestController) void {
         if (!self.model.isOpen()) self.overtyping_capturer.unlock();
         self.widget.hide();
-        self.host.request_frame(self.host.context);
+        if (self.host) |host| host.request_frame(host.context);
     }
 };
 
@@ -660,12 +638,12 @@ fn keyChar(event: *const ui.KeyEvent) ?u21 {
 
 fn widgetTextHeight(context: *anyopaque) usize {
     const self: *SuggestController = @ptrCast(@alignCast(context));
-    return self.host.text_height(self.host.context);
+    return self.host.?.text_height(self.host.?.context);
 }
 
 fn widgetVisibleRowOf(context: *anyopaque, position: Position) ?usize {
     const self: *SuggestController = @ptrCast(@alignCast(context));
-    return self.host.visible_row_of(self.host.context, position);
+    return self.host.?.visible_row_of(self.host.?.context, position);
 }
 
 fn widgetAccept(context: *anyopaque) void {
@@ -675,12 +653,12 @@ fn widgetAccept(context: *anyopaque) void {
 
 fn widgetFocusEditor(context: *anyopaque) void {
     const controller: *SuggestController = @ptrCast(@alignCast(context));
-    controller.host.focus_editor(controller.host.context);
+    controller.host.?.focus_editor(controller.host.?.context);
 }
 
 fn widgetRequestFrame(context: *anyopaque) void {
     const self: *SuggestController = @ptrCast(@alignCast(context));
-    self.host.request_frame(self.host.context);
+    if (self.host) |host| host.request_frame(host.context);
 }
 
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
@@ -708,7 +686,7 @@ fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime o
                 .toggle_details => controller.widget.toggleDetails(),
                 .toggle_focus => {
                     controller.widget.toggleDetailsFocus();
-                    if (!controller.widget.details.widget.focused) controller.host.focus_editor(controller.host.context);
+                    if (!controller.widget.details.widget.focused) controller.host.?.focus_editor(controller.host.?.context);
                 },
             }
         }

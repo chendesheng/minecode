@@ -22,7 +22,7 @@ const Fixture = struct {
         }
         editor.model.updateOptions(.{ .insertSpaces = true, .tabSize = 4, .indentSize = .{ .number = 4 }, .trimAutoWhitespace = true, .bracketColorizationOptions = null });
         if (setup_selections) try editor.setSelections(&.{ Selection.init(1, 1, 1, 1), Selection.init(2, 5, 2, 5) });
-        return .{ .editor = editor, .ctrl = try Controller.getOrCreate(editor) };
+        return .{ .editor = editor, .ctrl = editor.getContribution(Controller) orelse return error.MissingSnippetController };
     }
 
     fn deinit(self: Fixture) void {

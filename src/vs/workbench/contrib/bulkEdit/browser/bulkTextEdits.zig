@@ -123,9 +123,9 @@ pub const ModelEditTask = struct {
         const model = self.reference.?.object.textEditorModel;
         if (self.operations.len > 0) {
             if (self.getEditor()) |editor| {
-                if (self.snippet_edits.len > 0) {
-                    const controller = try SnippetController2.getOrCreate(editor);
-                    try controller.apply(self.snippet_edits, .{ .undo_stop_before = false, .undo_stop_after = false, .undo_group = group });
+                const snippet = editor.getContribution(SnippetController2);
+                if (snippet != null and self.snippet_edits.len > 0) {
+                    try snippet.?.apply(self.snippet_edits, .{ .undo_stop_before = false, .undo_stop_after = false, .undo_group = group });
                 } else if (self.editor_edits.len > 0) {
                     const positions = try editor.applyTextEditsWithPositionsWithOptions(self.editor_edits, .{ .undo_stop_before = false, .undo_group = group });
                     editor.allocator.free(positions);

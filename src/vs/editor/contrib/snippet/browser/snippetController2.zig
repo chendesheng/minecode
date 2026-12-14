@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/contrib/snippet/browser/snippetController2.ts`.
-// The code editor owns the session independently of Suggest. The terminal
-// Suggest widget consumes the active-choice event instead of constructing a
-// separate browser completion popup.
+// The window dispatch queue delivers the choice microtask. The terminal
+// suggest model still consumes the active choice items directly.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -9,7 +8,7 @@ const session_mod = @import("snippetSession.zig");
 const SnippetSession = session_mod.SnippetSession;
 const Range = @import("../../../common/core/range.zig").Range;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const Task = @import("../../../../base/common/windowDispatch.zig").Task;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const observableBase = @import("../../../../base/common/observableInternal/base.zig");
 
@@ -29,32 +28,17 @@ pub const SnippetController2 = struct {
     current_choice: ?*@import("snippetParser.zig").Marker = null,
     state: SnippetState = .{},
     in_snippet_observable: *observableModule.ObservableValue(bool, void),
-    on_did_change_choice: Emitter(void),
+    choice_task: Task = .{},
 
-    pub fn registerFactory(editor: *Editor) !void {
-        try editor.registerContributionFactory(.{ .id = ID, .instantiation = .lazy, .context = editor, .instantiate = instantiate });
-    }
-
-    fn instantiate(context_ptr: *anyopaque) !void {
-        const editor: *Editor = @ptrCast(@alignCast(context_ptr));
-        _ = try create(editor);
-    }
-
-    pub fn getOrCreate(editor: *Editor) !*SnippetController2 {
-        if (editor.getContribution(SnippetController2)) |existing| return existing;
-        return create(editor);
-    }
-
-    fn create(editor: *Editor) !*SnippetController2 {
+    pub fn create(editor: *Editor) !*SnippetController2 {
         const self = try editor.allocator.create(SnippetController2);
         const in_snippet_value = observableModule.observableValue(bool, void, editor.allocator, "SnippetController2.inSnippet", false, null) catch |err| {
             editor.allocator.destroy(self);
             return err;
         };
-        self.* = .{ .allocator = editor.allocator, .editor = editor, .in_snippet_observable = in_snippet_value, .on_did_change_choice = .init(editor.allocator) };
+        self.* = .{ .allocator = editor.allocator, .editor = editor, .in_snippet_observable = in_snippet_value };
         errdefer self.dispose();
         self.model_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
-        try editor.registerOwnedContribution(SnippetController2, self, dispose);
         return self;
     }
 
@@ -62,7 +46,6 @@ pub const SnippetController2 = struct {
         if (self.model_listener) |id| self.editor.on_will_change_model.unlisten(id);
         self.cancel(false);
         self.in_snippet_observable.destroy();
-        self.on_did_change_choice.deinit();
         self.allocator.destroy(self);
     }
 
@@ -139,7 +122,29 @@ pub const SnippetController2 = struct {
         self.state = .{ .in_snippet_mode = true, .has_prev_tabstop = !session.isAtFirstPlaceholder(), .has_next_tabstop = !session.isAtLastPlaceholder(), .in_snippet_choice = choice != null };
         self.in_snippet_observable.set(true, null, null);
         self.editor.setSnippetState(self.state);
-        if (old_choice != choice) self.on_did_change_choice.fire({}) catch {};
+        if (old_choice != choice) {
+            self.choice_task.cancel();
+            if (choice == null) {
+                self.hideChoice();
+            } else if (self.editor.window_queue) |window| {
+                self.choice_task = .{ .queue = window, .context = self, .run = showChoice };
+                self.choice_task.post();
+            } else _ = showChoice(self, 0, false);
+        }
+    }
+
+    fn showChoice(ctx: *anyopaque, _: i64, _: bool) bool {
+        const self: *SnippetController2 = @ptrCast(@alignCast(ctx));
+        if (self.current_choice == null) return false;
+        const suggest = self.editor.getContribution(@import("../../suggest/browser/suggestController.zig").SuggestController) orelse return false;
+        if (suggest.choice_active and suggest.isOpen()) return false;
+        suggest.onSnippetChoiceChanged() catch return false;
+        return true;
+    }
+
+    fn hideChoice(self: *SnippetController2) void {
+        const suggest = self.editor.getInstantiatedContribution(@import("../../suggest/browser/suggestController.zig").SuggestController) orelse return;
+        if (suggest.choice_active) suggest.onSnippetChoiceChanged() catch {};
     }
 
     pub fn cancel(self: *SnippetController2, reset_selection: bool) void {
@@ -152,7 +157,8 @@ pub const SnippetController2 = struct {
         self.state = .{};
         self.in_snippet_observable.set(false, null, null);
         self.editor.setSnippetState(self.state);
-        if (had_choice) self.on_did_change_choice.fire({}) catch {};
+        self.choice_task.cancel();
+        if (had_choice) self.hideChoice();
         if (reset_selection and self.editor.hasModel()) self.editor.setSelections(&.{self.editor.modelSelection()}) catch {};
     }
 

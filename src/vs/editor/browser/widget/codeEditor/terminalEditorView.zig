@@ -737,6 +737,37 @@ pub const ViewBinding = struct {
         cancel_suggestions: *const fn (*Editor) void,
     };
 
+    /// These four native events supply the view and services that a browser
+    /// editor already has at construction. The contribution owns its listeners.
+    pub const Listeners = struct {
+        const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+        view: Subscription,
+        services: Subscription,
+        features: Subscription,
+        window: Subscription,
+
+        pub fn dispose(self: Listeners, editor: *Editor) void {
+            // ViewBinding may precede this contribution in the editor's disposal order.
+            if (get(editor) != null) self.view.dispose();
+            self.services.dispose();
+            self.features.dispose();
+            self.window.dispose();
+        }
+    };
+
+    pub fn listen(self: *ViewBinding, target: anytype, comptime handler: fn (@TypeOf(target)) anyerror!void) !Listeners {
+        const view = try self.changed.listenSignal(target, handler);
+        errdefer view.dispose();
+        const services = try self.editor.on_did_change_contribution_services.listenSignal(target, handler);
+        errdefer services.dispose();
+        const features = try self.editor.on_did_change_language_features.listenSignal(target, handler);
+        errdefer features.dispose();
+        const window = try self.editor.on_did_change_window.listenSignal(target, handler);
+        errdefer window.dispose();
+        try handler(target);
+        return .{ .view = view, .services = services, .features = features, .window = window };
+    }
+
     pub fn registerViewContribution(self: *ViewBinding, comptime T: type, comptime phase: @import("../../editorExtensions.zig").EditorContributionInstantiation) !void {
         const Binding = struct {
             fn reconcile(editor: *Editor) !void {

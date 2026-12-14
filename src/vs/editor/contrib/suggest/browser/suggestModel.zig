@@ -144,7 +144,8 @@ pub const SuggestModel = struct {
             .active_providers = providers,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .memory = SuggestMemory.init(allocator),
-            .current_selection = editor.modelSelection(),
+            // getSelection() is nullable upstream while a pooled editor has no model.
+            .current_selection = if (editor.hasModel()) editor.getSelection() else Selection.init(1, 1, 1, 1),
         };
     }
 
@@ -614,7 +615,7 @@ pub const SuggestModel = struct {
         else
             0;
 
-        const controller = try SnippetController2.getOrCreate(self.editor);
+        const controller = self.editor.getContribution(SnippetController2) orelse return null;
         try controller.insert(item.insert_text, .{
             .overwrite_before = overwrite_before,
             .overwrite_after = overwrite_after,
