@@ -1,9 +1,8 @@
 // Port of the portable parts of
 // `src/vs/editor/contrib/multicursor/browser/multicursor.ts`.
 //
-// The editor contribution and Find-widget session wiring are not portable here.
-// The module keeps cursor insertion, line-end cursor helpers, and occurrence
-// selection. Occurrence matching uses the model search APIs directly.
+// Model decorations replace browser CSS. The window scheduler supplies the
+// delayed update and the editor owns both the session and the Find listener.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -175,6 +174,19 @@ pub const SearchSession = struct {
     pub fn deinit(self: *SearchSession) void {
         if (self.word_classifier) |*classifier| classifier.deinit();
         self.allocator.free(self.search_text);
+    }
+
+    fn configure(self: *SearchSession, editor: *ActionEditor) !void {
+        if (self.current_match != null) return;
+        const find = editor.getInstantiatedContribution(FindController) orelse return;
+        const mode = editor.contribution_options.selected_text_match_mode;
+        self.match_case = switch (mode) {
+            .findOptions => find.state.matchCase(),
+            .caseSensitive => true,
+            .caseInsensitive => false,
+        };
+        self.whole_word = mode == .findOptions and find.state.wholeWord();
+        if (self.whole_word) self.word_classifier = try WordCharacterClassifier.init(self.allocator, DefaultWordSeparators);
     }
 
     fn takeCurrentMatch(self: *SearchSession) ?Selection {
@@ -494,7 +506,11 @@ pub const MultiCursorSelectionController = struct {
         }
 
         self.session = try SearchSession.create(self.editor.allocator, self.editor.model, selections);
-        return if (self.session) |*session| session else null;
+        if (self.session) |*session| {
+            try session.configure(self.editor);
+            return session;
+        }
+        return null;
     }
 };
 
@@ -541,6 +557,7 @@ pub fn selectAllOccurrencesInEditor(self: ICodeEditor) !void {
     var session = (try SearchSession.create(self.allocator, self.getModel() orelse return, selections)) orelse return;
     defer session.deinit();
 
+    if (self.getContribution(MultiCursorSelectionController)) |controller| try session.configure(controller.editor);
     const result = try session.selectAll(self.getModel() orelse return) orelse return;
     defer self.allocator.free(result);
     try self.updateSelectionsWithReason(result, .Explicit);
@@ -563,4 +580,156 @@ pub const shortcuts = [_]ActionEditor.ShortcutAction{
             .secondary = &.{key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyD)},
         } },
     }),
+};
+
+const FindController = @import("../../find/browser/findController.zig").FindController;
+const EditorDecorationsCollection = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDecorationsCollection;
+const ranges = @import("../../../common/core/range.zig");
+const SelectionHighlighterState = struct {
+    session: SearchSession,
+    version: u32,
+    matches: std.ArrayList(Selection),
+
+    fn deinit(self: *@This()) void {
+        self.matches.deinit(self.session.allocator);
+        self.session.deinit();
+    }
+};
+
+pub const SelectionHighlighter = struct {
+    pub const ID = "editor.contrib.selectionHighlighter";
+    const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+    const Scheduler = @import("../../../../base/common/async.zig").RunOnceScheduler(*SelectionHighlighter);
+    editor: *ActionEditor,
+    listeners: [7]?Subscription = @splat(null),
+    state: ?SelectionHighlighterState = null,
+    update_soon: Scheduler,
+    decorations: EditorDecorationsCollection,
+
+    pub fn create(editor: *ActionEditor) !*@This() {
+        const self = try editor.allocator.create(@This());
+        self.* = .{ .editor = editor, .update_soon = Scheduler.init(self, run, 300), .decorations = editor.createDecorationsCollection() };
+        errdefer self.dispose();
+        self.listeners[0] = try editor.on_did_change_cursor_selection.listenDisposable(self, cursorChanged);
+        self.listeners[1] = try editor.on_will_change_model.listenSignal(self, clear);
+        self.listeners[2] = try editor.on_did_change_model_content.listenSignal(self, schedule);
+        self.listeners[3] = try editor.on_did_change_configuration.listenDisposable(self, configurationChanged);
+        self.listeners[4] = try editor.on_did_change_window.listenSignal(self, attachWindow);
+        self.listeners[5] = try editor.on_will_dispose.listenSignal(self, detachFind);
+        if (editor.getContribution(FindController)) |find| self.listeners[6] = try find.state.on_find_replace_state_change.listenSignal(self, update);
+        try self.attachWindow();
+        try self.schedule();
+        return self;
+    }
+
+    fn detachFind(self: *@This()) !void {
+        if (self.listeners[6]) |listener| listener.dispose();
+        self.listeners[6] = null;
+    }
+
+    fn attachWindow(self: *@This()) !void {
+        if (self.editor.window_queue) |queue| self.update_soon.attachWindow(queue);
+    }
+
+    fn run(self: *@This()) void {
+        self.update() catch {};
+    }
+
+    fn schedule(self: *@This()) !void {
+        if (self.editor.contribution_options.selection_highlight)
+            self.update_soon.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.editor.clockIo()), null);
+    }
+
+    fn configurationChanged(e: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *@This()) !void {
+        if (e.hasChanged(.selectedTextMatchMode) and self.editor.window_queue != null) {
+            self.update_soon.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.editor.clockIo()), 0);
+        } else if (e.hasChanged(.occurrencesHighlight) or e.hasChanged(.selectedTextMatchMode) or e.hasChanged(.selectionHighlight) or e.hasChanged(.selectionHighlightMultiline) or e.hasChanged(.selectionHighlightMaxLength)) {
+            try self.update();
+        }
+    }
+
+    fn cursorChanged(e: @import("../../../common/cursorEvents.zig").ICursorSelectionChangedEvent, self: *@This()) !void {
+        if (!self.editor.contribution_options.selection_highlight) return;
+        if (e.selection.isEmpty()) {
+            try self.clear();
+            if (e.reason == .Explicit) try self.schedule();
+        } else try self.update();
+    }
+
+    fn clear(self: *@This()) !void {
+        if (self.state) |*state| {
+            state.deinit();
+            self.state = null;
+            try self.decorations.clear();
+        }
+    }
+
+    fn same(a: []const u8, b: []const u8, match_case: bool) bool {
+        return if (match_case) std.mem.eql(u8, a, b) else @import("../../../../base/common/strings.zig").equalsIgnoreCase(a, b);
+    }
+
+    fn less(_: void, left: Range, right: Range) bool {
+        return ranges.compareRangesUsingStarts(&left, &right) < 0;
+    }
+
+    fn update(self: *@This()) !void {
+        const editor = self.editor;
+        const options = &editor.contribution_options;
+        const model = editor.getModel() orelse return self.clear();
+        const find = editor.getInstantiatedContribution(FindController) orelse return self.clear();
+        const primary = editor.getSelection();
+        if (!options.selection_highlight or primary.isEmpty() or model.isTooLargeForTokenization() or
+            (!options.selection_highlight_multiline and primary.startLineNumber != primary.endLineNumber)) return self.clear();
+        const a = editor.allocator;
+        const selections = try editor.getModelSelections();
+        defer a.free(selections);
+        var session = (try SearchSession.create(a, model, selections)) orelse return self.clear();
+        var moved = false;
+        defer if (!moved) session.deinit();
+        try session.configure(editor);
+        const search = session.search_text;
+        const max = options.selection_highlight_max_length;
+        if (std.mem.trim(u8, search, " \t").len == 0 or
+            (max > 0 and @import("../../../../base/common/utf16Position.zig").utf16OffsetForColumn(search, search.len + 1) > max)) return self.clear();
+        if (find.state.is_revealed and !find.state.isRegex() and find.state.matchCase() == session.match_case and
+            find.state.wholeWord() == session.whole_word and same(search, find.state.search_string, session.match_case)) return self.clear();
+        const selected = try a.alloc(Range, selections.len);
+        defer a.free(selected);
+        for (selections, 0..) |s, i| {
+            selected[i] = Range.fromPositions(s.getStartPosition(), s.getEndPosition());
+            if (i != 0) {
+                const other = try model.getValueInRange(selected[i], null);
+                defer other.deinit();
+                if (!same(search, other.items, find.state.matchCase())) return self.clear();
+            }
+        }
+        std.mem.sort(Range, selected, {}, less);
+        const version = model.getVersionId();
+        if (self.state == null or self.state.?.version != version or self.state.?.session.match_case != session.match_case or
+            self.state.?.session.whole_word != session.whole_word or !std.mem.eql(u8, search, self.state.?.session.search_text))
+        {
+            const matches = try session.collectMatches(model);
+            if (self.state) |*old| old.deinit();
+            self.state = .{ .session = session, .version = version, .matches = matches };
+            moved = true;
+        }
+        const semantic = if (editor.language_features) |features| options.occurrences_highlight != .off and features.document_highlight_provider.has(model) else false;
+        var result: std.ArrayList(@import("../../../browser/editorBrowser.zig").Decoration) = .empty;
+        defer result.deinit(a);
+        var j: usize = 0;
+        for (self.state.?.matches.items) |match| {
+            const r = Range.fromPositions(match.getStartPosition(), match.getEndPosition());
+            while (j < selected.len and ranges.compareRangesUsingStarts(&r, &selected[j]) > 0) j += 1;
+            if (j < selected.len and !selected[j].isEmpty() and ranges.areIntersecting(&r, &selected[j])) continue;
+            try result.append(a, .{ .range = r, .kind = .selection_highlight, .show_in_overview_ruler = !semantic });
+        }
+        try self.decorations.set(result.items);
+    }
+
+    pub fn dispose(self: *@This()) void {
+        self.update_soon.cancel();
+        for (self.listeners) |listener| if (listener) |sub| sub.dispose();
+        self.clear() catch {};
+        self.editor.allocator.destroy(self);
+    }
 };

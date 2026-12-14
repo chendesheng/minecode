@@ -41,7 +41,7 @@ const view_events = @import("../viewEvents.zig");
 const ViewEventHandler = @import("../viewEventHandler.zig").ViewEventHandler;
 const ViewModelEventDispatcher = @import("../viewModelEventDispatcher.zig").ViewModelEventDispatcher;
 
-pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: ICoordinatesConverter, allocator: Allocator) ![]view_model.OverviewDecoration {
+pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: ICoordinatesConverter, allocator: Allocator, editor_id: usize) ![]view_model.OverviewDecoration {
     const model_decorations = try model.getOverviewRulerDecorations(0, false);
     defer model.getAllocator().free(model_decorations);
 
@@ -66,6 +66,7 @@ pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: I
     var indices = std.AutoHashMap([3]u8, usize).init(allocator);
     defer indices.deinit();
     for (model_decorations) |decoration| {
+        if (!decoration.visibleTo(editor_id)) continue;
         const ruler = decoration.options.overviewRuler orelse continue;
         const color = ruler.color orelse continue;
         const lane = overviewRulerLaneFromModel(ruler.position);
@@ -342,7 +343,7 @@ pub const ViewModel = struct {
 
     fn overviewDecorations(context: *anyopaque, allocator: Allocator) ![]view_model.OverviewDecoration {
         const self: *ViewModel = @ptrCast(@alignCast(context));
-        return getAllOverviewRulerDecorations(self.model, self.converter.interface(), allocator);
+        return getAllOverviewRulerDecorations(self.model, self.converter.interface(), allocator, 0);
     }
 
     pub fn interface(self: *ViewModel) IViewModel {

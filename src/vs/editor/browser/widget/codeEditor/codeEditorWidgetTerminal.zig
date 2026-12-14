@@ -350,6 +350,7 @@ pub const Editor = struct {
     markers_navigation_visible: bool = false,
     find_widget_visible: bool = false,
     reference_search_visible: bool = false,
+    selection_has_diagnostics: bool = false,
     snippet_state: SnippetState = .{},
     screen_width: usize,
     screen_height: usize,
@@ -431,6 +432,8 @@ pub const Editor = struct {
     on_drop_into_editor: Emitter(@import("../../editorBrowser.zig").IEditorDropEvent),
     on_did_paste: Emitter(@import("../../editorBrowser.zig").IPasteEvent),
     on_did_change_paste_drop_boundary: Emitter(void),
+    on_did_change_marker_service: Emitter(void),
+    on_did_change_selection_diagnostics: Emitter(bool),
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
     on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
     on_did_change_view_focus: Emitter(bool),
@@ -721,6 +724,8 @@ pub const Editor = struct {
             .on_drop_into_editor = .init(allocator),
             .on_did_paste = .init(allocator),
             .on_did_change_paste_drop_boundary = .init(allocator),
+            .on_did_change_marker_service = .init(allocator),
+            .on_did_change_selection_diagnostics = .init(allocator),
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
             .on_did_change_view_focus = .init(allocator),
@@ -793,6 +798,7 @@ pub const Editor = struct {
             if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = target.snippet_state.has_next_tabstop };
             if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
             if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
+            if (std.mem.eql(u8, key, "editorSelectionHasDiagnostics")) return .{ .boolean = target.selection_has_diagnostics };
             if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = target.in_diff_editor };
             if (std.mem.eql(u8, key, "isWordWrapMinified")) return .{ .boolean = target.is_word_wrap_minified };
             if (std.mem.eql(u8, key, "isDominatedByLongLines")) return .{ .boolean = target.is_dominated_by_long_lines };
@@ -1415,7 +1421,9 @@ pub const Editor = struct {
         marker_service: ?*MarkerService,
         marker_decorations: ?*MarkerDecorationsService,
     ) void {
+        const markers_changed = self.marker_service != marker_service;
         self.marker_service = marker_service;
+        if (markers_changed) self.on_did_change_marker_service.fire({}) catch {};
         self.marker_decorations = marker_decorations;
         if (self.language_features != features) {
             self.detachLanguageProviderRegistries();
@@ -1756,6 +1764,8 @@ pub const Editor = struct {
         self.on_drop_into_editor.deinit();
         self.on_did_paste.deinit();
         self.on_did_change_paste_drop_boundary.deinit();
+        self.on_did_change_marker_service.deinit();
+        self.on_did_change_selection_diagnostics.deinit();
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();
         self.on_did_change_view_focus.deinit();
@@ -2238,6 +2248,10 @@ pub const Editor = struct {
     pub fn registerOwnedContribution(self: *Editor, comptime Contribution: type, value: *Contribution, comptime dispose: fn (*Contribution) void) !void {
         const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
         try self.contributions.register(self.allocator, Contribution, value, Disposable.from(Contribution, value, dispose));
+    }
+
+    pub fn createDecorationsCollection(self: *Editor) EditorDecorationsCollection {
+        return .{ .editor = self };
     }
 
     pub fn getContribution(self: *Editor, comptime Contribution: type) ?*Contribution {
@@ -5271,3 +5285,35 @@ fn cmdStartFindReplace(context: *anyopaque) anyerror!void {
     const start = editor.find_start_fn orelse return;
     return start(editor.find_context.?, true);
 }
+
+/// Port of EditorDecorationsCollection in codeEditorWidget.ts. The editor
+/// address identifies the owning widget. Each collection replaces just its
+/// own decoration IDs, even when two panes share the same model.
+pub const EditorDecorationsCollection = struct {
+    editor: *Editor,
+    ids: []const u64 = &.{},
+
+    pub fn getRange(self: *const @This(), index: usize) ?Range {
+        const model = self.editor.getModel() orelse return null;
+        if (index >= self.ids.len) return null;
+        return model.getDecorationRange(self.ids[index]);
+    }
+
+    pub fn clear(self: *@This()) !void {
+        if (self.ids.len != 0) try self.set(&.{});
+    }
+
+    pub fn set(self: *@This(), items: []const editorBrowser.Decoration) !void {
+        const model = self.editor.getModel() orelse return;
+        const a = model.getAllocator();
+        const deltas = try a.alloc(@import("../../../common/model.zig").ModelDeltaDecoration, items.len);
+        defer a.free(deltas);
+        for (items, deltas) |item, *delta| delta.* = .{
+            .range = item.range,
+            .options = @constCast(@import("terminalModelDecorations.zig").decorationOptions(item.kind, item.show_in_overview_ruler)),
+        };
+        const next = try model.deltaDecorations(self.ids, deltas, @intFromPtr(self.editor));
+        a.free(self.ids);
+        self.ids = next;
+    }
+};

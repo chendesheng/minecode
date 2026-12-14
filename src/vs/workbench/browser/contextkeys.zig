@@ -103,6 +103,7 @@ const WindowContextKeys = struct {
     markers_navigation_visible: contextkeys.IContextKey,
     find_widget_visible: contextkeys.IContextKey,
     reference_search_visible: contextkeys.IContextKey,
+    selection_has_diagnostics: contextkeys.IContextKey,
     in_snippet_mode: contextkeys.IContextKey,
     has_next_tabstop: contextkeys.IContextKey,
     has_prev_tabstop: contextkeys.IContextKey,
@@ -179,6 +180,7 @@ const WindowContextKeys = struct {
             .markers_navigation_visible = try service.createKey("markersNavigationVisible", .{ .boolean = false }),
             .find_widget_visible = try service.createKey("findWidgetVisible", .{ .boolean = false }),
             .reference_search_visible = try service.createKey("referenceSearchVisible", .{ .boolean = false }),
+            .selection_has_diagnostics = try service.createKey("editorSelectionHasDiagnostics", .{ .boolean = false }),
             .in_snippet_mode = try service.createKey("inSnippetMode", .{ .boolean = false }),
             .has_next_tabstop = try service.createKey("hasNextTabstop", .{ .boolean = false }),
             .has_prev_tabstop = try service.createKey("hasPrevTabstop", .{ .boolean = false }),
@@ -242,6 +244,7 @@ pub const WorkbenchContextKeysHandler = struct {
     markers_navigation_listener: ?usize = null,
     find_widget_listener: ?usize = null,
     reference_search_listener: ?usize = null,
+    diagnostics_listener: ?usize = null,
     snippet_state_listener: ?usize = null,
     inline_message_listener: ?usize = null,
     parameter_hints_listener: ?usize = null,
@@ -415,6 +418,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer active.on_did_change_hover_state.unlisten(self.hover_state_listener.?);
         self.reference_search_listener = try active.on_did_change_reference_search_visible.listen(self, onReferenceSearchChanged);
         errdefer active.on_did_change_reference_search_visible.unlisten(self.reference_search_listener.?);
+        self.diagnostics_listener = try active.on_did_change_selection_diagnostics.listen(self, onDiagnosticsChanged);
+        errdefer active.on_did_change_selection_diagnostics.unlisten(self.diagnostics_listener.?);
         self.find_widget_listener = try active.on_did_change_find_widget_visible.listen(self, onFindWidgetChanged);
         errdefer active.on_did_change_find_widget_visible.unlisten(self.find_widget_listener.?);
         self.markers_navigation_listener = try active.on_did_change_markers_navigation.listen(self, onMarkersNavigationChanged);
@@ -438,6 +443,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.window_keys.markers_navigation_visible.set(.{ .boolean = active.markers_navigation_visible });
         self.window_keys.find_widget_visible.set(.{ .boolean = active.find_widget_visible });
         self.window_keys.reference_search_visible.set(.{ .boolean = active.reference_search_visible });
+        self.window_keys.selection_has_diagnostics.set(.{ .boolean = active.selection_has_diagnostics });
         self.updateSnippetState(active.snippet_state);
         self.window_keys.message_visible.set(.{ .boolean = active.inline_message_visible });
         self.updateCodeActions(active);
@@ -469,8 +475,11 @@ pub const WorkbenchContextKeysHandler = struct {
         self.find_widget_listener = null;
         self.window_keys.find_widget_visible.set(.{ .boolean = false });
         if (self.reference_search_listener) |listener| editor.on_did_change_reference_search_visible.unlisten(listener);
+        if (self.diagnostics_listener) |listener| editor.on_did_change_selection_diagnostics.unlisten(listener);
         self.reference_search_listener = null;
+        self.diagnostics_listener = null;
         self.window_keys.reference_search_visible.set(.{ .boolean = false });
+        self.window_keys.selection_has_diagnostics.set(.{ .boolean = false });
         if (self.snippet_state_listener) |listener| editor.on_did_change_snippet_state.unlisten(listener);
         self.snippet_state_listener = null;
         self.updateSnippetState(.{});
@@ -568,6 +577,10 @@ pub const WorkbenchContextKeysHandler = struct {
 
     fn onSnippetStateChanged(state: @import("../../editor/common/snippetState.zig").SnippetState, self: *@This()) !void {
         self.updateSnippetState(state);
+    }
+
+    fn onDiagnosticsChanged(value: bool, self: *@This()) !void {
+        self.window_keys.selection_has_diagnostics.set(.{ .boolean = value });
     }
 
     fn onReferenceSearchChanged(visible: bool, self: *@This()) !void {

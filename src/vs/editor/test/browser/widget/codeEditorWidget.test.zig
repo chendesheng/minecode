@@ -1908,3 +1908,62 @@ test "CodeEditorWidget: auto indent on paste reindents a block and preserves rel
     defer previous.deinit();
     try std.testing.expectEqualStrings("\"nested\": {", previous.items);
 }
+
+test "CodeEditorWidget: selection highlighter excludes selections, follows Find and clears on detach" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "foo Foo foo", "test.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const highlighter = editor.getContribution(@import("../../../contrib/multicursor/browser/multicursor.zig").SelectionHighlighter).?;
+    const find = editor.getContribution(@import("../../../contrib/find/browser/findController.zig").FindController).?;
+    try editor.setSelections(&.{Selection.init(1, 1, 1, 4)});
+    {
+        const items = try editor.model.getAllDecorations(@intFromPtr(editor), false);
+        defer a.free(items);
+        try std.testing.expectEqual(@as(usize, 2), items.len);
+        try std.testing.expectEqual(@as(usize, 5), items[0].range.startColumn);
+        const split = try Editor.createViewFromEditor(editor, 80, 20);
+        defer {
+            split.deinit();
+            a.destroy(split);
+        }
+        try std.testing.expect(items[0].visibleTo(@intFromPtr(editor)));
+        try std.testing.expect(!items[0].visibleTo(@intFromPtr(split)));
+    }
+    find.state.change(.{ .search_string = "foo", .is_revealed = true }, false, false);
+    try std.testing.expect(highlighter.state == null);
+    find.state.change(.{ .match_case = true }, false, false);
+    find.state.change(.{ .is_revealed = false }, false, false);
+    try std.testing.expectEqual(@as(usize, 2), highlighter.state.?.matches.items.len);
+    try editor.setModel(null);
+    try std.testing.expect(highlighter.state == null);
+}
+
+test "CodeEditorWidget: selection diagnostics tracks marker changes, severity, cursor and service removal" {
+    const markers = @import("../../../../platform/markers/common/markers.zig");
+    const a = std.testing.allocator;
+    var service = @import("../../../../platform/markers/common/markerService.zig").MarkerService.init(a);
+    defer service.deinit();
+    const editor = try editor_all.createFromText(a, std.testing.io, "abc def", "test.txt", 80, 20);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    var resource = try markers.Resource.fromUri(a, editor.model.uri());
+    defer resource.deinit(a);
+    _ = editor.getContribution(@import("../../../contrib/gotoError/browser/markerSelectionStatus.zig").MarkerSelectionStatus).?;
+    editor.attachLanguageServices(null, &service, null);
+    try editor.setCursorPosition(Position.init(1, 2));
+    try service.changeOne("test", resource, &.{.{ .severity = markers.MarkerSeverity.Hint, .message = "hint", .end_column = 4 }}, null);
+    try std.testing.expect(!editor.selection_has_diagnostics);
+    try service.changeOne("test", resource, &.{.{ .severity = markers.MarkerSeverity.Info, .message = "info", .end_column = 4 }}, null);
+    try std.testing.expect(editor.selection_has_diagnostics);
+    try editor.setCursorPosition(Position.init(1, 6));
+    try std.testing.expect(!editor.selection_has_diagnostics);
+    try editor.setSelections(&.{Selection.init(1, 2, 1, 7)});
+    try std.testing.expect(editor.selection_has_diagnostics);
+    editor.attachLanguageServices(null, null, null);
+    try std.testing.expect(!editor.selection_has_diagnostics);
+}

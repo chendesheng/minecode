@@ -31,11 +31,20 @@ const current_find_options = makeDecorationOptions("currentFindMatch", .Full, ov
 const find_scope_options = makeDecorationOptions("findScope", null, null, 0, null);
 const bracket_options = makeDecorationOptions("bracket-match", .Right, overview_bracket_color, 0, "editorOverviewRuler.bracketMatchForeground");
 const bracket_inline_options = makeDecorationOptions("bracket-match", null, null, 0, null);
+const definition_options = scoped(makeDecorationOptions("goto-definition-link", null, null, 0, null));
+const selection_options = scoped(makeDecorationOptions("selectionHighlight", .Center, overview_word_color, 0, "editorOverviewRuler.selectionHighlightForeground"));
+const selection_inline_options = scoped(makeDecorationOptions("selectionHighlight", null, null, 0, null));
 const word_text_options = makeDecorationOptions("wordHighlightText", .Center, overview_word_color, 0, "editorOverviewRuler.wordHighlightTextForeground");
 const word_options = makeDecorationOptions("wordHighlight", .Center, overview_word_color, 0, "editorOverviewRuler.selectionHighlightForeground");
 const word_strong_options = makeDecorationOptions("wordHighlightStrong", .Center, overview_word_strong_color, 0, "editorOverviewRuler.wordHighlightStrongForeground");
 const hover_options = makeDecorationOptions("hoverHighlight", null, null, 0, null);
 const range_highlight_options = makeDecorationOptions("rangeHighlight", null, null, 1, "editorOverviewRuler.rangeHighlightForeground");
+
+fn scoped(options: ModelDecorationOptions) ModelDecorationOptions {
+    var result = options;
+    result.editor_scoped = true;
+    return result;
+}
 
 fn makeDecorationOptions(
     comptime class_name: []const u8,
@@ -55,13 +64,15 @@ fn makeDecorationOptions(
     return options;
 }
 
-fn decorationOptions(kind: editorBrowser.DecorationKind, show_in_overview: bool) *const ModelDecorationOptions {
+pub fn decorationOptions(kind: editorBrowser.DecorationKind, show_in_overview: bool) *const ModelDecorationOptions {
     return switch (kind) {
         .find_match => &find_options,
         .current_find_match => &current_find_options,
         .find_scope => &find_scope_options,
         .bracket_match => if (show_in_overview) &bracket_options else &bracket_inline_options,
         .hover_highlight => &hover_options,
+        .definition_link => &definition_options,
+        .selection_highlight => if (show_in_overview) &selection_options else &selection_inline_options,
         .word_highlight_text => &word_text_options,
         .word_highlight => &word_options,
         .word_highlight_strong => &word_strong_options,

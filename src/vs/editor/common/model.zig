@@ -599,6 +599,9 @@ pub const ModelDecorationGlyphMarginOptions = struct {
 
 // Options for a model decoration.
 pub const ModelDecorationOptions = struct {
+    // Native sinks also use ownerId to group shared, model-wide decorations.
+    // EditorDecorationsCollection uses it as the upstream editor identity.
+    editor_scoped: bool = false,
     // Terminal adaptation of generated decoration-type CSS background rules.
     terminal_background: ?@import("../../base/common/color.zig").Color = null,
     // A debug description that can be used for inspecting model decorations.
@@ -733,6 +736,20 @@ pub const ModelDecorationOptions = struct {
 
 // A decoration in the model.
 pub const ModelDecoration = struct {
+    pub fn visibleTo(self: *const ModelDecoration, editor_id: usize) bool {
+        return !self.options.editor_scoped or editor_id == 0 or self.ownerId == editor_id;
+    }
+
+    pub fn forEditor(items: []ModelDecoration, editor_id: usize) []const ModelDecoration {
+        var length: usize = 0;
+        for (items) |*item| {
+            if (!item.visibleTo(editor_id)) continue;
+            items[length] = item.*;
+            length += 1;
+        }
+        return items[0..length];
+    }
+
     // Identifier for a decoration.
     id: u64,
     // Identifier for a decoration's owner.

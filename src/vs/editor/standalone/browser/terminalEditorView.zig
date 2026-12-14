@@ -257,6 +257,8 @@ pub const CellFlag = struct {
     pub const diff_deleted_selection: u32 = 1 << 25;
     pub const symbol_highlight: u32 = 1 << 26;
     pub const quickfix_highlight: u32 = 1 << 27;
+    pub const selection_highlight: u32 = 1 << 29;
+    pub const definition_link: u32 = 1 << 30;
     pub const selection_flash: u32 = 1 << 28;
 };
 
@@ -3160,6 +3162,10 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTh
     if (flag & CellFlag.symbol_highlight != 0) {
         _ = setDecorationBackground(style, palette, "editor.symbolHighlightBackground", find_match_background, selection_under);
     }
+    if (flag & CellFlag.definition_link != 0) style.underline = true;
+    if (flag & CellFlag.selection_highlight != 0) {
+        _ = setDecorationBackground(style, palette, "editor.selectionHighlightBackground", word_highlight_background, selection_under);
+    }
     if (flag & CellFlag.word_highlight_text != 0) {
         _ = setDecorationBackground(style, palette, "editor.wordHighlightTextBackground", word_highlight_background, selection_under);
     } else if (flag & CellFlag.word_highlight != 0) {
@@ -3393,6 +3399,8 @@ pub fn decorationBit(class_name: []const u8) ?u32 {
     if (std.mem.eql(u8, class_name, "searchEditorFindMatch")) return CellFlag.search_editor_match;
     if (std.mem.eql(u8, class_name, "bracket-match") or std.mem.eql(u8, class_name, "bracket-match-inline")) return CellFlag.bracket_match;
     if (std.mem.eql(u8, class_name, "hoverHighlight")) return CellFlag.hover_highlight;
+    if (std.mem.eql(u8, class_name, "goto-definition-link")) return CellFlag.definition_link;
+    if (std.mem.eql(u8, class_name, "selectionHighlight")) return CellFlag.selection_highlight;
     if (std.mem.eql(u8, class_name, "wordHighlightText")) return CellFlag.word_highlight_text;
     if (std.mem.eql(u8, class_name, "wordHighlight")) return CellFlag.word_highlight;
     if (std.mem.eql(u8, class_name, "wordHighlightStrong")) return CellFlag.word_highlight_strong;

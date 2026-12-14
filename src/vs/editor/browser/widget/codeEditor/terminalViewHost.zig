@@ -153,7 +153,7 @@ const LinesAdapter = struct {
             only_minimap_decorations,
             only_margin_decorations,
         ) catch return &.{};
-        return self.scratch;
+        return ModelDecoration.forEditor(self.scratch, @intFromPtr(self.editor));
     }
 
     fn getViewLineMinColumn(context: *anyopaque, line_number: usize) usize {
@@ -1311,7 +1311,7 @@ pub const TerminalViewHost = struct {
 
     fn overviewDecorations(context: *anyopaque, allocator: Allocator) ![]@import("../../../common/viewModel.zig").OverviewDecoration {
         const self: *TerminalViewHost = @ptrCast(@alignCast(context));
-        return @import("../../../common/viewModel/viewModelImpl.zig").getAllOverviewRulerDecorations(self.editor.model, self.editor.converter.interface(), allocator);
+        return @import("../../../common/viewModel/viewModelImpl.zig").getAllOverviewRulerDecorations(self.editor.model, self.editor.converter.interface(), allocator, @intFromPtr(self.editor));
     }
 
     pub fn marginContext(self: *TerminalViewHost) @import("../../viewParts/margin/margin.zig").MarginContext {
@@ -1569,8 +1569,9 @@ pub const TerminalViewHost = struct {
         const model_range = converter.convertViewRangeToModelRange(converter.context, visible_range);
         const decorations = try self.editor.model.getDecorationsInRange(model_range, 0, false, false, false);
         defer self.editor.allocator.free(decorations);
-        const result = try allocator.alloc(view_model.ViewModelDecoration, decorations.len);
-        for (decorations, 0..) |decoration, index| {
+        const visible = ModelDecoration.forEditor(decorations, @intFromPtr(self.editor));
+        const result = try allocator.alloc(view_model.ViewModelDecoration, visible.len);
+        for (visible, 0..) |decoration, index| {
             result[index] = .{
                 .range = converter.convertModelRangeToViewRange(converter.context, decoration.range, .None),
                 .options = decoration.options,

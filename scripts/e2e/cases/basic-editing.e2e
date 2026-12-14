@@ -6,7 +6,7 @@ copy sample here
 paste:
 TEXT
 file second.txt "another file\n"
-settings {"editor.cursorStyle":"underline","editor.cursorBlinking":"solid","editor.occurrencesHighlight":"off","workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.copyHighlightBackground":"#ebbc62"}}
+settings {"editor.cursorStyle":"underline","editor.cursorBlinking":"solid","editor.occurrencesHighlight":"off","workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac","editor.copyHighlightBackground":"#ebbc62"}}
 launch
 expect screen(.sidebar) "first.txt"
 
@@ -91,10 +91,12 @@ click .editor, text="needle" --count 2
 expect-all
     expect screen(.status) "6 selected"
     expect screen(.editor, on-row="alpha needle") "needle" --bg "#345678"
+    expect screen(.editor, on-row="bravo needle") "needle" --bg "#2468ac"
 end
 click .editor, text="copy sample here" --count 3
 expect-all
     expect screen(.status) "17 selected"
+    expect-not screen(.editor, on-row="bravo needle") "needle" --bg "#2468ac"
     # The default renderWhitespace=selection shows the selected spaces as
     # middots, so match a word rather than the source text.
     expect screen(.editor, on-row="copy") "copy" --bg "#345678"

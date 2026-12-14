@@ -69,8 +69,10 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(snippet.SnippetController2, .lazy);
     try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController, .eager);
     try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/dropIntoEditorController.zig").DropIntoEditorController, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/gotoError/browser/markerSelectionStatus.zig").MarkerSelectionStatus, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/format/browser/formatActions.zig").FormatOnPaste, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/indentation/browser/indentation.zig").AutoIndentOnPaste, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/multicursor/browser/multicursor.zig").SelectionHighlighter, .after_first_render);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 
