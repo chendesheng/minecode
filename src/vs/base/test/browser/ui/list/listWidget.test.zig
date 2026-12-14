@@ -15,6 +15,10 @@ fn getHeight(_: *anyopaque, _: list.Element) f64 {
     return 1;
 }
 
+fn getTallHeight(_: *anyopaque, _: list.Element) f64 {
+    return 10;
+}
+
 fn getTemplateId(_: *anyopaque, _: list.Element) usize {
     return 0;
 }
@@ -254,4 +258,58 @@ test "ListWidget: activation callback runs on Enter" {
     var enter = ui.KeyEvent{ .key = .enter };
     try testing.expect(widget.handleKey(&enter));
     try testing.expectEqual(@as(?usize, 0), state.activated);
+}
+
+test "ListWidget: page up and down" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+    defer widget.deinit();
+    var items: [100]Item = undefined;
+    var elements: [100]list.Element = undefined;
+    for (&items, &elements) |*item, *element| {
+        item.* = .{ .label = 'a' };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+    widget.setFocus(true);
+    widget.setSelection(0);
+    widget.prepareRender(ui.Rect.fromFloats(0, 0, 200, 10));
+
+    var page_down = ui.KeyEvent{ .key = .page_down };
+    try testing.expect(widget.handleKey(&page_down));
+    try testing.expectEqual(@as(?usize, 9), widget.selection());
+    try testing.expect(widget.handleKey(&page_down));
+    try testing.expectEqual(@as(?usize, 19), widget.selection());
+    var page_up = ui.KeyEvent{ .key = .page_up };
+    try testing.expect(widget.handleKey(&page_up));
+    try testing.expectEqual(@as(?usize, 10), widget.selection());
+    try testing.expect(widget.handleKey(&page_up));
+    try testing.expectEqual(@as(?usize, 0), widget.selection());
+}
+
+test "ListWidget: page up and down with an item taller than the viewport" {
+    const allocator = testing.allocator;
+    var widget = ListWidget.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = getTallHeight,
+        .get_template_id = getTemplateId,
+    });
+    defer widget.deinit();
+    var items: [100]Item = undefined;
+    var elements: [100]list.Element = undefined;
+    for (&items, &elements) |*item, *element| {
+        item.* = .{ .label = 'a' };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+    widget.setFocus(true);
+    widget.setSelection(0);
+    widget.prepareRender(ui.Rect.fromFloats(0, 0, 200, 10));
+
+    var page_down = ui.KeyEvent{ .key = .page_down };
+    try testing.expect(widget.handleKey(&page_down));
+    try testing.expectEqual(@as(?usize, 1), widget.selection());
+    var page_up = ui.KeyEvent{ .key = .page_up };
+    try testing.expect(widget.handleKey(&page_up));
+    try testing.expectEqual(@as(?usize, 0), widget.selection());
 }

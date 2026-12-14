@@ -116,7 +116,6 @@ pub const ListWidget = struct {
     pub fn handleKeyWithPadding(self: *ListWidget, event: *const ui.KeyEvent, padding_top: f64) bool {
         if (!self.focused or self.view.count() == 0) return false;
         const item_count = self.view.count();
-        const page = @max(1, @as(usize, @intFromFloat(@floor(self.view.viewport_height))));
         const current = self.view.selection() orelse 0;
         switch (event.key) {
             .up => {
@@ -136,11 +135,11 @@ pub const ListWidget = struct {
                 return true;
             },
             .page_up => {
-                self.setSelectionWithPadding(current -| page, padding_top);
+                self.focusPreviousPage(padding_top);
                 return true;
             },
             .page_down => {
-                self.setSelection(@min(current + page, item_count - 1));
+                self.focusNextPage();
                 return true;
             },
             .enter => {
@@ -148,6 +147,56 @@ pub const ListWidget = struct {
                 return true;
             },
             else => return false,
+        }
+    }
+
+    /// Upstream `ListWidget.focusNextPage`: at the bottom of the current page
+    /// move to the last row of the next page, otherwise scroll one page and
+    /// focus its bottom row.
+    fn focusNextPage(self: *ListWidget) void {
+        const last_index = self.view.indexAt(self.view.scroll_top + self.view.viewport_height);
+        const last_page_index: usize = if (last_index <= 0) 0 else @intCast(last_index - 1);
+        const current = self.view.selection();
+        if ((current == null or current.? != last_page_index) and
+            (current == null or last_page_index > current.?))
+        {
+            self.setSelection(last_page_index);
+            return;
+        }
+        const previous_scroll_top = self.view.scroll_top;
+        var next_scroll_top = previous_scroll_top + self.view.viewport_height;
+        if (current) |index| if (last_page_index > index) {
+            if (self.view.elementAt(last_page_index)) |element| {
+                next_scroll_top -= self.view.delegate.height(element);
+            }
+        };
+        self.view.setScrollTop(next_scroll_top);
+        if (self.view.scroll_top != previous_scroll_top) {
+            self.view.selectOnly(null);
+            self.focusNextPage();
+        }
+    }
+
+    /// Upstream `ListWidget.focusPreviousPage`, including the sticky-scroll
+    /// top padding used by trees.
+    fn focusPreviousPage(self: *ListWidget, padding_top: f64) void {
+        const scroll_top = self.view.scroll_top + padding_top;
+        const first_index = if (scroll_top == 0)
+            self.view.indexAt(0)
+        else
+            self.view.range_map.indexAfter(scroll_top - 1);
+        const first_page_index: usize = if (first_index < 0) 0 else @min(@as(usize, @intCast(first_index)), self.view.count() - 1);
+        const current = self.view.selection();
+        if ((current == null or current.? != first_page_index) and
+            (current == null or current.? >= first_page_index))
+        {
+            self.setSelection(first_page_index);
+            return;
+        }
+        self.view.setScrollTop(scroll_top - self.view.viewport_height - padding_top);
+        if (self.view.scroll_top + padding_top != scroll_top) {
+            self.view.selectOnly(null);
+            self.focusPreviousPage(padding_top);
         }
     }
 
