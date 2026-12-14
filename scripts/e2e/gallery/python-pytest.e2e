@@ -28,9 +28,8 @@ expect extension-host() ready
 type Ctrl+P ">Select Interpreter"
 expect screen(.picker) "Select Interpreter" --timeout 90
 type Enter
-type ".venv"
-expect screen(.picker) ".venv" --timeout 60
-type Enter
+click .picker,on-row="Recommended",text=".venv (" --timeout 90
+expect-not screen(.picker) "Selected Interpreter:"
 type Ctrl+P ">Run Python File in Terminal"
 expect screen(.picker) "Run Python File in Terminal" --timeout 90
 type Enter
@@ -39,8 +38,12 @@ sh "grep -q .venv gallery-python-run.txt"
 # The Testing activity appears when the extension registers its controller.
 click ltrb=[2,,2,], text="T" --timeout 90
 expect screen(.sidebar) "TESTING"
-click .sidebar,on-row="TESTING",text="↻"
-expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 120
+# The interpreter change triggers discovery. Refreshing again here replaces
+# the test items while the run is being submitted.
+expect log("ms-python.python/Python.log") contains "Discovery complete: 1/1 projects completed" --timeout 120
+click .sidebar,text="Python Tests" --timeout 120
+type Right
+expect screen(.sidebar) "test_fail" --timeout 120
 # Run all, then open the latest output and check both individual results.
 click .sidebar,on-row="TESTING",text="▶"
 expect screen(.sidebar) "×" --timeout 180
