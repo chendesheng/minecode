@@ -293,7 +293,7 @@ pub const TerminalViewHost = struct {
             .highlight_active_indentation = .on,
         });
         self.options.set(.wordWrap, .on);
-        self.options.set(.stopRenderingLineAfter, -1);
+        self.options.set(.stopRenderingLineAfter, editor.contribution_options.stop_rendering_line_after);
         self.options.set(.scrollBeyondLastColumn, 0);
         self.configured_glyph_margin = self.options.get(.glyphMargin);
         self.configured_sticky_scroll = self.options.get(.stickyScroll);

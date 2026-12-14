@@ -77,6 +77,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/contextmenu/browser/contextmenu.zig").ContextMenuController, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController, .eventually);
     try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution, .before_first_interaction);
+    try editor.registerEditorContribution(@import("contrib/longLinesHelper/browser/longLinesHelper.zig").LongLinesHelper, .before_first_interaction);
     try editor.registerEditorContribution(cursor_undo.CursorUndoRedoController, .eager);
 }
 

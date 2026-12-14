@@ -476,6 +476,7 @@ pub const View = struct {
     /// Contribution callbacks notified after `editor.*` view settings change.
     configuration_listeners: std.ArrayList(ConfigurationListener),
     tab_focus: ?*@import("../../browser/config/tabFocus.zig").TabFocus = null,
+    stop_rendering_listener: usize = undefined,
     tab_focus_listener: ?usize = null,
     /// Bridges the terminal editor to the ported `ViewLines` stack. The
     /// renderer below consumes its rendered line records.
@@ -524,6 +525,7 @@ pub const View = struct {
         self.ghost_text.zones = &self.terminal_view_host.viewRef().view_zones;
         try self.terminal_view_host.viewRef().addContentWidget(self.ghost_text.widget());
 
+        self.stop_rendering_listener = try editor.on_did_change_configuration.listen(self, onRenderLimitChanged);
         editor.setScrollbarWidth(overviewRulerWidth(editor));
         self.scrollbar_width = editor.scrollbar_width;
         // The first paint/render flushes the initial render. Callers that only
@@ -550,6 +552,7 @@ pub const View = struct {
     }
 
     pub fn deinit(self: *View) void {
+        self.editor.on_did_change_configuration.unlisten(self.stop_rendering_listener);
         if (self.tab_focus) |mode| if (self.tab_focus_listener) |id| mode.on_did_change_tab_focus.unlisten(id);
         self.ghost_text.clear();
         self.block_nodes.deinit();
@@ -1713,6 +1716,19 @@ pub const View = struct {
     /// `ViewConfigurationChangedEvent` so `ViewLines` and the gutter update
     /// immediately. The configured value is restored by the next
     /// `applyEditorSettings`.
+    fn onRenderLimitChanged(ev: editor_options.ConfigurationChangedEvent, self: *View) !void {
+        if (!ev.hasChanged(.stopRenderingLineAfter)) return;
+        const limit = self.editor.contribution_options.stop_rendering_line_after;
+        if (self.terminal_view_host.options.get(.stopRenderingLineAfter) == limit) return;
+        self.terminal_view_host.options.set(.stopRenderingLineAfter, limit);
+        var changes: terminal_editor_config.ChangeSet = @splat(false);
+        changes[@backingInt(editor_options.EditorOption.stopRenderingLineAfter)] = true;
+        const source = editor_options.ConfigurationChangedEvent.init(&changes);
+        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
+        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
+        self.invalidate();
+    }
+
     pub fn applyLineNumbersOverride(self: *View, render_type: editor_options.RenderLineNumbersType) !void {
         if (!self.terminal_view_host.setLineNumbersOption(render_type)) return;
         var changed: terminal_editor_config.ChangeSet = undefined;
