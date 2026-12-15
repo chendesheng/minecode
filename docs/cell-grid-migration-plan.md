@@ -318,16 +318,15 @@ directory. Each row requires its own upstream comparison and regression.
 | 4e | `files/browser/views/explorerView.ts`, `explorerViewer.ts` · `WorkbenchCompressibleAsyncDataTree` | Lazy expansion, compressed segment navigation, rename, selection, sticky rows and icons |
 | 4e | `outline/browser/outlinePane.ts` · `WorkbenchDataTree` and outline service | Active editor changes, provider replacement, cursor following, reveal and disposal |
 
-- [ ] Land 4a–4e separately. For SCM, replace the explicit rectangle fills and
+- [x] Land 4a–4e separately. For SCM, replace the explicit rectangle fills and
   border clearing with the correct container background, clipping and
   decorations. Exercise both border capability settings. Use the mounted
   geometry for mouse targets, including fixtures with a nonzero origin.
-  **Status:** all 4a–4e code and regression requirements above are complete,
-  including both SCM border capability settings and mounted nonzero-origin
-  targets. Only the historical separate-landing requirement remains unmet:
-  the original batches were mixed in commits `ef5799bbc`, `75699ece3`,
-  `c48a00eb3` and `c6358f9e1`, so satisfying that clause now would require
-  rewriting the existing history.
+  **Landing proof:** after the shared DOM-host prerequisite `34f33cb2e`,
+  the five batches are separate commits `a0fc8697a` (4a), `78bfb7aa0` (4b),
+  `9f5c09589` (4c), `2f78008ca` (4d) and `821ce3902` (4e). The re-split
+  history preserves the pre-resplit final tree exactly; the original main is
+  kept at the `backup/pre-stage4-resplit` tag.
 - [x] With Explorer and Outline, remove `skipCellRow`, local row loops and
   grid fills. Once the last caller moves, delete `list.Row.grid`, the
   cell renderer, grid-taking tree methods and the cell sticky-scroll painter.
