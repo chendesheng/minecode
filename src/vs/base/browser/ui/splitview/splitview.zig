@@ -1,9 +1,18 @@
-// Port of the two-view resize path in src/vs/base/browser/ui/splitview/splitview.ts.
-// Terminal cells replace CSS pixels. The workbench branches have two views,
-// with an optional snapping view on either side of the sash.
+// Port of the layout state in src/vs/base/browser/ui/splitview/splitview.ts.
+// Terminal cells replace CSS pixels. DOM containers, sash widgets, scrolling
+// and the view `layout`/`setVisible` callbacks stay at the host boundary. This
+// file keeps the existing two-view sash helpers and the portable multi-view
+// sizing state (`SplitViewState`): constraints, priorities, proportional
+// layout, distribution, visibility, add/remove/move and sash enablement.
+// The initial `split` size and proportional rounding use whole terminal cells,
+// so upstream's fractional pixel calculations are rounded or floored where a
+// cell size is stored.
 
 const std = @import("std");
 const sash = @import("../sash/sash.zig");
+
+const Allocator = std.mem.Allocator;
+const IntList = std.array_list.Managed(usize);
 
 pub const SashState = sash.SashState;
 
@@ -100,4 +109,836 @@ fn offset(current: usize, start: usize) i64 {
     const current_signed: i64 = std.math.lossyCast(i64, current);
     const start_signed: i64 = std.math.lossyCast(i64, start);
     return current_signed - start_signed;
+}
+
+/// Port of `LayoutPriority`.
+pub const LayoutPriority = enum { normal, low, high };
+
+/// Port of the `Sizing` union. `split` and `auto` carry the reference view
+/// index, `invisible` the cached visible size.
+pub const Sizing = union(enum) {
+    distribute,
+    split: usize,
+    auto: usize,
+    invisible: usize,
+};
+
+/// Port of `ViewItem` state without the browser container and view object.
+///
+/// `cached_visible_size == null` means visible, matching upstream's use of
+/// `undefined` for the cached size. `maximum == maxInt(usize)` is the
+/// equivalent of `Number.POSITIVE_INFINITY`.
+pub const ViewItem = struct {
+    size: usize = 0,
+    minimum: usize = 0,
+    maximum: usize = std.math.maxInt(usize),
+    priority: LayoutPriority = .normal,
+    proportional_layout: bool = true,
+    snap: bool = false,
+    cached_visible_size: ?usize = null,
+
+    pub fn from_view_size(view: ViewSize) ViewItem {
+        return .{ .size = view.size, .minimum = view.minimum, .maximum = view.maximum, .snap = view.snap };
+    }
+
+    pub fn visible(self: *const ViewItem) bool {
+        return self.cached_visible_size == null;
+    }
+
+    /// Port of `ViewItem.minimumSize`: hidden views have no minimum.
+    pub fn effectiveMinimum(self: *const ViewItem) usize {
+        return if (self.visible()) self.minimum else 0;
+    }
+
+    /// Port of `ViewItem.maximumSize`: hidden views have no maximum.
+    pub fn effectiveMaximum(self: *const ViewItem) usize {
+        return if (self.visible()) self.maximum else 0;
+    }
+
+    /// Port of `ViewItem.setVisible`. The view's own `setVisible` callback is
+    /// the host's responsibility.
+    pub fn setVisible(self: *ViewItem, make_visible: bool, size: ?usize) void {
+        if (make_visible == self.visible()) return;
+
+        if (make_visible) {
+            const cached = self.cached_visible_size.?;
+            self.size = jsClamp(cached, self.minimum, self.maximum);
+            self.cached_visible_size = null;
+        } else {
+            self.cached_visible_size = size orelse self.size;
+            self.size = 0;
+        }
+    }
+};
+
+/// Port of `ISplitViewDescriptor.views[]` without the browser `view` object.
+pub const ViewDescriptor = struct {
+    view: ViewItem,
+    size: usize,
+    visible: bool = true,
+};
+
+/// Portable state and algorithm of `SplitView`.
+pub const SplitViewState = struct {
+    allocator: Allocator,
+    view_items: IntListView,
+    proportions: ?std.array_list.Managed(?f64) = null,
+    size: usize = 0,
+    content_size: usize = 0,
+    proportional_layout: bool = true,
+    inverse_alt_behavior: bool = false,
+    start_snapping_enabled: bool = true,
+    end_snapping_enabled: bool = true,
+
+    const IntListView = std.array_list.Managed(ViewItem);
+
+    pub fn init(allocator: Allocator) SplitViewState {
+        return .{ .allocator = allocator, .view_items = IntListView.init(allocator) };
+    }
+
+    /// Port of the `descriptor` constructor branch. Views are inserted without
+    /// intermediate layouts, then content size and proportions are seeded.
+    pub fn initWithDescriptor(allocator: Allocator, size: usize, views: []const ViewDescriptor) !SplitViewState {
+        var self = init(allocator);
+        errdefer self.deinit();
+
+        self.size = size;
+        for (views, 0..) |descriptor, index| {
+            var item = descriptor.view;
+            item.size = descriptor.size;
+            const sizing: ?Sizing = if (descriptor.visible) null else .{ .invisible = descriptor.size };
+            try self.addView(item, sizing, index, true);
+        }
+
+        self.content_size = self.sumSizes();
+        try self.saveProportions();
+        return self;
+    }
+
+    pub fn deinit(self: *SplitViewState) void {
+        if (self.proportions) |*proportions| proportions.deinit();
+        self.view_items.deinit();
+    }
+
+    pub fn length(self: *const SplitViewState) usize {
+        return self.view_items.items.len;
+    }
+
+    /// Port of `SplitView.minimumSize` using effective (visibility-aware)
+    /// minimum sizes.
+    pub fn minimumSize(self: *const SplitViewState) usize {
+        var total: usize = 0;
+        for (self.view_items.items) |item| total +|= item.effectiveMinimum();
+        return total;
+    }
+
+    /// Port of `SplitView.maximumSize`. Empty split views have no upper bound.
+    pub fn maximumSize(self: *const SplitViewState) usize {
+        if (self.view_items.items.len == 0) return std.math.maxInt(usize);
+        var total: usize = 0;
+        for (self.view_items.items) |item| total +|= item.effectiveMaximum();
+        return total;
+    }
+
+    /// Port of `SplitView.getViewSize`, which returns `-1` for invalid indexes
+    /// upstream; `null` carries the same "no view" result.
+    pub fn getViewSize(self: *const SplitViewState, index: usize) ?usize {
+        if (index >= self.view_items.items.len) return null;
+        return self.view_items.items[index].size;
+    }
+
+    /// Offset of a view from the start of the split view, in cells.
+    pub fn getViewOffset(self: *const SplitViewState, index: usize) ?usize {
+        if (index >= self.view_items.items.len) return null;
+        var total: usize = 0;
+        for (self.view_items.items[0..index]) |item| total +|= item.size;
+        return total;
+    }
+
+    pub const ViewLayout = struct { offset: usize, size: usize };
+
+    /// Fills `out` with the offset and size of each view and returns the number
+    /// written.
+    pub fn layoutRects(self: *const SplitViewState, out: []ViewLayout) usize {
+        var range_offset: usize = 0;
+        const count = @min(out.len, self.view_items.items.len);
+        for (0..count) |index| {
+            const size = self.view_items.items[index].size;
+            out[index] = .{ .offset = range_offset, .size = size };
+            range_offset +|= size;
+        }
+        return count;
+    }
+
+    pub fn isViewVisible(self: *const SplitViewState, index: usize) !bool {
+        if (index >= self.view_items.items.len) return error.OutOfBounds;
+        return self.view_items.items[index].visible();
+    }
+
+    pub fn getViewCachedVisibleSize(self: *const SplitViewState, index: usize) !?usize {
+        if (index >= self.view_items.items.len) return error.OutOfBounds;
+        return self.view_items.items[index].cached_visible_size;
+    }
+
+    /// Port of `SplitView.setViewVisible`. The caller is responsible for
+    /// forwarding the visibility change to the actual view.
+    pub fn setViewVisible(self: *SplitViewState, index: usize, visible: bool) !void {
+        if (index >= self.view_items.items.len) return error.OutOfBounds;
+
+        self.view_items.items[index].setVisible(visible, null);
+        try self.distributeEmptySpace(index);
+        self.layoutViews();
+        try self.saveProportions();
+    }
+
+    /// Port of `SplitView.isViewExpanded`.
+    pub fn isViewExpanded(self: *const SplitViewState, index: usize) bool {
+        if (index >= self.view_items.items.len) return false;
+        for (self.view_items.items, 0..) |item, item_index| {
+            if (item_index != index and item.size > item.effectiveMinimum()) return false;
+        }
+        return true;
+    }
+
+    /// Port of `SplitView.layout`. Layout callbacks for the individual views
+    /// are not part of this pure state; call `layoutRects` afterwards to read
+    /// the resulting offsets and sizes.
+    pub fn layout(self: *SplitViewState, size: usize) !void {
+        const previous_size = @max(self.size, self.content_size);
+        self.size = size;
+
+        if (self.proportions == null) {
+            var low = IntList.init(self.allocator);
+            defer low.deinit();
+            var high = IntList.init(self.allocator);
+            defer high.deinit();
+            try self.appendPriorityIndexes(&low, .low, null);
+            try self.appendPriorityIndexes(&high, .high, null);
+
+            if (self.view_items.items.len > 0) {
+                const delta: i64 = @intCast(@as(i128, @intCast(size)) - @as(i128, @intCast(previous_size)));
+                _ = try self.resize(self.view_items.items.len - 1, delta, null, low.items, high.items, std.math.minInt(i128), std.math.maxInt(i128), null, null);
+            }
+        } else {
+            var total: f64 = 0;
+            var remaining: i128 = @intCast(size);
+
+            for (self.view_items.items, 0..) |*item, index| {
+                const proportion = self.proportionAt(index);
+                if (proportion == null) {
+                    item.size = jsClamp(item.size, item.effectiveMinimum(), item.effectiveMaximum());
+                    remaining -= @intCast(item.size);
+                } else {
+                    total += proportion.?;
+                }
+            }
+
+            if (total > 0) {
+                for (self.view_items.items, 0..) |*item, index| {
+                    if (self.proportionAt(index)) |proportion| {
+                        const value = @round(proportion * @as(f64, @floatFromInt(remaining)) / total);
+                        item.size = clampFloatToSize(value, item.effectiveMinimum(), item.effectiveMaximum());
+                    }
+                }
+            }
+        }
+
+        try self.distributeEmptySpace(null);
+        self.layoutViews();
+    }
+
+    /// Port of `SplitView.onViewChange`. Update a view's `ViewItem` constraints
+    /// first, then call this to relayout with its (optional) preferred size.
+    pub fn onViewChange(self: *SplitViewState, index: usize, preferred_size: ?usize) !void {
+        if (index >= self.view_items.items.len) return;
+
+        const item = &self.view_items.items[index];
+        const size = jsClamp(preferred_size orelse item.size, item.effectiveMinimum(), item.effectiveMaximum());
+
+        if (self.inverse_alt_behavior and index > 0) {
+            const difference: i128 = @as(i128, @intCast(item.size)) - @as(i128, @intCast(size));
+            const delta: i64 = @intCast(@divFloor(difference, 2));
+            _ = try self.resize(index - 1, delta, null, null, null, std.math.minInt(i128), std.math.maxInt(i128), null, null);
+            try self.distributeEmptySpace(null);
+            self.layoutViews();
+        } else {
+            item.size = size;
+            var low = IntList.init(self.allocator);
+            defer low.deinit();
+            var high = IntList.init(self.allocator);
+            defer high.deinit();
+            try self.appendChangePriorities(index, &low, &high);
+            try self.relayout(low.items, high.items, false);
+        }
+    }
+
+    /// Port of `SplitView.resizeView`. Out-of-bounds indexes are ignored like
+    /// upstream. Sizes are integral cells; callers round before calling.
+    pub fn resizeView(self: *SplitViewState, index: usize, size: usize) !void {
+        if (index >= self.view_items.items.len) return;
+
+        var low = IntList.init(self.allocator);
+        defer low.deinit();
+        var high = IntList.init(self.allocator);
+        defer high.deinit();
+        try self.appendChangePriorities(index, &low, &high);
+
+        const item = &self.view_items.items[index];
+        item.size = jsClamp(size, item.effectiveMinimum(), @min(item.effectiveMaximum(), self.size));
+
+        try self.relayout(low.items, high.items, false);
+    }
+
+    /// Port of `SplitView.distributeViewSizes`.
+    pub fn distributeViewSizes(self: *SplitViewState) !void {
+        var flexible = IntList.init(self.allocator);
+        defer flexible.deinit();
+        var flexible_size: usize = 0;
+
+        for (self.view_items.items, 0..) |item, index| {
+            if (item.effectiveMaximum() > item.effectiveMinimum()) {
+                try flexible.append(index);
+                flexible_size +|= item.size;
+            }
+        }
+
+        if (flexible.items.len > 0) {
+            const size = flexible_size / flexible.items.len;
+            for (flexible.items) |index| {
+                const item = &self.view_items.items[index];
+                item.size = jsClamp(size, item.effectiveMinimum(), item.effectiveMaximum());
+            }
+        }
+
+        var low = IntList.init(self.allocator);
+        defer low.deinit();
+        var high = IntList.init(self.allocator);
+        defer high.deinit();
+        try self.appendPriorityIndexes(&low, .low, null);
+        try self.appendPriorityIndexes(&high, .high, null);
+
+        try self.relayout(low.items, high.items, false);
+    }
+
+    /// Port of `SplitView.addView` / `doAddView`.
+    ///
+    /// `sizing == null` is the upstream numeric size parameter and uses
+    /// `view.size`. The parsed `Sizing` variants behave like their upstream
+    /// counterparts. `index == null` appends; an out-of-range index is clamped
+    /// to the end, matching `Array.splice`.
+    pub fn addView(self: *SplitViewState, view: ViewItem, sizing: ?Sizing, index: ?usize, skip_layout: bool) !void {
+        var item = view;
+        var resolved = sizing;
+
+        if (resolved) |current| {
+            switch (current) {
+                .auto => |reference| {
+                    resolved = if (self.areViewsDistributed()) Sizing.distribute else Sizing{ .split = reference };
+                },
+                else => {},
+            }
+        }
+
+        var high_reference: ?usize = null;
+        if (resolved) |current| {
+            switch (current) {
+                .distribute => {
+                    item.size = item.minimum;
+                    item.cached_visible_size = null;
+                },
+                .split => |reference| {
+                    if (reference >= self.view_items.items.len) return error.OutOfBounds;
+                    item.size = self.view_items.items[reference].size / 2;
+                    item.cached_visible_size = null;
+                    high_reference = reference;
+                },
+                .invisible => |cached_visible_size| {
+                    item.size = 0;
+                    item.cached_visible_size = cached_visible_size;
+                },
+                .auto => unreachable,
+            }
+        } else {
+            item.cached_visible_size = null;
+        }
+
+        const insertion_index = @min(index orelse self.view_items.items.len, self.view_items.items.len);
+        try self.view_items.insert(insertion_index, item);
+
+        if (skip_layout) return;
+
+        const distribute = if (resolved) |current| switch (current) {
+            .distribute => true,
+            else => false,
+        } else false;
+
+        var low = [_]usize{insertion_index};
+        var high: [1]usize = undefined;
+        var high_slice: ?[]const usize = null;
+        if (high_reference) |reference| {
+            high[0] = reference;
+            high_slice = high[0..1];
+        }
+
+        try self.relayout(low[0..1], high_slice, distribute);
+        if (distribute) try self.distributeViewSizes();
+    }
+
+    /// Port of `SplitView.removeView`.
+    pub fn removeView(self: *SplitViewState, index: usize, sizing: ?Sizing) !ViewItem {
+        if (index >= self.view_items.items.len) return error.OutOfBounds;
+
+        var resolved = sizing;
+        if (resolved) |current| {
+            switch (current) {
+                .auto => |reference| {
+                    resolved = if (self.areViewsDistributed()) Sizing.distribute else Sizing{ .split = reference };
+                },
+                else => {},
+            }
+        }
+
+        var reference_index: ?usize = null;
+        if (resolved) |current| {
+            switch (current) {
+                .split => |reference| {
+                    if (reference >= self.view_items.items.len) return error.OutOfBounds;
+                    reference_index = reference;
+                },
+                .distribute, .invisible => {},
+                .auto => unreachable,
+            }
+        }
+
+        const removed = self.view_items.orderedRemove(index);
+        if (reference_index) |reference| {
+            if (reference != index) {
+                const adjusted_reference = if (reference > index) reference - 1 else reference;
+                const reference_item = &self.view_items.items[adjusted_reference];
+                reference_item.size +|= removed.size;
+            }
+        }
+
+        const distribute = if (resolved) |current| switch (current) {
+            .distribute => true,
+            else => false,
+        } else false;
+        try self.relayout(null, null, distribute);
+        if (distribute) try self.distributeViewSizes();
+
+        return removed;
+    }
+
+    /// Port of `SplitView.removeAllViews`.
+    pub fn removeAllViews(self: *SplitViewState) !void {
+        self.view_items.clearRetainingCapacity();
+        try self.relayout(null, null, false);
+    }
+
+    /// Port of `SplitView.moveView`.
+    pub fn moveView(self: *SplitViewState, from: usize, to: usize) !void {
+        if (from >= self.view_items.items.len) return error.OutOfBounds;
+
+        const cached_visible_size = self.view_items.items[from].cached_visible_size;
+        const sizing: ?Sizing = if (cached_visible_size) |cached| Sizing{ .invisible = cached } else null;
+        const view = try self.removeView(from, null);
+        try self.addView(view, sizing, to, false);
+    }
+
+    /// Port of `SplitView.swapViews`. As upstream, swapping a view with itself
+    /// leaves no second view to remove and fails with `error.OutOfBounds`.
+    pub fn swapViews(self: *SplitViewState, from: usize, to: usize) !void {
+        if (from >= self.view_items.items.len or to >= self.view_items.items.len) return error.OutOfBounds;
+        if (from > to) return self.swapViews(to, from);
+
+        const from_size = self.view_items.items[from].size;
+        const to_size = self.view_items.items[to].size;
+        var to_view = try self.removeView(to, null);
+        var from_view = try self.removeView(from, null);
+
+        to_view.size = from_size;
+        to_view.cached_visible_size = null;
+        from_view.size = to_size;
+        from_view.cached_visible_size = null;
+
+        try self.addView(to_view, null, from, false);
+        try self.addView(from_view, null, to, false);
+    }
+
+    /// Port of the private `SplitView.distributeEmptySpace`. Exposed because the
+    /// operation is part of the portable layout contract.
+    pub fn distributeEmptySpace(self: *SplitViewState, low_priority_index: ?usize) !void {
+        const content_size = self.sumSizes();
+        var empty_delta: i128 = @as(i128, @intCast(self.size)) - @as(i128, @intCast(content_size));
+
+        var indexes = IntList.init(self.allocator);
+        defer indexes.deinit();
+        var index = self.view_items.items.len;
+        while (index > 0) {
+            index -= 1;
+            try indexes.append(index);
+        }
+
+        var low = IntList.init(self.allocator);
+        defer low.deinit();
+        var high = IntList.init(self.allocator);
+        defer high.deinit();
+        for (indexes.items) |view_index| {
+            switch (self.view_items.items[view_index].priority) {
+                .low => try low.append(view_index),
+                .high => try high.append(view_index),
+                .normal => {},
+            }
+        }
+
+        for (high.items) |high_index| try pushToStart(&indexes, high_index);
+        for (low.items) |low_index| try pushToEnd(&indexes, low_index);
+        if (low_priority_index) |low_index| try pushToEnd(&indexes, low_index);
+
+        var cursor: usize = 0;
+        while (empty_delta != 0 and cursor < indexes.items.len) : (cursor += 1) {
+            const item = &self.view_items.items[indexes.items[cursor]];
+            const old_size: i128 = @intCast(item.size);
+            const size = jsClamp(
+                old_size + empty_delta,
+                @as(i128, @intCast(item.effectiveMinimum())),
+                @as(i128, @intCast(item.effectiveMaximum())),
+            );
+            const view_delta = size - old_size;
+            empty_delta -= view_delta;
+            item.size = @intCast(size);
+        }
+    }
+
+    /// Port of `SplitView.updateSashEnablement` for one sash. The sash at
+    /// `index` separates view `index` and `index + 1`. Returns `null` when no
+    /// such sash exists.
+    pub fn sashStateAt(self: *const SplitViewState, index: usize) ?SashState {
+        if (index + 1 >= self.view_items.items.len) return null;
+
+        const collapses_down = self.hasCollapsibleUpTo(index);
+        const expands_up = self.hasExpandableFrom(index + 1);
+        const expands_down = self.hasExpandableUpTo(index);
+        const collapses_up = self.hasCollapsibleFrom(index + 1);
+
+        const at_min = !(collapses_down and expands_up);
+        const at_max = !(expands_down and collapses_up);
+
+        if (at_min and at_max) {
+            var position: usize = 0;
+            for (self.view_items.items[0 .. index + 1]) |item| position +|= item.size;
+
+            const snap_before_index = self.findFirstSnapIndexUp(index);
+            const snap_after_index = self.findFirstSnapIndexDown(index + 1);
+
+            const snapped_before = if (snap_before_index) |snap_index| !self.view_items.items[snap_index].visible() else false;
+            const snapped_after = if (snap_after_index) |snap_index| !self.view_items.items[snap_index].visible() else false;
+
+            if (snapped_before and self.hasCollapsibleFrom(index) and (position > 0 or self.start_snapping_enabled)) {
+                return .at_minimum;
+            } else if (snapped_after and self.hasCollapsibleUpTo(index) and (position < self.content_size or self.end_snapping_enabled)) {
+                return .at_maximum;
+            }
+            return .disabled;
+        }
+        if (at_min) return .at_minimum;
+        if (at_max) return .at_maximum;
+        return .enabled;
+    }
+
+    fn relayout(self: *SplitViewState, low_priority_indexes: ?[]const usize, high_priority_indexes: ?[]const usize, skip_layout: bool) !void {
+        _ = skip_layout; // View callbacks make `pathIndependentLayout` observable; this state has none.
+
+        const content_size = self.sumSizes();
+        if (self.view_items.items.len > 0) {
+            const delta: i64 = @intCast(@as(i128, @intCast(self.size)) - @as(i128, @intCast(content_size)));
+            _ = try self.resize(self.view_items.items.len - 1, delta, null, low_priority_indexes, high_priority_indexes, std.math.minInt(i128), std.math.maxInt(i128), null, null);
+        }
+        try self.distributeEmptySpace(null);
+        self.layoutViews();
+        try self.saveProportions();
+    }
+
+    fn layoutViews(self: *SplitViewState) void {
+        // Upstream also calls each view's layout callback and lays out sashes.
+        self.content_size = self.sumSizes();
+    }
+
+    fn saveProportions(self: *SplitViewState) !void {
+        if (!self.proportional_layout or self.content_size == 0) return;
+
+        if (self.proportions == null) {
+            self.proportions = std.array_list.Managed(?f64).init(self.allocator);
+        }
+        const proportions = &self.proportions.?;
+        proportions.clearRetainingCapacity();
+        try proportions.ensureTotalCapacity(self.view_items.items.len);
+
+        const total: f64 = @floatFromInt(self.content_size);
+        for (self.view_items.items) |item| {
+            const proportion: ?f64 = if (item.proportional_layout and item.visible())
+                @as(f64, @floatFromInt(item.size)) / total
+            else
+                null;
+            try proportions.append(proportion);
+        }
+    }
+
+    fn proportionAt(self: *const SplitViewState, index: usize) ?f64 {
+        const proportions = self.proportions orelse return null;
+        if (index >= proportions.items.len) return null;
+        return proportions.items[index];
+    }
+
+    const SnapState = struct {
+        index: usize,
+        limit_delta: i128,
+        size: usize,
+    };
+
+    /// Port of `SplitView.resize`. `delta` can be negative. Indexes are
+    /// reordered so high-priority views resize first and low-priority views
+    /// last; hidden views have effective minimum and maximum of zero.
+    fn resize(
+        self: *SplitViewState,
+        index: usize,
+        delta: i64,
+        sizes: ?[]const usize,
+        low_priority_indexes: ?[]const usize,
+        high_priority_indexes: ?[]const usize,
+        overload_min_delta: i128,
+        overload_max_delta: i128,
+        snap_before: ?SnapState,
+        snap_after: ?SnapState,
+    ) !i64 {
+        if (index >= self.view_items.items.len) return 0;
+
+        var sizes_buffer: ?[]usize = null;
+        defer if (sizes_buffer) |buffer| self.allocator.free(buffer);
+        const sizes_snapshot: []const usize = if (sizes) |provided| provided else blk: {
+            const buffer = try self.allocator.alloc(usize, self.view_items.items.len);
+            for (self.view_items.items, 0..) |item, item_index| buffer[item_index] = item.size;
+            sizes_buffer = buffer;
+            break :blk buffer;
+        };
+
+        var up_indexes = IntList.init(self.allocator);
+        defer up_indexes.deinit();
+        var cursor: usize = index + 1;
+        while (cursor > 0) {
+            cursor -= 1;
+            try up_indexes.append(cursor);
+        }
+        var down_indexes = IntList.init(self.allocator);
+        defer down_indexes.deinit();
+        cursor = index + 1;
+        while (cursor < self.view_items.items.len) : (cursor += 1) {
+            try down_indexes.append(cursor);
+        }
+
+        if (high_priority_indexes) |priority_indexes| {
+            for (priority_indexes) |priority_index| {
+                try pushToStart(&up_indexes, priority_index);
+                try pushToStart(&down_indexes, priority_index);
+            }
+        }
+        if (low_priority_indexes) |priority_indexes| {
+            for (priority_indexes) |priority_index| {
+                try pushToEnd(&up_indexes, priority_index);
+                try pushToEnd(&down_indexes, priority_index);
+            }
+        }
+
+        var min_delta_up: i128 = 0;
+        var max_delta_up: i128 = 0;
+        for (up_indexes.items) |view_index| {
+            const item = &self.view_items.items[view_index];
+            const old_size: i128 = @intCast(sizes_snapshot[view_index]);
+            min_delta_up += @as(i128, @intCast(item.effectiveMinimum())) - old_size;
+            max_delta_up += @as(i128, @intCast(item.effectiveMaximum())) - old_size;
+        }
+
+        var max_delta_down: i128 = std.math.maxInt(i128);
+        var min_delta_down: i128 = std.math.minInt(i128);
+        if (down_indexes.items.len > 0) {
+            max_delta_down = 0;
+            min_delta_down = 0;
+            for (down_indexes.items) |view_index| {
+                const item = &self.view_items.items[view_index];
+                const old_size: i128 = @intCast(sizes_snapshot[view_index]);
+                max_delta_down += old_size - @as(i128, @intCast(item.effectiveMinimum()));
+                min_delta_down += old_size - @as(i128, @intCast(item.effectiveMaximum()));
+            }
+        }
+
+        const min_delta = @max(@max(min_delta_up, min_delta_down), overload_min_delta);
+        const max_delta = @min(@min(max_delta_down, max_delta_up), overload_max_delta);
+        const requested_delta: i128 = @intCast(delta);
+
+        var snapped = false;
+        if (snap_before) |snap| {
+            const snap_item = &self.view_items.items[snap.index];
+            const visible = requested_delta >= snap.limit_delta;
+            snapped = visible != snap_item.visible();
+            snap_item.setVisible(visible, snap.size);
+        }
+        if (!snapped) {
+            if (snap_after) |snap| {
+                const snap_item = &self.view_items.items[snap.index];
+                const visible = requested_delta < snap.limit_delta;
+                snapped = visible != snap_item.visible();
+                snap_item.setVisible(visible, snap.size);
+            }
+        }
+        if (snapped) {
+            return self.resize(index, delta, sizes_snapshot, low_priority_indexes, high_priority_indexes, overload_min_delta, overload_max_delta, null, null);
+        }
+
+        const clamped_delta = jsClamp(requested_delta, min_delta, max_delta);
+
+        var delta_up = clamped_delta;
+        for (up_indexes.items) |view_index| {
+            const item = &self.view_items.items[view_index];
+            const old_size: i128 = @intCast(sizes_snapshot[view_index]);
+            const size = jsClamp(
+                old_size + delta_up,
+                @as(i128, @intCast(item.effectiveMinimum())),
+                @as(i128, @intCast(item.effectiveMaximum())),
+            );
+            const view_delta = size - old_size;
+            delta_up -= view_delta;
+            item.size = @intCast(size);
+        }
+
+        var delta_down = clamped_delta;
+        for (down_indexes.items) |view_index| {
+            const item = &self.view_items.items[view_index];
+            const old_size: i128 = @intCast(sizes_snapshot[view_index]);
+            const size = jsClamp(
+                old_size - delta_down,
+                @as(i128, @intCast(item.effectiveMinimum())),
+                @as(i128, @intCast(item.effectiveMaximum())),
+            );
+            const view_delta = size - old_size;
+            delta_down += view_delta;
+            item.size = @intCast(size);
+        }
+
+        return @intCast(clamped_delta);
+    }
+
+    fn appendPriorityIndexes(self: *const SplitViewState, out: *IntList, priority: LayoutPriority, exclude: ?usize) !void {
+        for (self.view_items.items, 0..) |item, index| {
+            if (exclude != null and exclude.? == index) continue;
+            if (item.priority == priority) try out.append(index);
+        }
+    }
+
+    fn appendChangePriorities(self: *const SplitViewState, index: usize, low: *IntList, high: *IntList) !void {
+        try self.appendPriorityIndexes(low, .low, index);
+        try self.appendPriorityIndexes(high, .high, index);
+        try low.append(index);
+    }
+
+    fn sumSizes(self: *const SplitViewState) usize {
+        var total: usize = 0;
+        for (self.view_items.items) |item| total +|= item.size;
+        return total;
+    }
+
+    fn areViewsDistributed(self: *const SplitViewState) bool {
+        var minimum: ?usize = null;
+        var maximum: ?usize = null;
+        for (self.view_items.items) |item| {
+            minimum = if (minimum) |current| @min(current, item.size) else item.size;
+            maximum = if (maximum) |current| @max(current, item.size) else item.size;
+            if (maximum.? - minimum.? > 2) return false;
+        }
+        return true;
+    }
+
+    fn hasCollapsibleUpTo(self: *const SplitViewState, index: usize) bool {
+        for (self.view_items.items[0 .. index + 1]) |item| {
+            if (item.size > item.effectiveMinimum()) return true;
+        }
+        return false;
+    }
+
+    fn hasExpandableUpTo(self: *const SplitViewState, index: usize) bool {
+        for (self.view_items.items[0 .. index + 1]) |item| {
+            if (item.effectiveMaximum() > item.size) return true;
+        }
+        return false;
+    }
+
+    fn hasCollapsibleFrom(self: *const SplitViewState, index: usize) bool {
+        for (self.view_items.items[index..]) |item| {
+            if (item.size > item.effectiveMinimum()) return true;
+        }
+        return false;
+    }
+
+    fn hasExpandableFrom(self: *const SplitViewState, index: usize) bool {
+        for (self.view_items.items[index..]) |item| {
+            if (item.effectiveMaximum() > item.size) return true;
+        }
+        return false;
+    }
+
+    fn findFirstSnapIndexUp(self: *const SplitViewState, index: usize) ?usize {
+        var cursor = index + 1;
+        while (cursor > 0) {
+            cursor -= 1;
+            const item = &self.view_items.items[cursor];
+            if (item.visible() and item.snap) return cursor;
+        }
+        cursor = index + 1;
+        while (cursor > 0) {
+            cursor -= 1;
+            const item = &self.view_items.items[cursor];
+            if (item.visible() and item.effectiveMaximum() > item.effectiveMinimum()) return null;
+            if (!item.visible() and item.snap) return cursor;
+        }
+        return null;
+    }
+
+    fn findFirstSnapIndexDown(self: *const SplitViewState, start: usize) ?usize {
+        var cursor = start;
+        while (cursor < self.view_items.items.len) : (cursor += 1) {
+            const item = &self.view_items.items[cursor];
+            if (item.visible() and item.snap) return cursor;
+        }
+        cursor = start;
+        while (cursor < self.view_items.items.len) : (cursor += 1) {
+            const item = &self.view_items.items[cursor];
+            if (item.visible() and item.effectiveMaximum() > item.effectiveMinimum()) return null;
+            if (!item.visible() and item.snap) return cursor;
+        }
+        return null;
+    }
+};
+
+fn pushToStart(list: *IntList, value: usize) !void {
+    const index = std.mem.indexOfScalar(usize, list.items, value) orelse return;
+    _ = list.orderedRemove(index);
+    try list.insert(0, value);
+}
+
+fn pushToEnd(list: *IntList, value: usize) !void {
+    const index = std.mem.indexOfScalar(usize, list.items, value) orelse return;
+    _ = list.orderedRemove(index);
+    try list.append(value);
+}
+
+fn jsClamp(value: anytype, minimum: @TypeOf(value), maximum: @TypeOf(value)) @TypeOf(value) {
+    return @min(@max(value, minimum), maximum);
+}
+
+fn clampFloatToSize(value: f64, minimum: usize, maximum: usize) usize {
+    const min_value: f64 = @floatFromInt(minimum);
+    const max_value: f64 = @floatFromInt(maximum);
+    const clamped = @min(@max(value, min_value), max_value);
+    if (clamped >= max_value) return maximum;
+    if (clamped <= min_value) return minimum;
+    return @intFromFloat(clamped);
 }
