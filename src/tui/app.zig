@@ -603,6 +603,11 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     infoLog(log_service, "startup: workbench-init={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
+    // Deferred cleanup runs in reverse order. The workbench may notify the
+    // extension host while disposing cached language-feature resources, so
+    // keep the host alive until after the workbench is gone.
+    var extension_host: ?*extensions.Extensions = null;
+    defer if (extension_host) |ext| ext.deinit();
     defer workbench.deinit();
 
     const probe_result = terminal_session.finishProbe(
@@ -786,8 +791,6 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .enabled_extensions = args.proposedApiIds(),
         .enable_all = args.enablesAllProposedApi(),
     };
-    var extension_host: ?*extensions.Extensions = null;
-    defer if (extension_host) |ext| ext.deinit();
     var fallback_ext_start: ?*extensions.Extensions.AsyncStart = null;
     defer if (fallback_ext_start) |pending| pending.cancel();
     const HostRuntime = @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").ExtensionHostRuntime;
