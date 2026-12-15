@@ -448,6 +448,10 @@ pub const SearchView = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
         });
     }
 
@@ -469,6 +473,26 @@ pub const SearchView = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *SearchView = @ptrCast(@alignCast(context));
         self.tree.tree.view.setSelectionIndices(indices);
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.focusParent();
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAll();
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAllToFocus();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.selectAll();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
@@ -520,7 +544,7 @@ pub const SearchView = struct {
             if (row != .match) self.toggleRow(row);
             return;
         }
-        var event = ui.KeyEvent{ .key = operation.key() };
+        var event = operation.keyboardEvent(false, null);
         _ = self.handleKey(&event);
     }
 
@@ -1001,15 +1025,15 @@ pub const SearchView = struct {
         }
     }
 
-    fn activateSelected(self: *SearchView) void {
+    fn activateSelected(self: *SearchView, preserve_focus: bool) void {
         const row = self.selectedRow() orelse return;
         switch (row) {
             .heading => self.toggleRow(row),
             .folder => self.toggleRow(row),
             .file => self.toggleRow(row),
             .match => {
-                self.controller.openElement(row, false) catch {};
-                self.panel_focused = false;
+                self.controller.openElement(row, preserve_focus) catch {};
+                if (!preserve_focus) self.panel_focused = false;
             },
         }
     }
@@ -1211,7 +1235,7 @@ pub const SearchView = struct {
                     return .handled;
                 },
                 .enter => {
-                    self.activateSelected();
+                    self.activateSelected(event.preserve_focus orelse false);
                     return .handled;
                 },
                 .delete => {
@@ -1382,7 +1406,7 @@ pub const SearchView = struct {
             }
             switch (self.rows.items[row]) {
                 .folder, .file, .heading => self.toggleRow(self.rows.items[row]),
-                .match => self.activateSelected(),
+                .match => self.activateSelected(false),
             }
         }
         return true;

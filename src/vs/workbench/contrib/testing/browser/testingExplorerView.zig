@@ -154,6 +154,10 @@ pub const TestingExplorerView = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
         });
     }
 
@@ -175,6 +179,26 @@ pub const TestingExplorerView = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
         self.tree.view.setSelectionIndices(indices);
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.view.focusParent();
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.view.collapseAll();
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.view.collapseAllToFocus();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.view.selectAll();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

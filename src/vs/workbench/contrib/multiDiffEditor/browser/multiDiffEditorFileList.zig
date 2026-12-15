@@ -184,6 +184,10 @@ pub const MultiDiffEditorFileList = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -207,6 +211,26 @@ pub const MultiDiffEditorFileList = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *Self = @ptrCast(@alignCast(context));
         self.tree.view.setSelectionIndices(indices);
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.focusParent();
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.collapseAll();
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.collapseAllToFocus();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.selectAll();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
@@ -615,6 +639,17 @@ pub const MultiDiffEditorFileList = struct {
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *Self = @ptrCast(@alignCast(context));
         defer self.list_focus.notifySelectionChanged();
+        if (operation == .select_preserve_focus) {
+            if (self.tree.selectionElement()) |element| switch (element.*) {
+                .file => |file| self.open(file.item, true) catch |err| {
+                    self.last_error = err;
+                },
+                .folder => {
+                    _ = self.tree.setCollapsed(element, !self.tree.isCollapsed(element), false) catch {};
+                },
+            };
+            return;
+        }
         _ = self.handleKey(&.{ .key = operation.key() });
     }
     fn onActivate(context: ?*anyopaque, element: Element) void {

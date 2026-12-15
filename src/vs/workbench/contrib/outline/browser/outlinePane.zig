@@ -219,6 +219,10 @@ pub const OutlinePane = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -247,6 +251,26 @@ pub const OutlinePane = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *OutlinePane = @ptrCast(@alignCast(context));
         self.tree.tree.view.setSelectionIndices(indices);
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.tree.tree.view.focusParent();
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAll();
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAllToFocus();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.tree.tree.view.selectAll();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
@@ -321,6 +345,12 @@ pub const OutlinePane = struct {
         defer self.list_focus.notifySelectionChanged();
         self.setFocused(true);
         defer self.setFocused(self.list_focus.focused);
+        if (operation == .select_preserve_focus) {
+            const element = self.selectionElement() orelse return;
+            const outline = self.outline orelse return;
+            outline.reveal(element.element, .{ .select = false }) catch {};
+            return;
+        }
         _ = try self.handleKey(&.{ .key = operation.key() });
     }
 

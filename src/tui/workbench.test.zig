@@ -3742,6 +3742,76 @@ test "Workbench: quick open renders and an outside click only closes it" {
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 }
 
+test "Workbench: select all, focus parent, collapse all and preserve-focus commands" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path_a = try seedFile(allocator, io, &tmp, "dir/a.txt", "a");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "dir/b.txt", "b");
+    defer allocator.free(path_b);
+    const path_z = try seedFile(allocator, io, &tmp, "z.txt", "z");
+    defer allocator.free(path_z);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const window = try TestWindow.init(allocator, io, &.{path_z}, 80, 20);
+    const wb = window.workbench;
+    defer window.deinit();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const sidebar = wb.sidebar.?;
+    try sidebar.revealPath(path_a);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
+
+    // Enable selection navigation for this Explorer registration so the
+    // updateFocus contract is observable.
+    for (wb.lists.lists.items) |registration| {
+        if (registration.widget.focus == &sidebar.list_focus) registration.widget.selection_navigation = true;
+    }
+
+    // list.focusAnyDown uses the same focus move as list.focusDown.
+    try wb.commands.execute("list.focusAnyDown");
+    try std.testing.expectEqualStrings("b.txt", sidebar.selectedNode().?.name);
+
+    // Starting on b.txt, select all selects the visible children of its
+    // parent folder (a.txt and b.txt), not unrelated top-level z.txt.
+    try wb.commands.execute("list.selectAll");
+    try std.testing.expectEqual(@as(usize, 2), sidebar.tree.tree.view.widget.getSelection().len);
+
+    // The old selection has two rows, so focusParent moves only the focus.
+    try wb.commands.execute("list.focusParent");
+    const focus_index = sidebar.tree.tree.view.focusIndex() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("dir", sidebar.tree.renderedItem(focus_index).?.name);
+    try std.testing.expectEqual(@as(usize, 2), sidebar.tree.tree.view.widget.getSelection().len);
+
+    // Collapse all to focus collapses the focused folder and selects it.
+    const count_before_collapse = sidebar.tree.count();
+    try wb.commands.execute("list.collapseAllToFocus");
+    try std.testing.expectEqualStrings("dir", sidebar.selectedNode().?.name);
+    try std.testing.expect(sidebar.tree.count() < count_before_collapse);
+
+    // Expand again, then collapse all top-level collapsible children.
+    try wb.commands.execute("list.expand");
+    const count_after_expand = sidebar.tree.count();
+    try wb.commands.execute("list.collapseAll");
+    try std.testing.expect(sidebar.tree.count() < count_after_expand);
+
+    // Selecting a file with selectAndPreserveFocus opens it in the editor
+    // without taking focus away from the sidebar.
+    try sidebar.revealPath(path_a);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try wb.commands.execute("list.selectAndPreserveFocus");
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+}
+
 test "Workbench: list keybindings route to the focused sidebar" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

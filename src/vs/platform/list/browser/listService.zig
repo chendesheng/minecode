@@ -92,6 +92,8 @@ pub const Navigation = enum {
     expand,
     toggle_expand,
     select,
+    focus_parent,
+    select_preserve_focus,
 
     /// The native List/Tree controllers already implement these keyboard
     /// operations. Translate the portable command into that input contract.
@@ -106,7 +108,8 @@ pub const Navigation = enum {
             .collapse => .left,
             .expand => .right,
             .toggle_expand => .{ .char = ' ' },
-            .select => .enter,
+            .select, .select_preserve_focus => .enter,
+            .focus_parent => .left,
         };
     }
 
@@ -114,6 +117,7 @@ pub const Navigation = enum {
     /// other navigation commands are plain key events.
     pub fn keyboardEvent(self: Navigation, preserve_focus: ?bool, pinned: ?bool) ui.KeyEvent {
         if (self == .select) return getSelectionKeyboardEventWithKey(self.key(), preserve_focus, pinned);
+        if (self == .select_preserve_focus) return getSelectionKeyboardEventWithKey(self.key(), true, null);
         return .{ .key = self.key() };
     }
 };
@@ -202,6 +206,13 @@ pub const WorkbenchListWidget = struct {
     focus_index: ?*const fn (context: *anyopaque) ?usize = null,
     selection_indices: ?*const fn (context: *anyopaque) []const usize = null,
     set_selection_indices: ?*const fn (context: *anyopaque, indices: []const usize) void = null,
+    /// Tree-only navigation capabilities used by the upstream list commands.
+    focus_parent: ?*const fn (context: *anyopaque) void = null,
+    collapse_all: ?*const fn (context: *anyopaque) void = null,
+    collapse_all_to_focus: ?*const fn (context: *anyopaque) void = null,
+    /// Multi-selection owners implement range selection; single-selection
+    /// owners leave this null.
+    select_all: ?*const fn (context: *anyopaque) void = null,
     /// Upstream `WorkbenchListSupportsMultiSelectContextKey` mirrors the
     /// widget's `multipleSelectionSupport` option.
     multiple_selection_support: bool = true,
@@ -478,7 +489,15 @@ pub const ListService = struct {
     /// selection traits and reproduce updateFocus after it completes.
     pub fn navigate(self: *ListService, operation: Navigation) !void {
         const widget = self.lastFocusedList() orelse return;
-        if (!widget.selection_navigation or widget.focus_index == null or
+        if (operation == .focus_parent) {
+            const focus_parent = widget.focus_parent orelse return;
+            if (!widget.selection_navigation or widget.focus_index == null or
+                widget.selection_indices == null or widget.set_selection_indices == null)
+            {
+                focus_parent(widget.context);
+                return;
+            }
+        } else if (!widget.selection_navigation or widget.focus_index == null or
             widget.selection_indices == null or widget.set_selection_indices == null)
         {
             try widget.run(widget.context, operation);
@@ -503,7 +522,11 @@ pub const ListService = struct {
             widget.set_selection_indices.?(widget.context, old_focus_indices);
         }
 
-        try widget.run(widget.context, operation);
+        if (operation == .focus_parent) {
+            widget.focus_parent.?(widget.context);
+        } else {
+            try widget.run(widget.context, operation);
+        }
 
         const new_focus = widget.focus_index.?(widget.context);
         const focus_equals_selection = switch (old_selection.len) {

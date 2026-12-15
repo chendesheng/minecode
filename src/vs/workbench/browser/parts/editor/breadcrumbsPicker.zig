@@ -1009,6 +1009,10 @@ pub const Picker = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
         });
     }
 
@@ -1061,6 +1065,46 @@ pub const Picker = struct {
         }
         if (self.outline) |picker| {
             if (picker.isVisible()) picker.tree.tree.view.setSelectionIndices(indices);
+        }
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.focusParent();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.focusParent();
+        }
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.collapseAll();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.collapseAll();
+        }
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.collapseAllToFocus();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.collapseAllToFocus();
+        }
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.selectAll();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.selectAll();
         }
     }
 

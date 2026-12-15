@@ -895,6 +895,102 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
+        /// Port of the tree branch of upstream `list.selectAll`: select the
+        /// visible subtree of the focused/selected scope, then include the
+        /// scope itself when the old selection already covered exactly that
+        /// subtree.
+        pub fn selectAll(self: *AbstractTreeForModel(T, Model)) void {
+            const selected = self.widget.getSelection();
+            const selection_len = selected.len;
+            var start_node: ?*Node = null;
+            if (self.focus_index) |focus_index| {
+                if (focus_index < self.rendered.items.len and
+                    (selection_len == 0 or std.mem.indexOfScalar(usize, selected, focus_index) == null))
+                {
+                    start_node = self.rendered.items[focus_index];
+                }
+            }
+            if (start_node == null and selection_len > 0 and selected[0] < self.rendered.items.len) {
+                start_node = self.rendered.items[selected[0]];
+            }
+
+            var scope: ?*Node = null;
+            var traversal_root: ?*Node = null;
+            if (start_node) |node| {
+                if (node.parent) |parent| {
+                    traversal_root = parent;
+                    if (parent.parent != null) scope = parent;
+                }
+            }
+            const root = traversal_root orelse self.model.getNode(null) catch return;
+            var next: std.array_list.Managed(usize) = .init(self.allocator);
+            defer next.deinit();
+            self.appendSelectAllNodes(root, &next);
+            if (scope) |parent| {
+                if (selection_len == next.items.len) {
+                    if (self.getNodeIndex(parent)) |index| {
+                        next.insert(0, index) catch {};
+                    }
+                }
+            }
+            self.setSelectionIndices(next.items);
+        }
+
+        fn appendSelectAllNodes(
+            self: *AbstractTreeForModel(T, Model),
+            node: *Node,
+            out: *std.array_list.Managed(usize),
+        ) void {
+            for (node.children.items) |child| {
+                if (!child.visible) continue;
+                const index = self.getNodeIndex(child) orelse continue;
+                out.append(index) catch continue;
+                if (!child.collapsed) self.appendSelectAllNodes(child, out);
+            }
+        }
+
+        /// Port of `list.focusParent`: move the single focus trait to the
+        /// current row's parent without changing selection.
+        pub fn focusParent(self: *AbstractTreeForModel(T, Model)) void {
+            const node = self.focusedNode() orelse return;
+            const parent = node.parent orelse return;
+            if (parent.parent == null) return;
+            const index = self.getNodeIndex(parent) orelse return;
+            self.focus_index = index;
+            self.syncTraitsFromRendered();
+        }
+
+        pub fn collapseAll(self: *AbstractTreeForModel(T, Model)) void {
+            const root = self.model.getNode(null) catch return;
+            for (root.children.items) |child| {
+                const element = child.element orelse continue;
+                if (@hasDecl(Model, "setCollapsedElement")) {
+                    _ = self.model.setCollapsedElement(element, true, true) catch {};
+                } else {
+                    _ = self.model.setCollapsed(element, true, true) catch {};
+                }
+            }
+            self.refresh() catch {};
+        }
+
+        pub fn collapseAllToFocus(self: *AbstractTreeForModel(T, Model)) void {
+            const focus_index = self.focus_index orelse return;
+            if (focus_index >= self.rendered.items.len) return;
+            const node = self.rendered.items[focus_index];
+            if (node.element) |element| {
+                if (@hasDecl(Model, "setCollapsedElement")) {
+                    _ = self.model.setCollapsedElement(element, true, true) catch {};
+                } else {
+                    _ = self.model.setCollapsed(element, true, true) catch {};
+                }
+                self.refresh() catch {};
+            }
+            const index = self.getNodeIndex(node) orelse return;
+            self.focus_index = index;
+            self.setSelectionIndices(&.{index});
+            self.widget.anchor = index;
+        }
+
         /// Port of `AbstractTree.setSelection(elements)`. Elements that are
         /// not in the rendered projection are ignored instead of throwing a
         /// model error, matching the terminal tree's forgiving lookups.

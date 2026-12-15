@@ -356,6 +356,10 @@ pub const Sidebar = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .focus_parent = focusParentList,
+            .collapse_all = collapseAllList,
+            .collapse_all_to_focus = collapseAllToFocusList,
+            .select_all = selectAllList,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -384,6 +388,26 @@ pub const Sidebar = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         self.tree.tree.view.setSelectionIndices(indices);
+    }
+
+    fn focusParentList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.focusParent();
+    }
+
+    fn collapseAllList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAll();
+    }
+
+    fn collapseAllToFocusList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.collapseAllToFocus();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.selectAll();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
