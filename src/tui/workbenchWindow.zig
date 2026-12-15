@@ -4212,7 +4212,7 @@ pub const TerminalWorkbench = struct {
                 const locations = @import("../vs/editor/contrib/inlayHints/browser/inlayHintsLocations.zig");
                 if (std.mem.eql(u8, id, "inlay.openLocation")) {
                     if (menu_context.label.location) |location| {
-                        if (try menu_context.workbench.openInlayLocation(location)) return;
+                        if (try menu_context.workbench.openInlayNavigation(location, .definition, false)) return;
                     }
                     try locations.openPart(menu_context.allocator, menu_context.label, menu_context.opener, menu_context.commands);
                 } else if (std.mem.eql(u8, id, "inlay.goTypeDefinition")) {
@@ -4317,12 +4317,6 @@ pub const TerminalWorkbench = struct {
         }
         if (links.len == 0) return;
         self.navigateDefinitionLinks(links, position);
-    }
-
-    /// Resolves the target location's symbol definitions for the inlay go-to
-    /// action; returns false when the location is in another file/unresolved.
-    fn openInlayLocation(self: *TerminalWorkbench, location: @import("../vs/editor/common/languages.zig").Location) !bool {
-        return self.openInlayNavigation(location, .definition, false);
     }
 
     const InlayNavigation = enum { definition, type_definition, implementation, references };
