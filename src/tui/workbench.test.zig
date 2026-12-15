@@ -11332,6 +11332,35 @@ test "Workbench: wheel scroll sensitivity configuration updates registered list 
     try std.testing.expectEqual(@as(f64, 5), list.view.fast_scroll_sensitivity);
 }
 
+test "Workbench: tree expandMode configuration updates the Explorer" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "tree-expand-mode.txt", "alpha");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    try std.testing.expectEqual(.single_click, explorer.expand_mode);
+
+    try wb.setUserConfigurationValue("workbench.tree.expandMode", .{ .string = "doubleClick" });
+    try std.testing.expectEqual(.double_click, explorer.expand_mode);
+
+    try wb.setUserConfigurationValue("workbench.tree.expandMode", .{ .string = "singleClick" });
+    try std.testing.expectEqual(.single_click, explorer.expand_mode);
+}
+
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

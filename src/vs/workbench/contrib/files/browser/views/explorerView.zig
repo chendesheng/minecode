@@ -130,7 +130,10 @@ pub const RenderOptions = struct {
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const IConfigurationService = @import("../../../../../platform/configuration/common/configuration.zig").IConfigurationService;
+const configuration_types = @import("../../../../../platform/configuration/common/configuration.zig");
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
+
+pub const TreeExpandMode = enum { single_click, double_click };
 
 pub const Sidebar = struct {
     pub const ID = "explorer";
@@ -145,6 +148,8 @@ pub const Sidebar = struct {
     list_editors: ?*const IEditorService = null,
     editor_listener: ?SignalSubscription = null,
     reveal_configuration: ?IConfigurationService = null,
+    configuration_listener: ?SignalSubscription = null,
+    expand_mode: TreeExpandMode = .single_click,
     compression_enabled: bool = true,
     sort_order: explorer.SortOrder = .FilesFirst,
     show_roots: bool = false,
@@ -210,6 +215,8 @@ pub const Sidebar = struct {
         self.show_roots = context.getWorkbenchState() != .FOLDER or self.model.roots.items.len != 1;
         self.indent_cells = readIndentCells(configuration);
         self.render_indent_guides = readRenderIndentGuides(configuration);
+        self.expand_mode = readExpandMode(configuration);
+        self.reveal_configuration = configuration.interface();
         self.data_source = explorer_viewer.ExplorerDataSource.init(
             allocator,
             async_io,
@@ -254,11 +261,14 @@ pub const Sidebar = struct {
                 _ = self.tree.expand(root, false);
             }
         }
+        self.configuration_listener = try self.reveal_configuration.?.on_did_change_configuration.?.listenDisposable(self, onConfigurationChanged);
+        errdefer if (self.configuration_listener) |listener| listener.dispose();
         return self;
     }
 
     pub fn deinit(self: *Sidebar) void {
         if (self.editor_listener) |listener| listener.dispose();
+        if (self.configuration_listener) |listener| listener.dispose();
         self.list_focus.deinit();
         self.cancelLoad();
         if (self.pending_reveal) |path| self.allocator.free(path);
@@ -480,10 +490,23 @@ pub const Sidebar = struct {
     pub fn attachEditorService(self: *Sidebar, editors: *const IEditorService, configuration: IConfigurationService) !void {
         if (self.editor_listener) |listener| listener.dispose();
         self.editor_listener = null;
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
         self.list_editors = editors;
         self.reveal_configuration = configuration;
+        self.expand_mode = readExpandModeInterface(configuration);
+        if (configuration.on_did_change_configuration) |changes| {
+            self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        }
         self.editor_listener = try editors.on_did_active_editor_change.listenSignal(self, selectActiveFile);
         try self.selectActiveFile();
+    }
+
+    fn onConfigurationChanged(change: configuration_types.Change, self: *Sidebar) !void {
+        if (change.keys.len == 0 or configuration_types.affectsConfiguration(change, "workbench.tree.expandMode")) {
+            const configuration = self.reveal_configuration orelse return;
+            self.expand_mode = readExpandModeInterface(configuration);
+        }
     }
 
     pub fn selectActiveFile(self: *Sidebar) !void {
@@ -598,8 +621,9 @@ pub const Sidebar = struct {
     /// ExplorerView's tree open listener. A single press can select a
     /// folder or a sticky row without producing an editor open request.
     pub fn handleBodyMouse(self: *Sidebar, event: *const ui.MouseEvent) !bool {
-        if (event.kind == .down and (event.button == .left or event.button == .none)) {
-            if (try self.handleClickInternal(event.x, event.y, event.target)) |path| {
+        if ((event.kind == .down or event.kind == .dblclick) and (event.button == .left or event.button == .none)) {
+            const detail = if (event.kind == .dblclick) @max(event.detail, 2) else event.detail;
+            if (try self.handleClickInternal(event.x, event.y, event.target, detail)) |path| {
                 if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{
                     .pinned = false,
                     .preserve_focus = true,
@@ -629,16 +653,16 @@ pub const Sidebar = struct {
     }
 
     pub fn handleClick(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y, null);
+        return self.handleClickInternal(x, y, null, 1);
     }
 
     /// A single click in the Explorer opens a preview editor; Enter stays
     /// pinned. Tree toggling and selection behavior are unchanged.
     pub fn handleClickPreview(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y, null);
+        return self.handleClickInternal(x, y, null, 1);
     }
 
-    fn handleClickInternal(self: *Sidebar, x: usize, y: usize, target: ?*ui.Node) !?[]const u8 {
+    fn handleClickInternal(self: *Sidebar, x: usize, y: usize, target: ?*ui.Node, detail: usize) !?[]const u8 {
         const rect = self.last_rect;
         const left = rect.x.snap();
         const top = rect.y.snap();
@@ -652,6 +676,7 @@ pub const Sidebar = struct {
             .x = x,
             .y = y,
             .button = .left,
+            .detail = detail,
         };
         const sticky_hit = self.tree.tree.view.stickyRowForEvent(&event) != null;
         if (!self.tree.handleMouse(&event)) return null;
@@ -680,7 +705,12 @@ pub const Sidebar = struct {
         if (item.is_directory) {
             const visual_depth = (self.tree.selectionDepth() orelse 1) -| 1;
             const twistie_x = left + 2 + visual_depth * self.indent_cells;
-            if (x != twistie_x) return null;
+            const on_twistie = x == twistie_x;
+            const expand_on_click = switch (self.expand_mode) {
+                .single_click => true,
+                .double_click => detail >= 2,
+            };
+            if (!on_twistie and !expand_on_click) return null;
         }
         return self.toggle(item);
     }
@@ -1216,6 +1246,22 @@ fn readRenderIndentGuides(configuration: *ConfigurationService) abstract_tree.Re
     };
 }
 
+fn readExpandMode(configuration: *ConfigurationService) TreeExpandMode {
+    return expandModeFromValue(configuration.getValue("workbench.tree.expandMode", .{}));
+}
+
+fn readExpandModeInterface(configuration: IConfigurationService) TreeExpandMode {
+    return expandModeFromValue(configuration.getValue("workbench.tree.expandMode"));
+}
+
+fn expandModeFromValue(value: ?*const configuration_types.Value) TreeExpandMode {
+    const setting = value orelse return .single_click;
+    return switch (setting.*) {
+        .string => |text| if (std.mem.eql(u8, text, "doubleClick")) .double_click else .single_click,
+        else => .single_click,
+    };
+}
+
 // Two cells of padding, then the twistie, its gap, the icon and its gap.
 const row_padding = 2;
 const label_offset = row_padding + 4;
@@ -1563,7 +1609,7 @@ test "explorer tree sidebar: revealPath expands ancestors and selects the file" 
     try std.testing.expect(sidebar.isExpanded(selected.parent.?.parent.?));
 }
 
-test "explorer tree sidebar: directory rows only toggle from the twistie" {
+test "explorer tree sidebar: workbench.tree.expandMode controls directory expansion" {
     var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 100, .rows = 40 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -1573,12 +1619,19 @@ test "explorer tree sidebar: directory rows only toggle from the twistie" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, "alpha");
-    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.createDirPath(io, "ws/alpha");
+    var settings = try tmp.dir.createFile(io, "settings.json", .{});
+    try settings.writeStreamingAll(io, "{}");
+    settings.close(io);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/ws", .{tmp.sub_path});
     defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/settings.json", .{tmp.sub_path});
+    defer allocator.free(settings_path);
     const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
     defer context.deinit();
-    const configuration = try ConfigurationService.init(allocator, io, context, .{});
+    const configuration = try ConfigurationService.init(allocator, io, context, .{
+        .user_settings_paths = &.{settings_path},
+    });
     defer configuration.deinit();
     const sidebar = try Sidebar.init(allocator, io, context, configuration);
     defer sidebar.deinit();
@@ -1591,10 +1644,33 @@ test "explorer tree sidebar: directory rows only toggle from the twistie" {
 
     const alpha = sidebar.selectedNode().?;
     try std.testing.expectEqualStrings("alpha", alpha.name);
+
+    // The default singleClick mode toggles a directory from its row as well
+    // as from its twistie.
+    try std.testing.expectEqual(TreeExpandMode.single_click, sidebar.expand_mode);
+    _ = try sidebar.handleClick(5, 1);
+    pumpSidebar(sidebar, io);
+    try std.testing.expect(sidebar.isExpanded(alpha));
+    _ = try sidebar.handleClick(2, 1);
+    pumpSidebar(sidebar, io);
+    try std.testing.expect(!sidebar.isExpanded(alpha));
+
+    try configuration.updateValue("workbench.tree.expandMode", .{ .string = "doubleClick" }, .USER);
+    try std.testing.expectEqual(TreeExpandMode.double_click, sidebar.expand_mode);
     _ = try sidebar.handleClick(5, 1);
     pumpSidebar(sidebar, io);
     try std.testing.expect(!sidebar.isExpanded(alpha));
+    var double_click = ui.MouseEvent{ .kind = .down, .x = 5, .y = 1, .button = .left, .detail = 2 };
+    try std.testing.expect(try sidebar.handleBodyMouse(&double_click));
+    pumpSidebar(sidebar, io);
+    try std.testing.expect(sidebar.isExpanded(alpha));
     _ = try sidebar.handleClick(2, 1);
+    pumpSidebar(sidebar, io);
+    try std.testing.expect(!sidebar.isExpanded(alpha));
+
+    try configuration.updateValue("workbench.tree.expandMode", .{ .string = "singleClick" }, .USER);
+    try std.testing.expectEqual(TreeExpandMode.single_click, sidebar.expand_mode);
+    _ = try sidebar.handleClick(5, 1);
     pumpSidebar(sidebar, io);
     try std.testing.expect(sidebar.isExpanded(alpha));
 }
