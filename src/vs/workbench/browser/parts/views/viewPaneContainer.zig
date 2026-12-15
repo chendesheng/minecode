@@ -115,6 +115,9 @@ pub const ExpansionStateChange = struct { id: []const u8, expanded: bool };
 /// the same `number | undefined` payload, represented as `?usize`.
 pub const PaneChange = struct { id: []const u8, size: ?usize };
 
+/// Port of `Orientation` from `src/vs/base/browser/ui/sash/sash.ts`.
+pub const Orientation = enum { vertical, horizontal };
+
 const HeaderPress = struct {
     id: []const u8,
     x: usize,
@@ -125,9 +128,14 @@ const DropTarget = struct {
     id: []const u8,
     position: model_mod.ViewContainerModel.DropPosition,
 
-    fn previewRect(self: DropTarget, section: Section) ui.Rect {
+    fn previewRect(self: DropTarget, section: Section, orientation: Orientation) ui.Rect {
         const top = if (section.merged) section.body_rect.floatY() else section.header_rect.floatY();
         const height = section.header_rect.floatH() + section.body_rect.floatH();
+        if (orientation == .horizontal) {
+            const width = section.header_rect.floatW();
+            const first_half = @ceil(width / 2);
+            return ui.Rect.fromFloats(if (self.position == .before or width == 1) section.header_rect.floatX() else section.header_rect.floatX() + first_half, top, if (self.position == .before or width == 1) first_half else width - first_half, height);
+        }
         const first_half = @ceil(height / 2);
         return ui.Rect.fromFloats(section.header_rect.floatX(), if (self.position == .before or height == 1) top else top + first_half, section.header_rect.floatW(), if (self.position == .before or height == 1) first_half else height - first_half);
     }
@@ -178,6 +186,7 @@ pub const ViewPaneContainer = struct {
     on_did_change: Emitter(PaneChange),
     boundary_sashes: ?sash_ui.IBoundarySashes = null,
     layout_bounds: ?ui.Rect = null,
+    orientation: Orientation = .vertical,
     container_menu_action: ?views.TitleAction = null,
     merge_view_with_container_when_single_view: bool = true,
     always_show_header_actions: bool = false,
@@ -589,7 +598,8 @@ pub const ViewPaneContainer = struct {
         if (self.paneIndex(id) == null) return null;
         for (self.sections.items) |section| {
             if (!std.mem.eql(u8, section.id, id)) continue;
-            return section.header_rect.h.snap() + section.body_rect.h.snap();
+            if (self.orientation == .vertical) return section.header_rect.h.snap() + section.body_rect.h.snap();
+            return section.body_rect.w.snap();
         }
         return null;
     }
@@ -611,22 +621,22 @@ pub const ViewPaneContainer = struct {
         }
         const target = target_index orelse return;
         if (target >= self.body_rows.items.len) return;
-        if (self.body_rows.items[target] == 0) return;
+        if (self.body_rows.items[target] == 0 or self.sections.items[target].collapsed) return;
         var available: usize = 0;
         var others_total: usize = 0;
         var expanded_count: usize = 0;
         for (self.body_rows.items, 0..) |rows, index| {
-            if (rows == 0) continue;
+            if (rows == 0 or self.sections.items[index].collapsed) continue;
             available += rows;
             expanded_count += 1;
             if (index != target) others_total += rows;
         }
         if (expanded_count <= 1 or available <= expanded_count) return;
-        const header = self.sections.items[target].header_rect.h.snap();
+        const header = if (self.orientation == .vertical) self.sections.items[target].header_rect.h.snap() else 0;
         const requested_body = if (size > header) size - header else 0;
         var other_minimum: usize = 0;
         for (self.sections.items, self.body_rows.items) |section, rows| {
-            if (rows == 0 or std.mem.eql(u8, section.id, id)) continue;
+            if (rows == 0 or section.collapsed or std.mem.eql(u8, section.id, id)) continue;
             other_minimum += self.effectivePaneMinimum(section.id);
         }
         if (other_minimum >= available) return;
@@ -636,7 +646,7 @@ pub const ViewPaneContainer = struct {
         if (target_body == self.body_rows.items[target]) return;
         const target_weight = @as(f64, @floatFromInt(others_total)) * @as(f64, @floatFromInt(target_body)) / @as(f64, @floatFromInt(available - target_body));
         for (self.sections.items, self.body_rows.items) |section, rows| {
-            if (rows == 0) continue;
+            if (rows == 0 or section.collapsed) continue;
             const weight: f64 = if (std.mem.eql(u8, section.id, id)) target_weight else @floatFromInt(rows);
             self.model.setSize(section.id, weight);
         }
@@ -668,6 +678,21 @@ pub const ViewPaneContainer = struct {
         self.boundary_sashes = sashes;
     }
 
+    /// Upstream `PaneView.flipOrientation`: toggle the split axis and lay the
+    /// panes out at the supplied new dimensions. Relative pane weights carry
+    /// across the axis change, like SplitView's proportional resize.
+    pub fn flipOrientation(self: *ViewPaneContainer, height: usize, width: usize) !void {
+        self.orientation = if (self.orientation == .vertical) .horizontal else .vertical;
+        const origin = self.layout_bounds;
+        const bounds = ui.Rect.fromFloats(
+            if (origin) |rect| rect.floatX() else 0.0,
+            if (origin) |rect| rect.floatY() else 0.0,
+            @floatFromInt(width),
+            @floatFromInt(height),
+        );
+        try self.layout(bounds);
+    }
+
     /// Recomputes section rectangles for the container content area.
     pub fn layout(self: *ViewPaneContainer, bounds: ui.Rect) !void {
         self.layout_bounds = bounds;
@@ -684,8 +709,11 @@ pub const ViewPaneContainer = struct {
         defer self.allocator.free(visible);
         if (visible.len == 0) return;
 
+        const vertical = self.orientation == .vertical;
         const height = content.h.snap();
-        if (content.w.snap() == 0 or height == 0) return;
+        const width = content.w.snap();
+        if (width == 0 or height == 0) return;
+        const split_size = if (vertical) height else width;
         if (visible.len == 1 and self.merge_view_with_container_when_single_view) {
             try self.sections.append(self.allocator, .{
                 .id = visible[0].id,
@@ -694,7 +722,7 @@ pub const ViewPaneContainer = struct {
                 .collapsed = false,
                 .merged = true,
             });
-            if (self.paneIndex(visible[0].id)) |pane_index| self.visibility.items[pane_index].expanded_size = content.h.snap();
+            if (self.paneIndex(visible[0].id)) |pane_index| self.visibility.items[pane_index].expanded_size = split_size;
             if (!idEquals(self.active_id, visible[0].id)) {
                 self.active_id = visible[0].id;
                 self.updateFocusedBody();
@@ -705,34 +733,143 @@ pub const ViewPaneContainer = struct {
         var first_expanded: ?usize = null;
         var last_expanded: ?usize = null;
         var expanded_count: usize = 0;
-        var total_weight: f64 = 0;
         var header_total: usize = 0;
-        var constrained = false;
         for (visible, 0..) |descriptor, index| {
             if (self.effectivePaneHeaderVisible(descriptor.id)) header_total += 1;
             if (descriptor.collapsed and visible.len > 1) continue;
             if (first_expanded == null) first_expanded = index;
             last_expanded = index;
             expanded_count += 1;
-            total_weight += paneWeight(descriptor);
-            if (self.effectivePaneMinimum(descriptor.id) != 1 or self.effectivePaneMaximum(descriptor.id) != std.math.maxInt(usize)) constrained = true;
         }
         const max_sashes = (last_expanded orelse 0) - (first_expanded orelse 0);
-        const sash_rows = @min(max_sashes, height -| (header_total + expanded_count));
-        const available = height -| (header_total + sash_rows);
+        if (vertical) {
+            const sash_rows = @min(max_sashes, height -| (header_total + expanded_count));
+            const available = height -| (header_total + sash_rows);
+            try self.allocateBodyMeasure(visible, available, false);
+
+            var cursor = content.y.snap();
+            var headers_left = @min(header_total, height);
+            var preceding_body: ?usize = null;
+            for (visible, 0..) |descriptor, index| {
+                if (preceding_body != null and index <= (last_expanded orelse 0) and self.sashes.items.len < sash_rows) {
+                    var following_body = index;
+                    while (self.body_rows.items[following_body] == 0) : (following_body += 1) {}
+                    try self.sashes.append(self.allocator, .{
+                        .rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), 1),
+                        .first = preceding_body.?,
+                        .second = following_body,
+                    });
+                    cursor += 1;
+                }
+                const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id) and headers_left > 0);
+                headers_left -|= header_h;
+                const header_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(header_h));
+                cursor += header_h;
+                const body_h = self.body_rows.items[index];
+                const body_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(body_h));
+                cursor += body_h;
+                if (body_h > 0) preceding_body = index;
+                if (!(descriptor.collapsed and visible.len > 1)) {
+                    if (self.paneIndex(descriptor.id)) |pane_index| self.visibility.items[pane_index].expanded_size = header_h + body_h;
+                }
+                try self.sections.append(self.allocator, .{
+                    .id = descriptor.id,
+                    .header_rect = header_rect,
+                    .body_rect = body_rect,
+                    .collapsed = descriptor.collapsed and visible.len > 1,
+                    .merged = false,
+                });
+            }
+        } else {
+            const sash_columns = @min(visible.len -| 1, width -| visible.len);
+            const available = width -| sash_columns;
+            try self.allocateBodyMeasure(visible, available, true);
+            try self.layoutHorizontal(content, visible, sash_columns);
+        }
+        if (self.active_id == null or !self.model.isVisible(self.active_id.?)) self.setActive(visible[0].id);
+    }
+
+    /// Horizontal orientation arranges panes as columns. The pane header stays
+    /// a one-row strip spanning its column, matching Pane.layout's use of the
+    /// orthogonal size minus its header.
+    fn layoutHorizontal(self: *ViewPaneContainer, content: ui.Rect, visible: []const model_mod.ViewDescriptor, sash_columns: usize) !void {
+        const content_height = content.h.snap();
+        var cursor = content.x.snap();
+        for (visible, 0..) |descriptor, index| {
+            if (index > 0 and self.sashes.items.len < sash_columns) {
+                try self.sashes.append(self.allocator, .{
+                    .rect = ui.Rect.fromFloats(@floatFromInt(cursor), content.floatY(), 1, content.floatH()),
+                    .first = index - 1,
+                    .second = index,
+                });
+                cursor += 1;
+            }
+            const column_width = self.body_rows.items[index];
+            const collapsed = descriptor.collapsed and visible.len > 1;
+            const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id));
+            const header_rect = ui.Rect.fromFloats(@floatFromInt(cursor), content.floatY(), @floatFromInt(column_width), @floatFromInt(header_h));
+            const body_height = if (collapsed) 0 else content_height -| header_h;
+            const body_top: f64 = content.floatY() + @as(f64, @floatFromInt(header_h));
+            const body_rect = ui.Rect.fromFloats(@floatFromInt(cursor), body_top, @floatFromInt(column_width), @floatFromInt(body_height));
+            cursor += column_width;
+            if (!collapsed) {
+                if (self.paneIndex(descriptor.id)) |pane_index| self.visibility.items[pane_index].expanded_size = column_width;
+            }
+            try self.sections.append(self.allocator, .{
+                .id = descriptor.id,
+                .header_rect = header_rect,
+                .body_rect = body_rect,
+                .collapsed = collapsed,
+                .merged = false,
+            });
+        }
+    }
+
+    fn paneWeight(descriptor: model_mod.ViewDescriptor) f64 {
+        return descriptor.size orelse @floatFromInt(@max(descriptor.weight, 1));
+    }
+
+    fn paneMeasureActive(descriptor: model_mod.ViewDescriptor, horizontal: bool, multi: bool) bool {
+        return horizontal or !(descriptor.collapsed and multi);
+    }
+
+    fn paneMeasureMinimum(self: *const ViewPaneContainer, descriptor: model_mod.ViewDescriptor, horizontal: bool, multi: bool) usize {
+        if (horizontal and multi and descriptor.collapsed) return 1;
+        return self.effectivePaneMinimum(descriptor.id);
+    }
+
+    fn paneMeasureMaximum(self: *const ViewPaneContainer, descriptor: model_mod.ViewDescriptor, horizontal: bool, multi: bool) usize {
+        if (horizontal and multi and descriptor.collapsed) return 1;
+        return self.effectivePaneMaximum(descriptor.id);
+    }
+
+    /// Allocates the split-axis body measure for every visible descriptor.
+    /// Vertical measures are body rows after headers/sashes; horizontal
+    /// measures are column widths, where collapsed panes get a header column.
+    fn allocateBodyMeasure(self: *ViewPaneContainer, visible: []const model_mod.ViewDescriptor, available: usize, horizontal: bool) !void {
+        const multi = visible.len > 1;
         try self.body_rows.resize(self.allocator, visible.len);
         @memset(self.body_rows.items, 0);
+        var total_weight: f64 = 0;
+        var active_count: usize = 0;
         var minimum_total: usize = 0;
+        var constrained = false;
         for (visible) |descriptor| {
-            if (descriptor.collapsed and visible.len > 1) continue;
-            minimum_total += self.effectivePaneMinimum(descriptor.id);
+            if (!paneMeasureActive(descriptor, horizontal, multi)) continue;
+            active_count += 1;
+            total_weight += paneWeight(descriptor);
+            const minimum = paneMeasureMinimum(self, descriptor, horizontal, multi);
+            const maximum = paneMeasureMaximum(self, descriptor, horizontal, multi);
+            minimum_total += minimum;
+            if (minimum != 1 or maximum != std.math.maxInt(usize)) constrained = true;
         }
+        if (active_count == 0) return;
         var remaining = available;
         if (!constrained or minimum_total > available) {
-            var remaining_panes = expanded_count;
+            var remaining_panes = active_count;
             var distributed: f64 = 0;
             for (visible, 0..) |descriptor, index| {
-                if (descriptor.collapsed and visible.len > 1) continue;
+                if (!paneMeasureActive(descriptor, horizontal, multi)) continue;
                 remaining_panes -= 1;
                 if (remaining == 0) break;
                 distributed += @as(f64, @floatFromInt(available)) * paneWeight(descriptor) / total_weight;
@@ -751,20 +888,18 @@ pub const ViewPaneContainer = struct {
             remaining = available;
             while (true) {
                 var active_weight: f64 = 0;
-                var active_count: usize = 0;
+                var active_remaining: usize = 0;
                 for (visible, 0..) |descriptor, index| {
-                    if (descriptor.collapsed and visible.len > 1) continue;
-                    if (fixed[index]) continue;
-                    active_count += 1;
+                    if (!paneMeasureActive(descriptor, horizontal, multi) or fixed[index]) continue;
+                    active_remaining += 1;
                     active_weight += paneWeight(descriptor);
                 }
-                if (active_count == 0) break;
+                if (active_remaining == 0) break;
                 var changed = false;
                 for (visible, 0..) |descriptor, index| {
-                    if (descriptor.collapsed and visible.len > 1) continue;
-                    if (fixed[index]) continue;
+                    if (!paneMeasureActive(descriptor, horizontal, multi) or fixed[index]) continue;
                     const ideal = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
-                    const minimum = self.effectivePaneMinimum(descriptor.id);
+                    const minimum = paneMeasureMinimum(self, descriptor, horizontal, multi);
                     if (ideal < @as(f64, @floatFromInt(minimum))) {
                         self.body_rows.items[index] = minimum;
                         remaining -= minimum;
@@ -774,10 +909,9 @@ pub const ViewPaneContainer = struct {
                 }
                 if (changed) continue;
                 for (visible, 0..) |descriptor, index| {
-                    if (descriptor.collapsed and visible.len > 1) continue;
-                    if (fixed[index]) continue;
+                    if (!paneMeasureActive(descriptor, horizontal, multi) or fixed[index]) continue;
                     const ideal = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
-                    const maximum = self.effectivePaneMaximum(descriptor.id);
+                    const maximum = paneMeasureMaximum(self, descriptor, horizontal, multi);
                     if (ideal > @as(f64, @floatFromInt(maximum))) {
                         self.body_rows.items[index] = maximum;
                         remaining -= maximum;
@@ -788,8 +922,7 @@ pub const ViewPaneContainer = struct {
                 if (changed) continue;
                 var floor_total: usize = 0;
                 for (visible, 0..) |descriptor, index| {
-                    if (descriptor.collapsed and visible.len > 1) continue;
-                    if (fixed[index]) continue;
+                    if (!paneMeasureActive(descriptor, horizontal, multi) or fixed[index]) continue;
                     const quota = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
                     const base: usize = @intFromFloat(@floor(quota));
                     self.body_rows.items[index] = base;
@@ -801,9 +934,8 @@ pub const ViewPaneContainer = struct {
                     var pick: ?usize = null;
                     var best_fraction: f64 = -1;
                     for (visible, 0..) |descriptor, index| {
-                        if (descriptor.collapsed and visible.len > 1) continue;
-                        if (fixed[index]) continue;
-                        if (self.body_rows.items[index] >= self.effectivePaneMaximum(descriptor.id)) continue;
+                        if (!paneMeasureActive(descriptor, horizontal, multi) or fixed[index]) continue;
+                        if (self.body_rows.items[index] >= paneMeasureMaximum(self, descriptor, horizontal, multi)) continue;
                         if (fractions[index] > best_fraction) {
                             best_fraction = fractions[index];
                             pick = index;
@@ -817,52 +949,23 @@ pub const ViewPaneContainer = struct {
                 break;
             }
         }
-
-        var cursor = content.y.snap();
-        var headers_left = @min(header_total, height);
-        var preceding_body: ?usize = null;
-        for (visible, 0..) |descriptor, index| {
-            if (preceding_body != null and index <= (last_expanded orelse 0) and self.sashes.items.len < sash_rows) {
-                var following_body = index;
-                while (self.body_rows.items[following_body] == 0) : (following_body += 1) {}
-                try self.sashes.append(self.allocator, .{
-                    .rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), 1),
-                    .first = preceding_body.?,
-                    .second = following_body,
-                });
-                cursor += 1;
-            }
-            const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id) and headers_left > 0);
-            headers_left -|= header_h;
-            const header_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(header_h));
-            cursor += header_h;
-            const body_h = self.body_rows.items[index];
-            const body_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(body_h));
-            cursor += body_h;
-            if (body_h > 0) preceding_body = index;
-            if (!(descriptor.collapsed and visible.len > 1)) {
-                if (self.paneIndex(descriptor.id)) |pane_index| self.visibility.items[pane_index].expanded_size = header_h + body_h;
-            }
-            try self.sections.append(self.allocator, .{
-                .id = descriptor.id,
-                .header_rect = header_rect,
-                .body_rect = body_rect,
-                .collapsed = descriptor.collapsed and visible.len > 1,
-                .merged = false,
-            });
-        }
-        if (self.active_id == null or !self.model.isVisible(self.active_id.?)) self.setActive(visible[0].id);
-    }
-
-    fn paneWeight(descriptor: model_mod.ViewDescriptor) f64 {
-        return descriptor.size orelse @floatFromInt(@max(descriptor.weight, 1));
     }
 
     fn sashAt(self: *const ViewPaneContainer, x: usize, y: usize) ?usize {
         for (self.sashes.items, 0..) |sash, index| {
-            if (y == sash.rect.y.snap() and x >= sash.rect.x.snap() and x < sash.rect.right().snap()) return index;
+            const left = sash.rect.x.snap();
+            const top = sash.rect.y.snap();
+            if (x >= left and x < left + sash.rect.w.snap() and y >= top and y < top + sash.rect.h.snap()) return index;
         }
         return null;
+    }
+
+    fn sashOrientationClass(self: *const ViewPaneContainer) sash_css.Class {
+        return if (self.orientation == .vertical) .horizontal else .vertical;
+    }
+
+    fn sashCoordinate(self: *const ViewPaneContainer, event: *const ui.MouseEvent) usize {
+        return if (self.orientation == .vertical) event.y else event.x;
     }
 
     pub fn cancelSashDrag(self: *ViewPaneContainer) void {
@@ -921,8 +1024,9 @@ pub const ViewPaneContainer = struct {
             }
             if (event.kind == .move or event.kind == .up or event.kind == .click) {
                 const sash = self.sashes.items[drag.index];
-                const sizes = drag.state.onSashChange(event.y, drag.views);
-                if (event.y != drag.state.start or self.body_rows.items[sash.first] != sizes[0]) {
+                const coordinate = self.sashCoordinate(event);
+                const sizes = drag.state.onSashChange(coordinate, drag.views);
+                if (coordinate != drag.state.start or self.body_rows.items[sash.first] != sizes[0]) {
                     self.storeSizes(sash, sizes);
                     self.last_sash_click = null;
                 }
@@ -952,7 +1056,7 @@ pub const ViewPaneContainer = struct {
         }
         self.last_sash_click = .{ .index = index, .time = now };
         const sizes = self.sashViewSizes(sash);
-        self.sash_dragging = .{ .index = index, .state = split_view.SashDragState.onSashStart(event.y, sizes), .views = sizes };
+        self.sash_dragging = .{ .index = index, .state = split_view.SashDragState.onSashStart(self.sashCoordinate(event), sizes), .views = sizes };
         return true;
     }
 
@@ -960,10 +1064,12 @@ pub const ViewPaneContainer = struct {
         const first = self.body_rows.items[sash.first];
         const second = self.body_rows.items[sash.second];
         const total = first + second;
-        const first_min = @min(self.effectivePaneMinimum(self.sections.items[sash.first].id), total);
-        const second_min = @min(self.effectivePaneMinimum(self.sections.items[sash.second].id), total);
-        const first_max = @max(first_min, @min(self.effectivePaneMaximum(self.sections.items[sash.first].id), total -| second_min));
-        const second_max = @max(second_min, @min(self.effectivePaneMaximum(self.sections.items[sash.second].id), total -| first_min));
+        const first_collapsed = self.sections.items[sash.first].collapsed;
+        const second_collapsed = self.sections.items[sash.second].collapsed;
+        const first_min = if (first_collapsed) first else @min(self.effectivePaneMinimum(self.sections.items[sash.first].id), total);
+        const second_min = if (second_collapsed) second else @min(self.effectivePaneMinimum(self.sections.items[sash.second].id), total);
+        const first_max = if (first_collapsed) first else @max(first_min, @min(self.effectivePaneMaximum(self.sections.items[sash.first].id), total -| second_min));
+        const second_max = if (second_collapsed) second else @max(second_min, @min(self.effectivePaneMaximum(self.sections.items[sash.second].id), total -| first_min));
         return .{
             .{ .size = first, .minimum = first_min, .maximum = first_max },
             .{ .size = second, .minimum = second_min, .maximum = second_max },
@@ -979,7 +1085,7 @@ pub const ViewPaneContainer = struct {
     pub fn sashPointer(self: *const ViewPaneContainer) ?ui.Pointer {
         const index = if (self.sash_dragging) |drag| drag.index else self.sash_hovered orelse return null;
         if (index >= self.sashes.items.len) return null;
-        return sash_ui.pointerFor(.horizontal, self.sashState(index));
+        return sash_ui.pointerFor(self.sashOrientationClass(), self.sashState(index));
     }
 
     fn storeSizes(self: *ViewPaneContainer, sash: Sash, sizes: [2]usize) void {
@@ -1151,7 +1257,7 @@ pub const ViewPaneContainer = struct {
             const node = try doc.createElement(.div);
             try node.setAttribute("role", "separator");
             try node.addClass(sash_css.Class.sash);
-            try node.addClass(sash_css.Class.horizontal);
+            try node.addClass(self.sashOrientationClass());
             try node.addEventListener(.{
                 .context = self,
                 .mouse_down = onSashTarget,
@@ -1168,7 +1274,7 @@ pub const ViewPaneContainer = struct {
             if (state == .disabled and !dragging and self.sash_hovered == index) self.sash_hovered = null;
             const active = dragging or (state != .disabled and self.sash_hovered == index);
             var classes: [3]sash_css.Class = undefined;
-            const desired = sash_ui.classesFor(.horizontal, state, &classes);
+            const desired = sash_ui.classesFor(self.sashOrientationClass(), state, &classes);
             const node = self.sash_nodes.items[index];
             const current = node.classList();
             var same = current.len == desired.len;
@@ -1199,7 +1305,7 @@ pub const ViewPaneContainer = struct {
         if (self.drop_target) |target| {
             for (self.sections.items) |section| {
                 if (!std.mem.eql(u8, section.id, target.id)) continue;
-                const rect = target.previewRect(section);
+                const rect = target.previewRect(section, self.orientation);
                 const decoration = dropDecoration(palette);
                 const overlay = self.drop_overlay orelse blk: {
                     const node = try layer.ownerDocument().createElement(.div);
@@ -1237,11 +1343,12 @@ pub const ViewPaneContainer = struct {
             .left = .{ .cells = @floatFromInt(sash.x.snap() -| origin.x.snap()) },
             .top = .{ .cells = @floatFromInt(sash.y.snap() -| origin.y.snap()) },
             .width = .{ .cells = @floatFromInt(sash.w.snap()) },
-            .height = .{ .cells = 1 },
+            .height = .{ .cells = @floatFromInt(sash.h.snap()) },
         });
         // Only the visible stroke is inset. The hit area spans the split.
-        const width = sash.w.snap() -| 2;
-        if (width == 0) {
+        const vertical_divider = self.orientation == .horizontal;
+        const length = if (vertical_divider) sash.h.snap() -| 2 else sash.w.snap() -| 2;
+        if (length == 0) {
             if (root.firstChild()) |span| try span.setStyle(.{ .display = .none });
             return;
         }
@@ -1250,20 +1357,33 @@ pub const ViewPaneContainer = struct {
             _ = try root.appendChild(created);
             break :blk created;
         };
-        try span.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
-            .background = background,
-            .white_space = .pre,
-            .overflow = .hidden,
-        });
-        const glyph = "─";
-        const line = try self.allocator.alloc(u8, width * glyph.len);
+        if (vertical_divider) {
+            try span.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 1 },
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = @floatFromInt(length) },
+                .background = background,
+                .white_space = .pre,
+                .overflow = .hidden,
+            });
+        } else {
+            try span.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 1 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(length) },
+                .height = .{ .cells = 1 },
+                .background = background,
+                .white_space = .pre,
+                .overflow = .hidden,
+            });
+        }
+        const glyph = if (vertical_divider) "│" else "─";
+        const line = try self.allocator.alloc(u8, length * glyph.len);
         defer self.allocator.free(line);
-        for (0..width) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
+        for (0..length) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
         const text = span.firstChild() orelse blk: {
             const created = try doc.createText("");
             _ = try span.appendChild(created);
@@ -1512,16 +1632,18 @@ pub const ViewPaneContainer = struct {
         self.drop_activity = null;
     }
 
-    fn dropTargetAt(self: *const ViewPaneContainer, source: HeaderPress, hit: ?Hit, row: usize) ?DropTarget {
+    fn dropTargetAt(self: *const ViewPaneContainer, source: HeaderPress, hit: ?Hit, coordinate: usize) ?DropTarget {
         const id = viewAtHit(hit) orelse return null;
         if (std.mem.eql(u8, id, source.id) or !self.model.canMoveView(source.id)) return null;
+        const vertical = self.orientation == .vertical;
+        const source_coordinate = if (vertical) source.y else source.x;
         for (self.sections.items) |section| {
             if (!std.mem.eql(u8, section.id, id)) continue;
-            const top = section.header_rect.y.snap();
-            const height = ui.cell.snap(section.header_rect.floatH() + section.body_rect.floatH());
-            // A collapsed header has a single terminal row. Allow inserting
+            const start = if (vertical) section.header_rect.y.snap() else section.header_rect.x.snap();
+            const extent = if (vertical) ui.cell.snap(section.header_rect.floatH() + section.body_rect.floatH()) else section.header_rect.w.snap();
+            // A collapsed header occupies a single row/column. Allow inserting
             // across it from either direction.
-            const before = if (height == 1) source.y > top else row -| top < (height + 1) / 2;
+            const before = if (extent <= 1) source_coordinate > start else coordinate -| start < (extent + 1) / 2;
             return .{ .id = id, .position = if (before) .before else .after };
         }
         return null;
@@ -1611,14 +1733,14 @@ pub const ViewPaneContainer = struct {
         if (event.kind == .move) {
             const press = self.header_press orelse return null;
             if (event.y != press.y or event.x +| 1 < press.x or event.x > press.x +| 1) self.dragging_header = true;
-            if (self.dragging_header) self.drop_target = self.dropTargetAt(press, hit, event.y);
+            if (self.dragging_header) self.drop_target = self.dropTargetAt(press, hit, self.sashCoordinate(event));
             return .handled;
         }
         if (event.kind == .up) {
             const press = self.header_press orelse return null;
             defer self.cancelHeaderDrag();
             if (self.dragging_header) {
-                if (self.dropTargetAt(press, hit, event.y)) |target| self.model.move(press.id, target.id, target.position);
+                if (self.dropTargetAt(press, hit, self.sashCoordinate(event))) |target| self.model.move(press.id, target.id, target.position);
             } else if (idEquals(header_id, press.id) and self.sections.items.len > 1) {
                 self.model.setCollapsed(press.id, !self.model.isCollapsed(press.id));
             }

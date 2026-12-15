@@ -1485,3 +1485,179 @@ test "ViewPaneContainer: headerVisible hides the pane header and gives its row t
     try testing.expectEqual(@as(usize, 4), container.sections.items[0].body_rect.h.snap());
     try testing.expectEqual(@as(usize, 3), container.sections.items[1].body_rect.h.snap());
 }
+
+test "ViewPaneContainer: flipOrientation lays panes out horizontally and measures widths" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0, .weight = 40 });
+    try model.addView(.{ .id = "b", .name = "B", .order = 1, .weight = 40 });
+    try model.addView(.{ .id = "c", .name = "C", .order = 2, .weight = 40 });
+
+    var a = TestPane{};
+    var b = TestPane{};
+    var c = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "b", .title = "B", .context = &b, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "c", .title = "C", .context = &c, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 20);
+    try container.layout(rect);
+    try testing.expect(container.orientation == .vertical);
+    try testing.expectEqual(@as(usize, 1), container.sections.items[0].header_rect.h.snap());
+    try testing.expectEqual(@as(usize, 5), container.sections.items[0].body_rect.h.snap());
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("a"));
+    try testing.expectEqual(@as(usize, 20), container.sashes.items[0].rect.w.snap());
+    try testing.expectEqual(@as(usize, 1), container.sashes.items[0].rect.h.snap());
+
+    try container.flipOrientation(20, 20);
+    try testing.expect(container.orientation == .horizontal);
+    try testing.expectEqual(@as(usize, 3), container.sections.items.len);
+    try testing.expectEqual(@as(usize, 3), container.body_rows.items.len);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[0]);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[1]);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[2]);
+    try testing.expectEqual(@as(usize, 0), container.sections.items[0].header_rect.x.snap());
+    try testing.expectEqual(@as(usize, 6), container.sections.items[0].header_rect.w.snap());
+    try testing.expectEqual(@as(usize, 1), container.sections.items[0].header_rect.h.snap());
+    try testing.expectEqual(@as(usize, 1), container.sections.items[0].body_rect.y.snap());
+    try testing.expectEqual(@as(usize, 6), container.sections.items[0].body_rect.w.snap());
+    try testing.expectEqual(@as(usize, 19), container.sections.items[0].body_rect.h.snap());
+    try testing.expectEqual(@as(usize, 7), container.sections.items[1].header_rect.x.snap());
+    try testing.expectEqual(@as(usize, 14), container.sections.items[2].header_rect.x.snap());
+    try testing.expectEqual(@as(usize, 2), container.sashes.items.len);
+    try testing.expectEqual(@as(usize, 6), container.sashes.items[0].rect.x.snap());
+    try testing.expectEqual(@as(usize, 0), container.sashes.items[0].rect.y.snap());
+    try testing.expectEqual(@as(usize, 1), container.sashes.items[0].rect.w.snap());
+    try testing.expectEqual(@as(usize, 20), container.sashes.items[0].rect.h.snap());
+    try testing.expectEqual(@as(usize, 13), container.sashes.items[1].rect.x.snap());
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("a"));
+    try testing.expectEqual(@as(usize, 6), container.bodyRect("a").?.w.snap());
+    try testing.expectEqual(@as(usize, 19), container.bodyRect("a").?.h.snap());
+
+    // resizePane measures its target along the column axis.
+    try container.resizePane("a", 8);
+    try testing.expectEqual(@as(?usize, 8), container.getPaneSize("a"));
+    try testing.expectEqual(@as(usize, 8), container.body_rows.items[0]);
+    try testing.expectEqual(@as(usize, 5), container.body_rows.items[1]);
+    try testing.expectEqual(@as(usize, 5), container.body_rows.items[2]);
+    for (model.views.items) |*descriptor| descriptor.size = null;
+    try container.layout(rect);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[0]);
+
+    // A collapsed horizontal pane keeps one header column; its body is gone
+    // and the other columns take the released width.
+    model.setCollapsed("b", true);
+    try container.layout(rect);
+    try testing.expect(container.sections.items[1].collapsed);
+    try testing.expectEqual(@as(usize, 1), container.body_rows.items[1]);
+    try testing.expectEqual(@as(usize, 1), container.sections.items[1].header_rect.w.snap());
+    try testing.expectEqual(@as(usize, 1), container.sections.items[1].header_rect.h.snap());
+    try testing.expectEqual(@as(usize, 0), container.sections.items[1].body_rect.h.snap());
+    try testing.expectEqual(@as(?usize, 1), container.getPaneSize("b"));
+    try testing.expectEqual(@as(usize, 10), container.sections.items[1].header_rect.x.snap());
+    model.setCollapsed("b", false);
+    try container.layout(rect);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[1]);
+
+    // Dragging a horizontal-layout sash changes widths, not heights, and the
+    // pointer shape follows the vertical divider orientation.
+    try testing.expect(container.hitTest(rect, 2, 0) != null);
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 6, .y = 2 };
+    try testing.expect(container.handleSashMouse(&down));
+    try testing.expect(container.sash_dragging != null);
+    var move = down;
+    move.kind = .move;
+    move.x += 2;
+    _ = container.handleSashMouse(&move);
+    var up = move;
+    up.kind = .up;
+    _ = container.handleSashMouse(&up);
+    try testing.expect(container.sash_dragging == null);
+    try container.layout(rect);
+    try testing.expectEqual(@as(usize, 8), container.body_rows.items[0]);
+    try testing.expectEqual(@as(usize, 4), container.body_rows.items[1]);
+    try testing.expectEqual(@as(usize, 6), container.body_rows.items[2]);
+    try testing.expectEqual(@as(?usize, 8), container.getPaneSize("a"));
+    try testing.expectEqual(@as(usize, 8), container.sections.items[0].body_rect.w.snap());
+    try testing.expectEqual(@as(usize, 9), container.sections.items[1].header_rect.x.snap());
+    var hover: ui.MouseEvent = .{ .kind = .move, .x = 8, .y = 2 };
+    _ = container.handleSashMouse(&hover);
+    try testing.expectEqual(ui.Pointer.ew_resize, container.sashPointer().?);
+    const toggle = container.hitTest(rect, 2, 0).?;
+    try testing.expectEqualStrings("a", toggle.toggle);
+    const body_hit = container.hitTest(rect, 2, 5).?;
+    try testing.expectEqualStrings("a", body_hit.body);
+
+    // Horizontal header drags use the x axis for hit testing and drop position.
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 15, .y = 0 };
+    _ = container.handleHeaderMouse(&press, rect);
+    var drag = press;
+    drag.kind = .move;
+    drag.x = 2;
+    _ = container.handleHeaderMouse(&drag, rect);
+    var release = drag;
+    release.kind = .up;
+    _ = container.handleHeaderMouse(&release, rect);
+    try container.layout(rect);
+    try testing.expectEqualStrings("c", container.sections.items[0].id);
+    try testing.expectEqualStrings("a", container.sections.items[1].id);
+    try testing.expectEqualStrings("b", container.sections.items[2].id);
+
+    try container.flipOrientation(20, 20);
+    try testing.expect(container.orientation == .vertical);
+    try testing.expectEqual(@as(usize, 20), container.sections.items[0].header_rect.w.snap());
+    try testing.expectEqual(@as(usize, 1), container.sections.items[0].header_rect.h.snap());
+    try testing.expectEqual(@as(usize, 20), container.sashes.items[0].rect.w.snap());
+    try testing.expectEqual(@as(usize, 1), container.sashes.items[0].rect.h.snap());
+}
+
+test "ViewPaneContainer: horizontal orientation renders headers and vertical sash strokes" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0, .weight = 40 });
+    try model.addView(.{ .id = "b", .name = "B", .order = 1, .weight = 40 });
+    try model.addView(.{ .id = "c", .name = "C", .order = 2, .weight = 40 });
+
+    var a = TestPane{};
+    var b = TestPane{};
+    var c = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "b", .title = "B", .context = &b, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "c", .title = "C", .context = &c, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 20 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    _ = try ui_window.document().registerSheet(sash_css.sheet);
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 20);
+    try container.create(parent);
+    try container.layout(rect);
+    try container.flipOrientation(20, 20);
+    try container.render(rect, false, null);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(usize, 2), container.sash_nodes.items.len);
+    try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.vertical));
+    try testing.expect(!container.sash_nodes.items[0].hasClass(sash_css.Class.horizontal));
+    const row = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(row);
+    try testing.expect(std.mem.indexOf(u8, row, "A") != null);
+    try testing.expect(std.mem.indexOf(u8, row, "B") != null);
+    try testing.expect(std.mem.indexOf(u8, row, "C") != null);
+    try testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(6, 1)]);
+    try testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(13, 1)]);
+}
