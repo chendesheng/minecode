@@ -83,6 +83,8 @@ pub const ICodeEditor = struct {
         get_wrapping_info: *const fn (*anyopaque) @import("../common/config/editorOptions.zig").EditorWrappingInfo,
         get_tab_focus_mode: *const fn (*anyopaque) bool,
         reload_language_catalog: *const fn (*anyopaque) anyerror!void,
+        on_visible: *const fn (*anyopaque) void,
+        on_hide: *const fn (*anyopaque) void,
         on_did_change_model: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(@import("../common/editorCommon.zig").IModelChangedEvent),
         on_did_change_configuration: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(@import("../common/config/editorOptions.zig").ConfigurationChangedEvent),
         on_will_dispose: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(void),
@@ -169,6 +171,12 @@ pub const ICodeEditor = struct {
     }
     pub fn reloadLanguageCatalog(self: ICodeEditor) !void {
         return self.vtable.reload_language_catalog(self.context);
+    }
+    pub fn onVisible(self: ICodeEditor) void {
+        return self.vtable.on_visible(self.context);
+    }
+    pub fn onHide(self: ICodeEditor) void {
+        return self.vtable.on_hide(self.context);
     }
     pub fn onDidChangeModel(self: ICodeEditor) *@import("../../base/common/event.zig").Emitter(@import("../common/editorCommon.zig").IModelChangedEvent) {
         return self.vtable.on_did_change_model(self.context);

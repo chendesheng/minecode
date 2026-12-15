@@ -1312,6 +1312,18 @@ pub const DiffEditorWidget = struct {
         _ = self.modified_view.setFocused(focused and (self.focused == .modified or !self.sideBySide()));
     }
 
+    /// Port of `DiffEditorWidget.onVisible`: the original side is notified
+    /// before the modified side, matching upstream.
+    pub fn onVisible(self: *Self) void {
+        self.original_editor.onVisible();
+        self.modified_editor.onVisible();
+    }
+
+    pub fn onHide(self: *Self) void {
+        self.original_editor.onHide();
+        self.modified_editor.onHide();
+    }
+
     pub fn syncScrollAfterInput(self: *Self) void {
         if (self.sideBySide()) self.syncScrollFromPane(self.focused);
     }

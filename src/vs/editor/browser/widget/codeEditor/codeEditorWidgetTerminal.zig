@@ -348,6 +348,15 @@ pub const Editor = struct {
     /// Upstream `ViewModel.focus` projection. The terminal view forwards
     /// focus through `IViewModel.setFocus`; embedded editors keep their own.
     view_focus: bool = false,
+    /// Pane visibility forwarded by `EditorPane.setEditorVisible`. Upstream's
+    /// DOM-derived focus state becomes false while the editor is hidden; the
+    /// terminal mirrors that in `refreshFocusState`.
+    visible: bool = true,
+    /// Installed by `ViewBinding.setView` while a view is attached. Keeping
+    /// this as a type-erased hook avoids an editor-widget <-> view import
+    /// cycle; clearing the view clears the hook.
+    view_focus_refresh_context: ?*anyopaque = null,
+    view_focus_refresh: ?*const fn (*anyopaque) void = null,
     inline_message_visible: bool = false,
     rename_available: bool = false,
     rename_input_visible: bool = false,
@@ -875,6 +884,12 @@ pub const Editor = struct {
         fn reloadLanguageCatalog(ctx: *anyopaque) !void {
             return editor(ctx).reloadLanguageCatalog();
         }
+        fn onVisible(ctx: *anyopaque) void {
+            return editor(ctx).onVisible();
+        }
+        fn onHide(ctx: *anyopaque) void {
+            return editor(ctx).onHide();
+        }
         fn onDidChangeModel(ctx: *anyopaque) *@import("../../../../base/common/event.zig").Emitter(@import("../../../common/editorCommon.zig").IModelChangedEvent) {
             return &editor(ctx).on_did_change_model;
         }
@@ -1051,6 +1066,8 @@ pub const Editor = struct {
         .get_wrapping_info = CodeEditorAdapter.getWrappingInfo,
         .get_tab_focus_mode = CodeEditorAdapter.getTabFocusMode,
         .reload_language_catalog = CodeEditorAdapter.reloadLanguageCatalog,
+        .on_visible = CodeEditorAdapter.onVisible,
+        .on_hide = CodeEditorAdapter.onHide,
         .on_did_change_model = CodeEditorAdapter.onDidChangeModel,
         .on_did_change_configuration = CodeEditorAdapter.onDidChangeConfiguration,
         .on_will_dispose = CodeEditorAdapter.onWillDispose,
@@ -2420,6 +2437,30 @@ pub const Editor = struct {
         if (self.view_focus == focused) return;
         self.view_focus = focused;
         self.on_did_change_view_focus.fire(focused) catch {};
+    }
+
+    /// Port of `CodeEditorWidget.onVisible`: after a visibility transition,
+    /// reconcile the view's focus state with actual terminal focus.
+    pub fn onVisible(self: *Editor) void {
+        self.visible = true;
+        self.refreshViewFocusState();
+    }
+
+    /// Port of `CodeEditorWidget.onHide`.
+    pub fn onHide(self: *Editor) void {
+        self.visible = false;
+        self.refreshViewFocusState();
+    }
+
+    fn refreshViewFocusState(self: *Editor) void {
+        if (!self.hasModel()) return;
+        const context = self.view_focus_refresh_context orelse return;
+        const refresh = self.view_focus_refresh orelse return;
+        refresh(context);
+    }
+
+    pub fn isVisible(self: *const Editor) bool {
+        return self.visible;
     }
 
     /// Port of upstream `ViewModelImpl.setViewport`: only the start line is

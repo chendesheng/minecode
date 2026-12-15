@@ -467,6 +467,36 @@ test "CodeEditorWidget: setModel clears view focus when the model becomes null" 
     try std.testing.expect(!editor.hasViewFocus());
 }
 
+test "CodeEditorWidget: onVisible and onHide refresh the view focus state" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "one\ntwo", "visibility.txt", 40, 10);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const StandaloneView = @import("../../../standalone/browser/terminalEditorView.zig").View;
+    const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+    const handle = try StandaloneView.createHandle(allocator, editor);
+    const view = StandaloneView.nativeView(handle);
+    defer view.deinit();
+    try ViewBinding.setView(editor, handle);
+    defer ViewBinding.setView(editor, null) catch {};
+
+    _ = view.setFocused(true);
+    try std.testing.expect(editor.hasViewFocus());
+    try std.testing.expect(view.isFocused());
+
+    editor.onHide();
+    try std.testing.expect(!editor.isVisible());
+    try std.testing.expect(!editor.hasViewFocus());
+    try std.testing.expect(!view.isFocused());
+
+    editor.onVisible();
+    try std.testing.expect(editor.isVisible());
+    try std.testing.expect(editor.hasViewFocus());
+    try std.testing.expect(view.isFocused());
+}
+
 test "Editor: setModel detaches shared cursor tracking and reattaches model updates" {
     const a = std.testing.allocator;
     const io = std.testing.io;

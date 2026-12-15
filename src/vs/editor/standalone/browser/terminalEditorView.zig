@@ -1908,6 +1908,15 @@ pub const View = struct {
         self.invalidate();
     }
 
+    /// Port of `View.refreshFocusState`: after a visibility transition,
+    /// reconcile text focus with the actual terminal focus. A hidden editor
+    /// is not focusable, mirroring DOM `hasFocus()` after `display: none`.
+    pub fn refreshFocusState(self: *View) void {
+        if (self.mount == null and !self.owns_surface) return;
+        const focused = self.editor.visible and self.focusedElement() != null;
+        self.textFocusChanged(focused);
+    }
+
     pub fn setFocused(self: *View, focused: bool) bool {
         const previous = self.isFocused();
         if (focused) {

@@ -138,6 +138,7 @@ pub const IEditorView = struct {
         isFocused: *const fn (*anyopaque) bool,
         setFocused: *const fn (*anyopaque, bool) bool,
         hasEditorFocus: *const fn (*anyopaque) bool,
+        refreshFocusState: *const fn (*anyopaque) void,
         addOverlayWidget: *const fn (*anyopaque, editorBrowser.IOverlayWidget) anyerror!void,
         addContentWidget: *const fn (*anyopaque, editorBrowser.IContentWidget) anyerror!void,
         removeOverlayWidget: *const fn (*anyopaque, []const u8) anyerror!void,
@@ -268,6 +269,10 @@ pub const IEditorView = struct {
 
     pub fn setFocused(self: *IEditorView, focused: bool) bool {
         return self.vtable.setFocused(self.context, focused);
+    }
+
+    pub fn refreshFocusState(self: *IEditorView) void {
+        return self.vtable.refreshFocusState(self.context);
     }
 
     pub fn hasEditorFocus(self: *IEditorView) bool {
@@ -485,6 +490,10 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.setFocused(focused);
             }
+            fn refreshFocusState(context: *anyopaque) void {
+                const view: *Native = @ptrCast(@alignCast(context));
+                view.refreshFocusState();
+            }
             fn hasEditorFocus(context: *anyopaque) bool {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.hasEditorFocus();
@@ -611,6 +620,7 @@ pub const IEditorView = struct {
                 .isFocused = @This().isFocused,
                 .setFocused = @This().setFocused,
                 .hasEditorFocus = @This().hasEditorFocus,
+                .refreshFocusState = @This().refreshFocusState,
                 .addOverlayWidget = @This().addOverlayWidget,
                 .addContentWidget = @This().addContentWidget,
                 .removeOverlayWidget = @This().removeOverlayWidget,
@@ -697,7 +707,19 @@ pub const ViewBinding = struct {
         const self = if (view != null) try ensure(editor) else get(editor) orelse return;
         if (self.view == view) return;
         self.view = view;
+        if (view) |attached| {
+            editor.view_focus_refresh_context = @ptrCast(attached);
+            editor.view_focus_refresh = refreshViewFocus;
+        } else {
+            editor.view_focus_refresh_context = null;
+            editor.view_focus_refresh = null;
+        }
         try self.changed.fire(view);
+    }
+
+    fn refreshViewFocus(context: *anyopaque) void {
+        const view: *IEditorView = @ptrCast(@alignCast(context));
+        view.refreshFocusState();
     }
 
     pub fn input(editor: *const Editor) ?*const ContributionInput {

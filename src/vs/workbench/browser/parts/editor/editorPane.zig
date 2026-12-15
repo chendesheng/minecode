@@ -954,12 +954,17 @@ pub const Tab = struct {
         self.setEditorVisible(visible);
     }
 
-    /// Upstream `EditorPane.setEditorVisible`. The terminal `Tab` is the
-    /// shared pane implementation, so concrete controls do not subclass it;
-    /// focus state is propagated separately by the active group.
+    /// Upstream `TextCodeEditor`/`TextDiffEditor.setEditorVisible`: forward
+    /// the pane's visibility to its code editor control. The terminal `Tab`
+    /// is the shared pane implementation, so the concrete control is selected
+    /// here instead of by subclasses.
     fn setEditorVisible(self: *Tab, visible: bool) void {
-        _ = self;
-        _ = visible;
+        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null or self.multi_diff != null) return;
+        if (self.diff) |diff| {
+            if (visible) diff.widget.onVisible() else diff.widget.onHide();
+            return;
+        }
+        if (visible) self.editor.onVisible() else self.editor.onHide();
     }
 
     /// Upstream `EditorPane.setBoundarySashes`.
@@ -1185,6 +1190,7 @@ pub const Tab = struct {
         self.options = null;
         self.boundary_sashes = null;
         self.visible = false;
+        self.setEditorVisible(false);
         // Disposable.onWillDispose: detach consumers while the code editor's
         // event handlers and its model still exist.
         if (self.on_will_dispose) |*event| {
@@ -1444,4 +1450,41 @@ test "Tab: options, visibility and boundary sashes clear on dispose" {
     try std.testing.expect(observer.options_cleared);
     try std.testing.expect(observer.visibility_cleared);
     try std.testing.expect(observer.sashes_cleared);
+}
+
+test "Tab: visibility forwards to the text editor and clears on dispose" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const input = try TextResourceEditorInput.init(allocator, io, "visibility.txt", "Visibility", "one\ntwo", try std.Uri.parse("test:/visibility.txt"));
+    defer input.destroy();
+    const tab = try Tab.initResourceFromInput(@import("../../../../editor/standalone/browser/terminalEditorView.zig").View.createHandle, allocator, input, 20, 5);
+    try tab.ensureControllers();
+    try std.testing.expect(!tab.visible);
+    try std.testing.expect(tab.editor.isVisible());
+
+    tab.setVisible(true);
+    try std.testing.expect(tab.visible);
+    try std.testing.expect(tab.editor.isVisible());
+    tab.setVisible(false);
+    try std.testing.expect(!tab.visible);
+    try std.testing.expect(!tab.editor.isVisible());
+    tab.setVisible(true);
+    try std.testing.expect(tab.editor.isVisible());
+
+    const Observer = struct {
+        tab: *Tab,
+        visibility_cleared: bool = false,
+        editor_hidden: bool = false,
+
+        fn onWillDispose(_: void, self: *@This()) !void {
+            self.visibility_cleared = !self.tab.visible;
+            self.editor_hidden = !self.tab.editor.isVisible();
+        }
+    };
+    var observer: Observer = .{ .tab = tab };
+    _ = try tab.listenWillDispose(&observer, Observer.onWillDispose);
+
+    tab.deinit();
+    try std.testing.expect(observer.visibility_cleared);
+    try std.testing.expect(observer.editor_hidden);
 }
