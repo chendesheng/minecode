@@ -1577,6 +1577,10 @@ pub const ContextKeyService = struct {
     listeners: std.ArrayList(StoredListener),
     onDidChangeContext: Emitter(ContextKeyChangeEvent),
     configuration_context: ?IContext = null,
+    /// The scope belonging to the focused widget. Root context lookups (used
+    /// by keybindings, commands and menu preconditions) transparently resolve
+    /// through this scope while it has an override for the requested key.
+    active_scope: ?*ScopedContextKeyService = null,
 
     const KeyHandle = struct {
         service: *ContextKeyService,
@@ -1668,8 +1672,30 @@ pub const ContextKeyService = struct {
     }
 
     pub fn getValue(self: *ContextKeyService, key: []const u8) ContextKeyValue {
+        if (self.active_scope) |scope| {
+            if (scope.values.get(key)) |value| return value;
+        }
+        return self.getValueFallback(key);
+    }
+
+    fn getValueFallback(self: *ContextKeyService, key: []const u8) ContextKeyValue {
         if (std.mem.startsWith(u8, key, "config.")) if (self.configuration_context) |context| return context.getValue(key);
         return self.values.get(key) orelse .{ .undefined_value = {} };
+    }
+
+    /// Port of `IContextKeyService.createScoped`. The terminal has no DOM
+    /// target to record; callers own the returned scope and dispose it with
+    /// the widget registration.
+    pub fn createScoped(self: *ContextKeyService) !*ScopedContextKeyService {
+        return ScopedContextKeyService.init(self.allocator, self);
+    }
+
+    pub fn setActiveScope(self: *ContextKeyService, scope: ?*ScopedContextKeyService) void {
+        self.active_scope = scope;
+    }
+
+    pub fn activeScope(self: *const ContextKeyService) ?*ScopedContextKeyService {
+        return self.active_scope;
     }
 
     pub fn contextMatchesRules(self: *ContextKeyService, rules: ?*const Expr) bool {
@@ -1747,6 +1773,79 @@ pub const ContextKeyService = struct {
         }
     }
 };
+
+/// Minimal port of upstream `ScopedContextKeyService`. A scope owns local
+/// overrides and falls back to its root's global values while retaining
+/// widget-specific values for background widgets. Root lookups consult the
+/// focused scope first, mirroring DOM focus-target resolution in the browser.
+pub const ScopedContextKeyService = struct {
+    allocator: Allocator,
+    parent: *ContextKeyService,
+    values: std.StringHashMap(ContextKeyValue),
+
+    pub fn init(allocator: Allocator, parent: *ContextKeyService) !*ScopedContextKeyService {
+        const self = try allocator.create(ScopedContextKeyService);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .parent = parent,
+            .values = std.StringHashMap(ContextKeyValue).init(allocator),
+        };
+        return self;
+    }
+
+    pub fn deinit(self: *ScopedContextKeyService) void {
+        if (self.parent.active_scope == self) self.parent.active_scope = null;
+        self.values.deinit();
+        self.allocator.destroy(self);
+    }
+
+    pub fn getValue(self: *const ScopedContextKeyService, key: []const u8) ContextKeyValue {
+        if (self.values.get(key)) |value| return value;
+        return self.parent.getValueFallback(key);
+    }
+
+    pub fn setValue(self: *ScopedContextKeyService, key: []const u8, value: ContextKeyValue) void {
+        if (self.values.get(key)) |previous| {
+            if (contextValuesEqual(previous, value)) return;
+        }
+        self.values.put(key, value) catch return;
+    }
+
+    pub fn contextMatchesRules(self: *const ScopedContextKeyService, rules: ?*const Expr) bool {
+        const expression = rules orelse return true;
+        return expression.evaluate(self.asContext());
+    }
+
+    pub fn asContext(self: *const ScopedContextKeyService) IContext {
+        return .{ .context = @constCast(self), .get_value = getValueFromContext };
+    }
+
+    fn getValueFromContext(context: *anyopaque, key: []const u8) ContextKeyValue {
+        const self: *const ScopedContextKeyService = @ptrCast(@alignCast(context));
+        return self.getValue(key);
+    }
+};
+
+fn contextValuesEqual(a: ContextKeyValue, b: ContextKeyValue) bool {
+    return switch (a) {
+        .boolean => |value| switch (b) {
+            .boolean => |other| value == other,
+            else => false,
+        },
+        .string => |value| switch (b) {
+            .string => |other| std.mem.eql(u8, value, other),
+            else => false,
+        },
+        .number => |value| switch (b) {
+            .number => |other| value == other,
+            else => false,
+        },
+        .null_value => std.meta.activeTag(b) == .null_value,
+        .undefined_value => std.meta.activeTag(b) == .undefined_value,
+        else => false,
+    };
+}
 
 fn contextValueFromJson(a: Allocator, value: std.json.Value) Allocator.Error!ContextKeyValue {
     return switch (value) {

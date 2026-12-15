@@ -406,3 +406,42 @@ test "issue #106524: distributing AND should normalize" {
     })).?;
     try std.testing.expect(actual.equalsExpr(expected));
 }
+
+test "ScopedContextKeyService keeps per-widget values and focused lookup" {
+    const allocator = std.testing.allocator;
+    var root = contextkey.ContextKeyService.init(allocator);
+    defer root.deinit();
+    try std.testing.expect((try root.createKey("listHasSelectionOrFocus", .{ .boolean = false })).get().boolean == false);
+
+    const first = try root.createScoped();
+    var first_disposed = false;
+    defer if (!first_disposed) first.deinit();
+    const second = try root.createScoped();
+    defer second.deinit();
+
+    first.setValue("listHasSelectionOrFocus", .{ .boolean = true });
+    first.setValue("listSelectionNavigation", .{ .boolean = true });
+    second.setValue("listHasSelectionOrFocus", .{ .boolean = false });
+    second.setValue("listSelectionNavigation", .{ .boolean = false });
+    const shared_key = try root.createKey("sharedWindowKey", .{ .boolean = false });
+    shared_key.set(.{ .boolean = true });
+
+    try std.testing.expect(first.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!second.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(first.getValue("sharedWindowKey").boolean);
+    try std.testing.expect(root.getValue("listHasSelectionOrFocus").boolean == false);
+
+    const navigable = contextkey.Expr{ .Equals = .{ .key = "listSelectionNavigation", .value = .{ .boolean = true } } };
+    root.setActiveScope(first);
+    try std.testing.expect(root.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(root.contextMatchesRules(&navigable));
+    root.setActiveScope(second);
+    try std.testing.expect(!root.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!root.contextMatchesRules(&navigable));
+
+    root.setActiveScope(first);
+    first.deinit();
+    first_disposed = true;
+    try std.testing.expect(root.activeScope() == null);
+    try std.testing.expect(root.getValue("listHasSelectionOrFocus").boolean == false);
+}

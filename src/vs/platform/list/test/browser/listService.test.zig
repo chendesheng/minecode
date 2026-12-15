@@ -1528,3 +1528,81 @@ test "ListResourceNavigator opens keyboard and pointer selections with metadata"
     disposed = true;
     try std.testing.expect(widget.resource_navigator == null);
 }
+
+test "ListService scopes context keys per registration and follows focused scope" {
+    const allocator = std.testing.allocator;
+    var keys = contextkey.ContextKeyService.init(allocator);
+    defer keys.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindContextKeyService(&keys);
+    _ = try keys.createKey("listSelectionNavigation", .{ .boolean = false });
+    _ = try keys.createKey("listHasSelectionOrFocus", .{ .boolean = false });
+
+    const WidgetState = struct {
+        count: usize,
+        fn selectionCount(context: *anyopaque) usize {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.count;
+        }
+    };
+    var state_a = WidgetState{ .count = 1 };
+    var state_b = WidgetState{ .count = 3 };
+    var focus_a = mod.ListFocus.init(allocator);
+    defer focus_a.deinit();
+    var focus_b = mod.ListFocus.init(allocator);
+    var focus_b_disposed = false;
+    defer if (!focus_b_disposed) focus_b.deinit();
+    try service.register(.{
+        .context = &state_a,
+        .focus = &focus_a,
+        .run = NoopList.run,
+        .selection_count = WidgetState.selectionCount,
+        .selection_navigation = true,
+        .supports_find = false,
+    });
+    try service.register(.{
+        .context = &state_b,
+        .focus = &focus_b,
+        .run = NoopList.run,
+        .selection_count = WidgetState.selectionCount,
+        .selection_navigation = false,
+        .supports_find = true,
+    });
+    try std.testing.expect(service.lists.items[0].widget.context_scope != null);
+    try std.testing.expect(service.lists.items[1].widget.context_scope != null);
+    const scope_a = service.lists.items[0].widget.context_scope.?;
+    const scope_b = service.lists.items[1].widget.context_scope.?;
+
+    try std.testing.expect(scope_a.getValue("listSelectionNavigation").boolean);
+    try std.testing.expect(!scope_b.getValue("listSelectionNavigation").boolean);
+    try std.testing.expect(!scope_a.getValue("listMultiSelection").boolean);
+    try std.testing.expect(scope_b.getValue("listMultiSelection").boolean);
+    try std.testing.expect(!scope_a.getValue("listSupportsFind").boolean);
+    try std.testing.expect(scope_b.getValue("listSupportsFind").boolean);
+    try std.testing.expect(!keys.getValue("listSelectionNavigation").boolean);
+
+    focus_a.setFocused(true);
+    try std.testing.expect(keys.activeScope() == scope_a);
+    try std.testing.expect(keys.getValue("listSelectionNavigation").boolean);
+    try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!keys.getValue("listSupportsFind").boolean);
+
+    state_a.count = 2;
+    focus_a.notifySelectionChanged();
+    try std.testing.expect(scope_a.getValue("listDoubleSelection").boolean);
+    try std.testing.expect(scope_b.getValue("listMultiSelection").boolean);
+
+    focus_a.setFocused(false);
+    focus_b.setFocused(true);
+    try std.testing.expect(keys.activeScope() == scope_b);
+    try std.testing.expect(!keys.getValue("listSelectionNavigation").boolean);
+    try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(keys.getValue("listMultiSelection").boolean);
+    try std.testing.expect(keys.getValue("listSupportsFind").boolean);
+
+    focus_b.deinit();
+    focus_b_disposed = true;
+    try std.testing.expect(keys.activeScope() == null);
+    try std.testing.expectEqual(@as(usize, 1), service.lists.items.len);
+}

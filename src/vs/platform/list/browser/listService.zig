@@ -540,6 +540,9 @@ pub const WorkbenchListWidget = struct {
     /// Upstream `ListService.register(widget, extraContextKeys?)`. Owners whose
     /// wrapper creates extra boolean context keys carry those handles here.
     extra_context_keys: []const contextkey.IContextKey = &.{},
+    /// Per-widget context key overrides created by ListService when a root
+    /// ContextKeyService is bound (upstream `WorkbenchList.contextKeyService`).
+    context_scope: ?*contextkey.ScopedContextKeyService = null,
 };
 
 /// Port of `listService.ts` `MultipleSelectionController` behavior. Upstream
@@ -626,6 +629,7 @@ pub const ListService = struct {
     allocator: std.mem.Allocator,
     lists: std.ArrayList(*Registration) = .empty,
     last_focused_widget: ?*Registration = null,
+    context_key_service: ?*contextkey.ContextKeyService = null,
     multiple_selection_controller: MultipleSelectionController = .{},
     configuration: ?configuration.IConfigurationService = null,
     configuration_listener: ?SignalSubscription = null,
@@ -644,17 +648,31 @@ pub const ListService = struct {
 
         fn onFocus(_: void, self: *Registration) !void {
             self.service.last_focused_widget = self;
+            self.service.refreshScopedContext(self);
+            if (self.service.context_key_service) |keys| {
+                if (self.widget.context_scope) |scope| keys.setActiveScope(scope);
+            }
         }
 
         fn onFocusChange(_: void, self: *Registration) !void {
+            self.service.refreshScopedContext(self);
+            if (!self.widget.focus.focused) {
+                if (self.service.context_key_service) |keys| {
+                    if (self.widget.context_scope) |scope| {
+                        if (keys.activeScope() == scope) keys.setActiveScope(null);
+                    }
+                }
+            }
             self.service.on_did_change_focus.fire({}) catch {};
         }
 
         fn onSelectionChange(_: void, self: *Registration) !void {
+            self.service.refreshScopedContext(self);
             self.service.on_did_change_selection.fire({}) catch {};
         }
 
         fn onScrollChange(_: void, self: *Registration) !void {
+            self.service.refreshScopedContext(self);
             self.service.on_did_change_scroll.fire({}) catch {};
         }
 
@@ -681,6 +699,74 @@ pub const ListService = struct {
         self.on_did_change_focus.deinit();
         self.on_did_change_selection.deinit();
         self.on_did_change_scroll.deinit();
+        self.context_key_service = null;
+    }
+
+    /// Create one scoped override layer per registered widget, mirroring
+    /// `createScopedContextKeyService(contextKeyService, widget)` in upstream
+    /// listService.ts. Scopes are stable for the registration lifetime and the
+    /// focused widget's scope is the active lookup target on the root service.
+    pub fn bindContextKeyService(self: *ListService, service: *contextkey.ContextKeyService) !void {
+        self.context_key_service = service;
+        for (self.lists.items) |entry| {
+            try self.ensureContextScope(entry);
+            self.refreshScopedContext(entry);
+        }
+        if (self.last_focused_widget) |entry| {
+            if (entry.widget.focus.focused) {
+                if (entry.widget.context_scope) |scope| service.setActiveScope(scope);
+            }
+        }
+    }
+
+    fn ensureContextScope(self: *ListService, entry: *Registration) !void {
+        if (entry.widget.context_scope != null) return;
+        const keys = self.context_key_service orelse return;
+        entry.widget.context_scope = try keys.createScoped();
+    }
+
+    /// Recompute the context-key values owned by one list/tree registration.
+    /// Each registration keeps its own scope so background widgets retain
+    /// independent selection/find/scroll state until focus switches to them.
+    fn refreshScopedContext(self: *ListService, entry: *Registration) void {
+        _ = self;
+        const widget = entry.widget;
+        const scope = widget.context_scope orelse return;
+        const sticky = stickyScrollFocusedForWidget(widget);
+        const count = selectionCountForWidget(widget);
+        scope.setValue("listFocus", .{ .boolean = widget.focus.focused and !sticky });
+        scope.setValue("listHasSelectionOrFocus", .{ .boolean = hasSelectionOrFocusForWidget(widget) });
+        scope.setValue("listDoubleSelection", .{ .boolean = count == 2 });
+        scope.setValue("listMultiSelection", .{ .boolean = count > 1 });
+        scope.setValue("listSelectionNavigation", .{ .boolean = widget.selection_navigation });
+        scope.setValue("listSupportsMultiselect", .{ .boolean = widget.multiple_selection_support });
+        scope.setValue("listSupportsFind", .{ .boolean = widget.supports_find });
+        const boundary = if (widget.scroll_boundary) |scroll_boundary| scroll_boundary(widget.context) else .none;
+        scope.setValue("listScrollAtBoundary", .{ .string = @tagName(boundary) });
+        var can_collapse = false;
+        var has_parent = false;
+        var can_expand = false;
+        var has_child = false;
+        if (widget.tree_element_state) |tree_element_state| {
+            if (tree_element_state(widget.context)) |state| {
+                can_collapse = state.can_collapse;
+                has_parent = state.has_parent;
+                can_expand = state.can_expand;
+                has_child = state.has_child;
+            }
+        }
+        scope.setValue("treeElementCanCollapse", .{ .boolean = can_collapse });
+        scope.setValue("treeElementHasParent", .{ .boolean = has_parent });
+        scope.setValue("treeElementCanExpand", .{ .boolean = can_expand });
+        scope.setValue("treeElementHasChild", .{ .boolean = has_child });
+        scope.setValue("treestickyScrollFocused", .{ .boolean = sticky });
+        scope.setValue("treeFindOpen", .{ .boolean = if (widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false });
+    }
+
+    /// Public refresh hook for owners/tests that mutate registration options
+    /// after registration (for example `selection_navigation`).
+    pub fn refreshContextKeyScopes(self: *ListService) void {
+        for (self.lists.items) |entry| self.refreshScopedContext(entry);
     }
 
     pub fn interface(self: *ListService) IListService {
@@ -1097,6 +1183,10 @@ pub const ListService = struct {
     /// selection array.
     pub fn selectionCount(self: *const ListService) usize {
         const widget = self.lastFocusedList() orelse return 0;
+        return selectionCountForWidget(widget);
+    }
+
+    fn selectionCountForWidget(widget: WorkbenchListWidget) usize {
         if (widget.selection_count) |selection_count| return selection_count(widget.context);
         if (widget.has_selection) |has_selection| return if (has_selection(widget.context)) 1 else 0;
         return 0;
@@ -1108,7 +1198,11 @@ pub const ListService = struct {
     /// `ListFocus.focused` is the terminal counterpart of `getFocus().length > 0`.
     pub fn hasSelectionOrFocus(self: *const ListService) bool {
         const widget = self.lastFocusedList() orelse return false;
-        if (self.selectionCount() > 0) return true;
+        return hasSelectionOrFocusForWidget(widget);
+    }
+
+    fn hasSelectionOrFocusForWidget(widget: WorkbenchListWidget) bool {
+        if (selectionCountForWidget(widget) > 0) return true;
         if (widget.has_focus) |has_focus| return has_focus(widget.context);
         if (widget.focus_indices) |focus_indices| return focus_indices(widget.context).len > 0;
         if (widget.focus_index) |focus_index| return focus_index(widget.context) != null;
@@ -1116,14 +1210,18 @@ pub const ListService = struct {
         return false;
     }
 
-    /// The last focused list's tree sticky-scroll focus state. Plain lists and
-    /// tree adapters without sticky-scroll support report false.
-    pub fn stickyScrollFocused(self: *const ListService) bool {
-        const widget = self.lastFocusedList() orelse return false;
+    fn stickyScrollFocusedForWidget(widget: WorkbenchListWidget) bool {
         return if (widget.sticky_scroll_focused) |sticky_scroll_focused|
             sticky_scroll_focused(widget.context)
         else
             false;
+    }
+
+    /// The last focused list's tree sticky-scroll focus state. Plain lists and
+    /// tree adapters without sticky-scroll support report false.
+    pub fn stickyScrollFocused(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return false;
+        return stickyScrollFocusedForWidget(widget);
     }
 
     pub fn hasDoubleSelection(self: *const ListService) bool {
@@ -1261,7 +1359,16 @@ pub const ListService = struct {
         try self.applyConfiguredOptions(widget);
         self.applyFindDefaults(widget);
         try self.lists.append(self.allocator, entry);
-        if (widget.focus.focused) self.last_focused_widget = entry;
+        if (self.context_key_service != null) {
+            try self.ensureContextScope(entry);
+            self.refreshScopedContext(entry);
+        }
+        if (widget.focus.focused) {
+            self.last_focused_widget = entry;
+            if (self.context_key_service) |keys| {
+                if (entry.widget.context_scope) |scope| keys.setActiveScope(scope);
+            }
+        }
     }
 
     fn unregister(self: *ListService, entry: *Registration) void {
@@ -1273,6 +1380,10 @@ pub const ListService = struct {
         entry.widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
+        if (entry.widget.context_scope) |scope| {
+            scope.deinit();
+            entry.widget.context_scope = null;
+        }
         self.allocator.destroy(entry);
     }
 };

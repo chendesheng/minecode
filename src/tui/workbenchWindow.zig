@@ -5539,6 +5539,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.allocator.destroy(service);
         service.* = context_key_mod.ContextKeyService.init(self.allocator);
         errdefer service.deinit();
+        try self.lists.bindContextKeyService(service);
         _ = try service.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
         self.configuration_context = .init(self.allocator, service, self.configuration_api);
         errdefer self.configuration_context.deinit();
@@ -5567,6 +5568,7 @@ pub const TerminalWorkbench = struct {
 
     fn updateContextKeys(self: *TerminalWorkbench) void {
         if (self.context_keys == null or !self.workbench_context_bound) return;
+        self.lists.refreshContextKeyScopes();
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
