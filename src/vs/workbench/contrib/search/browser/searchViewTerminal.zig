@@ -1264,7 +1264,7 @@ pub const SearchView = struct {
                     return .handled;
                 },
                 .enter => {
-                    self.activateSelected(event.preserve_focus orelse false);
+                    self.activateSelected(event.selectionPreserveFocus() orelse false);
                     return .handled;
                 },
                 .delete => {

@@ -36,13 +36,13 @@ const css = @import("../style/css.zig");
 const dom = @import("dom.zig");
 const style_mod = @import("../style/style.zig");
 
-pub const Modifiers = struct {
+pub const Modifiers = packed struct {
     shift: bool = false,
     ctrl: bool = false,
     alt: bool = false,
 
     pub fn eql(a: Modifiers, b: Modifiers) bool {
-        return a.shift == b.shift and a.ctrl == b.ctrl and a.alt == b.alt;
+        return @as(u3, @bitCast(a)) == @as(u3, @bitCast(b));
     }
 };
 
@@ -321,10 +321,39 @@ pub const KeyEvent = struct {
     /// `SelectionKeyboardEvent` (`getSelectionKeyboardEvent`). Browser code
     /// passes these on a KeyboardEvent used to programmatically select a list
     /// row; the terminal carries them on its key event so command paths can
-    /// keep the same metadata.
-    preserve_focus: ?bool = null,
-    pinned: ?bool = null,
-    force_event: bool = false,
+    /// keep the same metadata. This packs into the key event's existing tail
+    /// padding so decoding a mouse stream allocates the same bytes as before.
+    selection_flags: u5 = 0,
+
+    fn encodeSelectionOptionalBool(value: ?bool) u2 {
+        return if (value) |present| if (present) 2 else 1 else 0;
+    }
+
+    fn decodeSelectionOptionalBool(value: u2) ?bool {
+        return switch (value) {
+            1 => false,
+            2 => true,
+            else => null,
+        };
+    }
+
+    pub fn selectionPreserveFocus(self: *const KeyEvent) ?bool {
+        return decodeSelectionOptionalBool(@truncate(self.selection_flags));
+    }
+
+    pub fn selectionPinned(self: *const KeyEvent) ?bool {
+        return decodeSelectionOptionalBool(@truncate(self.selection_flags >> 2));
+    }
+
+    pub fn selectionForceEvent(self: *const KeyEvent) bool {
+        return (self.selection_flags & 16) != 0;
+    }
+
+    pub fn setSelectionMetadata(self: *KeyEvent, preserve_focus: ?bool, pinned: ?bool, force_event: bool) void {
+        self.selection_flags = @as(u5, encodeSelectionOptionalBool(preserve_focus)) |
+            (@as(u5, encodeSelectionOptionalBool(pinned)) << 2) |
+            (if (force_event) @as(u5, 16) else 0);
+    }
 
     pub fn preventDefault(self: *KeyEvent) void {
         self.default_prevented = true;

@@ -182,23 +182,23 @@ test "ListService registration stores optional extra context key handles" {
 test "getSelectionKeyboardEvent carries preserveFocus, pinned and forceEvent metadata" {
     const event = mod.getSelectionKeyboardEvent(false, true);
     try std.testing.expectEqual(ui.Key.enter, event.key);
-    try std.testing.expectEqual(@as(?bool, false), event.preserve_focus);
-    try std.testing.expectEqual(@as(?bool, true), event.pinned);
-    try std.testing.expect(event.force_event);
+    try std.testing.expectEqual(@as(?bool, false), event.selectionPreserveFocus());
+    try std.testing.expectEqual(@as(?bool, true), event.selectionPinned());
+    try std.testing.expect(event.selectionForceEvent());
 
     const down = mod.getSelectionKeyboardEventWithKey(.down, null, null);
     try std.testing.expectEqual(ui.Key.down, down.key);
-    try std.testing.expect(down.preserve_focus == null);
-    try std.testing.expect(down.pinned == null);
-    try std.testing.expect(down.force_event);
+    try std.testing.expect(down.selectionPreserveFocus() == null);
+    try std.testing.expect(down.selectionPinned() == null);
+    try std.testing.expect(down.selectionForceEvent());
 
     const select_event = (mod.Navigation.select).keyboardEvent(true, false);
     try std.testing.expectEqual(ui.Key.enter, select_event.key);
-    try std.testing.expectEqual(@as(?bool, true), select_event.preserve_focus);
-    try std.testing.expectEqual(@as(?bool, false), select_event.pinned);
-    try std.testing.expect(select_event.force_event);
+    try std.testing.expectEqual(@as(?bool, true), select_event.selectionPreserveFocus());
+    try std.testing.expectEqual(@as(?bool, false), select_event.selectionPinned());
+    try std.testing.expect(select_event.selectionForceEvent());
     const focus_event = (mod.Navigation.focus_next).keyboardEvent(null, null);
-    try std.testing.expect(!focus_event.force_event);
+    try std.testing.expect(!focus_event.selectionForceEvent());
     try std.testing.expectEqual(ui.Key.down, focus_event.key);
 }
 

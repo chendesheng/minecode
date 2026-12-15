@@ -702,16 +702,17 @@ pub const Sidebar = struct {
     fn openFromKeyboard(self: *Sidebar, event: *const ui.KeyEvent, path: []const u8) !void {
         if (self.resource_navigator) |navigator| {
             var adjusted = event.*;
-            adjusted.preserve_focus = event.preserve_focus orelse false;
-            adjusted.pinned = event.pinned orelse !adjusted.preserve_focus.?;
+            const preserve_focus = event.selectionPreserveFocus() orelse false;
+            const pinned = event.selectionPinned() orelse !preserve_focus;
+            adjusted.setSelectionMetadata(preserve_focus, pinned, event.selectionForceEvent());
             navigator.navigator.onSelectionFromKeyboard(&adjusted);
             return;
         }
         const editors = self.list_editors orelse return;
-        const preserve_focus = event.preserve_focus orelse false;
+        const preserve_focus = event.selectionPreserveFocus() orelse false;
         try editors.requestOpenEditor(path, .{
             .preserve_focus = preserve_focus,
-            .pinned = event.pinned orelse !preserve_focus,
+            .pinned = event.selectionPinned() orelse !preserve_focus,
         }, .active);
     }
 

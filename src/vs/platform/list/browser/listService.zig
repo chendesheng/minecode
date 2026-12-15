@@ -143,12 +143,9 @@ pub fn treeElementStateFromNode(node: anytype) ?TreeElementState {
 pub const SelectionKeyboardEvent = ui.KeyEvent;
 
 pub fn getSelectionKeyboardEvent(preserve_focus: ?bool, pinned: ?bool) SelectionKeyboardEvent {
-    return .{
-        .key = .enter,
-        .preserve_focus = preserve_focus,
-        .pinned = pinned,
-        .force_event = true,
-    };
+    var event: SelectionKeyboardEvent = .{ .key = .enter };
+    event.setSelectionMetadata(preserve_focus, pinned, true);
+    return event;
 }
 
 pub fn getSelectionKeyboardEventWithKey(key: ui.Key, preserve_focus: ?bool, pinned: ?bool) SelectionKeyboardEvent {
@@ -303,8 +300,8 @@ pub fn ResourceNavigator(comptime T: type) type {
 
         pub fn onSelectionFromKeyboard(self: *Self, event: *const ui.KeyEvent) void {
             if (self.get_selection_count(self.context) != 1) return;
-            const preserve_focus = event.preserve_focus orelse true;
-            const pinned = event.pinned orelse !preserve_focus;
+            const preserve_focus = event.selectionPreserveFocus() orelse true;
+            const pinned = event.selectionPinned() orelse !preserve_focus;
             self.fireOpen(
                 self.get_selected_element(self.context),
                 preserve_focus,
