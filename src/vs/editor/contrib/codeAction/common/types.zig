@@ -58,7 +58,7 @@ pub const CodeActionTrigger = struct {
     trigger_action: CodeActionTriggerSource,
     filter: CodeActionFilter = .{},
     auto_apply: ?CodeActionAutoApply = null,
-    context: ?struct { not_available_message: []const u8, position: Position } = null,
+    context: ?struct { not_available_message: []const u8, position: Position, diagnostics: ?std.json.Value = null } = null,
 };
 
 pub const CodeActionCommandArgs = struct {

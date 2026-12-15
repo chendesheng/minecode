@@ -13,6 +13,7 @@ pub const Markers = struct {
     pub const MARKER_OPEN_ACTION_ID = "problems.action.open";
     pub const MARKER_OPEN_SIDE_ACTION_ID = "problems.action.openToSide";
     pub const MARKER_SHOW_PANEL_ID = "workbench.action.showErrorsWarnings";
+    pub const MARKER_SHOW_QUICK_FIX = "problems.action.showQuickFixes";
     pub const TOGGLE_MARKERS_VIEW_ACTION_ID = "workbench.actions.view.toggleProblems";
     pub const SHOW_MARKERS_VIEW_ACTION_ID = "workbench.actions.view.problems";
     pub const MARKERS_VIEW_FOCUS_COMMAND = "workbench.action.problems.focus";
@@ -69,6 +70,7 @@ test "markers: upstream ids and severity mask" {
     try @import("std").testing.expectEqualStrings("problems.filter.activeFile", MARKERS_FILTER_ACTIVE_FILE_CONTEXT_KEY);
     try @import("std").testing.expectEqualStrings("problems.filter.excludedFiles", MARKERS_FILTER_EXCLUDED_FILES_CONTEXT_KEY);
     try @import("std").testing.expectEqualStrings("workbench.actions.workbench.panel.markers.view.toggleActiveFile", Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
+    try @import("std").testing.expectEqualStrings("problems.action.showQuickFixes", Markers.MARKER_SHOW_QUICK_FIX);
     try @import("std").testing.expectEqualStrings("problemsFilterFocus", MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY);
     try @import("std").testing.expectEqual(MarkersViewMode.tree, parseViewMode("tree").?);
     try @import("std").testing.expectEqual(MarkersViewMode.table, parseViewMode("table").?);

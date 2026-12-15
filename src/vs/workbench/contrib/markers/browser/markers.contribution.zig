@@ -126,6 +126,18 @@ pub const view_actions = [_]actions.Action2{
         }},
         .run_fn = focusProblemsFromFilterAction,
     },
+    .{
+        .command = .{ .id = markers.Markers.MARKER_SHOW_QUICK_FIX, .title = "Show Quick Fixes", .category = "Problems", .precondition = &focused_problems_view },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .keybindings = &.{.{
+            .id = markers.Markers.MARKER_SHOW_QUICK_FIX,
+            .weight = 200,
+            .when = &focused_problems_view,
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Period) },
+        }},
+        .run_fn = showQuickFixesAction,
+    },
 };
 
 pub fn show(views_api: views_service.IViewsService) !void {
@@ -203,4 +215,10 @@ fn clearFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {
 fn focusProblemsFromFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
     view.focusProblemsFromFilter();
+}
+
+fn showQuickFixesAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    const marker = view.selectedMarker() orelse return;
+    view.showQuickFixes(marker);
 }

@@ -3221,6 +3221,92 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
 }
 
+test "Workbench: Problems quick fixes discover, list and apply" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "quickfix.txt", "one\ntwo\nthree");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
+    const wb = window.workbench;
+    defer window.deinit();
+    try wb.enableLanguageFeatures();
+    const service = wb.marker_service orelse return error.TestUnexpectedResult;
+    const tab = wb.activeTab() orelse return error.TestExpectedTab;
+    var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
+    defer resource.deinit(allocator);
+    try service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "boom", .source = "test", .code = "TEST_CODE", .start_line_number = 2, .start_column = 1, .end_line_number = 2, .end_column = 4 },
+    }, null);
+
+    const Provider = struct {
+        calls: usize = 0,
+        runs: usize = 0,
+        saw_diagnostics: bool = false,
+        fn provide(context: *anyopaque, arena: Allocator, model: ITextModel, _: Range, action_context: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (action_context.only == null or !std.mem.eql(u8, action_context.only.?, "quickfix")) return .{};
+            self.calls += 1;
+            self.saw_diagnostics = action_context.diagnostics != null and action_context.diagnostics.?.array.items.len > 0;
+            const edits = try arena.dupe(languages.WorkspaceResourceEdit, &.{.{ .text = .{
+                .resource = model.uri(),
+                .range = Range.init(2, 1, 2, 4),
+                .text = "fixed",
+            } }});
+            return .{ .actions = try arena.dupe(languages.CodeAction, &.{
+                .{ .title = "Fix boom", .kind = "quickfix", .is_preferred = true, .edit = .{ .edits = edits } },
+                .{ .title = "Run fix command", .kind = "quickfix", .command = .{ .id = "test.quickFixRun", .title = "Run fix command" } },
+            }) };
+        }
+        fn run(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.runs += 1;
+        }
+    };
+    var provider: Provider = .{};
+    try wb.commands.registerCommand(.{ .id = "test.quickFixRun", .context = &provider, .run = Provider.run }, .{ .id = "test.quickFixRun", .title = "Run quick fix" }, .{ .show_in_palette = false });
+    defer wb.commands.unregister("test.quickFixRun");
+    const registration = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .provided_kinds = &.{"quickfix"} });
+    defer registration.dispose();
+
+    try wb.showProblems();
+    const view = &wb.problems_view.?;
+    const marker = view.selectedMarker() orelse return error.TestExpectedMarker;
+    try std.testing.expectEqualStrings("boom", marker.message);
+    try std.testing.expectEqual(@as(usize, 1), provider.calls);
+    try std.testing.expect(provider.saw_diagnostics);
+    const quick_fix = &view.view_model.get(marker).?.quick_fix_action;
+    try std.testing.expect(quick_fix.enabled);
+    try std.testing.expect(quick_fix.auto_fixable);
+    try std.testing.expectEqual(@as(usize, 2), quick_fix.quick_fixes.len);
+
+    try wb.commands.execute(markers_common.Markers.MARKER_SHOW_QUICK_FIX);
+    const picker = wb.quick_access.inputService().pickerRef();
+    try std.testing.expect(picker.isVisible());
+    var fix_index: ?usize = null;
+    var command_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item != .item) continue;
+        if (std.mem.eql(u8, item.item.label, "Fix boom")) fix_index = index;
+        if (std.mem.eql(u8, item.item.label, "Run fix command")) command_index = index;
+    }
+    picker.setActiveIndex(fix_index orelse return error.TestExpectedFixAction);
+    picker.accept();
+    for (0..16) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+    const line = try tab.editor.model.getLineContent(2);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("fixed", line.items);
+
+    try wb.commands.execute(markers_common.Markers.MARKER_SHOW_QUICK_FIX);
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.label, "Run fix command")) command_index = index;
+    }
+    picker.setActiveIndex(command_index orelse return error.TestExpectedFixCommand);
+    picker.accept();
+    try std.testing.expectEqual(@as(usize, 1), provider.runs);
+}
+
 test "Workbench: Problems view mode persists across a fresh window reload" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

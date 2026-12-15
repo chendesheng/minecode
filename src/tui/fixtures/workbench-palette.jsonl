@@ -270,6 +270,7 @@
 ["problems.action.focusFilter","Focus problems filter","","",true,false,true,false,false]
 ["problems.action.clearFilterText","Clear filters text","Problems","",true,false,true,false,false]
 ["problems.action.focusProblemsFromFilter","Focus problems view","","",true,false,true,false,false]
+["problems.action.showQuickFixes","Show Quick Fixes","Problems","",true,false,true,false,false]
 ["workbench.action.output.toggleOutput","Toggle Output","View","",true,false,false,true,true]
 ["workbench.output.action.clearOutput","Clear Output","","",true,false,false,true,true]
 ["workbench.action.output.showOutputChannels","Show Output Channels...","Output","",true,false,false,true,true]

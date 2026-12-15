@@ -72,6 +72,7 @@ pub const Host = struct {
     files_exclude: ?*const fn (context: *anyopaque) ?*const std.json.Value = null,
     files_exclude_roots: ?*const fn (context: *anyopaque, allocator: std.mem.Allocator) anyerror![]const filter_mod.FilesExcludeRoot = null,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
+    show_quick_fixes: ?*const fn (context: *anyopaque, marker: *const markers.Marker) void = null,
 };
 
 pub const MarkersView = struct {
@@ -994,6 +995,12 @@ pub const MarkersView = struct {
     }
 
     /// The terminal editor service opens local file resources in the active group.
+    pub fn showQuickFixes(self: *MarkersView, marker: *const markers.Marker) void {
+        const host = self.host orelse return;
+        const callback = host.show_quick_fixes orelse return;
+        callback(host.context, marker);
+    }
+
     pub fn openFileAtElement(self: *MarkersView, marker: *const markers.Marker, preserve_focus: bool, pinned: bool) !void {
         const host = self.host orelse return;
         if (!std.mem.eql(u8, marker.resource.scheme, "file")) return;

@@ -154,6 +154,9 @@ const QuickPick = @import("../vs/platform/quickinput/browser/quickInput.zig").Qu
 const dialogs = @import("../vs/platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
 const markers_filter_options_mod = @import("../vs/workbench/contrib/markers/browser/markersFilterOptions.zig");
+const code_action_mod = @import("../vs/editor/contrib/codeAction/browser/codeAction.zig");
+const code_action_types = @import("../vs/editor/contrib/codeAction/common/types.zig");
+const quick_input_mod = @import("../vs/platform/quickinput/browser/quickInput.zig");
 const memento_mod = @import("../vs/workbench/common/memento.zig");
 const markers_contribution = @import("../vs/workbench/contrib/markers/browser/markers.contribution.zig");
 const MarkersStatusBar = @import("../vs/workbench/contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
@@ -431,6 +434,11 @@ pub const TerminalWorkbench = struct {
     problems_view: ?MarkersView = null,
     markers_memento_store: ?memento_mod.MementoStore = null,
     markers_memento: ?memento_mod.Memento = null,
+    markers_quickfix_request: ?*MarkersQuickFixRequest = null,
+    markers_quickfix_set: ?*code_action_mod.ManagedCodeActionSet = null,
+    markers_quickfix_labels: []const []const u8 = &.{},
+    markers_quickfix_marker: ?*const markers_mod.Marker = null,
+    markers_quickfix_pick_items: []const quick_input_common.QuickPickItem = &.{},
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     range_highlights: ?*RangeHighlightDecorations = null,
@@ -659,6 +667,11 @@ pub const TerminalWorkbench = struct {
         self.definitions_peek_model_listener = null;
         self.list_search_label = null;
         self.markers_filter_label = null;
+        self.markers_quickfix_request = null;
+        self.markers_quickfix_set = null;
+        self.markers_quickfix_labels = &.{};
+        self.markers_quickfix_marker = null;
+        self.markers_quickfix_pick_items = &.{};
         self.sidebar_placeholder = null;
         self.panel_placeholder = null;
         self.allocator = allocator;
@@ -2175,6 +2188,7 @@ pub const TerminalWorkbench = struct {
         }
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
+        self.clearProblemsQuickFixState();
         if (self.markers_memento) |*memento| {
             self.saveMarkersViewState();
             memento.deinit();
@@ -3332,11 +3346,191 @@ pub const TerminalWorkbench = struct {
             .files_exclude = problemsFilesExclude,
             .files_exclude_roots = problemsFilesExcludeRoots,
             .has_sibling = problemsHasSibling,
+            .show_quick_fixes = problemsShowQuickFixes,
         });
         try self.problems_view.?.attachList(&self.lists);
         try self.ensureMarkersMemento();
         self.restoreMarkersFilterState();
         self.problems_view.?.setViewMode(self.savedMarkersViewMode() orelse self.markersViewModeFromConfiguration());
+    }
+
+    fn problemsDiagnostics(_: *TerminalWorkbench, arena: Allocator, marker: *const markers_mod.Marker) !std.json.Value {
+        var array = std.json.Array.init(arena);
+        var entry: std.json.ObjectMap = .empty;
+        try entry.put(arena, "code", .{ .string = marker.code orelse marker.source orelse "" });
+        try entry.put(arena, "message", .{ .string = marker.message });
+        const severity: i64 = switch (marker.severity) {
+            markers_mod.MarkerSeverity.Error => 1,
+            markers_mod.MarkerSeverity.Warning => 2,
+            markers_mod.MarkerSeverity.Info => 3,
+            else => 4,
+        };
+        try entry.put(arena, "severity", .{ .integer = severity });
+        var range: std.json.ObjectMap = .empty;
+        var start: std.json.ObjectMap = .empty;
+        try start.put(arena, "line", .{ .integer = @as(i64, @intCast(marker.start_line_number)) - 1 });
+        try start.put(arena, "character", .{ .integer = @as(i64, @intCast(marker.start_column)) - 1 });
+        var end: std.json.ObjectMap = .empty;
+        try end.put(arena, "line", .{ .integer = @as(i64, @intCast(marker.end_line_number)) - 1 });
+        try end.put(arena, "character", .{ .integer = @as(i64, @intCast(marker.end_column)) - 1 });
+        try range.put(arena, "start", .{ .object = start });
+        try range.put(arena, "end", .{ .object = end });
+        try entry.put(arena, "range", .{ .object = range });
+        try array.append(.{ .object = entry });
+        return .{ .array = array };
+    }
+
+    fn findProblemsTextModel(self: *TerminalWorkbench, marker: *const markers_mod.Marker) ?*@import("../vs/editor/common/model/textModel.zig").TextModel {
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const wanted = marker.resource.comparisonKey(a) catch return null;
+        const models = self.model_service_api.getModels(self.allocator) catch return null;
+        defer self.allocator.free(models);
+        for (models) |entry| {
+            const key = std_uri.resourceKey(a, entry.textEditorModel.uri()) catch continue;
+            if (std.mem.eql(u8, wanted, key)) return entry.textEditorModel;
+        }
+        return null;
+    }
+
+    fn clearProblemsQuickFixState(self: *TerminalWorkbench) void {
+        if (self.problems_view) |*view| {
+            var iterator = view.view_model.states.valueIterator();
+            while (iterator.next()) |state| {
+                state.*.quick_fix_action.setQuickFixes(&.{});
+                state.*.quick_fix_action.autoFixable(false);
+            }
+        }
+        if (self.markers_quickfix_labels.len > 0) self.allocator.free(@constCast(self.markers_quickfix_labels));
+        self.markers_quickfix_labels = &.{};
+        if (self.markers_quickfix_set) |set| set.dispose();
+        self.markers_quickfix_set = null;
+        self.markers_quickfix_marker = null;
+    }
+
+    fn applyProblemsQuickFixViewState(self: *TerminalWorkbench, marker: *const markers_mod.Marker) void {
+        if (self.problems_view) |*view| {
+            if (view.view_model.get(marker)) |state| {
+                state.quick_fix_action.setQuickFixes(self.markers_quickfix_labels);
+                state.quick_fix_action.autoFixable(if (self.markers_quickfix_set) |set| set.hasAutoFix() else false);
+            }
+        }
+    }
+
+    fn setProblemsQuickFixSet(self: *TerminalWorkbench, marker: *const markers_mod.Marker, set: *code_action_mod.ManagedCodeActionSet) !void {
+        self.clearProblemsQuickFixState();
+        const labels = try self.allocator.alloc([]const u8, set.valid_actions.len);
+        for (set.valid_actions, 0..) |item, index| labels[index] = item.action.title;
+        self.markers_quickfix_labels = labels;
+        self.markers_quickfix_set = set;
+        self.markers_quickfix_marker = marker;
+        self.applyProblemsQuickFixViewState(marker);
+    }
+
+    fn finishProblemsQuickFixRequest(self: *TerminalWorkbench, request: *MarkersQuickFixRequest) void {
+        if (self.markers_quickfix_request == request) self.markers_quickfix_request = null;
+        const set = request.result;
+        if (set != null and self.problems_view != null and self.problems_view.?.selectedMarker() == request.marker and self.markers_quickfix_marker == request.marker) {
+            self.setProblemsQuickFixSet(request.marker, set.?) catch set.?.dispose();
+        } else if (set) |value| {
+            value.dispose();
+        }
+        self.allocator.destroy(request);
+    }
+
+    fn requestProblemsQuickFixes(self: *TerminalWorkbench) void {
+        const selected = if (self.problems_view) |*view| view.selectedMarker() else null;
+        if (selected == null) {
+            if (self.markers_quickfix_marker != null) self.clearProblemsQuickFixState();
+            return;
+        }
+        if (self.markers_quickfix_marker == selected) {
+            self.applyProblemsQuickFixViewState(selected.?);
+            return;
+        }
+        self.clearProblemsQuickFixState();
+        self.markers_quickfix_marker = selected;
+        if (self.language_features == null) return;
+        const marker = selected.?;
+        const model = self.findProblemsTextModel(marker) orelse return;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const diagnostics = self.problemsDiagnostics(a, marker) catch return;
+        const trigger: code_action_types.CodeActionTrigger = .{
+            .type = .Invoke,
+            .trigger_action = .ProblemsView,
+            .filter = .{ .include = code_action_types.CodeActionKind.QuickFix },
+            .context = .{
+                .not_available_message = "",
+                .position = .init(marker.start_line_number, marker.start_column),
+                .diagnostics = diagnostics,
+            },
+        };
+        const request = self.allocator.create(MarkersQuickFixRequest) catch return;
+        request.* = .{ .owner = self, .marker = marker };
+        self.markers_quickfix_request = request;
+        _ = code_action_mod.getCodeActions(
+            self.allocator,
+            self.language_features_api.code_action_provider,
+            model,
+            MarkersView.markerRange(marker),
+            trigger,
+            .None,
+            .{ .context = request, .complete = problemsQuickFixReady },
+        ) catch {
+            self.markers_quickfix_request = null;
+            self.allocator.destroy(request);
+            return;
+        };
+        request.in_call = false;
+        if (request.completed) self.finishProblemsQuickFixRequest(request);
+    }
+
+    fn showProblemsQuickFixes(self: *TerminalWorkbench, marker: *const markers_mod.Marker) !void {
+        if (self.markers_quickfix_marker != marker) return;
+        const set = self.markers_quickfix_set orelse return;
+        if (self.markers_quickfix_pick_items.len > 0) return;
+        var count: usize = 0;
+        for (set.valid_actions) |item| if (item.action.disabled == null) {
+            count += 1;
+        };
+        if (count == 0) return;
+        const items = try self.allocator.alloc(quick_input_common.QuickPickItem, count);
+        var index: usize = 0;
+        for (set.valid_actions) |item| {
+            if (item.action.disabled != null) continue;
+            items[index] = .{ .item = .{ .id = item.action.title, .label = item.action.title } };
+            index += 1;
+        }
+        self.markers_quickfix_pick_items = items;
+        self.quick_access.inputService().showPick(items, .{
+            .placeholder = "Select a Quick Fix",
+            .cleanup = problemsQuickFixPickCleanup,
+            .cleanup_context = self,
+        }, problemsQuickFixPickAccept, self) catch |err| {
+            self.allocator.free(items);
+            self.markers_quickfix_pick_items = &.{};
+            return err;
+        };
+    }
+
+    fn applyProblemsQuickFix(self: *TerminalWorkbench, title: []const u8) !void {
+        const set = self.markers_quickfix_set orelse return;
+        for (set.valid_actions) |*item| {
+            if (!std.mem.eql(u8, item.action.title, title)) continue;
+            if (item.action.disabled != null) return;
+            if (item.action.edit) |edit| {
+                if (edit.edits.len != 0) {
+                    _ = try self.bulk_edit_api.apply(edit, .{ .token = .None, .label = item.action.title, .code = "undoredo.codeAction", .respect_auto_save_config = true }, .{ .context = self, .complete = problemsQuickFixApplied });
+                }
+            }
+            if (item.action.command) |command| {
+                self.provider_command_api.execute(self.provider_command_api.context, command) catch {};
+            }
+            return;
+        }
     }
 
     fn markersViewModeFromConfiguration(self: *const TerminalWorkbench) markers_common.MarkersViewMode {
@@ -6959,6 +7153,47 @@ fn quickCancelPopups(context: *anyopaque) void {
     }
 }
 
+const MarkersQuickFixRequest = struct {
+    owner: *TerminalWorkbench,
+    marker: *const markers_mod.Marker,
+    in_call: bool = true,
+    completed: bool = false,
+    failed: bool = false,
+    result: ?*code_action_mod.ManagedCodeActionSet = null,
+};
+
+fn problemsShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.showProblemsQuickFixes(marker) catch {};
+}
+
+fn problemsQuickFixReady(context: *anyopaque, result: anyerror!*code_action_mod.ManagedCodeActionSet) void {
+    const request: *MarkersQuickFixRequest = @ptrCast(@alignCast(context));
+    request.completed = true;
+    if (result) |set| {
+        request.result = set;
+    } else |_| {
+        request.failed = true;
+    }
+    if (!request.in_call) request.owner.finishProblemsQuickFixRequest(request);
+}
+
+fn problemsQuickFixApplied(_: *anyopaque, result: anyerror!@import("../vs/editor/browser/services/bulkEditService.zig").IBulkEditResult) void {
+    _ = result catch {};
+}
+
+fn problemsQuickFixPickCleanup(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.markers_quickfix_pick_items.len > 0) self.allocator.free(@constCast(self.markers_quickfix_pick_items));
+    self.markers_quickfix_pick_items = &.{};
+}
+
+fn problemsQuickFixPickAccept(context: *anyopaque, picker: *quick_input_mod.QuickPick) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const selected = picker.selectedItem() orelse return;
+    try self.applyProblemsQuickFix(selected.id);
+}
+
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.workspaceFolderPath();
@@ -7026,6 +7261,7 @@ fn problemsSelectionChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateProblemsHighlight();
     self.updateContextKeys();
+    self.requestProblemsQuickFixes();
 }
 
 fn problemsViewModeChanged(context: *anyopaque, mode: markers_common.MarkersViewMode) void {

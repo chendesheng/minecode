@@ -178,6 +178,7 @@ const Request = struct {
             .selection = self.trigger.selection,
             .only = if (self.trigger.filter.include) |value| value.value else null,
             .trigger_kind = @backingInt(self.trigger.type),
+            .diagnostics = if (self.trigger.context) |value| value.diagnostics else null,
         };
         for (self.slots) |*slot| {
             if (self.canceled) break;
@@ -320,7 +321,10 @@ pub fn copyTrigger(a: Allocator, trigger: types.CodeActionTrigger) !types.CodeAc
     const excludes = try a.alloc(Kind, trigger.filter.excludes.len);
     for (excludes, trigger.filter.excludes) |*target, kind| target.* = .init(try a.dupe(u8, kind.value));
     owned.filter.excludes = excludes;
-    if (trigger.context) |context| owned.context.?.not_available_message = try a.dupe(u8, context.not_available_message);
+    if (trigger.context) |context| {
+        owned.context.?.not_available_message = try a.dupe(u8, context.not_available_message);
+        if (context.diagnostics) |diagnostics| owned.context.?.diagnostics = try cloneJson(a, diagnostics);
+    }
     return owned;
 }
 
