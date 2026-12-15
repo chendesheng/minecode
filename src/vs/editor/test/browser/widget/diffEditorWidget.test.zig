@@ -439,11 +439,10 @@ pub fn Tests(comptime View: type) type {
             try widget.accessibleDiffViewerNext();
             try testing.expect(widget.accessible_viewer.visible());
             try testing.expectEqual(@as(usize, 2), widget.accessible_viewer.model.?.groups.len);
-            var frame = try ui.Frame.init(allocator, 80, 10);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 10);
-            const header = try frame.next.rowText(allocator, 0);
+            try widget.paint(0, 0, 80, 10);
+            try win.paintFrame();
+            const header = try win.grid().rowText(allocator, 0);
             defer allocator.free(header);
             try testing.expect(std.mem.indexOf(u8, header, "1/2: @@") != null);
             try testing.expect(std.mem.endsWith(u8, header, "[x]"));
@@ -462,8 +461,9 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(.deleted, widget.accessible_viewer.selectedLine().?.type);
             try testing.expectEqual(@as(usize, 2), widget.modified_editor.modelCursorPosition().lineNumber);
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 10);
-            const row = try frame.next.rowText(allocator, 2);
+            try widget.paint(0, 0, 80, 10);
+            try win.paintFrame();
+            const row = try win.grid().rowText(allocator, 2);
             defer allocator.free(row);
             try testing.expect(std.mem.indexOf(u8, row, "- old") != null);
             key = .{ .key = .enter };
@@ -743,7 +743,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 0), whitespace[0].afterLineNumber);
             try testing.expectEqual(@as(f64, 4), whitespace[0].height);
             try widget.original_view.paint();
-            const fill = widget.original_view.grid();
+            const fill = viewOf(widget.original_view).surface.grid();
             const zone = viewOf(widget.original_view).zone_content_root.?.firstChild().?.firstChild().?;
             try testing.expect(zone.hasClass(@import("../../../browser/widget/diffEditor/style_css.zig").Class.diagonal_fill));
             const start = widget.original_editor.gutterWidth();
@@ -907,7 +907,7 @@ pub fn Tests(comptime View: type) type {
             const editor = widget.modified_editor;
             const version = editor.model.getVersionId();
             try widget.modified_view.paint();
-            const deleted = try widget.modified_view.grid().rowText(allocator, 0);
+            const deleted = try viewOf(widget.modified_view).surface.grid().rowText(allocator, 0);
             defer allocator.free(deleted);
             try testing.expect(std.mem.indexOf(u8, deleted, "a") != null);
             widget.layout(100, 5);
@@ -945,14 +945,14 @@ pub fn Tests(comptime View: type) type {
                 .{ .use_inline_view_when_space_is_limited = false },
             );
             defer widget.destroy();
-            var frame = try ui.Frame.init(testing.allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const grid = win.grid();
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             const gutter = widget.paneWidths().original;
-            try testing.expectEqual(@as(u32, '-'), frame.next.cluster[frame.next.index(gutter, 1)]);
-            try testing.expectEqual(@as(u32, '~'), frame.next.cluster[frame.next.index(gutter, 3)]);
+            try testing.expectEqual(@as(u32, '-'), grid.cluster[grid.index(gutter, 1)]);
+            try testing.expectEqual(@as(u32, '~'), grid.cluster[grid.index(gutter, 3)]);
 
             // The gutter is a DOM part on the widget's retained chrome
             // surface: the marker text and the cell pointer shape are real
@@ -999,10 +999,9 @@ pub fn Tests(comptime View: type) type {
             try widget.attachGutterServices(&menus, .{ .context = undefined, .get_value = UndefinedContext.getValue }, context_menu_service.interface());
             // The toolbar shows the hunk at the modified cursor line.
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
-            var frame = try ui.Frame.init(testing.allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
             const widths = widget.paneWidths();
             try testing.expectEqual(@as(usize, 2), widths.toolbar);
             const toolbar = findByClass(widget.chrome.body.element.?, "diff-gutter-toolbar") orelse return error.ToolbarNodeMissing;
@@ -1041,18 +1040,18 @@ pub fn Tests(comptime View: type) type {
             const widths = widget.paneWidths();
             try testing.expectEqual(@as(usize, 2), widths.overview);
             try testing.expectEqual(@as(usize, 80), widths.original + widths.modified + widths.gutter + widths.overview);
-            var frame = try ui.Frame.init(allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
             const chrome_root = widget.chrome.body.element.?;
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
             try testing.expectEqual(chrome_root, widget.chrome.body.element.?);
             // The viewport thumb paints above the overview markers (upstream
             // `.diffViewport` z-index), so the top rows are thumb-colored.
-            try testing.expect(frame.next.bg[frame.next.index(78, 0)] != frame.next.bg[frame.next.index(77, 0)]);
-            try testing.expect(frame.next.bg[frame.next.index(79, 0)] != frame.next.bg[frame.next.index(77, 0)]);
+            const grid = win.grid();
+            try testing.expect(grid.bg[grid.index(78, 0)] != grid.bg[grid.index(77, 0)]);
+            try testing.expect(grid.bg[grid.index(79, 0)] != grid.bg[grid.index(77, 0)]);
             var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 79, .y = 7 };
             try testing.expect(try widget.dispatchMouse(&down));
             try testing.expect(widget.modified_editor.topViewLine() > 1);
@@ -1115,14 +1114,14 @@ pub fn Tests(comptime View: type) type {
                 .{ .diff_word_wrap = .off, .use_inline_view_when_space_is_limited = false },
             );
             defer widget.destroy();
-            var frame = try ui.Frame.init(allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
 
             try testing.expectEqual(text_height, widget.modified_editor.textHeight());
             // Grabbing the bottom half-row of the thumb must not jump the viewport.
-            for (77..80) |col| try testing.expectEqual(@as(u32, '▀'), frame.next.cluster[frame.next.index(col, 2)]);
+            const grid = win.grid();
+            for (77..80) |col| try testing.expectEqual(@as(u32, '▀'), grid.cluster[grid.index(col, 2)]);
             var edge = ui.MouseEvent{ .kind = .move, .button = .left, .x = 79, .y = 2 };
             try testing.expect(try widget.dispatchMouse(&edge));
             try testing.expect(widget.overview.hovered);
@@ -1134,8 +1133,10 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.dispatchMouse(&edge));
             edge.kind = .up;
             try testing.expect(try widget.dispatchMouse(&edge));
-            try widget.paint(&frame, 0, 0, 80, 8);
-            for (77..80) |col| try testing.expectEqual(@as(u32, '▄'), frame.next.cluster[frame.next.index(col, text_height - 3)]);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const end_grid = win.grid();
+            for (77..80) |col| try testing.expectEqual(@as(u32, '▄'), end_grid.cluster[end_grid.index(col, text_height - 3)]);
         }
 
         test "diffEditorWidget: read-only snapshot editors reject edits" {
@@ -1436,17 +1437,17 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             const filler: ui.Color = .{ .r = 19, .g = 83, .b = 147 };
             widget.zones.setColors(.{ .filler = filler });
-            var frame = try ui.Frame.init(allocator, 80, 20);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 20);
+            try widget.paint(0, 0, 80, 20);
+            try win.paintFrame();
+            const grid = win.grid();
             const widths = widget.paneWidths();
             var arrows: usize = 0;
             var filler_cells: usize = 0;
             for (0..20) |row| for (widths.modifiedLeft()..80 -| widths.overview) |column| {
-                const cell = frame.next.index(column, row);
-                if (frame.next.cluster[cell] == '→') arrows += 1;
-                if (frame.next.cluster[cell] == '╱' and frame.next.fg[cell] == ui.cell.packColor(filler)) filler_cells += 1;
+                const cell = grid.index(column, row);
+                if (grid.cluster[cell] == '→') arrows += 1;
+                if (grid.cluster[cell] == '╱' and grid.fg[cell] == ui.cell.packColor(filler)) filler_cells += 1;
             };
             try testing.expect(arrows > 0);
             // The content and revert margin share a zone delegate; both
@@ -1467,14 +1468,14 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(widget.state().?.moved_texts.len, widget.moved_blocks.connections.len);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = move.lineRangeMapping.modified.startLineNumber, .column = 1 });
             try testing.expectEqual(@as(?usize, 0), widget.view_model.activeMovedText());
-            var frame = try ui.Frame.init(allocator, 80, 20);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 20);
+            try widget.paint(0, 0, 80, 20);
+            try win.paintFrame();
+            const grid = win.grid();
             const widths = widget.paneWidths();
             var arrows: usize = 0;
             for (0..20) |row| {
-                if (frame.next.cluster[frame.next.index(widths.original + widths.gutter + widths.moves - 1, row)] == '▶') arrows += 1;
+                if (grid.cluster[grid.index(widths.original + widths.gutter + widths.moves - 1, row)] == '▶') arrows += 1;
             }
             try testing.expect(arrows > 0);
             const compare = findMovedCompare(viewOf(widget.modified_view).zone_content_root.?) orelse return error.MovedCompareMissing;
@@ -1592,12 +1593,12 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 4), editor.model.getLineCount());
             try testing.expectEqual(@as(usize, 7), editor.scrollHeight());
             try view.paint();
-            const first = try view.grid().rowText(allocator, 0);
+            const first = try viewOf(view).surface.grid().rowText(allocator, 0);
             defer allocator.free(first);
             try testing.expect(std.mem.indexOf(u8, first, "first") != null);
             try testing.expectEqual(@as(?usize, null), editor.visibleRowOfViewLine(2));
             for (1..4) |row| {
-                const blank = try view.grid().rowText(allocator, row);
+                const blank = try viewOf(view).surface.grid().rowText(allocator, row);
                 defer allocator.free(blank);
                 try testing.expect(std.mem.indexOf(u8, blank, "second") == null);
                 const target = try view.mouseTargetAt(editor.gutterWidth(), row);
@@ -1608,7 +1609,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 2), editor.scrollTop());
             try testing.expectEqual(@as(?usize, 2), editor.visibleRowOfViewLine(2));
             try view.paint();
-            const second = try view.grid().rowText(allocator, 2);
+            const second = try viewOf(view).surface.grid().rowText(allocator, 2);
             defer allocator.free(second);
             try testing.expect(std.mem.indexOf(u8, second, "second") != null);
             const target = try view.mouseTargetAt(editor.gutterWidth(), 2);
@@ -1620,7 +1621,7 @@ pub fn Tests(comptime View: type) type {
             }.run);
             try testing.expectEqual(@as(usize, 0), editor.scrollTop());
             try view.paint();
-            const normal = try view.grid().rowText(allocator, 1);
+            const normal = try viewOf(view).surface.grid().rowText(allocator, 1);
             defer allocator.free(normal);
             try testing.expect(std.mem.indexOf(u8, normal, "second") != null);
         }
@@ -1806,10 +1807,10 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 0), zones.len);
             try testing.expectEqual(@as(usize, 2), modified_model.getLineCount());
             try widget.modified_view.paint();
-            const row = try widget.modified_view.grid().rowText(allocator, 0);
+            const row = try viewOf(widget.modified_view).surface.grid().rowText(allocator, 0);
             defer allocator.free(row);
             try testing.expect(std.mem.indexOf(u8, row, "oldnew") != null);
-            const grid = widget.modified_view.grid();
+            const grid = viewOf(widget.modified_view).surface.grid();
             const old_start = widget.modified_editor.gutterWidth() + 2;
             try testing.expect(grid.attrs[grid.index(old_start, 0)] & ui.cell.Attr.strikethrough != 0);
         }
@@ -1847,7 +1848,7 @@ pub fn Tests(comptime View: type) type {
                 const editor = if (insert) widget.modified_editor else widget.original_editor;
                 const view = if (insert) widget.modified_view else widget.original_view;
                 try view.paint();
-                const grid = view.grid();
+                const grid = viewOf(view).surface.grid();
                 const rgb = if (insert) colors.inserted_text_background else colors.removed_text_background;
                 const expected = ui.cell.packColor(.{ .r = rgb[0], .g = rgb[1], .b = rgb[2] });
                 const start = editor.gutterWidth();
@@ -1868,7 +1869,7 @@ pub fn Tests(comptime View: type) type {
                 const inner = state.mappings[0].line_range_mapping.inner_changes.?[0];
                 try testing.expect(inner.modifiedRange.isEmpty());
                 try widget.modified_view.paint();
-                const grid = widget.modified_view.grid();
+                const grid = viewOf(widget.modified_view).surface.grid();
                 const col = widget.modified_editor.gutterWidth() + inner.modifiedRange.startColumn - 1;
                 const colors = @import("../../../browser/widget/diffEditor/components/diffEditorDecorations.zig");
                 const background = if (enabled) colors.inserted_text_background else colors.inserted_line_background;
@@ -1951,16 +1952,16 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             const original_width = widget.paneWidths().original;
             try testing.expect(original_width > 0);
-            var frame = try ui.Frame.init(allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const grid = win.grid();
             const column = widget.original_editor.gutterGlyphWidth() + widget.original_editor.gutterNumberWidth() - 1;
-            try testing.expectEqual(@as(u32, '1'), frame.next.cluster[frame.next.index(column, 0)]);
-            try testing.expectEqual(@as(u32, '2'), frame.next.cluster[frame.next.index(column, 1)]);
-            const blank = frame.next.cluster[frame.next.index(column, 2)];
+            try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(column, 0)]);
+            try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(column, 1)]);
+            const blank = grid.cluster[grid.index(column, 2)];
             try testing.expect(blank == 0 or blank == ' ');
-            try testing.expectEqual(@as(u32, '3'), frame.next.cluster[frame.next.index(column, 3)]);
+            try testing.expectEqual(@as(u32, '3'), grid.cluster[grid.index(column, 3)]);
             const editor = widget.original_editor;
             var options = widget.currentOptions();
             options.hide_original_line_numbers = true;
@@ -1996,12 +1997,12 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 201), widget.modified_editor.scrollHeight());
             _ = widget.modified_editor.setScrollTop(0);
             try widget.modified_view.paint();
-            const first = try widget.modified_view.grid().rowText(allocator, 0);
+            const first = try viewOf(widget.modified_view).surface.grid().rowText(allocator, 0);
             defer allocator.free(first);
             try testing.expect(std.mem.indexOf(u8, first, "removed-0000") != null);
             try testing.expect(widget.modified_editor.setScrollTop(100));
             try widget.modified_view.paint();
-            const later = try widget.modified_view.grid().rowText(allocator, 0);
+            const later = try viewOf(widget.modified_view).surface.grid().rowText(allocator, 0);
             defer allocator.free(later);
             try testing.expect(std.mem.indexOf(u8, later, "removed-0100") != null);
             const root = viewOf(widget.modified_view).zone_content_root.?.firstChild().?.firstChild().?.firstChild().?;
@@ -2113,15 +2114,15 @@ pub fn Tests(comptime View: type) type {
             const before_view_line = editor.viewPositionOfModelPosition(.{ .lineNumber = anchor_line, .column = 1 }).lineNumber;
             const before_row = editor.visibleRowOfViewLine(before_view_line).?;
             const before_scroll = editor.scrollTop();
-            var frame = try ui.Frame.init(allocator, 120, 6);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 120, 6);
+            try widget.paint(0, 0, 120, 6);
+            try win.paintFrame();
+            const grid = win.grid();
             const column_start = widget.paneWidths().modifiedLeft();
             const Hit = struct { row: usize, col: usize };
             const hit: Hit = blk: {
                 for (0..6) |row| for (column_start..120 - widget.paneWidths().overview) |col| {
-                    if (frame.next.cluster[frame.next.index(col, row)] == '↓') break :blk .{ .row = row, .col = col };
+                    if (grid.cluster[grid.index(col, row)] == '↓') break :blk .{ .row = row, .col = col };
                 };
                 return error.DisclosureMissing;
             };
@@ -2166,16 +2167,15 @@ pub fn Tests(comptime View: type) type {
             const anchor_line = region.modifiedUnchangedRange().endLineNumberExclusive;
             const editor = widget.modified_editor;
             const before_row = editor.visibleRowOfViewLine(editor.viewPositionOfModelPosition(.{ .lineNumber = anchor_line, .column = 1 }).lineNumber).?;
-            var frame = try ui.Frame.init(a, 120, 6);
-            defer frame.deinit();
             const Hit = struct {
                 x: usize,
                 y: usize,
-                fn find(w: *DiffEditorWidget, f: *ui.Frame) !@This() {
-                    f.begin();
-                    try w.paint(f, 0, 0, 120, 6);
+                fn find(w: *DiffEditorWidget, f: *ui.Window) !@This() {
+                    try w.paint(0, 0, 120, 6);
+                    try f.paintFrame();
+                    const grid = f.grid();
                     for (0..6) |row| for (w.paneWidths().modifiedLeft()..120 - w.paneWidths().overview) |col| {
-                        if (f.next.cluster[f.next.index(col, row)] == '↓') return .{ .x = col, .y = row };
+                        if (grid.cluster[grid.index(col, row)] == '↓') return .{ .x = col, .y = row };
                     };
                     return error.DisclosureMissing;
                 }
@@ -2190,7 +2190,7 @@ pub fn Tests(comptime View: type) type {
                 }
             };
             try widget.mount(parent, 0, 0);
-            const hit = try Hit.find(widget, &frame);
+            const hit = try Hit.find(widget, &win);
             try hit.press(widget, &window);
             try testing.expect(region.is_dragged == .bottom);
             // Motion and release are outside the editor's hit-tested pane.
@@ -2203,7 +2203,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(region.is_dragged == null and window.pointer_capture == null);
             const after_row = editor.visibleRowOfViewLine(editor.viewPositionOfModelPosition(.{ .lineNumber = anchor_line, .column = 1 }).lineNumber).?;
             try testing.expectEqual(before_row, after_row);
-            try (try Hit.find(widget, &frame)).press(widget, &window);
+            try (try Hit.find(widget, &win)).press(widget, &window);
             try widget.setDiffModel(null);
             try testing.expect(window.pointer_capture == null);
             try testing.expect(!window.beginPointerInput(.{ .kind = .up, .x = 0, .y = 0 }));
@@ -2411,14 +2411,14 @@ pub fn Tests(comptime View: type) type {
             const left_line = widget.original_editor.viewPositionOfModelPosition(.{ .lineNumber = 4, .column = 1 }).lineNumber;
             const right_line = widget.modified_editor.viewPositionOfModelPosition(.{ .lineNumber = 4, .column = 1 }).lineNumber;
             try testing.expectEqual(widget.original_editor.viewLayout().getVerticalOffsetForLineNumber(left_line, false), widget.modified_editor.viewLayout().getVerticalOffsetForLineNumber(right_line, false));
-            var frame = try ui.Frame.init(a, 120, 10);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 120, 10);
+            try widget.paint(0, 0, 120, 10);
+            try win.paintFrame();
+            const grid = win.grid();
             const Hit = struct { x: usize, y: usize };
             const hit = blk: {
                 for (0..10) |y| for (widget.paneWidths().modifiedLeft()..120 - widget.paneWidths().overview) |x| {
-                    if (frame.next.cluster[frame.next.index(x, y)] == 'R') break :blk Hit{ .x = x, .y = y };
+                    if (grid.cluster[grid.index(x, y)] == 'R') break :blk Hit{ .x = x, .y = y };
                 };
                 return error.CodeLensMissing;
             };
@@ -2616,14 +2616,14 @@ pub fn Tests(comptime View: type) type {
             try widget.modified_editor.setSelection(Range.init(2, 5, 2, 8));
             try testing.expectEqual(@as(usize, 1), widget.revert_buttons.buttons.items.len);
             try testing.expect(widget.revert_buttons.buttons.items[0].change == .selection);
-            var frame = try ui.Frame.init(allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const grid = win.grid();
             const view_line = widget.modified_editor.viewPositionOfModelPosition(.{ .lineNumber = 2, .column = 1 }).lineNumber;
             const row = widget.modified_editor.visibleRowOfViewLine(view_line).?;
             const column = widget.paneWidths().modifiedLeft();
-            try testing.expectEqual(@as(u32, '→'), frame.next.cluster[frame.next.index(column, row)]);
+            try testing.expectEqual(@as(u32, '→'), grid.cluster[grid.index(column, row)]);
             try testing.expectEqualStrings("Revert Selected Changes", widget.modified_view.terminal_view_host.glyphTooltipAt(view_line, 0).?);
             var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = column, .y = row };
             try testing.expect(try widget.dispatchMouse(&event));
@@ -2643,7 +2643,8 @@ pub fn Tests(comptime View: type) type {
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
             try testing.expect(widget.revert_buttons.buttons.items[0].change == .hunk);
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
             event.kind = .down;
             try testing.expect(try widget.dispatchMouse(&event));
             event.kind = .up;
@@ -2698,10 +2699,9 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             widget.attachActionServices(copy.interface(), menus.interface());
             widget.attachWindow(&window);
-            var frame = try ui.Frame.init(testing.allocator, 80, 8);
-            defer frame.deinit();
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
             var blank_row: ?usize = null;
             for (0..8) |row| {
                 if (try widget.zones.deletedAtViewportRow(row)) |hit| {
@@ -2717,8 +2717,10 @@ pub fn Tests(comptime View: type) type {
             event.kind = .up;
             try testing.expect(try widget.dispatchMouse(&event));
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
-            try testing.expectEqual(ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 }), frame.next.bg[frame.next.index(text_col, row - 1)]);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const grid = win.grid();
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 }), grid.bg[grid.index(text_col, row - 1)]);
             var copy_key: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
             try testing.expect(widget.dispatchKey(&copy_key));
             try testing.expectEqualStrings("old", copy.text.items);
@@ -2745,9 +2747,11 @@ pub fn Tests(comptime View: type) type {
             event = .{ .kind = .move, .x = text_col + 1, .y = row };
             try testing.expect(try widget.dispatchMouse(&event));
             try widget.mount(parent, 0, 0);
-            try widget.paint(&frame, 0, 0, 80, 8);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const last_grid = win.grid();
             const margin = widget.paneWidths().original + widget.modified_editor.gutterWidth() - 1;
-            try testing.expectEqual(@as(u32, '◉'), frame.next.cluster[frame.next.index(margin, row)]);
+            try testing.expectEqual(@as(u32, '◉'), last_grid.cluster[last_grid.index(margin, row)]);
             event = .{ .kind = .down, .button = .left, .x = margin, .y = row };
             try testing.expect(try widget.dispatchMouse(&event));
             const popup = menus.current.?.popup.?;
@@ -2840,7 +2844,7 @@ pub fn Tests(comptime View: type) type {
             try std.testing.expect(delete_chars > 0);
             try std.testing.expect(insert_chars > 0);
             try widget.modified_view.paint();
-            const grid = widget.modified_view.grid();
+            const grid = viewOf(widget.modified_view).surface.grid();
             const column = widget.modified_editor.gutterWidth() + 6;
             try testing.expectEqual(ui.cell.packColor(.{ .r = 92, .g = 30, .b = 30 }), grid.bg[grid.index(column, 0)]);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 74, .g = 84, .b = 45 }), grid.bg[grid.index(column, 1)]);

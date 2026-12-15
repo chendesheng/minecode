@@ -106,7 +106,7 @@ fn visualStep(state: *State, index: usize) !void {
     const tab_x = (index * 7) % (cols - 20);
     session.arm(1, .{ .kind = .down, .x = tab_x, .y = 0, .button = .left });
     const image = try state.base.captureRow(state.allocator, tab_x, 0, 18);
-    session.data_transfer.setDragImage(image, 2, 0);
+    session.data_transfer.setDragImageFromGrid(image, 2, 0);
     defer session.cancel(&host);
 
     const drop_tint = ui.Color{ .r = 80, .g = 120, .b = 200 };

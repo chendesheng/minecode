@@ -344,9 +344,6 @@ pub const FilePicker = struct {
             .has_children = fileHasChildren,
             .get_children = fileGetChildren,
         }, .{
-            .context = @ptrCast(self),
-            .render = ignoreFileRow,
-        }, .{
             .compression_enabled = false,
             .indent = 2,
         });
@@ -653,9 +650,6 @@ pub const OutlinePicker = struct {
             .context = @ptrCast(self),
             .has_children = outlineHasChildren,
             .get_children = outlineGetChildren,
-        }, .{
-            .context = @ptrCast(self),
-            .render = ignoreOutlineRow,
         }, .{
             .compression_enabled = false,
             .indent = 2,
@@ -1215,9 +1209,6 @@ fn samePath(allocator: Allocator, left: []const u8, right: []const u8) bool {
     return std.mem.eql(u8, resolved_left, resolved_right);
 }
 
-/// visible row projection, selection and expansion state.
-fn ignoreFileRow(_: *anyopaque, _: *const list_mod.Row, _: *const FileTree.Node, _: []const *FileTree.Node) void {}
-
 fn fileActivate(context: ?*anyopaque, element: *const FileNode) void {
     const self: *FilePicker = @ptrCast(@alignCast(context orelse return));
     if (element.is_dir) {
@@ -1245,8 +1236,6 @@ fn outlineGetChildren(context: *anyopaque, element: async_tree_mod.DataElement(*
     for (children, 0..) |_, index| result[index] = &children[index];
     return .{ .items = result };
 }
-
-fn ignoreOutlineRow(_: *anyopaque, _: *const list_mod.Row, _: *const OutlineTree.Node, _: []const *OutlineTree.Node) void {}
 
 fn outlineActivate(context: ?*anyopaque, element: *const outline_mod.TreeElement) void {
     const self: *OutlinePicker = @ptrCast(@alignCast(context orelse return));

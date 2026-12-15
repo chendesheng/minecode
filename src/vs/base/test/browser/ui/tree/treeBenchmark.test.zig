@@ -311,22 +311,59 @@ const BenchFilter = struct {
     }
 };
 
-fn noopRenderIndex(_: *anyopaque, row: *const list.Row, node: *const index_tree.IndexTree(i32).Node) void {
-    const ch: u21 = @intCast('0' + @as(u8, @intCast(@mod(@max(node.element, 0), 10))));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
+var bench_renderer_context: u8 = 0;
+
+fn benchTextTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
 }
 
-fn noopRenderObject(_: *anyopaque, row: *const list.Row, node: *const object_tree.ObjectTree(i32).Model.Node) void {
-    const element = node.element orelse return;
-    const ch: u21 = @intCast('0' + @as(u8, @intCast(@mod(@max(element, 0), 10))));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
+fn benchObjectElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const node: *const object_tree.ObjectTree(i32).Model.Node = @ptrCast(@alignCast(element));
+    const value = node.element orelse return;
+    const ch: u21 = @intCast('0' + @as(u8, @intCast(@mod(@max(value, 0), 10))));
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(ch, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
 }
 
-fn noopRenderCompressed(_: *anyopaque, row: *const list.Row, node: *const compressible_tree.CompressibleObjectTree(i32).Node) void {
+fn benchCompressedElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const node: *const compressible_tree.CompressibleObjectTree(i32).Node = @ptrCast(@alignCast(element));
     const compressed = node.element orelse return;
     if (compressed.elements.len == 0) return;
     const ch: u21 = @intCast('0' + @as(u8, @intCast(@mod(@max(compressed.elements[0], 0), 10))));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(ch, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
+}
+
+fn benchObjectRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&bench_renderer_context),
+        .render_template = benchTextTemplate,
+        .render_element = benchObjectElement,
+    };
+}
+
+fn benchCompressedRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&bench_renderer_context),
+        .render_template = benchTextTemplate,
+        .render_element = benchCompressedElement,
+    };
 }
 
 test "benchmark: Tree IndexTreeModel" {
@@ -770,20 +807,30 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
     var ids = try IdTable.init(fa, 10000);
     const id_provider = ids.provider();
 
-    var grid = try ui.CellGrid.init(fa, 40, 30);
+    var bench_window = try ui.Window.init(fa, .{ .cols = 40, .rows = 30 });
+    defer bench_window.deinit();
+    const bench_doc = bench_window.document();
+    const bench_root = try bench_doc.createElement(.div);
+    try bench_root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 40 },
+        .height = .{ .cells = 30 },
+    });
+    bench_doc.setRoot(bench_root);
     const rect = ui.Rect.fromFloats(0, 0, 40, 30);
 
     // 1. ObjectTree: setChildren + refresh, setCollapsed + refresh, steady-state render, sticky scroll render
     {
-        var ctx: u8 = 0;
         const tree_view = try object_tree.ObjectTree(i32).init(
             env.allocator(),
             "bench",
-            .{ .context = @ptrCast(&ctx), .render = noopRenderObject },
             false,
             .{ .enable_sticky_scroll = true, .sticky_scroll_max_item_count = 3 },
         );
         defer tree_view.deinit();
+        tree_view.setDomRenderer(benchObjectRenderer());
         try tree_view.setChildren(null, obj_elements);
 
         // setChildren + refresh
@@ -820,19 +867,21 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
 
         // render with sticky scroll active
         {
-            tree_view.render(&grid, rect); // warmup
+            try tree_view.renderDom(bench_doc, bench_root, rect, null); // warmup
+            try bench_window.paintFrame();
             const ops: usize = 500;
             var sink: usize = 0;
             const before = env.counter.snapshot();
             const t0 = nowNs(std.testing.io);
             for (0..ops) |i| {
                 tree_view.view.widget.view.setScrollTop(@floatFromInt((i * 7) % 1000 + 2));
-                tree_view.render(&grid, rect);
+                try tree_view.renderDom(bench_doc, bench_root, rect, null);
+                try bench_window.paintFrame();
                 sink +%= tree_view.view.stickyScrollNodes().len;
             }
             const elapsed = nowNs(std.testing.io) - t0;
             const after = env.counter.snapshot();
-            reportMetric("ObjectTree.render(sticky scroll, 30 rows)", ops, elapsed, before, after, sink);
+            reportMetric("ObjectTree.renderDom+paintFrame(sticky scroll, 30 rows)", ops, elapsed, before, after, sink);
         }
 
         // getViewState + restoreViewState
@@ -855,15 +904,14 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
 
     // 2. CompressibleObjectTree: sticky scroll render with overflowing compressed ancestors
     {
-        var ctx: u8 = 0;
         const comp_tree = try compressible_tree.CompressibleObjectTree(i32).init(
             env.allocator(),
             "bench",
             true,
-            .{ .context = @ptrCast(&ctx), .render = noopRenderCompressed },
             .{ .enable_sticky_scroll = true, .sticky_scroll_max_item_count = 1 },
         );
         defer comp_tree.deinit();
+        comp_tree.setDomRenderer(benchCompressedRenderer());
 
         // Deeply nested branching tree so sticky scroll has >= 3 ancestor levels and overflows max=1
         const leaf_count = 30;
@@ -884,7 +932,9 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
         try comp_tree.setChildren(null, &.{
             .{ .element = 1, .children = &lvl1, .collapsible = true },
         });
-        comp_tree.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10)); // warmup
+        const comp_rect = ui.Rect.fromFloats(0, 0, 40, 10);
+        try comp_tree.renderDom(bench_doc, bench_root, comp_rect, null); // warmup
+        try bench_window.paintFrame();
 
         const ops: usize = 500;
         var sink: usize = 0;
@@ -892,23 +942,22 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
         const t0 = nowNs(std.testing.io);
         for (0..ops) |i| {
             comp_tree.view.widget.view.setScrollTop(@floatFromInt(5 + (i % 15)));
-            comp_tree.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10));
+            try comp_tree.renderDom(bench_doc, bench_root, comp_rect, null);
+            try bench_window.paintFrame();
             sink +%= comp_tree.stickyScrollNodes().len;
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
-        reportMetric("CompressibleObjectTree.render(sticky overflow)", ops, elapsed, before, after, sink);
+        reportMetric("CompressibleObjectTree.renderDom+paintFrame(sticky overflow)", ops, elapsed, before, after, sink);
     }
 
     // 3. IndexTree: splice + handleKey collapse/expand
     {
         const idx_elements = try buildIndexElements(fa, 20, 5, 10, 1);
-        var ctx: u8 = 0;
         const itree = try index_tree.IndexTree(i32).init(
             env.allocator(),
             "bench",
             0,
-            .{ .context = @ptrCast(&ctx), .render = noopRenderIndex },
         );
         defer itree.deinit();
         try itree.splice(&.{0}, 0, idx_elements);
@@ -1003,39 +1052,11 @@ fn dataHasChildren(_: *anyopaque, element: *const BenchNode) bool {
     return element.children.len > 0;
 }
 
-fn noopRenderData(_: *anyopaque, row: *const list.Row, node: *const data_tree.DataTree(*const BenchNode).Node) void {
-    const element = node.element orelse return;
-    const ch: u21 = @intCast('0' + @as(u8, @intCast(element.id % 10)));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
-}
-
 fn asyncGetChildren(_: *anyopaque, element: async_tree.DataElement(*const BenchNode, *const BenchNode)) async_tree.Children(*const BenchNode) {
     return switch (element) {
         .input => |r| .{ .items = r.children },
         .item => |n| .{ .items = n.children },
     };
-}
-
-fn noopRenderAsync(
-    _: *anyopaque,
-    row: *const list.Row,
-    node: *async_tree.AsyncDataTree(*const BenchNode, *const BenchNode).Node,
-    _: []const *async_tree.AsyncDataTree(*const BenchNode, *const BenchNode).Node,
-) void {
-    const element = node.element orelse return;
-    const ch: u21 = @intCast('0' + @as(u8, @intCast(element.id % 10)));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
-}
-
-fn noopRenderCompAsync(
-    _: *anyopaque,
-    row: *const list.Row,
-    node: *async_tree.CompressibleAsyncDataTree(*const BenchNode, *const BenchNode).Node,
-    _: []const *async_tree.CompressibleAsyncDataTree(*const BenchNode, *const BenchNode).Node,
-) void {
-    const element = node.element orelse return;
-    const ch: u21 = @intCast('0' + @as(u8, @intCast(element.id % 10)));
-    row.grid.putCodepoint(row.x, row.y, ch, 1, .{});
 }
 
 test "benchmark: Tree DataTree and AsyncDataTree" {
@@ -1054,7 +1075,6 @@ test "benchmark: Tree DataTree and AsyncDataTree" {
         const dt = try data_tree.DataTree(*const BenchNode).init(
             env.allocator(),
             "bench",
-            .{ .context = @ptrCast(&ctx), .render = noopRenderData },
             .{ .context = @ptrCast(&ctx), .get_children = dataGetChildren, .has_children = dataHasChildren },
             false,
             .{},
@@ -1081,7 +1101,6 @@ test "benchmark: Tree DataTree and AsyncDataTree" {
             env.allocator(),
             "bench",
             .{ .context = @ptrCast(&ctx), .has_children = dataHasChildren, .get_children = asyncGetChildren },
-            .{ .context = @ptrCast(&ctx), .render = noopRenderAsync },
             .{},
         );
         defer at.deinit();
@@ -1143,7 +1162,6 @@ test "benchmark: Tree DataTree and AsyncDataTree" {
             env.allocator(),
             "bench",
             .{ .context = @ptrCast(&ctx), .has_children = dataHasChildren, .get_children = asyncGetChildren },
-            .{ .context = @ptrCast(&ctx), .render = noopRenderCompAsync },
             .{
                 .compression_enabled = true,
                 .auto_expand_compressed_children = true,

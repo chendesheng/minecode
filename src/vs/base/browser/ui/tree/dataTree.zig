@@ -61,7 +61,6 @@ pub fn DataTree(comptime T: type) type {
         pub fn init(
             allocator: std.mem.Allocator,
             user: []const u8,
-            renderer: Tree.View.Renderer,
             data_source: DataSource,
             collapse_by_default: bool,
             options: abstract_tree.Options,
@@ -70,7 +69,7 @@ pub fn DataTree(comptime T: type) type {
             errdefer allocator.destroy(self);
             self.* = .{
                 .allocator = allocator,
-                .tree = try Tree.init(allocator, user, renderer, collapse_by_default, options),
+                .tree = try Tree.init(allocator, user, collapse_by_default, options),
                 .data_source = data_source,
             };
             return self;
@@ -120,8 +119,18 @@ pub fn DataTree(comptime T: type) type {
             self.tree.setFocus(focus);
         }
 
-        pub fn render(self: *DataTree(T), grid: *ui.CellGrid, rect: ui.Rect) void {
-            self.tree.render(grid, rect);
+        pub fn setDomRenderer(self: *DataTree(T), renderer: ?@import("../list/list.zig").DomRenderer) void {
+            self.tree.setDomRenderer(renderer);
+        }
+
+        pub fn renderDom(
+            self: *DataTree(T),
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            try self.tree.renderDom(doc, parent, rect, background);
         }
 
         pub fn handleKey(self: *DataTree(T), event: *const ui.KeyEvent) bool {

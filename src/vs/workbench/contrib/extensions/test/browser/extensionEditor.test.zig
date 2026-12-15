@@ -181,3 +181,102 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     try std.testing.expectEqual(heading.?, (try surface.elementFromPoint(1, 1)).?);
     try std.testing.expectEqual(rule.?, (try surface.elementFromPoint(1, 1 + rule_row)).?);
 }
+
+test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches through the owning window" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const ui = @import("ui");
+    const service_mod = @import("../../browser/extensionsWorkbenchService.zig");
+    const enablement_mod = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");
+    const extensions_input = @import("../../common/extensionsInput.zig");
+    const ExtensionEditor = @import("../../browser/extensionEditor.zig").ExtensionEditor;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "system");
+    try tmp.dir.createDirPath(io, "user/pub.sample-1.0.0");
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.sample-1.0.0/package.json", .data =
+        \\{"name":"sample","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Sample Extension","description":"A sample extension."}
+    });
+    var readme: std.Io.Writer.Allocating = .init(allocator);
+    defer readme.deinit();
+    try readme.writer.writeAll("# Extension Guide\n\n");
+    for (0..30) |index| try readme.writer.print("Paragraph {d} text.\n\n", .{index});
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.sample-1.0.0/README.md", .data = readme.written() });
+
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_length = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_length];
+    const system_dir = try std.fs.path.join(allocator, &.{ root, "system" });
+    defer allocator.free(system_dir);
+    const user_dir = try std.fs.path.join(allocator, &.{ root, "user" });
+    defer allocator.free(user_dir);
+
+    var enablement = try enablement_mod.ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    var service = try service_mod.ExtensionsWorkbenchService.init(allocator, io, .{
+        .system_location = system_dir,
+        .user_location = user_dir,
+        .enablement = enablement,
+    });
+    defer service.deinit();
+    const extension = service.findLocal("pub.sample") orelse return error.MissingExtensionFixture;
+    const input = try extensions_input.ExtensionsInput.init(allocator, extension);
+    defer input.deinit();
+
+    const pane = try ExtensionEditor.init(allocator, io, service, input, null, null);
+    var disposed = false;
+    defer if (!disposed) pane.deinit();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 70, .rows = 20 });
+    defer window.deinit();
+    const document_root = try window.document().createElement(.div);
+    window.document().setRoot(document_root);
+    try pane.mount(document_root);
+    try pane.paint(0, 0, 70, 20);
+    try window.paintFrame();
+
+    const title = try window.grid().rowText(allocator, 0);
+    defer allocator.free(title);
+    try std.testing.expect(std.mem.indexOf(u8, title, "Sample Extension") != null);
+    const tabs = try window.grid().rowText(allocator, 5);
+    defer allocator.free(tabs);
+    try std.testing.expect(std.mem.indexOf(u8, tabs, "Details") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tabs, "Features") != null);
+
+    // The README rows are visible below the header and scroll without losing
+    // the document; every repaint reads the freshly presented window grid.
+    const first_row = try window.grid().rowText(allocator, 7);
+    defer allocator.free(first_row);
+    try std.testing.expect(std.mem.indexOf(u8, first_row, "Extension Guide") != null);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .page_down }));
+    try std.testing.expect(pane.scroll > 0);
+    try pane.paint(0, 0, 70, 20);
+    try window.paintFrame();
+    const scrolled_row = try window.grid().rowText(allocator, 7);
+    defer allocator.free(scrolled_row);
+    try std.testing.expect(!std.mem.eql(u8, first_row, scrolled_row));
+
+    // Tab switching replaces the subview content while keeping the same DOM
+    // surface, and returning to Details restores the README row projection.
+    try pane.selectTab(.features);
+    try std.testing.expect(pane.active_tab == .features);
+    try pane.paint(0, 0, 70, 20);
+    try window.paintFrame();
+    _ = window.grid();
+    try pane.selectTab(.readme);
+    try pane.paint(0, 0, 70, 20);
+    try window.paintFrame();
+    const restored = try window.grid().rowText(allocator, 7);
+    defer allocator.free(restored);
+    try std.testing.expect(std.mem.indexOf(u8, restored, "Extension Guide") != null);
+
+    pane.deinit();
+    disposed = true;
+    try window.paintFrame();
+    for (0..20) |row| {
+        const text = try window.grid().rowText(allocator, row);
+        defer allocator.free(text);
+        try std.testing.expectEqual(@as(usize, 0), std.mem.trim(u8, text, " ").len);
+    }
+}

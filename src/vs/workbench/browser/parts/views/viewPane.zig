@@ -111,7 +111,6 @@ pub const Header = struct {
     pub fn render(
         self: *Header,
         parent: *ui.Node,
-        grid: ?*ui.CellGrid,
         rect: ui.Rect,
         palette: ?*const theme_colors_mod.ThemeColors,
         focused: bool,
@@ -215,10 +214,8 @@ pub const Header = struct {
             self.signature = signature;
         }
 
-        // Hover is live paint state, not part of the signature: repaint the
-        // one-row surface so a pointer move over a title action is reflected.
-        // The library also re-resolves the stored pointer cell after a rebuild.
-        try self.body.paint(grid);
+        // Hover is live paint state, not part of the signature. The owning
+        // window repaints the header through its already-mounted DOM.
     }
 
     pub fn hitTest(self: *const Header, rect: ui.Rect, x: usize, y: usize) ?Hit {
@@ -309,9 +306,6 @@ fn hashText(hasher: *std.hash.Wyhash, text: []const u8) void {
 
 test "view pane header paints title/actions and hit-tests them" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 40, 1);
-    defer grid.deinit();
-
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 1 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -324,9 +318,10 @@ test "view pane header paints title/actions and hit-tests them" {
     header.setActions(&actions);
     header.outdated = true;
     const rect = ui.Rect.fromFloats(0, 0, 40, 1);
-    try header.render(parent, &grid, rect, null, false);
+    try header.render(parent, rect, null, false);
+    try ui_window.paintFrame();
 
-    const text = try grid.rowText(allocator, 0);
+    const text = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "Explorer") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "Outdated") != null);
@@ -335,25 +330,25 @@ test "view pane header paints title/actions and hit-tests them" {
     try std.testing.expect(header.hitTest(rect, 39, 0) != null);
     try std.testing.expect(header.hitTest(rect, 1, 1) == null);
 
-    const title_col = std.mem.indexOfScalar(u32, grid.cluster, 'E').?;
-    const title_fg = grid.fg[title_col];
-    const title_bg = grid.bg[title_col];
-    try header.render(parent, &grid, rect, null, true);
-    try std.testing.expectEqual(title_fg, grid.fg[title_col]);
-    try std.testing.expect(title_bg != grid.bg[title_col]);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[title_col] & ui.cell.Attr.underline);
+    const title_col = std.mem.indexOfScalar(u32, ui_window.grid().cluster, 'E').?;
+    const title_fg = ui_window.grid().fg[title_col];
+    const title_bg = ui_window.grid().bg[title_col];
+    try header.render(parent, rect, null, true);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(title_fg, ui_window.grid().fg[title_col]);
+    try std.testing.expect(title_bg != ui_window.grid().bg[title_col]);
+    try std.testing.expectEqual(@as(u16, 0), ui_window.grid().attrs[title_col] & ui.cell.Attr.underline);
 
     header.native_outline = true;
-    try header.render(parent, &grid, rect, null, true);
-    try std.testing.expectEqual(title_fg, grid.fg[title_col]);
-    try std.testing.expectEqual(title_bg, grid.bg[title_col]);
-    try std.testing.expect(grid.border[title_col] != 0);
+    try header.render(parent, rect, null, true);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(title_fg, ui_window.grid().fg[title_col]);
+    try std.testing.expectEqual(title_bg, ui_window.grid().bg[title_col]);
+    try std.testing.expect(ui_window.grid().border[title_col] != 0);
 }
 
 test "narrow toolbar keeps action padding and ellipsizes the pane title" {
     const a = std.testing.allocator;
-    var grid = try ui.CellGrid.init(a, 48, 1);
-    defer grid.deinit();
     var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 1 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -367,14 +362,15 @@ test "narrow toolbar keeps action padding and ellipsizes the pane title" {
     });
     for ([_]usize{ 48, 25, 19, 48 }) |width| {
         const rect: ui.Rect = ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1);
-        try header.render(parent, &grid, rect, null, false);
-        const text = try grid.rowText(a, 0);
+        try header.render(parent, rect, null, false);
+        try ui_window.paintFrame();
+        const text = try ui_window.grid().rowText(a, 0);
         defer a.free(text);
         if (width == 25) try std.testing.expect(std.mem.indexOf(u8, text, "…") != null);
         if (width >= 25) try std.testing.expect(std.mem.indexOf(u8, text, "B Auto") != null);
         for ([_][]const u8{ "pull", "push" }, 0..) |id, index| {
             const start = width - 7 + index * 3;
-            try std.testing.expectEqual(@as(u32, if (index == 0) 'v' else '^'), grid.cluster[start + 1]);
+            try std.testing.expectEqual(@as(u32, if (index == 0) 'v' else '^'), ui_window.grid().cluster[start + 1]);
             for (start..start + 3) |col| try std.testing.expectEqualStrings(id, header.hitTest(rect, col, 0).?.action);
         }
     }

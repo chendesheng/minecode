@@ -421,8 +421,8 @@ pub const DiffView = struct {
         self.widget.setThemeColors(if (palette) |value| value.interface() else null);
     }
 
-    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-        try self.widget.paint(frame, x, y, w, h);
+    pub fn paint(self: *Self, x: usize, y: usize, w: usize, h: usize) !void {
+        try self.widget.paint(x, y, w, h);
     }
 
     pub fn layout(self: *Self, width: usize, height: usize) void {

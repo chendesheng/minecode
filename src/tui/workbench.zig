@@ -465,10 +465,10 @@ fn renderSidebarContents(self: *Workbench) !void {
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
             try container.create(parent);
-            try container.render(null, content, focused, self.theme_palette);
+            try container.render(content, focused, self.theme_palette);
         } else if (self.sidebar) |sidebar| {
             try sidebar.mount(parent);
-            try sidebar.render(null, content, focused, .{
+            try sidebar.render(content, focused, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
             });
@@ -477,7 +477,7 @@ fn renderSidebarContents(self: *Workbench) !void {
         }
     } else if (std.mem.eql(u8, active_id, "search")) {
         if (self.search_window.view) |view| {
-            try view.render(parent, null, content, .{
+            try view.render(parent, content, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
                 .border_capabilities = self.part.cell_border_capabilities,
@@ -491,7 +491,7 @@ fn renderSidebarContents(self: *Workbench) !void {
         container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
         container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
         try container.create(parent);
-        try container.render(null, content, focused, self.theme_palette);
+        try container.render(content, focused, self.theme_palette);
     } else {
         try renderPlaceholder(self, .sidebar, content);
     }
@@ -511,7 +511,7 @@ fn renderEditorGroups(self: *Workbench) !void {
 
 fn renderOverlaysAndStatus(self: *Workbench) !void {
     if (self.geometry().statusBarVisible()) {
-        try self.statusbar.main_part.render(null, self.geometry().statusBarRect(), .{
+        try self.statusbar.main_part.render(self.geometry().statusBarRect(), .{
             .no_folder = self.workspace.getWorkbenchState() == .EMPTY,
             .part_focused = self.focus == .statusbar,
         });
@@ -520,9 +520,9 @@ fn renderOverlaysAndStatus(self: *Workbench) !void {
         try self.part.modal.render(self.ui_window, self.theme_palette);
         try renderPane(self, view);
     }
-    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, null, self.theme_palette);
-    if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
-    if (self.layout.main_container) |container| try self.accessible_view.render(container, null);
+    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, self.theme_palette);
+    if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition());
+    if (self.layout.main_container) |container| try self.accessible_view.render(container);
     if (self.quick_access.isOpen()) {
         const widget = self.quick_access.widget;
         widget.caps = if (self.part.cell_borders) self.part.cell_border_capabilities else .{};
@@ -576,28 +576,28 @@ fn renderPanel(self: *Workbench) !void {
     } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| {
             try view.mount(panel_container);
-            view.render(null, content, self.focus == .output, self.theme_palette);
+            view.render(content, self.focus == .output, self.theme_palette);
         }
     } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
         if (self.repl_view) |*view| {
             try view.mount(panel_container);
-            view.render(null, content, self.focus == .repl, self.theme_palette);
+            view.render(content, self.focus == .repl, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
             try view.mount(panel_container);
-            view.render(null, content, self.focus == .bulk_edit, self.theme_palette);
+            view.render(content, self.focus == .bulk_edit, self.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
             try view.mount(panel_container);
-            try view.render(null, content, self.focus == .problems, .{ .show_header = false });
+            try view.render(content, self.focus == .problems, .{ .show_header = false });
         } else {
             try renderPlaceholder(self, .panel, content);
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
         try container.create(panel_container);
-        try container.render(null, content, self.focus == .panel, self.theme_palette);
+        try container.render(content, self.focus == .panel, self.theme_palette);
     } else {
         try renderPlaceholder(self, .panel, content);
     }
@@ -657,7 +657,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
         try self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
     }
     if (pane.activeTab()) |active| {
-        try active.paint(null, x, y + chrome, width, height -| chrome);
+        try active.paint(x, y + chrome, width, height -| chrome);
     }
 }
 

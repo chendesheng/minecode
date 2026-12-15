@@ -39,6 +39,7 @@ const MockConfig = struct {
 pub fn Tests(comptime View: type) type {
     return struct {
         const Composite = composite_mod.MultiDiffEditorWithFileListWidget;
+        const Grid = @TypeOf(@as(*ui.Window, undefined).grid());
         const Pane = pane_mod.MultiDiffEditor;
         const FileList = Composite.FileList;
         const Fixture = struct {
@@ -81,9 +82,10 @@ pub fn Tests(comptime View: type) type {
             fn list(self: *@This()) *FileList {
                 return self.composite.file_list.?;
             }
-            fn draw(self: *@This(), frame: *ui.Frame) !void {
-                frame.begin();
-                try self.composite.paint(frame, 0, 0, self.composite.width, self.composite.height);
+            fn draw(self: *@This()) !Grid {
+                try self.composite.paint(0, 0, self.composite.width, self.composite.height);
+                try self.window.paintFrame();
+                return self.window.grid();
             }
             fn click(self: *@This(), row: usize) !void {
                 var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = self.composite.listX() + 4, .y = row };
@@ -220,24 +222,22 @@ pub fn Tests(comptime View: type) type {
             const statuses = [_]u21{ 'A', 'A', 'D', 'M', 'R' };
             for (statuses, f.list().files) |status, row| try testing.expectEqual(status, row.status.letter());
             try testing.expectEqual(f.vm.items()[0], f.list().currentSelection().?);
-            var frame = try ui.Frame.init(testing.allocator, 80, 20);
-            defer frame.deinit();
-            try f.draw(&frame);
+            const painted = try f.draw();
             {
                 const list_x = f.composite.listX();
                 const status_column = list_x + (f.composite.current_list_width -| 2);
                 const letters = [_]u32{ 'A', 'A', 'D', 'M', 'R' };
                 for (letters, 0..) |letter, row| {
-                    try testing.expectEqual(letter, frame.next.cluster[frame.next.index(status_column, row)]);
+                    try testing.expectEqual(letter, painted.cluster[painted.index(status_column, row)]);
                 }
-                const first_row = try frame.next.rowText(testing.allocator, 0);
+                const first_row = try painted.rowText(testing.allocator, 0);
                 defer testing.allocator.free(first_row);
                 // The default file-list column is narrow enough that the long
                 // names are clipped to their visible prefix.
                 try testing.expect(std.mem.indexOf(u8, first_row, "$(zap).") != null);
                 // The clipped line ends in the shared text ellipsis.
                 try testing.expect(std.mem.indexOf(u8, first_row, "\u{2026}") != null);
-                const deleted_row = try frame.next.rowText(testing.allocator, 2);
+                const deleted_row = try painted.rowText(testing.allocator, 2);
                 defer testing.allocator.free(deleted_row);
                 try testing.expect(std.mem.indexOf(u8, deleted_row, "deleted") != null);
                 try testing.expect(std.mem.indexOf(u8, deleted_row, "\u{2026}") != null);
@@ -246,15 +246,15 @@ pub fn Tests(comptime View: type) type {
             // state; the pointer itself stays owned by the file list.
             var hover: ui.MouseEvent = .{ .kind = .move, .x = f.composite.listX() + 4, .y = 2 };
             try testing.expect(try f.composite.dispatchMouse(&hover));
-            try f.draw(&frame);
-            try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(f.composite.listX(), 2)]);
+            const hovered = try f.draw();
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), hovered.bg[hovered.index(f.composite.listX(), 2)]);
             try f.click(4);
             try testing.expectEqual(f.vm.items()[2], f.vm.activeDiffItem().?);
             try testing.expect(f.composite.isFileListFocused());
-            try f.draw(&frame);
-            try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), frame.next.bg[frame.next.index(f.composite.listX(), 4)]);
+            const selected = try f.draw();
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), selected.bg[selected.index(f.composite.listX(), 4)]);
             try f.vm.items()[1].setCollapsed(true);
-            try f.draw(&frame);
+            _ = try f.draw();
             try f.click(2);
             try f.click(2);
             try testing.expectEqual(f.vm.items()[1], f.list().currentSelection().?);
@@ -389,6 +389,29 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(!f.composite.isFileListVisible());
             try f.composite.layoutWidget(80, 20);
             try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
+        }
+
+        test "View: MultiDiffEditorWithFileList resizes with the sash and repaints at the new list width" {
+            const a = try binaryItem(null, file("/repo/a.png"));
+            defer a.release();
+            var f: Fixture = .{};
+            try f.init(&.{a}, true, .list, 80, 20, null, 340);
+            defer f.deinit();
+            try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
+            const sash_x = f.composite.diffWidth();
+            var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = sash_x, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&down));
+            try testing.expect(f.composite.drag != null);
+            var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = sash_x + 5, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&move));
+            try testing.expectEqual(@as(usize, 15), f.composite.preferred_width);
+            try testing.expectEqual(@as(usize, 15), f.composite.current_list_width);
+            const resized = try f.draw();
+            const status_column = f.composite.listX() + f.composite.current_list_width - 2;
+            try testing.expectEqual(@as(u32, 'A'), resized.cluster[resized.index(status_column, 0)]);
+            var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = sash_x + 5, .y = 3 };
+            try testing.expect(try f.composite.dispatchMouse(&up));
+            try testing.expect(f.composite.drag == null);
         }
     };
 }

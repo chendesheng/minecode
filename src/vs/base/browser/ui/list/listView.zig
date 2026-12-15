@@ -1,25 +1,28 @@
 // Port of the virtualized core of `src/vs/base/browser/ui/list/listView.ts`.
 //
-// Terminal adaptation: the `RangeMap` owns row geometry, `scrollTop` is the
-// viewport offset, and a cell renderer receives each visible row clipped to the
-// list rectangle. DOM-backed lists use `DomRenderer` templates and a retained
+// Terminal adaptation: the `RangeMap` owns row geometry and `scrollTop` is the
+// viewport offset. DOM-backed lists use `DomRenderer` templates and a retained
 // `ScrollView` (`renderDom`); visible row nodes/templates are pooled and reused
-// until they leave the window or the document/parent changes. Terminal tree
-// splices use the unit-row fast path; other lists keep the general
-// range-map splice. Mouse/keyboard selection lives in `listWidget.zig`.
+// until they leave the window, their element changes, or their delegate
+// template id changes. `RangeMap` unit-row fast paths serve trees; other lists
+// keep the general range-map splice. Mouse/keyboard selection lives in
+// `listWidget.zig`.
 
 const std = @import("std");
 const ui = @import("ui");
 
-/// ListView.updateItemInDOM and getItemIndexFromEventTarget. Walk only
-/// within the listening view. Text and nested action icons belong to the row.
+/// ListView.updateItemInDOM. Text and nested action icons belong to the row;
+/// their target is resolved by `ListView.getItemIndexFromEventTarget` below.
 pub fn setRowIndex(node: *ui.Node, index: usize) !void {
     var buf: [32]u8 = undefined;
     const value = try std.fmt.bufPrint(&buf, "{d}", .{index});
     if (!std.mem.eql(u8, node.getAttribute("data-index") orelse "", value)) try node.setAttribute("data-index", value);
 }
 
-pub fn getItemIndexFromEventTarget(event: *const ui.MouseEvent) ?usize {
+/// Transitional resolver for views that still hand-build row DOM without a
+/// ListView/RowHost. Those hosts migrate to `ListView.getItemIndexFromEventTarget`
+/// in their contribution batches, at which point this helper is removed.
+pub fn getRowIndexFromEventTarget(event: *const ui.MouseEvent) ?usize {
     var current = event.target;
     while (current) |node| : (current = node.parent) {
         if (node == event.current_target) break;
@@ -35,18 +38,13 @@ const range_map_mod = @import("./rangeMap.zig");
 const list_css = @import("./media/list_css.zig");
 
 pub const Element = list.Element;
-pub const Row = list.Row;
 pub const VirtualDelegate = list.VirtualDelegate;
-pub const Renderer = list.Renderer;
 pub const RangeMap = range_map_mod.RangeMap;
 pub const Item = range_map_mod.Item;
 
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
-    /// Cell renderer for terminal-native lists. DOM-backed lists leave it
-    /// null and use `dom_renderer` through `renderDom` instead.
-    renderer: ?Renderer,
     items: std.array_list.Managed(Element),
     range_map: RangeMap,
     scroll_top: f64 = 0,
@@ -55,19 +53,23 @@ pub const ListView = struct {
     focused: bool = false,
     hovered: ?usize = null,
     mouse_inside: bool = false,
+    /// AbstractTree computes this from its `RenderIndentGuides` option for
+    /// the DOM row details; list-only callers leave it off.
+    render_indent_guides: bool = false,
+    /// Single row renderer, the common case. Multiple renderers registered
+    /// through `setDomRenderers` are selected by `delegate.templateId`.
     dom_renderer: ?list.DomRenderer = null,
+    dom_renderers: ?[]list.DomRenderer = null,
     dom_host: ?ui.RowHost = null,
     dom_placements: std.array_list.Managed(ui.RowPlacement),
 
     pub fn init(
         allocator: std.mem.Allocator,
         delegate: VirtualDelegate,
-        renderer: ?Renderer,
     ) ListView {
         return .{
             .allocator = allocator,
             .delegate = delegate,
-            .renderer = renderer,
             .items = std.array_list.Managed(Element).init(allocator),
             .range_map = RangeMap.init(allocator, 0),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
@@ -81,12 +83,13 @@ pub const ListView = struct {
             host.destroy();
             host.deinit();
         }
+        if (self.dom_renderers) |renderers| self.allocator.free(renderers);
         self.dom_placements.deinit();
         self.range_map.deinit();
         self.items.deinit();
     }
 
-    /// Number of materialized DOM row nodes, or zero for cell-only lists.
+    /// Number of materialized DOM row nodes.
     pub fn domRowCount(self: *const ListView) usize {
         if (self.dom_host) |*host| return host.rowCount();
         return 0;
@@ -252,22 +255,74 @@ pub const ListView = struct {
         }
     }
 
-    /// Paints every row intersecting the viewport rectangle.
+    /// Registers a single row renderer (the common case).
     pub fn setDomRenderer(self: *ListView, renderer: list.DomRenderer) void {
+        if (self.dom_renderers) |renderers| self.allocator.free(renderers);
+        self.dom_renderers = null;
         self.dom_renderer = renderer;
+    }
+
+    /// Registers the row renderers selectable by `delegate.templateId`. The
+    /// list owns the copy until replaced or deinitialized.
+    pub fn setDomRenderers(self: *ListView, renderers: []const list.DomRenderer) !void {
+        if (self.dom_renderers) |old| self.allocator.free(old);
+        self.dom_renderers = null;
+        self.dom_renderer = null;
+        if (renderers.len == 0) return;
+        const copy = try self.allocator.dupe(list.DomRenderer, renderers);
+        self.dom_renderers = copy;
+    }
+
+    /// Root of the retained row host, if the list has rendered DOM rows.
+    /// Views may temporarily detach this subtree (for an empty-state overlay);
+    /// the next renderDom reattaches it to the same parent.
+    pub fn domRoot(self: *const ListView) ?*ui.Node {
+        const host = if (self.dom_host) |*mounted| mounted else return null;
+        return host.root;
+    }
+
+    /// Port of `ListView.getItemIndexFromEventTarget`. The ancestor walk is
+    /// bounded by the list's rows container and the scrollable element, not by
+    /// whichever node happened to receive the listener. This keeps a nested
+    /// list from resolving its parent row, or an indexed ancestor outside the
+    /// rows from resolving a list item.
+    pub fn getItemIndexFromEventTarget(self: *const ListView, event: *const ui.MouseEvent) ?usize {
+        const host = if (self.dom_host) |*mounted| mounted else return null;
+        const scrollable = host.scroll_view.root;
+        const rows_container = host.scroll_view.content;
+        var current = event.target;
+        while (current) |node| : (current = node.parent) {
+            if (node == rows_container) break;
+            if (!node.isElement() or !scrollable.contains(node)) break;
+            const value = node.getAttribute("data-index") orelse continue;
+            return std.fmt.parseUnsigned(usize, value, 10) catch continue;
+        }
+        return null;
     }
 
     /// Faithful DOM list path: the list owns a `ui.ScrollView` through the
     /// shared row host, which materializes only the visible window and reuses
     /// a row's template/node while its index and element stay visible.
     pub fn renderDom(self: *ListView, doc: *ui.Document, parent: *ui.Node, rect: ui.Rect, background: ?ui.Color) !void {
-        const renderer = self.dom_renderer orelse return;
+        if (self.dom_renderer == null and self.dom_renderers == null) return;
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         self.setViewportHeight(@floatFromInt(height));
+        // `rect` is in viewport coordinates for input and virtualization, while
+        // the row host's root is positioned inside `parent`. Resolve the
+        // parent's origin so views mounted below nested panes keep the same
+        // mouse coordinates as their painted rows.
+        var mount_x = x;
+        var mount_y = y;
+        if (doc.defaultView()) |window| {
+            try window.ensureLayout();
+            const origin = parent.boundingRect();
+            mount_x = x -| origin.x.snap();
+            mount_y = y -| origin.y.snap();
+        }
 
         if (self.dom_host) |*mounted| {
             if (mounted.doc != doc or mounted.parent != parent) {
@@ -278,9 +333,10 @@ pub const ListView = struct {
         }
         if (self.dom_host == null) {
             _ = try doc.registerSheet(list_css.sheet);
-            self.dom_host = try ui.RowHost.init(self.allocator, doc, parent, renderer, .{
-                .left = @floatFromInt(x),
-                .top = @floatFromInt(y),
+            const initial_renderer = self.dom_renderer orelse self.dom_renderers.?[self.dom_renderers.?.len - 1];
+            self.dom_host = try ui.RowHost.init(self.allocator, doc, parent, initial_renderer, .{
+                .left = @floatFromInt(mount_x),
+                .top = @floatFromInt(mount_y),
                 .width = width,
                 .height = height,
                 .content_height = self.range_map.size(),
@@ -288,12 +344,21 @@ pub const ListView = struct {
                 .row_class = @backingInt(list_css.Class.monaco_list_row),
                 .background = background,
                 .track_color = null,
+                .handle_mouse_wheel = false,
             });
         }
         var host = &self.dom_host.?;
-        host.renderer = renderer;
-        host.options.left = @floatFromInt(x);
-        host.options.top = @floatFromInt(y);
+        if (host.root) |root| {
+            if (root.parent != parent) _ = try parent.appendChild(root);
+        }
+        if (self.dom_renderers) |renderers| {
+            try host.setRenderers(renderers);
+        } else if (self.dom_renderer) |renderer| {
+            var one = [1]list.DomRenderer{renderer};
+            try host.setRenderers(&one);
+        }
+        host.options.left = @floatFromInt(mount_x);
+        host.options.top = @floatFromInt(mount_y);
         host.options.width = width;
         host.options.height = height;
         host.options.background = background;
@@ -312,6 +377,7 @@ pub const ListView = struct {
                 .element = element,
                 .top = content_top,
                 .height = row_height,
+                .template_id = self.delegate.templateId(element),
             });
         }
 
@@ -320,50 +386,8 @@ pub const ListView = struct {
             .focused = self.focused,
             .hovered = self.hovered,
             .list_hovered = self.mouse_inside,
+            .render_indent_guides = self.render_indent_guides,
         });
         for (host.rows.items) |row| try setRowIndex(row.node, row.index);
-    }
-
-    pub fn render(self: *ListView, grid: *ui.CellGrid, rect: ui.Rect) void {
-        const x = rect.x.snap();
-        const y = rect.y.snap();
-        const width = rect.w.snap();
-        const height = rect.h.snap();
-        if (width == 0 or height == 0) return;
-
-        self.setViewportHeight(@floatFromInt(height));
-        const start: usize = @intCast(@max(0, self.range_map.indexAt(self.scroll_top)));
-        var index = start;
-        while (index < self.items.items.len) : (index += 1) {
-            const element = self.items.items[index];
-            const row_height = self.delegate.height(element);
-            const top = self.range_map.positionAt(@intCast(index)) - self.scroll_top;
-            const bottom = top + row_height;
-            if (bottom <= 0) continue;
-            if (top >= @as(f64, @floatFromInt(height))) break;
-
-            const visible_top: usize = @intFromFloat(@max(0, @ceil(top)));
-            const visible_bottom: usize = @intFromFloat(@min(
-                @as(f64, @floatFromInt(height)),
-                @floor(bottom),
-            ));
-            if (visible_bottom <= visible_top) continue;
-
-            const row = Row{
-                .grid = grid,
-                .x = x,
-                .y = y + visible_top,
-                .width = width,
-                .height = visible_bottom - visible_top,
-                .offset_y = @intFromFloat(@max(0, @as(f64, @floatFromInt(visible_top)) - top)),
-                .index = index,
-                .selected = self.selected != null and self.selected.? == index,
-                .focused_selection = self.focused and self.selected != null and self.selected.? == index,
-                .focused = self.focused,
-                .hovered = self.hovered != null and self.hovered.? == index,
-                .list_hovered = self.mouse_inside,
-            };
-            if (self.renderer) |renderer| renderer.renderRow(&row, element);
-        }
     }
 };

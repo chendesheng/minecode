@@ -1,5 +1,6 @@
 // Port of the core expand/collapse/selection cases of
-// `src/vs/base/test/browser/ui/tree/objectTree.test.ts`, adapted to CellGrid.
+// `src/vs/base/test/browser/ui/tree/objectTree.test.ts`, adapted to DOM rows
+// painted through a test-owned `ui.Window`.
 
 const std = @import("std");
 const testing = std.testing;
@@ -12,21 +13,71 @@ const Model = object_tree.ObjectTreeModel(i32);
 const Tree = abstract_tree.AbstractTree(i32);
 const Element = object_tree.ObjectTreeElement(i32);
 
-fn renderRow(_: *anyopaque, row: *const list.Row, node: *const Model.Node) void {
-    const element = node.element orelse return;
-    const glyph: u21 = @intCast('0' + @as(u8, @intCast(element)));
-    row.grid.putCodepoint(row.x, row.y, glyph, 1, .{});
+var renderer_context: u8 = 0;
+
+fn domTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
 }
+
+fn domElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const node: *const Model.Node = @ptrCast(@alignCast(element));
+    const value = node.element orelse return;
+    const glyph: u21 = @intCast('0' + @as(u8, @intCast(value)));
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(glyph, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
+}
+
+fn domRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&renderer_context),
+        .template_id = 1,
+        .render_template = domTemplate,
+        .render_element = domElement,
+    };
+}
+
+const WindowFixture = struct {
+    window: ui.Window,
+    root: *ui.Node,
+
+    fn init(self: *WindowFixture, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
+        self.window = try ui.Window.init(allocator, .{ .cols = cols, .rows = rows });
+        errdefer self.window.deinit();
+        const doc = self.window.document();
+        self.root = try doc.createElement(.div);
+        try self.root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(cols) },
+            .height = .{ .cells = @floatFromInt(rows) },
+        });
+        doc.setRoot(self.root);
+    }
+
+    fn deinit(self: *WindowFixture) void {
+        self.window.deinit();
+    }
+
+    fn paint(self: *WindowFixture, tree: *Tree, rect: ui.Rect) !void {
+        try tree.renderDom(self.window.document(), self.root, rect, null);
+        try self.window.paintFrame();
+    }
+};
 
 fn setup(allocator: std.mem.Allocator) !struct { model: *Model, tree: *Tree } {
     const model = try allocator.create(Model);
     model.* = try Model.init(allocator, "test", false);
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, model, .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, .{});
+    const tree = try Tree.init(allocator, model, .{});
+    tree.setDomRenderer(domRenderer());
     return .{ .model = model, .tree = tree };
 }
 
@@ -45,20 +96,18 @@ test "AbstractTree: renders the initial projection" {
         .{ .element = 1, .children = &nested },
     });
 
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, model, .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, .{});
-    defer tree.deinit();
+    const tree = try Tree.init(allocator, model, .{});
+    tree.setDomRenderer(domRenderer());
 
     try testing.expectEqual(@as(usize, 3), tree.count());
     try testing.expectEqual(@as(i32, 0), tree.selectedElement().?);
 
-    var grid = try ui.CellGrid.init(allocator, 10, 3);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 3);
+    defer fixture.deinit();
+    defer tree.deinit();
+    try fixture.paint(tree, ui.Rect.fromFloats(0, 0, 10, 3));
+    const grid = fixture.window.grid();
     try testing.expectEqual(@as(u32, '0'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(0, 2)]);
@@ -79,12 +128,7 @@ test "AbstractTree: collapse and expand keys" {
         .{ .element = 1, .children = &nested },
     });
 
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, model, .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, .{});
+    const tree = try Tree.init(allocator, model, .{});
     defer tree.deinit();
     tree.setFocus(true);
 
@@ -110,12 +154,7 @@ test "AbstractTree: enter activates the selected element" {
     }
 
     try model.setChildren(null, &.{.{ .element = 7 }});
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, model, .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, .{});
+    const tree = try Tree.init(allocator, model, .{});
     defer tree.deinit();
     tree.setFocus(true);
 
@@ -136,6 +175,9 @@ test "AbstractTree: enter activates the selected element" {
 
 test "AbstractTree: identity view state restores collapsed nodes, selected element and scroll position after replacement" {
     const a = testing.allocator;
+    var window_fixture: WindowFixture = undefined;
+    try window_fixture.init(a, 10, 2);
+    defer window_fixture.deinit();
     const fixture = try setup(a);
     defer {
         fixture.tree.deinit();
@@ -157,9 +199,7 @@ test "AbstractTree: identity view state restores collapsed nodes, selected eleme
     });
     _ = try fixture.model.setCollapsed(0, true, false);
     try fixture.tree.refresh();
-    var grid = try ui.CellGrid.init(a, 10, 2);
-    defer grid.deinit();
-    fixture.tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 2));
+    try window_fixture.paint(fixture.tree, ui.Rect.fromFloats(0, 0, 10, 2));
     fixture.tree.setSelectionNode(try fixture.model.getNode(3));
     fixture.tree.widget.view.setScrollTop(1);
     var state = try fixture.tree.getViewState(identity);

@@ -102,39 +102,37 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
 
     var view: TerminalTabbedView = .{};
     defer view.deinit(allocator);
-    var grid = try ui.CellGrid.init(allocator, 80, 20);
-    defer grid.deinit();
     const rect: ui.Rect = ui.Rect.fromFloats(3, 8, 70, 9);
     const title_end: usize = 10;
     const title_right: usize = 73;
 
     try view.render(parent, service, rect, title_end, title_right, null);
-    try ui_window.paintInto(&grid);
+    try ui_window.paintFrame();
     const layout = view.layoutForService(rect, service);
     const sash = layout.sash_x orelse return error.MissingSash;
     const tabs_row = ui.cell.snap(layout.tabs.y);
-    const first_row = try grid.rowText(allocator, tabs_row);
+    const first_row = try ui_window.grid().rowText(allocator, tabs_row);
     defer allocator.free(first_row);
     try std.testing.expect(std.mem.indexOf(u8, first_row, "shell") != null);
     // The tab strip/sash divider is the DOM `│` column.
-    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row)]);
-    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row + 1)]);
+    try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(sash, tabs_row)]);
+    try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(sash, tabs_row + 1)]);
 
     // The tree is retained across unchanged frames (same root node).
     const retained = view.body.element.?;
     try view.render(parent, service, rect, title_end, title_right, null);
-    try ui_window.paintInto(&grid);
+    try ui_window.paintFrame();
     try std.testing.expectEqual(retained, view.body.element.?);
 
     // Hover repaints the hovered, not-active tab row with the list hover
     // color; the active row keeps the active-selection background.
     view.tab_list.hovered = 0;
     try view.render(parent, service, rect, title_end, title_right, null);
-    try ui_window.paintInto(&grid);
+    try ui_window.paintFrame();
     const hover_bg = ui.cell.packColor(ui.Color{ .r = 41, .g = 45, .b = 46 });
     const active_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 55, .b = 60 });
-    try std.testing.expectEqual(hover_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row)]);
-    try std.testing.expectEqual(active_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row + 1)]);
+    try std.testing.expectEqual(hover_bg, ui_window.grid().bg[ui_window.grid().index(ui.cell.snap(layout.tabs.x), tabs_row)]);
+    try std.testing.expectEqual(active_bg, ui_window.grid().bg[ui_window.grid().index(ui.cell.snap(layout.tabs.x), tabs_row + 1)]);
     try std.testing.expectEqual(ui.Pointer.pointer, view.body.element.?.firstChild().?.firstChild().?.computedStyle().pointer);
     view.tab_list.hovered = null;
 
@@ -145,17 +143,17 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try service.group.joinInstances(&.{ first, second });
     view.tab_list.resize(6);
     try view.render(parent, service, rect, title_end, title_right, null);
-    try ui_window.paintInto(&grid);
+    try ui_window.paintFrame();
     const narrow = view.layoutForService(rect, service);
     const content = narrow.terminal;
     const first_pane = service.group.paneRect(content, service.group.groupRange(service.group.active).first);
     const divider = first_pane.right().snap();
-    const divider_text = grid.cluster[grid.index(divider, ui.cell.snap(content.y))];
+    const divider_text = ui_window.grid().cluster[ui_window.grid().index(divider, ui.cell.snap(content.y))];
     try std.testing.expectEqual(@as(u32, '│'), divider_text);
 
     // The right-side action strip is a DOM span set: picker/title, new
     // terminal, profiles, split and kill, with the hit boxes unchanged.
-    const title_row = try grid.rowText(allocator, rect.y.snap());
+    const title_row = try ui_window.grid().rowText(allocator, rect.y.snap());
     defer allocator.free(title_row);
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.terminal_icon) != null);
     try std.testing.expect(std.mem.indexOf(u8, title_row, "+") != null);
@@ -163,7 +161,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.kill_icon) != null);
     const end = title_right - 1;
     for ([_]usize{ end - 10, end - 7, end - 5, end - 2 }, [_]u32{ '+', try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), try std.unicode.utf8Decode(tabs_mod.split_icon), try std.unicode.utf8Decode(tabs_mod.kill_icon) }, 0..) |x, glyph, index| {
-        try std.testing.expectEqual(glyph, grid.cluster[grid.index(x, rect.y.snap())]);
+        try std.testing.expectEqual(glyph, ui_window.grid().cluster[ui_window.grid().index(x, rect.y.snap())]);
         const hit = view.hitTest(service, x, rect.y.snap());
         try std.testing.expect(switch (index) {
             0 => hit == .new_terminal,
@@ -192,8 +190,6 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
     _ = try part.openPaneComposite("terminal");
     var view: TerminalTabbedView = .{};
     defer view.deinit(allocator);
-    var grid = try ui.CellGrid.init(allocator, 70, 8);
-    defer grid.deinit();
 
     for ([_]usize{ 64, 35, 27, 64 }) |width| {
         const rect: ui.Rect = ui.Rect.fromFloats(2, 0, @floatFromInt(width), 8);
@@ -201,7 +197,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
         const left = panel.titleContentEnd(&part, rect);
         const right = panel.titleActionsStart(&part, rect);
         try view.render(part.pane.activeContainer().?, service, rect, left, right, null);
-        try window.paintInto(&grid);
+        try window.paintFrame();
         const expected = [_]struct { glyph: u32, hit: std.meta.Tag(@import("../../browser/terminalTabbedView.zig").Hit), width: usize }{
             .{ .glyph = '+', .hit = .new_terminal, .width = 3 },
             .{ .glyph = try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), .hit = .profiles, .width = 2 },
@@ -214,7 +210,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
             for (left..right) |col| {
                 if (std.meta.activeTag(view.hitTest(service, col, 0)) != action.hit) continue;
                 try std.testing.expect(panel.hitTest(&part, rect, col, 0) == null);
-                painted = painted or grid.cluster[col] == action.glyph;
+                painted = painted or window.grid().cluster[col] == action.glyph;
                 cells += 1;
             }
             try std.testing.expect(painted);

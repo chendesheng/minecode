@@ -463,8 +463,9 @@ fn singleLineText(allocator: Allocator, text: []const u8) ![]const u8 {
 
 test "StatusbarItem: builds a label, clips and renders progress" {
     const allocator = std.testing.allocator;
-    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 1 });
-    defer doc.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
 
     var item = StatusbarItem.init(.{
         .name = "Language",
@@ -472,7 +473,7 @@ test "StatusbarItem: builds a label, clips and renders progress" {
         .show_progress = .loading,
         .kind = .prominent,
     });
-    const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
+    const nodes = try item.build(doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
     try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
     // The label keeps the full entry text; the clipping line draws the marker.
     try std.testing.expectEqualStrings("a very long language name", nodes.text.textData());
@@ -486,15 +487,13 @@ test "StatusbarItem: builds a label, clips and renders progress" {
     try std.testing.expectEqual(@as(f64, 12), max_width);
 
     doc.setRoot(nodes.container);
-    var grid = try ui.CellGrid.init(allocator, 12, 1);
-    defer grid.deinit();
-    try ui.paint.paintDocument(&doc, &grid);
-    const row = try grid.rowText(allocator, 0);
+    try window.paintFrame();
+    const row = try window.grid().rowText(allocator, 0);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "\u{2026}") != null);
 
     item.update(.{ .name = "Language", .text = "zig" });
-    const short = try item.build(&doc, .{}, .{});
+    const short = try item.build(doc, .{}, .{});
     try std.testing.expectEqualStrings("zig", short.text.textData());
     try std.testing.expect(!item.hasCommand());
 }

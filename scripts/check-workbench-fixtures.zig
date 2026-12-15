@@ -107,7 +107,14 @@ const Fixture = struct {
 };
 
 pub fn addTests(b: *std.Build, step: *std.Build.Step, checker: *std.Build.Step.Compile) void {
-    const Scenario = enum { allowed_imports, missing_composition, forbidden_imports, dependency_cycles };
+    const Scenario = enum {
+        allowed_imports,
+        missing_composition,
+        forbidden_imports,
+        dependency_cycles,
+        allowed_window_snapshot,
+        forbidden_framebuffer,
+    };
     inline for (std.meta.tags(Scenario)) |scenario| {
         var fixture: Fixture = .{ .b = b };
         for (acyclic) |path| _ = fixture.file(path);
@@ -156,6 +163,44 @@ pub fn addTests(b: *std.Build, step: *std.Build.Step, checker: *std.Build.Step.C
                 fixture.addImport(.{ .from = languages, .to = bridge }, false);
                 fixture.addImport(.{ .from = bridge, .to = model }, false);
                 run.expectStdErrMatch("language providers and the concrete TextModel form a dependency cycle");
+                run.expectExitCode(1);
+            },
+            .allowed_window_snapshot => {
+                fixture.addImport(.{ .from = composition, .to = all }, false);
+                fixture.file("src/vs/base/test/browser/window_snapshot.zig").appendSlice(b.allocator,
+                    \\const ui = @import("ui");
+                    \\test "owning window snapshot" {
+                    \\    var window: ui.Window = undefined;
+                    \\    try window.paintFrame();
+                    \\    const snapshot = window.grid();
+                    \\    _ = snapshot;
+                    \\}
+                    \\
+                ) catch @panic("OOM");
+                run.expectExitCode(0);
+            },
+            .forbidden_framebuffer => {
+                fixture.addImport(.{ .from = composition, .to = all }, false);
+                fixture.file("src/vs/base/browser/ui/forbidden_framebuffer.zig").appendSlice(b.allocator,
+                    \\const ui = @import("ui");
+                    \\const FrameAlias = ui.Frame;
+                    \\const GridAlias = ui.CellGrid;
+                    \\pub fn render(window: *ui.Window, node: anytype) void {
+                    \\    const frame = window.frame();
+                    \\    _ = frame.next;
+                    \\    var grid: GridAlias = undefined;
+                    \\    window.paintInto(&grid);
+                    \\    window.paintElementInto(node, &grid);
+                    \\    window.paintFrame() catch {};
+                    \\    _ = FrameAlias;
+                    \\}
+                    \\
+                ) catch @panic("OOM");
+                run.expectStdErrMatch("framebuffer type CellGrid");
+                run.expectStdErrMatch("framebuffer type Frame");
+                run.expectStdErrMatch("mutable frame access");
+                run.expectStdErrMatch("explicit framebuffer paint target");
+                run.expectStdErrMatch("view calls paintFrame");
                 run.expectExitCode(1);
             },
         }

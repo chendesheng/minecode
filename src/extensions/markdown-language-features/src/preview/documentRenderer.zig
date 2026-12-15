@@ -9,6 +9,12 @@
 //! `height`, `line`, and code content bounds. Mixed image/text runs use the
 //! UI inline formatting context. The visible window paints each image over
 //! its inline cells so scrolling can clip even a multi-row image.
+//!
+//! The upstream HTML/CSP/resource-provider webview APIs
+//! (`WebviewResourceProvider.asWebviewUri`, security warnings and script
+//! nonces) are unavailable in the terminal; those browser-only pieces are
+//! isolated out and the shared document model/layout below is consumed by the
+//! DOM rows mounted in `previewTerminal.zig`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -932,7 +938,7 @@ test "markdownPreviewDocument: a viewport starting on a continuation keeps the c
     try testing.expectEqual(last, visible.nextSibling().?);
 }
 
-// Check blank cells too. CellGrid.rowText omits unpainted padding.
+// Check blank cells too. The presented grid's rowText omits unpainted padding.
 fn expectProjectedCells(window: *ui.Window, text: []const u8) !void {
     const grid = window.grid();
     var offset: usize = 0;

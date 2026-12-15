@@ -538,7 +538,7 @@ pub const StatusbarPart = struct {
 
     //#region Rendering
 
-    pub fn render(self: *StatusbarPart, grid: ?*ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
+    pub fn render(self: *StatusbarPart, rect: ui.Rect, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -564,8 +564,7 @@ pub const StatusbarPart = struct {
         const signature = hasher.final();
         if (self.render_signature == signature) {
             try self.renderInput(window);
-            if (grid) |target| try window.paintElementInto(self.element.?, target) else try window.ensureLayout();
-            if (self.tooltip) |tooltip| if (grid) |target| try window.paintElementInto(tooltip, target) else try window.ensureLayout();
+            try window.ensureLayout();
             return;
         }
 
@@ -658,9 +657,9 @@ pub const StatusbarPart = struct {
         }
 
         try self.renderInput(window);
-        if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
+        try window.ensureLayout();
         if (options.part_focused and self.input == null) self.focusLabel();
-        try self.paintTooltip(grid, window, parent.parent orelse parent);
+        try self.paintTooltip(window, parent.parent orelse parent);
         self.render_signature = signature;
     }
 
@@ -777,7 +776,7 @@ pub const StatusbarPart = struct {
         }
     }
 
-    fn paintTooltip(self: *StatusbarPart, grid: ?*ui.CellGrid, window: *ui.Window, parent: *ui.Node) !void {
+    fn paintTooltip(self: *StatusbarPart, window: *ui.Window, parent: *ui.Node) !void {
         const handle = self.hovered orelse return;
         const entry = self.model.findByHandle(handle) orelse return;
         const text = entry.item.tooltip() orelse return;
@@ -807,7 +806,7 @@ pub const StatusbarPart = struct {
         _ = try domText.append(doc, node, 1, 0, tooltip_width -| 2, text, .{ .color = foreground });
         _ = try parent.appendChild(node);
         self.tooltip = node.retain();
-        if (grid) |target| try window.paintElementInto(node, target) else try window.ensureLayout();
+        try window.ensureLayout();
     }
 
     fn nodeFor(self: *const StatusbarPart, handle: EntryHandle) ?NodeEntry {
@@ -1015,10 +1014,10 @@ test "StatusbarPart: flex layout, hit testing and focus" {
     const right = try part.addEntry(.{ .name = "right", .text = "R" }, "right", .right, .{ .number = 1 });
     _ = right;
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
-    defer grid.deinit();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
-    const row = try grid.rowText(std.testing.allocator, 0);
+    try part.render(ui.Rect.fromFloats(0, 0, 20, 1), .{});
+
+    try window.paintFrame();
+    const row = try window.grid().rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "L") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "R") != null);
@@ -1037,18 +1036,19 @@ test "StatusbarPart: hidden entries are omitted and overrides update text" {
     defer part.deinit();
     try part.base.create(doc.root.?);
     const accessor = try part.addEntry(.{ .name = "a", .text = "A" }, "a", .left, .{ .number = 1 });
-    var grid = try ui.CellGrid.init(std.testing.allocator, 12, 1);
-    defer grid.deinit();
 
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 12, 1), .{});
-    const text = try grid.rowText(std.testing.allocator, 0);
+    try part.render(ui.Rect.fromFloats(0, 0, 12, 1), .{});
+
+    try window.paintFrame();
+    const text = try window.grid().rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "A") != null);
 
     accessor.update(.{ .name = "a", .text = "B" });
     part.updateEntryVisibility("a", false);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 12, 1), .{});
-    const hidden = try grid.rowText(std.testing.allocator, 0);
+    try part.render(ui.Rect.fromFloats(0, 0, 12, 1), .{});
+    try window.paintFrame();
+    const hidden = try window.grid().rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(hidden);
     try std.testing.expect(std.mem.indexOf(u8, hidden, "B") == null);
 }
@@ -1068,9 +1068,9 @@ test "StatusbarPart: command entries request the pointer shape" {
         .{ .number = 1 },
     );
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
-    defer grid.deinit();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 20, 1), .{});
+
+    try window.paintFrame();
 
     const entry = part.nodes.items[0];
     const rect = entry.label_node.boundingRect();

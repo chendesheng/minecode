@@ -985,8 +985,6 @@ test "sidebarPart: activity bar position drives the composite bar" {
 
 test "sidebarPart: title label, actions and hit testing" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 30, 3);
-    defer grid.deinit();
 
     var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 3 });
     defer window.deinit();
@@ -1007,9 +1005,9 @@ test "sidebarPart: title label, actions and hit testing" {
 
     const rect = ui.Rect.fromFloats(0, 0, 30, 3);
     try renderTitle(&part, layout(&part, rect).title, null);
-    try window.paintInto(&grid);
+    try window.paintFrame();
 
-    const row = try grid.rowText(allocator, 0);
+    const row = try window.grid().rowText(allocator, 0);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "SEARCH") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "x") != null);
@@ -1019,30 +1017,28 @@ test "sidebarPart: title label, actions and hit testing" {
     // The actions are right-aligned with an inset at the frame edge.
     try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, 25, 0).?.action);
     try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, 28, 0).?.action);
-    const edge = grid.index(29, 0);
-    const background = grid.bg[edge];
+    const edge = window.grid().index(29, 0);
+    const background = window.grid().bg[edge];
     _ = try window.updateHoverAt(28, 0);
     try renderTitle(&part, title, null);
-    try window.paintInto(&grid);
+    try window.paintFrame();
     try std.testing.expect(hitTest(&part, 29, 0) == null);
-    try std.testing.expectEqual(background, grid.bg[edge]);
-    try std.testing.expect(grid.bg[grid.index(28, 0)] != background);
+    try std.testing.expectEqual(background, window.grid().bg[edge]);
+    try std.testing.expect(window.grid().bg[window.grid().index(28, 0)] != background);
     try std.testing.expect(hitTest(&part, 2, 0) == null);
     try std.testing.expect(hitTest(&part, 2, 1) == null);
     try std.testing.expectEqual(@as(usize, 1), title.floatH());
 
     const narrow: ui.Rect = ui.Rect.fromFloats(0, 0, 12, 3);
     try renderTitle(&part, layout(&part, narrow).title, null);
-    try window.paintInto(&grid);
-    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[4]);
+    try window.paintFrame();
+    try std.testing.expectEqual(@as(u32, '…'), window.grid().cluster[4]);
     for (5..8) |col| try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, col, 0).?.action);
     for (8..11) |col| try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, col, 0).?.action);
 }
 
 test "sidebarPart: composite bar header and footer layout" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 30, 3);
-    defer grid.deinit();
 
     var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 3 });
     defer window.deinit();
@@ -1065,25 +1061,25 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expect(chrome.footer == null);
 
     try renderCompositeBar(&part, chrome.header.?, null, &.{});
-    try window.paintInto(&grid);
+    try window.paintFrame();
     try renderTitle(&part, chrome.title, null);
-    try window.paintInto(&grid);
-    const bar_row = try grid.rowText(allocator, 0);
+    try window.paintFrame();
+    const bar_row = try window.grid().rowText(allocator, 0);
     defer allocator.free(bar_row);
     try std.testing.expectEqual(@as(u8, 'E'), bar_row[1]);
     try std.testing.expectEqual(@as(u8, 'F'), bar_row[4]);
-    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), grid.fg[1]);
-    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[4]);
-    try std.testing.expectEqual(grid.bg[1], grid.bg[4]);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[4] & ui.cell.Attr.underline);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), window.grid().fg[1]);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), window.grid().fg[4]);
+    try std.testing.expectEqual(window.grid().bg[1], window.grid().bg[4]);
+    try std.testing.expectEqual(@as(u16, 0), window.grid().attrs[4] & ui.cell.Attr.underline);
     try std.testing.expectEqualStrings("explorer", hitTest(&part, 1, 0).?.composite);
     try std.testing.expectEqualStrings("search", hitTest(&part, 4, 0).?.composite);
     try std.testing.expect(hitTest(&part, 1, 1) == null);
 
     // A container badge takes a cell inside the item, like the activity rail.
     try renderCompositeBar(&part, chrome.header.?, null, &.{.{ .id = "search", .text = "3" }});
-    try window.paintInto(&grid);
-    const badge_row = try grid.rowText(allocator, 0);
+    try window.paintFrame();
+    const badge_row = try window.grid().rowText(allocator, 0);
     defer allocator.free(badge_row);
     try std.testing.expect(std.mem.indexOf(u8, badge_row, "3") != null);
 
@@ -1098,10 +1094,10 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 1), bottom.content.h.snap());
     _ = try part.pane.openPaneComposite("explorer", true);
     try renderCompositeBar(&part, bottom.footer.?, null, &.{});
-    try window.paintInto(&grid);
-    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[grid.index(1, 2)]);
-    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), grid.fg[grid.index(4, 2)]);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 2)] & ui.cell.Attr.underline);
+    try window.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), window.grid().fg[window.grid().index(1, 2)]);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), window.grid().fg[window.grid().index(4, 2)]);
+    try std.testing.expectEqual(@as(u16, 0), window.grid().attrs[window.grid().index(1, 2)] & ui.cell.Attr.underline);
 }
 
 test "sidebarPart: switching views follows the visible bar order" {

@@ -311,7 +311,7 @@ pub const SuggestWidget = struct {
             .tree = tree,
             .list_node = try css.append(tree, .div, .monaco_list),
             .status_node = try css.append(root, .div, .suggest_status_bar),
-            .suggestions = list.ListWidget.init(self.allocator, .{ .context = self, .get_height = rowHeight, .get_template_id = templateId }, null),
+            .suggestions = list.ListWidget.init(self.allocator, .{ .context = self, .get_height = rowHeight, .get_template_id = templateId }),
         };
         errdefer beforeNodeRemoved(self);
         const suggestions = &self.element.?.suggestions;

@@ -63,12 +63,15 @@ pub const Renderer = struct {
     dispose_template: ?*const fn (context: *anyopaque, template: *anyopaque) void = null,
 };
 
-/// One visible row in content coordinates.
+/// One visible row in content coordinates. `template_id` follows the owning
+/// list delegate's `get_template_id`; rows whose template id changes are
+/// disposed and rebuilt with that template.
 pub const Placement = struct {
     index: usize,
     element: Element,
     top: f64,
     height: f64 = 1,
+    template_id: usize = 0,
 };
 
 /// Selection/focus/hover state shared by every row of one render.
@@ -86,8 +89,11 @@ pub const StickyRow = struct {
     element: Element,
     top: f64,
     height: f64 = 1,
+    template_id: usize = 0,
     focused: bool = false,
     hovered: bool = false,
+    list_hovered: bool = false,
+    render_indent_guides: bool = false,
     last: bool = false,
 };
 
@@ -104,6 +110,9 @@ pub const Options = struct {
     track_color: ?style.Color = scroll_view.default_track_color,
     thumb_color: style.Color = scroll_view.default_thumb_color,
     scrollbar: bool = true,
+    /// Lists whose owning widget routes wheel input turn this off to avoid a
+    /// second, unmirrored scroll offset inside the row host.
+    handle_mouse_wheel: bool = true,
 };
 
 const Row = struct {
@@ -111,6 +120,7 @@ const Row = struct {
     element: Element,
     node: *dom.Node,
     template: *anyopaque,
+    template_id: usize,
     top: f64,
     height: f64,
 };
@@ -119,7 +129,10 @@ pub const RowHost = struct {
     allocator: std.mem.Allocator,
     doc: *dom.Document,
     parent: *dom.Node,
-    renderer: Renderer,
+    /// One template per registered renderer. Lookup follows the owning list
+    /// delegate's template id; duplicate ids keep the last registration, like
+    /// the upstream renderer map.
+    renderers: std.array_list.Managed(Renderer),
     scroll_view: scroll_view.ScrollView = undefined,
     root: ?*dom.Node = null,
     sticky_root: ?*dom.Node = null,
@@ -131,6 +144,11 @@ pub const RowHost = struct {
     build_top: f64 = 0,
     build_content_height: f64 = 0,
     build_bar: bool = false,
+    build_background: ?style.Color = null,
+    build_track_color: ?style.Color = null,
+    build_thumb_color: style.Color = scroll_view.default_thumb_color,
+    build_scrollbar: bool = true,
+    build_handle_mouse_wheel: bool = true,
     content_height: f64 = 0,
     options: Options,
 
@@ -148,7 +166,7 @@ pub const RowHost = struct {
             .allocator = allocator,
             .doc = doc,
             .parent = parent,
-            .renderer = renderer,
+            .renderers = std.array_list.Managed(Renderer).init(allocator),
             .rows = std.array_list.Managed(Row).init(allocator),
             .sticky_rows = std.array_list.Managed(Row).init(allocator),
             .content_height = options.content_height,
@@ -156,17 +174,35 @@ pub const RowHost = struct {
         };
         errdefer {
             host.destroy();
+            host.renderers.deinit();
             host.rows.deinit();
             host.sticky_rows.deinit();
         }
+        try host.renderers.append(renderer);
         try host.rebuild();
         return host;
+    }
+
+    /// Replaces the renderer table. Existing rows keep their template and
+    /// node until the next `render` compares its placement template id.
+    pub fn setRenderers(self: *RowHost, renderers: []const Renderer) !void {
+        self.renderers.clearRetainingCapacity();
+        try self.renderers.appendSlice(renderers);
+    }
+
+    fn rendererFor(self: *const RowHost, template_id: usize) ?Renderer {
+        var found: ?Renderer = null;
+        for (self.renderers.items) |renderer| {
+            if (renderer.template_id == template_id) found = renderer;
+        }
+        return found;
     }
 
     /// Disposes row templates and frees the host's row state. Document nodes
     /// are not touched: the caller may be rebuilding from `Document.clear`.
     pub fn deinit(self: *RowHost) void {
         self.disposeTemplates();
+        self.renderers.deinit();
         self.rows.deinit();
         self.sticky_rows.deinit();
     }
@@ -181,10 +217,11 @@ pub const RowHost = struct {
     }
 
     fn disposeRow(self: *RowHost, row: *const Row) void {
-        if (self.renderer.dispose_element) |dispose|
-            dispose(self.renderer.context, row.element, row.index, row.template);
-        if (self.renderer.dispose_template) |dispose|
-            dispose(self.renderer.context, row.template);
+        const renderer = self.rendererFor(row.template_id) orelse return;
+        if (renderer.dispose_element) |dispose|
+            dispose(renderer.context, row.element, row.index, row.template);
+        if (renderer.dispose_template) |dispose|
+            dispose(renderer.context, row.template);
     }
 
     fn disposeTemplates(self: *RowHost) void {
@@ -221,6 +258,7 @@ pub const RowHost = struct {
             .background = options.background,
             .track_color = options.track_color,
             .thumb_color = options.thumb_color,
+            .handle_mouse_wheel = options.handle_mouse_wheel,
         });
         self.build_width = options.width;
         self.build_height = options.height;
@@ -228,6 +266,11 @@ pub const RowHost = struct {
         self.build_top = options.top;
         self.build_content_height = self.content_height;
         self.build_bar = self.scroll_view.hasVerticalScrollbar();
+        self.build_background = options.background;
+        self.build_track_color = options.track_color;
+        self.build_thumb_color = options.thumb_color;
+        self.build_scrollbar = options.scrollbar;
+        self.build_handle_mouse_wheel = options.handle_mouse_wheel;
     }
 
     fn ensureGeometry(self: *RowHost) !void {
@@ -238,6 +281,11 @@ pub const RowHost = struct {
             options.height != self.build_height or
             options.left != self.build_left or
             options.top != self.build_top or
+            !std.meta.eql(options.background, self.build_background) or
+            !std.meta.eql(options.track_color, self.build_track_color) or
+            !std.meta.eql(options.thumb_color, self.build_thumb_color) or
+            options.scrollbar != self.build_scrollbar or
+            options.handle_mouse_wheel != self.build_handle_mouse_wheel or
             bar != self.build_bar)
         {
             try self.rebuild();
@@ -283,13 +331,14 @@ pub const RowHost = struct {
         _ = self.scroll_view.scrollTo(scroll);
         const content_width = self.scroll_view.viewportWidth();
 
-        // Drop row nodes that left the window or whose element changed; rows
-        // that stay visible keep their template and node.
+        // Drop row nodes that left the window, whose element changed, or
+        // whose delegate template id changed; rows that stay visible keep
+        // their template and node.
         var pool_index: usize = 0;
         while (pool_index < self.rows.items.len) {
             const row = self.rows.items[pool_index];
             const placement = placementFor(placements, row.index);
-            if (placement == null or placement.?.element != row.element) {
+            if (placement == null or placement.?.element != row.element or placement.?.template_id != row.template_id) {
                 self.disposeRow(&row);
                 row.node.remove();
                 _ = self.rows.swapRemove(pool_index);
@@ -299,9 +348,10 @@ pub const RowHost = struct {
         }
 
         for (placements) |placement| {
+            const renderer = self.rendererFor(placement.template_id) orelse return error.NoRendererForTemplate;
             var existing: ?*Row = null;
             for (self.rows.items) |*row| {
-                if (row.index == placement.index and row.element == placement.element) {
+                if (row.index == placement.index and row.element == placement.element and row.template_id == placement.template_id) {
                     existing = row;
                     break;
                 }
@@ -318,19 +368,20 @@ pub const RowHost = struct {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
-                template = try self.renderer.render_template(self.renderer.context, row_node);
+                template = try renderer.render_template(renderer.context, row_node);
                 try self.rows.append(.{
                     .index = placement.index,
                     .element = placement.element,
                     .node = row_node,
                     .template = template,
+                    .template_id = placement.template_id,
                     .top = placement.top,
                     .height = placement.height,
                 });
                 _ = try self.scroll_view.contentNode().appendChild(row_node);
             }
-            try self.renderer.render_element(
-                self.renderer.context,
+            try renderer.render_element(
+                renderer.context,
                 placement.element,
                 placement.index,
                 template,
@@ -386,7 +437,7 @@ pub const RowHost = struct {
                 _ = self.sticky_rows.swapRemove(i);
                 continue;
             };
-            if (wanted.element != row.element) {
+            if (wanted.element != row.element or wanted.template_id != row.template_id) {
                 self.disposeRow(&row);
                 row.node.remove();
                 _ = self.sticky_rows.swapRemove(i);
@@ -395,9 +446,10 @@ pub const RowHost = struct {
             i += 1;
         }
         for (sticky, 0..) |wanted, sticky_index| {
+            const renderer = self.rendererFor(wanted.template_id) orelse return error.NoRendererForTemplate;
             var existing: ?*Row = null;
             for (self.sticky_rows.items) |*row| {
-                if (row.index == wanted.index and row.element == wanted.element) {
+                if (row.index == wanted.index and row.element == wanted.element and row.template_id == wanted.template_id) {
                     existing = row;
                     break;
                 }
@@ -414,25 +466,28 @@ pub const RowHost = struct {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(wanted.top, wanted.height, self.scroll_view.viewportWidth()));
-                template = try self.renderer.render_template(self.renderer.context, row_node);
+                template = try renderer.render_template(renderer.context, row_node);
                 try self.sticky_rows.append(.{
                     .index = wanted.index,
                     .element = wanted.element,
                     .node = row_node,
                     .template = template,
+                    .template_id = wanted.template_id,
                     .top = wanted.top,
                     .height = wanted.height,
                 });
                 _ = try self.sticky_root.?.appendChild(row_node);
             }
-            try self.renderer.render_element(
-                self.renderer.context,
+            try renderer.render_element(
+                renderer.context,
                 wanted.element,
                 wanted.index,
                 template,
                 .{
-                    .focused = wanted.focused,
+                    .focused = false,
                     .hovered = wanted.hovered,
+                    .list_hovered = wanted.list_hovered,
+                    .render_indent_guides = wanted.render_indent_guides,
                     .sticky = true,
                     .sticky_focused = wanted.focused,
                     .sticky_hovered = wanted.hovered,
@@ -440,6 +495,14 @@ pub const RowHost = struct {
                     .sticky_index = sticky_index,
                 },
             );
+            var index_buffer: [32]u8 = undefined;
+            const index_text = std.fmt.bufPrint(&index_buffer, "{d}", .{wanted.index}) catch unreachable;
+            if (!std.mem.eql(u8, row_node.getAttribute("data-index") orelse "", index_text))
+                try row_node.setAttribute("data-index", index_text);
+            var sticky_buffer: [32]u8 = undefined;
+            const sticky_text = std.fmt.bufPrint(&sticky_buffer, "{d}", .{sticky_index}) catch unreachable;
+            if (!std.mem.eql(u8, row_node.getAttribute("data-sticky-index") orelse "", sticky_text))
+                try row_node.setAttribute("data-sticky-index", sticky_text);
         }
     }
 };

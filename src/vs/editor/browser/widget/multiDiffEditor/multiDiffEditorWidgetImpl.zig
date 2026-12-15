@@ -1046,7 +1046,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
         if (!binding.rendered_viewport.contains(absolute) or binding.headerRange().contains(absolute)) return null;
         return .{ .row = absolute - binding.rendered_viewport.start, .col = cell.col + self.config.variant.horizontalInsets.left };
     }
-    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
+    pub fn paint(self: *Self, x: usize, y: usize, width: usize, height: usize) !void {
         self.origin_x = x;
         self.origin_y = y;
         if (width == 0 or height == 0) return;
@@ -1054,30 +1054,27 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const bg = if (self.config.theme) |theme| editor_theme.resolveColor(theme, "multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
         const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         _ = try self.body.layout(x, y, width, height, null);
-        {
-            const root = try self.background.update(x, y, width, height, bg);
-            const doc = root.ownerDocument();
-            if (self.manager.items.len == 0) {
-                const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
-                const node = try doc.createElement(.div);
-                try node.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = @floatFromInt((width -| message.len) / 2) },
-                    .top = .{ .cells = @floatFromInt(height / 2) },
-                    .width = .{ .cells = @floatFromInt(message.len) },
-                    .height = .{ .cells = 1 },
-                    .white_space = .pre,
-                    .color = fg,
-                });
-                _ = try node.appendChild(try doc.createText(message));
-                _ = try root.appendChild(node);
-            } else {
-                try self.paintScrollbarDom(root, self.scroll_view.width, height);
-            }
-            try self.background.paint(if (frame) |target| &target.next else null);
+        const root = try self.background.update(x, y, width, height, bg);
+        const doc = root.ownerDocument();
+        if (self.manager.items.len == 0) {
+            const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
+            const node = try doc.createElement(.div);
+            try node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt((width -| message.len) / 2) },
+                .top = .{ .cells = @floatFromInt(height / 2) },
+                .width = .{ .cells = @floatFromInt(message.len) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .color = fg,
+            });
+            _ = try node.appendChild(try doc.createText(message));
+            _ = try root.appendChild(node);
+        } else {
+            try self.paintScrollbarDom(root, self.scroll_view.width, height);
         }
         if (self.manager.items.len == 0) return;
-        for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(frame, x, y);
+        for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(x, y);
     }
 
     fn paintScrollbarDom(self: *Self, root: *ui.Node, x: usize, height: usize) !void {

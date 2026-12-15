@@ -492,8 +492,7 @@ pub const SettingsEditor2 = struct {
 
     // ---- paint ---------------------------------------------------------
 
-    pub fn paint(self: *SettingsEditor2, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-        _ = frame;
+    pub fn paint(self: *SettingsEditor2, x: usize, y: usize, w: usize, h: usize) !void {
         const body = self.body orelse return;
         const doc = body.ownerDocument();
         if (w == 0 or h == 0) return;

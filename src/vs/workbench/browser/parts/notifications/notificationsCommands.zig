@@ -261,7 +261,7 @@ pub const NotificationsController = struct {
         self.requestFrame();
         return true;
     }
-    pub fn render(self: *NotificationsController, parent: *ui.Node, grid: ?*ui.CellGrid, theme: ?*const ThemeColors) !void {
+    pub fn render(self: *NotificationsController, parent: *ui.Node, theme: ?*const ThemeColors) !void {
         self.list.clear();
         const width = @min(parent.ownerDocument().cols -| 2, 56);
         const max_height = parent.ownerDocument().rows -| 2;
@@ -304,7 +304,7 @@ pub const NotificationsController = struct {
                 row = if (self.position == .top_right) row + height else y;
             }
         }
-        try self.list.endFrame(grid);
+        try self.list.endFrame();
     }
     fn rectangle(x: usize, y: usize, width: usize, height: usize) ui.Rect {
         return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));

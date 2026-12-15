@@ -3,6 +3,7 @@
 //! the lifetime of the transfer, following WebKit's source/target event flow.
 const std = @import("std");
 const cell = @import("../render/cell.zig");
+const dom = @import("../dom/dom.zig");
 const input = @import("../dom/event.zig");
 
 pub const DragImage = struct { image: *const cell.CellGrid, x: usize, y: usize };
@@ -21,8 +22,18 @@ pub fn DragSession(comptime Source: type, comptime Target: type, comptime Payloa
             offset_x: isize = 0,
             offset_y: isize = 0,
 
-            /// The session takes ownership of the image.
-            pub fn setDragImage(self: *DataTransfer, image: cell.CellGrid, x: isize, y: isize) void {
+            /// Captures `element` while it is mounted and replaces any previous
+            /// image. The session takes ownership of the snapshot.
+            pub fn setDragImage(self: *DataTransfer, element: *dom.Node, x: isize, y: isize) void {
+                const window = element.ownerDocument().defaultView() orelse return;
+                const image = window.captureElement(element) catch return;
+                self.setDragImageFromGrid(image, x, y);
+            }
+
+            /// Replaces the drag image with an already-owned cell snapshot.
+            /// Production views hand `setDragImage` a mounted element; this
+            /// UI-level entry serves direct UI tests and benchmarks.
+            pub fn setDragImageFromGrid(self: *DataTransfer, image: cell.CellGrid, x: isize, y: isize) void {
                 if (self.image) |*old| old.deinit();
                 self.image = image;
                 self.offset_x = x;

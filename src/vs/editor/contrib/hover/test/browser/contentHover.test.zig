@@ -283,8 +283,9 @@ test "content hover copy control: paint only on part hover or focus" {
     const a = std.testing.allocator;
     const Copy = @import("../../browser/hoverCopyButton.zig").HoverCopyButton;
     const css = @import("../../browser/hover_css.zig");
-    var doc = try ui.Document.init(a, .{ .cols = 16, .rows = 3 });
-    defer doc.deinit();
+    var window = try ui.Window.init(a, .{ .cols = 16, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
     _ = try doc.registerSheet(css.sheet);
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .width = .{ .cells = 16 }, .height = .{ .cells = 3 } });
@@ -293,27 +294,25 @@ test "content hover copy control: paint only on part hover or focus" {
     try part.setStyle(.{ .position = .relative, .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
     _ = try root.appendChild(part);
     _ = try part.appendChild(try doc.createText("type"));
-    try Copy.build(&doc, part, 8, false, null, "");
+    try Copy.build(doc, part, 8, false, null, "");
     const button = part.lastChild().?;
     try std.testing.expectEqual(ui.Pointer.pointer, button.computedStyle().pointer);
-    var grid = try ui.CellGrid.init(a, 16, 3);
-    defer grid.deinit();
-    try ui.paint.paintDocument(&doc, &grid);
-    const hidden = try grid.rowText(a, 0);
+    try window.paintFrame();
+    const hidden = try window.grid().rowText(a, 0);
     defer a.free(hidden);
     try std.testing.expect(std.mem.indexOf(u8, hidden, "⧉") == null);
 
     _ = doc.setHoverTarget(part);
-    try ui.paint.paintDocument(&doc, &grid);
-    const hovered = try grid.rowText(a, 0);
+    try window.paintFrame();
+    const hovered = try window.grid().rowText(a, 0);
     defer a.free(hovered);
     try std.testing.expect(std.mem.indexOf(u8, hovered, "⧉") != null);
 
     _ = doc.setHoverTarget(null);
     button.remove();
-    try Copy.build(&doc, part, 8, true, null, "");
-    try ui.paint.paintDocument(&doc, &grid);
-    const focused = try grid.rowText(a, 0);
+    try Copy.build(doc, part, 8, true, null, "");
+    try window.paintFrame();
+    const focused = try window.grid().rowText(a, 0);
     defer a.free(focused);
     try std.testing.expect(std.mem.indexOf(u8, focused, "⧉") != null);
 }

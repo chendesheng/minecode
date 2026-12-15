@@ -127,26 +127,25 @@ test "Notifications: DOM list wraps message text, actions and header" {
     window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
-    var grid = try ui.CellGrid.init(a, 32, 10);
-    defer grid.deinit();
 
     const width: usize = 30;
     try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, @floatFromInt(width), 1), null);
     const height = List.rowHeight(item, width, 2);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, @floatFromInt(width), @floatFromInt(height)), null, false);
-    try list.endFrame(&grid);
+    try list.endFrame();
+    try window.paintFrame();
 
-    const header = try grid.rowText(a, 0);
+    const header = try window.grid().rowText(a, 0);
     defer a.free(header);
     try t.expect(std.mem.indexOf(u8, header, "Notifications") != null);
 
-    const first_message_row = try grid.rowText(a, 1);
+    const first_message_row = try window.grid().rowText(a, 1);
     defer a.free(first_message_row);
     // A word which fits by itself moves intact to the following row.
     try t.expectEqual(@as(usize, 4), List.textRows(item, width));
     try t.expectEqualStrings("i  a very long", std.mem.trim(u8, first_message_row[0 .. first_message_row.len - 2], " "));
-    const second_message_row = try grid.rowText(a, 2);
+    const second_message_row = try window.grid().rowText(a, 2);
     defer a.free(second_message_row);
     try t.expectEqualStrings("notification message", std.mem.trim(u8, second_message_row, " "));
 
@@ -158,13 +157,13 @@ test "Notifications: DOM list wraps message text, actions and header" {
 
     // The action button sits on the row after the wrapped message.
     const button_row = 1 + @min(List.textRows(item, width), height);
-    const button_text = try grid.rowText(a, button_row);
+    const button_text = try window.grid().rowText(a, button_row);
     defer a.free(button_text);
     try t.expect(std.mem.indexOf(u8, button_text, "Complete") != null);
 
     // The row background and the action hit box match the model.
     const row_bg = ui.cell.packColor(ui.Color{ .r = 37, .g = 37, .b = 38 });
-    try t.expectEqual(row_bg, grid.bg[grid.index(2, 1)]);
+    try t.expectEqual(row_bg, window.grid().bg[window.grid().index(2, 1)]);
     var primary_hit: ?List.Hit = null;
     for (list.hits.items) |hit| {
         switch (hit.action) {
@@ -184,7 +183,7 @@ test "Notifications: DOM list wraps message text, actions and header" {
     try t.expect(std.mem.indexOf(u8, content, "Notifications") != null);
     try t.expect(std.mem.indexOf(u8, content, "must wrap across rows") != null);
     try t.expect(std.mem.indexOf(u8, content, "Complete") != null);
-    const below = try grid.rowText(a, 9);
+    const below = try window.grid().rowText(a, 9);
     defer a.free(below);
     try t.expectEqualStrings("", std.mem.trim(u8, below, " "));
 }
@@ -213,13 +212,12 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
-    var grid = try ui.CellGrid.init(a, 26, 10);
-    defer grid.deinit();
     const width: usize = 24;
     const height = List.rowHeight(item, width, 2);
     try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(height)), null, false);
-    try list.endFrame(&grid);
+    try list.endFrame();
+    try window.paintFrame();
 
     // Link fragments are clickable on both rows, but the preceding text
     // and whitespace on the remainder of a line are not link targets.
@@ -228,7 +226,7 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     try t.expectEqual(@as(usize, 1), list.hitAt(5, 2).?.action.link);
     try t.expectEqual(List.Action.row, list.hitAt(19, 1).?.action);
     try t.expect(List.textRows(item, width) >= 3);
-    const text = try grid.rowText(a, 1);
+    const text = try window.grid().rowText(a, 1);
     defer a.free(text);
     try t.expect(std.mem.indexOf(u8, text, "Go alpha beta") != null);
 
@@ -242,7 +240,8 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     list.clear();
     try list.beginFrame(parent, 1, 0, 20, 10);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, 20, @floatFromInt(List.rowHeight(item, 20, 2))), null, true);
-    try list.endFrame(&grid);
+    try list.endFrame();
+    try window.paintFrame();
     try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
 }
 
@@ -286,13 +285,12 @@ test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
     window.document().setRoot(parent);
     var list = List.init(a);
     defer list.deinit();
-    var grid = try ui.CellGrid.init(a, 58, 10);
-    defer grid.deinit();
     const width = 56;
     try list.beginFrame(parent, 1, 0, width, 10);
     try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, width, 1), &palette);
     try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(List.rowHeight(item, width, 2))), &palette, false);
-    try list.endFrame(&grid);
+    try list.endFrame();
+    try window.paintFrame();
 
     try t.expectEqual(@as(usize, 3), List.textRows(item, width));
     for ([_][]const u8{
@@ -301,7 +299,7 @@ test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
         "like to open the repository?",
         "Source: Git",
     }, 1..) |expected, y| {
-        const row = try grid.rowText(a, y);
+        const row = try window.grid().rowText(a, y);
         defer a.free(row);
         try t.expect(std.mem.indexOf(u8, row, expected) != null);
     }
@@ -311,8 +309,8 @@ test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
     try t.expectEqual(List.Action.filter, list.hitAt(53, 0).?.action);
     try t.expectEqual(List.Action.clear_all, list.hitAt(51, 0).?.action);
     try t.expectEqual(List.Action.close, list.hitAt(55, 1).?.action);
-    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(56, 0)]);
-    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(56, 1)]);
-    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(3, 1)]);
-    try t.expectEqual(@as(u32, ' '), grid.cluster[grid.index(4, 1)]);
+    try t.expectEqual(@as(u32, ' '), window.grid().cluster[window.grid().index(56, 0)]);
+    try t.expectEqual(@as(u32, ' '), window.grid().cluster[window.grid().index(56, 1)]);
+    try t.expectEqual(@as(u32, ' '), window.grid().cluster[window.grid().index(3, 1)]);
+    try t.expectEqual(@as(u32, ' '), window.grid().cluster[window.grid().index(4, 1)]);
 }

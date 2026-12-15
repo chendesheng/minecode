@@ -4815,11 +4815,7 @@ pub const TerminalWorkbench = struct {
     ) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.changes orelse return;
-        try view.render(null, rect, focused, .{
-            .show_header = false,
-            .cell_borders = self.part.cell_borders,
-            .border_capabilities = self.part.cell_border_capabilities,
-        });
+        try view.render(rect, focused, .{ .show_header = false });
     }
 
     fn scmChangesTitleActions(context: *anyopaque) []const views_mod.TitleAction {
@@ -4840,7 +4836,7 @@ pub const TerminalWorkbench = struct {
     ) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.history orelse return;
-        try view.renderWithBorderCapabilities(null, rect, focused, if (self.part.cell_borders) self.part.cell_border_capabilities else .{});
+        try view.render(rect, focused);
     }
 
     fn scmHistoryTitleActions(context: *anyopaque) []const views_mod.TitleAction {
@@ -6505,7 +6501,7 @@ fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
 fn explorerPaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const sidebar = self.sidebar orelse return;
-    try sidebar.render(null, rect, focused, .{
+    try sidebar.render(rect, focused, .{
         .show_header = false,
         .cell_borders = self.part.cell_borders,
     });
@@ -6533,7 +6529,7 @@ fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
 
 fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| try view.render(null, rect, focused);
+    if (self.outline_view) |view| try view.render(rect, focused);
 }
 
 fn outlinePaneTitleActions(context: *anyopaque) []const views_mod.TitleAction {

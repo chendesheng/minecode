@@ -3914,10 +3914,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const content = wb.testing_contribution.results_view.content;
             try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.panel.testResults.view"));
             const history = &content.history;
-            const failure = for (0..history.tree.count()) |index| {
-                const item = history.renderedItem(index) orelse continue;
-                if (item.kind == .test_case and std.mem.eql(u8, item.test_id, failure_id)) break item;
-            } else return error.MissingTestResult;
+            // A failed result row is compressed with its single message, so
+            // find the logical test case across the whole rendered chain.
+            const failure = find: {
+                for (0..history.tree.count()) |index| {
+                    for (history.renderedElements(index)) |item| {
+                        if (item.kind == .test_case and std.mem.eql(u8, item.test_id, failure_id)) break :find item;
+                    }
+                }
+                return error.MissingTestResult;
+            };
             history.select(failure);
             var enter = ui.KeyEvent{ .key = .enter };
             try std.testing.expect(try content.handleKey(&enter));
@@ -10344,23 +10350,30 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("workbench.panel.testResults", wb.geometry().activePanelId());
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture test output") != null);
             const history = &content.history;
-            const failing = for (0..history.tree.count()) |index| {
-                const item = history.renderedItem(index) orelse continue;
-                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00fail")) break item;
-            } else return error.MissingTestResult;
-            const passing = for (0..history.tree.count()) |index| {
-                const item = history.renderedItem(index) orelse continue;
-                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00pass")) break item;
-            } else return error.MissingTestResult;
+            const failing = find_failing: {
+                for (0..history.tree.count()) |index| {
+                    for (history.renderedElements(index)) |item| {
+                        if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00fail")) break :find_failing item;
+                    }
+                }
+                return error.MissingTestResult;
+            };
+            const passing = find_passing: {
+                for (0..history.tree.count()) |index| {
+                    for (history.renderedElements(index)) |item| {
+                        if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00pass")) break :find_passing item;
+                    }
+                }
+                return error.MissingTestResult;
+            };
             var enter = ui.KeyEvent{ .key = .enter };
             history.select(failing);
             try std.testing.expect(try content.handleKey(&enter));
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
-            var grid = try ui.CellGrid.init(a, 90, 12);
-            defer grid.deinit();
             try content.body.mount(window.ui_window.document().root.?);
-            try content.render(&grid, ui.Rect.fromFloats(0, 0, 90, 12));
-            const row = try grid.rowText(a, 1);
+            try content.render(ui.Rect.fromFloats(0, 0, 90, 12));
+            try window.ui_window.paintFrame();
+            const row = try window.ui_window.grid().rowText(a, 1);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "fixture assertion failed") != null);
             history.select(passing);
@@ -10720,12 +10733,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(try pane.handle_key(pane.context, &expand));
             try Wait.children(ext, tree, 3);
             try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
-            var grid = try ui.CellGrid.init(a, 28, 8);
-            defer grid.deinit();
             try pane.mount.?(pane.context, window.ui_window.document().root.?);
             try pane.render_body(pane.context, ui.Rect.fromFloats(0, 0, 28, 8), true);
-            try tree.body.paint(&grid);
-            const row = try grid.rowText(a, 2);
+            try window.ui_window.paintFrame();
+            const row = try window.ui_window.grid().rowText(a, 2);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);
             var down = ui.KeyEvent{ .key = .down };
@@ -10811,11 +10822,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expectEqualStrings("Panel row", tree.tree.renderedItem(0).?.data.label);
             const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
-            var grid = try ui.CellGrid.init(a, 32, 8);
-            defer grid.deinit();
             try container.create(window.ui_window.document().root.?);
-            try container.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, null);
-            const row = try grid.rowText(a, 0);
+            try container.render(ui.Rect.fromFloats(0, 0, 32, 8), true, null);
+            try window.ui_window.paintFrame();
+            const row = try window.ui_window.grid().rowText(a, 0);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Panel row") != null);
             try std.testing.expect(try wb.openPanelContainer(@import("../../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID));

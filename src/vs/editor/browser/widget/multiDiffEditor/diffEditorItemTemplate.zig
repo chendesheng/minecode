@@ -622,7 +622,7 @@ pub const DiffEditorItemTemplate = struct {
             const start = @min(self.rendered_range.start + self.template.config.variant.headerHeight, self.rendered_range.endExclusive);
             return .init(start, @max(start, self.rendered_range.endExclusive -| self.template.config.variant.contentBottomPadding));
         }
-        pub fn paint(self: *Binding, frame: ?*ui.Frame, x: usize, y: usize) !void {
+        pub fn paint(self: *Binding, x: usize, y: usize) !void {
             if (self.hidden or self.width == 0) return;
             const template = self.template;
             if (template.body.element) |element| if (self.item.collapsed() or self.bodyRange().endExclusive <= self.rendered_viewport.start or self.bodyRange().start >= self.rendered_viewport.endExclusive) element.remove();
@@ -641,21 +641,15 @@ pub const DiffEditorItemTemplate = struct {
                         if (self.editor) |editor| {
                             const screen_y = (y + body.start) -| self.rendered_viewport.start;
                             try editor.mount(element, x + insets.left, screen_y);
-                            try editor.paint(frame, x + insets.left, screen_y, body_width, body.length());
+                            try editor.paint(x + insets.left, screen_y, body_width, body.length());
                         } else {
                             try template.paintBinaryPlaceholder(element, body_width, body.length(), self.item);
-                            try template.body.paint(if (frame) |target| &target.next else null);
                         }
                     }
                 }
             }
-            // The file header is sticky and overlays the clipped body.
-            const header = self.headerRange();
-            const start = @max(header.start, self.rendered_viewport.start);
-            const end = @min(header.endExclusive, self.rendered_viewport.endExclusive);
-            if (end > start) {
-                try template.header.paint(if (frame) |target| &target.next else null);
-            }
+            // The sticky header stays mounted above the clipped body; its
+            // geometry is updated by `Renderer.render` as the viewport moves.
         }
         pub fn hasHeaderFocus(self: *const Binding) bool {
             var current = self.template.root.ownerDocument().focusedElement();

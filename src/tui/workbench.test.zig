@@ -3553,11 +3553,8 @@ fn paintSettingsPane(workbench: *Workbench, pane: *@import("../vs/workbench/cont
     try workbench.resize(width, height);
     // Isolated Settings tests use the entire active layer as their viewport.
     try pane.mount(workbench.part.modal.backdrop orelse workbench.layout.main_container.?);
-    try pane.paint(workbench.ui_window.frame(), 0, 0, width, height);
-    try window.paintElementInto(pane.body.?, &workbench.ui_window.frame().next);
-    for (pane.rendered_selects.items) |control| {
-        if (control.popup) |popup| try window.paintElementInto(popup, &workbench.ui_window.frame().next);
-    }
+    try pane.paint(0, 0, width, height);
+    try window.paintFrame();
 }
 
 fn clickQuickPart(workbench: *Workbench, out: *std.Io.Writer.Allocating, quick: anytype, part: []const u8, index_value: ?usize) !ui.MouseEvent {
@@ -4866,7 +4863,7 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     try std.testing.expect(try pane.handleKey(&.{ .key = .home }));
     try paintSettingsPane(wb, pane, 115, 36);
     const details = algorithm.popup.?.lastChild().?.boundingRect();
-    const detail_text = try wb.ui_window.frame().next.rowText(a, details.y.snap());
+    const detail_text = try wb.ui_window.grid().rowText(a, details.y.snap());
     defer a.free(detail_text);
     try std.testing.expect(std.mem.indexOf(u8, detail_text, "Uses the legacy diffing algorithm.") != null);
     try std.testing.expectEqual(.advanced, widget.currentOptions().diff_algorithm);
@@ -4909,7 +4906,7 @@ test "Workbench: Settings paints section headings and hovers the entire setting 
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab).?;
     const registered = tab.registered_pane.?;
     try paintSettingsPane(wb, pane, 80, 32);
-    const grid = &wb.ui_window.frame().next;
+    const grid = wb.ui_window.grid();
     const group = pane.rows.items[0];
     const setting = pane.rows.items[1];
     try std.testing.expectEqual(.group, group.kind);
@@ -4969,11 +4966,11 @@ test "Workbench: Settings category selection preserves the navigator and filters
         try std.testing.expect(row.group.count > 0);
         if (std.mem.eql(u8, row.group.id, "editor")) break i;
     } else return error.TestUnexpectedResult;
-    const arrow_cell = wb.ui_window.frame().next.index(0, 2 + editor_index);
-    try std.testing.expectEqual(@as(u32, 0xeab6), wb.ui_window.frame().next.cluster[arrow_cell]);
+    const arrow_cell = wb.ui_window.grid().index(0, 2 + editor_index);
+    try std.testing.expectEqual(@as(u32, 0xeab6), wb.ui_window.grid().cluster[arrow_cell]);
     wb.icon_presentation.font_mode = .plain;
     try paintSettingsPane(wb, pane, 115, 32);
-    try std.testing.expectEqual(@as(u32, '▸'), wb.ui_window.frame().next.cluster[arrow_cell]);
+    try std.testing.expectEqual(@as(u32, '▸'), wb.ui_window.grid().cluster[arrow_cell]);
     const siblings = pane.toc.rows.items.len;
     const editor_count = pane.toc.rows.items[editor_index].group.count;
     const expectEditorCount = struct {
@@ -4985,7 +4982,7 @@ test "Workbench: Settings category selection preserves the navigator and filters
             }
         }
     }.check;
-    try expectEditorCount(&wb.ui_window.frame().next, editor_index, editor_count);
+    try expectEditorCount(wb.ui_window.grid(), editor_index, editor_count);
     const last_count = pane.toc.rows.items[siblings - 1].group.count;
     const select_editor = ui.MouseEvent{ .kind = .down, .x = 5, .y = 2 + editor_index };
     try std.testing.expect(try pane.handleMouse(&select_editor));
@@ -5003,17 +5000,17 @@ test "Workbench: Settings category selection preserves the navigator and filters
     try std.testing.expectEqualStrings(pane.toc.rows.items[editor_index + 1].group.id, pane.rows.items[1].element.id);
     try std.testing.expectEqual(editor_count, pane.toc.rows.items[editor_index].group.count);
     try paintSettingsPane(wb, pane, 115, 32);
-    try std.testing.expectEqual(@as(u32, '▾'), wb.ui_window.frame().next.cluster[arrow_cell]);
+    try std.testing.expectEqual(@as(u32, '▾'), wb.ui_window.grid().cluster[arrow_cell]);
     wb.icon_presentation.font_mode = .nerd;
     try paintSettingsPane(wb, pane, 115, 32);
-    try std.testing.expectEqual(@as(u32, 0xeab4), wb.ui_window.frame().next.cluster[arrow_cell]);
+    try std.testing.expectEqual(@as(u32, 0xeab4), wb.ui_window.grid().cluster[arrow_cell]);
     try std.testing.expect(!pane.search_box.focused);
-    try expectEditorCount(&wb.ui_window.frame().next, editor_index, editor_count);
+    try expectEditorCount(wb.ui_window.grid(), editor_index, editor_count);
     pane.setOptions("@id:editor.insertSpaces", .user);
     try paintSettingsPane(wb, pane, 115, 32);
     for (pane.toc.rows.items, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.group.id, "editor")) {
-            try expectEditorCount(&wb.ui_window.frame().next, i, 1);
+            try expectEditorCount(wb.ui_window.grid(), i, 1);
             break;
         }
     } else return error.TestUnexpectedResult;
@@ -5037,7 +5034,7 @@ test "Workbench: Settings repaints a default after the configuration registry gr
     try std.testing.expect(original != @intFromPtr(properties.getPtr("editor.tabSize").?));
     try paintSettingsPane(wb, pane, 80, 32);
     const y = 2 + pane.rows.items[0].control_line;
-    try std.testing.expectEqual(@as(u32, '4'), wb.ui_window.frame().next.cluster[wb.ui_window.frame().next.index(1, y)]);
+    try std.testing.expectEqual(@as(u32, '4'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(1, y)]);
 }
 
 test "Workbench: Settings wraps linked descriptions, reveals the target and commits an enum choice" {
@@ -5085,10 +5082,10 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const hovered = select.popup_rows.items[2].boundingRect();
     const x = hovered.x.snap() + 1;
     const y = hovered.y.snap();
-    const last_cell = wb.ui_window.frame().next.index(x, last.y.snap());
-    const hovered_cell = wb.ui_window.frame().next.index(x, y);
-    const highlight = wb.ui_window.frame().next.bg[last_cell];
-    const background = wb.ui_window.frame().next.bg[hovered_cell];
+    const last_cell = wb.ui_window.grid().index(x, last.y.snap());
+    const hovered_cell = wb.ui_window.grid().index(x, y);
+    const highlight = wb.ui_window.grid().bg[last_cell];
+    const background = wb.ui_window.grid().bg[hovered_cell];
     try std.testing.expect(highlight != background);
     const selected = select.selectedIndex();
     // The host routes the popup above the pane, while the control itself
@@ -5101,8 +5098,8 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try paintSettingsPane(wb, pane, 46, 36);
     try std.testing.expectEqual(@as(?usize, 2), select.active);
     try std.testing.expectEqual(selected, select.selectedIndex());
-    try std.testing.expectEqual(highlight, wb.ui_window.frame().next.bg[hovered_cell]);
-    try std.testing.expectEqual(background, wb.ui_window.frame().next.bg[last_cell]);
+    try std.testing.expectEqual(highlight, wb.ui_window.grid().bg[hovered_cell]);
+    try std.testing.expectEqual(background, wb.ui_window.grid().bg[last_cell]);
     const before = try wb.text_file_service.read(path, allocator);
     defer allocator.free(before);
     try std.testing.expectEqualStrings("{}", before);
@@ -5205,7 +5202,7 @@ test "Workbench: Settings trees scroll independently and clamp to their content"
     try paintSettingsPane(wb, pane, 100, 5);
     try std.testing.expect(pane.results_view.?.hasVerticalScrollbar());
     try std.testing.expect(pane.toc_view.?.hasVerticalScrollbar());
-    const grid = &wb.ui_window.frame().next;
+    const grid = wb.ui_window.grid();
     const thumb_color = grid.bg[grid.index(99, 2)];
     try std.testing.expect(thumb_color != grid.bg[grid.index(99, 4)]);
     try std.testing.expect(try pane.handleMouse(&.{ .kind = .wheel, .x = 4, .y = 3, .delta_y = 2 }));
@@ -5247,7 +5244,7 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     const rect = checkbox.boundingRect();
     const x = rect.x.snap();
     const y = rect.y.snap();
-    const grid = &wb.ui_window.frame().next;
+    const grid = wb.ui_window.grid();
     try std.testing.expectEqual(@as(u32, '☑'), grid.cluster[grid.index(x, y)]);
     try std.testing.expect(grid.cluster[grid.index(x + 1, y)] <= ' ');
     try std.testing.expectEqual(@as(u32, pane.rows.items[0].description[0][0].text[0]), grid.cluster[grid.index(x + 2, y)]);
@@ -5296,7 +5293,7 @@ test "Workbench: Settings row context menu resets a setting" {
 
     pane.setOptions("@id:editor.tabSize", .user);
     try paintSettingsPane(workbench, pane, 80, 24);
-    const grid = &workbench.ui_window.frame().next;
+    const grid = workbench.ui_window.grid();
     const setting_row = pane.rows.items[0];
     for (2..2 + setting_row.height - 1) |y| try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(0, y)]);
     try std.testing.expect(grid.cluster[grid.index(0, 2 + setting_row.height - 1)] != '│');
@@ -5401,7 +5398,7 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     try std.testing.expectEqualStrings("Add Pattern", items.addLabel());
     const registered = workbench.activeTab().?.registered_pane.?;
     var add = ui.MouseEvent{ .kind = .down, .button = .left, .x = 30, .y = 2 + row.control_line + items.count() };
-    const grid = &workbench.ui_window.frame().next;
+    const grid = workbench.ui_window.grid();
     try std.testing.expect(grid.bg[grid.index(add.x, add.y)] != grid.bg[grid.index(70, add.y)]);
     const surface = workbench.ui_window;
     const hit_button = (try surface.elementFromPoint(add.x, add.y)).?;
@@ -5445,7 +5442,7 @@ test "Workbench: Settings object headers align with values and language override
     pane.setOptions("@id:test.map", .user);
     try paintSettingsPane(wb, pane, 80, 30);
     const y = 2 + pane.rows.items[0].control_line;
-    const grid = &wb.ui_window.frame().next;
+    const grid = wb.ui_window.grid();
     const value_x = 1 + 78 * 2 / 5;
     try std.testing.expectEqual(@as(u32, 'I'), grid.cluster[grid.index(1, y - 1)]);
     try std.testing.expectEqual(@as(u32, 'V'), grid.cluster[grid.index(value_x, y - 1)]);
@@ -5557,7 +5554,7 @@ test "Workbench: settings search actions clear pending input, preserve words and
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try paintSettingsPane(wb, pane, 100, 24);
-    const grid = &wb.ui_window.frame().next;
+    const grid = wb.ui_window.grid();
     try std.testing.expectEqual(@as(u32, 0xeabf), grid.cluster[grid.index(95, 0)]);
     try std.testing.expectEqual(@as(u32, 0xeaf1), grid.cluster[grid.index(98, 0)]);
     try std.testing.expectEqual(ui.Pointer.default, (try pane.pointerAt(95, 0)).?);
@@ -8455,10 +8452,10 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         instance.emulator.feed(line);
     }
 
-    var grid = try ui.CellGrid.init(allocator, content.w.snap(), content.h.snap());
-    defer grid.deinit();
-    try terminal_view.paint(&instance.emulator, &grid, local_rect);
-    const active_top = try grid.rowText(allocator, 0);
+    var terminal_window = try ui.Window.init(allocator, .{ .cols = content.w.snap(), .rows = content.h.snap() });
+    defer terminal_window.deinit();
+    try terminal_view.paint(&instance.emulator, &terminal_window, local_rect);
+    const active_top = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(active_top);
 
     // Wheel-up over the content scrolls into the scrollback but must not steal
@@ -8473,8 +8470,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_up));
     try std.testing.expect(workbench.focus == .editor);
-    try terminal_view.paint(&instance.emulator, &grid, local_rect);
-    const scrolled_top = try grid.rowText(allocator, 0);
+    try terminal_view.paint(&instance.emulator, &terminal_window, local_rect);
+    const scrolled_top = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(scrolled_top);
     try std.testing.expect(!std.mem.eql(u8, active_top, scrolled_top));
 
@@ -8486,8 +8483,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         .delta_y = 3,
     };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_down));
-    try terminal_view.paint(&instance.emulator, &grid, local_rect);
-    const returned_top = try grid.rowText(allocator, 0);
+    try terminal_view.paint(&instance.emulator, &terminal_window, local_rect);
+    const returned_top = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(returned_top);
     try std.testing.expectEqualStrings(active_top, returned_top);
 
@@ -13525,7 +13522,7 @@ test "Workbench: notification center commands render an actionable notification 
     try wb.commands.execute("notifications.showList");
     try std.testing.expect(controller.center.is_visible);
     try std.testing.expectEqual(true, handle.visible().?);
-    try controller.render(wb.layout.main_container.?, &wb.ui_window.frame().next, wb.theme_palette);
+    try controller.render(wb.layout.main_container.?, wb.theme_palette);
     var hit: ?@import("../vs/workbench/browser/parts/notifications/notificationsList.zig").NotificationsList.Hit = null;
     for (controller.list.hits.items) |candidate| if (candidate.action == .primary) {
         hit = candidate;
@@ -15815,17 +15812,16 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try graph.refresh(.reload);
     try pumpHistoryForTests(wb);
     graph.config.always_show_actions = true;
-    var graph_frame = try ui.Frame.init(allocator, 80, 10);
-    defer graph_frame.deinit();
-    graph_frame.begin();
     const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 80, 10);
     try graph.body.mount(wb.layout.main_container.?);
-    try graph.render(&graph_frame.next, rect, true);
-    graph.body.element.?.remove();
-    const action = for (graph_frame.next.cluster, 0..) |cp, index| {
+    try graph.render(rect, true);
+    try wb.ui_window.paintFrame();
+    const graph_grid = wb.ui_window.grid();
+    const action = for (graph_grid.cluster, 0..) |cp, index| {
         if (cp == scm_history_view_mod.open_changes_glyph) break index;
     } else return error.TestExpectedGraphOpenChangesAction;
-    var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action % 80, .y = action / 80 };
+    graph.body.element.?.remove();
+    var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action % graph_grid.cols, .y = action / graph_grid.cols };
     try std.testing.expect(try graph.handleMouse(&event, rect));
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
@@ -15944,9 +15940,6 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try git_fixture.init(wb);
     const changes = wb.scm.changes orelse return error.TestExpectedChangesView;
     changes.config.always_show_actions = true;
-    var frame = try ui.Frame.init(allocator, 60, 20);
-    defer frame.deinit();
-    frame.begin();
     const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 60, 20);
     // The fixed-size SCM fixture is independent of the selected sidebar.
     // Detach it before displaying the live workbench, as CompositePart does.
@@ -15960,16 +15953,30 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
         .height = .{ .cells = 20 },
     });
     try changes.mountInput(fixture);
-    try changes.render(&frame.next, rect, true, .{});
+    try changes.render(rect, true, .{});
+    try wb.ui_window.paintFrame();
+    const changes_grid = wb.ui_window.grid();
+    const changes_cols = changes_grid.cols;
     fixture.remove();
     const glyph = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig").SCMViewPane.open_group_changes_glyph;
-    const action = for (frame.next.cluster, 0..) |cp, index| {
-        if (cp == glyph) break index;
-    } else return error.TestExpectedScmGroupAction;
-    const b_click = std.mem.indexOf(u32, frame.next.cluster, &.{ 'b', '.', 't', 'x', 't' }) orelse return error.TestExpectedScmResource;
-    const a_click = std.mem.indexOf(u32, frame.next.cluster, &.{ 'a', '.', 't', 'x', 't' }) orelse return error.TestExpectedScmResource;
+    var action: ?usize = null;
+    var b_click: ?usize = null;
+    var a_click: ?usize = null;
+    for (0..@min(20, changes_grid.rows)) |row| {
+        for (0..@min(60, changes_cols)) |col| {
+            const index = changes_grid.index(col, row);
+            if (action == null and changes_grid.cluster[index] == glyph) action = index;
+            if (col + 5 < @min(60, changes_cols)) {
+                if (b_click == null and changes_grid.cluster[index] == 'b' and changes_grid.cluster[index + 1] == '.' and changes_grid.cluster[index + 2] == 't' and changes_grid.cluster[index + 3] == 'x' and changes_grid.cluster[index + 4] == 't') b_click = index;
+                if (a_click == null and changes_grid.cluster[index] == 'a' and changes_grid.cluster[index + 1] == '.' and changes_grid.cluster[index + 2] == 't' and changes_grid.cluster[index + 3] == 'x' and changes_grid.cluster[index + 4] == 't') a_click = index;
+            }
+        }
+    }
+    const action_index = action orelse return error.TestExpectedScmGroupAction;
+    const b_index = b_click orelse return error.TestExpectedScmResource;
+    const a_index = a_click orelse return error.TestExpectedScmResource;
     wb.setFocus(.sidebar);
-    var mouse: ui.MouseEvent = .{ .kind = .down, .button = .middle, .x = b_click % 60, .y = b_click / 60 };
+    var mouse: ui.MouseEvent = .{ .kind = .down, .button = .middle, .x = b_index % changes_cols, .y = b_index / changes_cols };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?).?.input.isResolvingDocuments());
     for (0..6000) |_| {
@@ -15989,7 +15996,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
     try std.testing.expectEqual(.sidebar, wb.focus);
     // Reopening an existing source still reveals the explicitly clicked item.
-    mouse = .{ .kind = .down, .button = .middle, .x = a_click % 60, .y = a_click / 60 };
+    mouse = .{ .kind = .down, .button = .middle, .x = a_index % changes_cols, .y = a_index / changes_cols };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expectEqual(tab, wb.activeTab().?);
     try std.testing.expectEqual(initial_vm.items()[0], initial_vm.activeDiffItem().?);
@@ -16185,7 +16192,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     var child = binding.template.actions.firstChild();
     while (child) |value| : (child = value.next) try std.testing.expect(!std.mem.eql(u8, value.getAttribute("aria-label") orelse "", "Scoped File Action"));
     // The normal group action follows the same input matching path.
-    mouse = .{ .kind = .down, .button = .left, .x = action % 60, .y = action / 60 };
+    mouse = .{ .kind = .down, .button = .left, .x = action_index % changes_cols, .y = action_index / changes_cols };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expectEqual(tab, wb.activeTab().?);
     const a_path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
@@ -20900,19 +20907,19 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
     }
     const content = wb.terminal_tabbed_view.layoutForService(wb.geometry().panelRect(), service).terminal;
     const local = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
-    var grid = try ui.CellGrid.init(allocator, content.w.snap(), content.h.snap());
-    defer grid.deinit();
-    try terminal_view.paint(&instance.emulator, &grid, local);
-    const bottom = try grid.rowText(allocator, 0);
+    var terminal_window = try ui.Window.init(allocator, .{ .cols = content.w.snap(), .rows = content.h.snap() });
+    defer terminal_window.deinit();
+    try terminal_view.paint(&instance.emulator, &terminal_window, local);
+    const bottom = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(bottom);
     try wb.commands.execute("workbench.action.terminal.scrollToTop");
-    try terminal_view.paint(&instance.emulator, &grid, local);
-    const top = try grid.rowText(allocator, 0);
+    try terminal_view.paint(&instance.emulator, &terminal_window, local);
+    const top = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(top);
     try std.testing.expect(!std.mem.eql(u8, top, bottom));
     try wb.commands.execute("workbench.action.terminal.scrollToBottom");
-    try terminal_view.paint(&instance.emulator, &grid, local);
-    const restored = try grid.rowText(allocator, 0);
+    try terminal_view.paint(&instance.emulator, &terminal_window, local);
+    const restored = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(restored);
     try std.testing.expectEqualStrings(bottom, restored);
 }

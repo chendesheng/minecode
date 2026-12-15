@@ -121,7 +121,6 @@ pub const IEditorView = struct {
         unmountSurface: *const fn (*anyopaque) void,
         surfaceContext: *const fn (*anyopaque) SurfaceContext,
         isMounted: *const fn (*anyopaque) bool,
-        grid: *const fn (*anyopaque) *const ui.CellGrid,
         pointerAt: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
         cursorCell: *const fn (*anyopaque) ?Cell,
         cursorStyle: *const fn (*anyopaque) ?CursorStyle,
@@ -195,10 +194,6 @@ pub const IEditorView = struct {
 
     pub fn isMounted(self: *IEditorView) bool {
         return self.vtable.isMounted(self.context);
-    }
-
-    pub fn grid(self: *IEditorView) *const ui.CellGrid {
-        return self.vtable.grid(self.context);
     }
 
     pub fn pointerAt(self: *IEditorView, x: usize, y: usize) anyerror!ui.Pointer {
@@ -416,10 +411,6 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.isMounted();
             }
-            fn grid(context: *anyopaque) *const ui.CellGrid {
-                const view: *Native = @ptrCast(@alignCast(context));
-                return view.grid();
-            }
             fn pointerAt(context: *anyopaque, x: usize, y: usize) anyerror!ui.Pointer {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.pointerAt(x, y);
@@ -603,7 +594,6 @@ pub const IEditorView = struct {
                 .unmountSurface = @This().unmountSurface,
                 .surfaceContext = @This().surfaceContext,
                 .isMounted = @This().isMounted,
-                .grid = @This().grid,
                 .pointerAt = @This().pointerAt,
                 .cursorCell = @This().cursorCell,
                 .cursorStyle = @This().cursorStyle,

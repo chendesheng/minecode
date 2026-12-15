@@ -1605,11 +1605,11 @@ fn countPart(node: *ui.Node, part: []const u8) usize {
     return count;
 }
 
-fn renderTestWidget(widget: *QuickPickWidget, window: *ui.Window, picker: *QuickPick, grid: *ui.CellGrid, now: i64) !Layout {
+fn renderTestWidget(widget: *QuickPickWidget, window: *ui.Window, picker: *QuickPick, now: i64) !Layout {
     window.setCellBorders(widget.caps.has(.pen));
     window.border_capabilities = widget.caps;
     const layout = try widget.render(window.document().root.?, picker, now);
-    try window.paintInto(grid);
+    try window.paintFrame();
     return layout;
 }
 
@@ -1678,17 +1678,14 @@ test "QuickPickWidget: a busy picker keeps the input row clear around the placeh
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     try std.testing.expectEqual(@as(usize, 3), layout.height);
 
-    const row = try frame.next.rowText(allocator, layout.content().y);
+    const row = try window.grid().rowText(allocator, layout.content().y);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "Type a file") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "…") == null);
-    const grid = frame.next;
+    const grid = window.grid();
     try std.testing.expectEqual(@as(u21, 'T'), grid.cluster[grid.index(layout.content().x, layout.content().y)]);
     try std.testing.expectEqual(ui.screen.TextCursor{ .col = layout.content().x, .row = layout.content().y }, grid.text_cursor.?);
     try std.testing.expectEqual(
@@ -1715,19 +1712,16 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     try std.testing.expectEqual(@as(usize, 5), layout.height);
 
-    const row = try frame.next.rowText(allocator, 2);
+    const row = try window.grid().rowText(allocator, 2);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "file results") != null);
 
     const name = std.mem.indexOf(u8, row, "alpha.txt") orelse return error.MissingLabel;
     try std.testing.expect(name < std.mem.indexOf(u8, row, "file results").?);
-    const grid = frame.next;
+    const grid = window.grid();
     const right = layout.x + layout.width - 1;
     const bottom = layout.y + layout.height - 1;
     try std.testing.expectEqual(@as(u32, '╭'), grid.cluster[grid.index(layout.x, layout.y)]);
@@ -1740,13 +1734,12 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     try std.testing.expectEqual(ui.Pointer.default, widget.pointerAt(&picker, 0, 0));
 
     widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     const joint = ui.cell_border.Joint;
-    try std.testing.expect(frame.next.borderSetAt(layout.x, layout.y).joints & joint.top_left != 0);
-    try std.testing.expect(frame.next.borderSetAt(right, layout.y).joints & joint.top_right != 0);
-    try std.testing.expect(frame.next.borderSetAt(layout.x, bottom).joints & joint.bottom_left != 0);
-    try std.testing.expect(frame.next.borderSetAt(right, bottom).joints & joint.bottom_right != 0);
+    try std.testing.expect(window.grid().borderSetAt(layout.x, layout.y).joints & joint.top_left != 0);
+    try std.testing.expect(window.grid().borderSetAt(right, layout.y).joints & joint.top_right != 0);
+    try std.testing.expect(window.grid().borderSetAt(layout.x, bottom).joints & joint.bottom_left != 0);
+    try std.testing.expect(window.grid().borderSetAt(right, bottom).joints & joint.bottom_right != 0);
 }
 
 test "QuickPickWidget: quick access rows keep one clipped icon-label line" {
@@ -1767,14 +1760,11 @@ test "QuickPickWidget: quick access rows keep one clipped icon-label line" {
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
 
-    var frame = try ui.Frame.init(allocator, 24, 7);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
 
     // The icon label is one inline line: a long name keeps the row and clips
     // the description behind it, instead of shrinking the name by a share.
-    const long_row = try frame.next.rowText(allocator, layout.content().y + 1);
+    const long_row = try window.grid().rowText(allocator, layout.content().y + 1);
     defer allocator.free(long_row);
     try std.testing.expect(std.mem.indexOf(u8, long_row, "a-file-name-that-is") != null);
     try std.testing.expect(std.mem.indexOf(u8, long_row, "src/vs") == null);
@@ -1782,7 +1772,7 @@ test "QuickPickWidget: quick access rows keep one clipped icon-label line" {
 
     // A short name leaves the inline description visible, clipped with the
     // same UI text ellipsis.
-    const short_row = try frame.next.rowText(allocator, layout.content().y + 2);
+    const short_row = try window.grid().rowText(allocator, layout.content().y + 2);
     defer allocator.free(short_row);
     try std.testing.expect(std.mem.indexOf(u8, short_row, "alpha") != null);
     try std.testing.expect(std.mem.indexOf(u8, short_row, "src/vs") != null);
@@ -1819,18 +1809,14 @@ test "QuickPickWidget: supplied styles drive background, focus and highlight col
     });
     try std.testing.expect(widget.dom_dirty);
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
-    const grid = frame.next;
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
+    const grid = window.grid();
     try std.testing.expectEqual(widget.styles, widget.colors);
     try std.testing.expectEqual(ui.cell.packColor(widget.styles.active_background), grid.bg[grid.index(layout.x + 1, layout.y + layout.inset + 1)]);
     try std.testing.expectEqual(ui.cell.packColor(widget.styles.background), grid.bg[grid.index(layout.x + 1, layout.y + layout.inset + 2)]);
     widget.hover_index = 1;
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
-    try std.testing.expectEqual(ui.cell.packColor(widget.styles.hover_background), frame.next.bg[frame.next.index(layout.x + 1, layout.y + layout.inset + 2)]);
+    _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.hover_background), window.grid().bg[window.grid().index(layout.x + 1, layout.y + layout.inset + 2)]);
 }
 
 test "QuickPickWidget: progress starts at 800 ms, advances and clears on completion" {
@@ -1842,26 +1828,23 @@ test "QuickPickWidget: progress starts at 800 ms, advances and clears on complet
     defer widget.deinit();
     var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
-    var frame = try ui.Frame.init(allocator, 80, 20);
-    defer frame.deinit();
 
     picker.setBusy(true);
     const start = picker.busy_since_ms;
-    frame.begin();
-    const inner = (try renderTestWidget(widget, &window, &picker, &frame.next, start + 799)).content();
-    const first = frame.next.index(inner.x, inner.y);
+    const inner = (try renderTestWidget(widget, &window, &picker, start + 799)).content();
+    const first = window.grid().index(inner.x, inner.y);
     try std.testing.expectEqual(@as(?usize, null), widget.progress_frame);
     try std.testing.expectEqual(@as(i32, 1), widget.animationTimeout(&picker, start + 799, 250));
     try std.testing.expect(widget.needsAnimationFrame(&picker, start + 800));
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, start + 800);
-    try std.testing.expect(frame.next.attrs[first] & ui.cell.Attr.underline != 0);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, start + 2800);
-    try std.testing.expect(frame.next.attrs[first] & ui.cell.Attr.underline == 0);
-    const middle = frame.next.index(inner.x + inner.width / 2, inner.y);
-    try std.testing.expect(frame.next.attrs[middle] & ui.cell.Attr.underline != 0);
+    _ = try renderTestWidget(widget, &window, &picker, start + 800);
+    try std.testing.expect(window.grid().attrs[first] & ui.cell.Attr.underline != 0);
+    _ = try renderTestWidget(widget, &window, &picker, start + 2800);
+    try std.testing.expect(window.grid().attrs[first] & ui.cell.Attr.underline == 0);
+    const middle = window.grid().index(inner.x + inner.width / 2, inner.y);
+    try std.testing.expect(window.grid().attrs[middle] & ui.cell.Attr.underline != 0);
     picker.setBusy(false);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, start + 2801);
-    try std.testing.expect(frame.next.attrs[middle] & ui.cell.Attr.underline == 0);
+    _ = try renderTestWidget(widget, &window, &picker, start + 2801);
+    try std.testing.expect(window.grid().attrs[middle] & ui.cell.Attr.underline == 0);
     try std.testing.expect(!widget.needsAnimationFrame(&picker, start + 4000));
 }
 
@@ -1877,24 +1860,21 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     const items: [60]model.QuickPickItem = @splat(.{ .item = .{ .label = "file" } });
     try picker.setItems(&items);
     picker.show();
-    var frame = try ui.Frame.init(allocator, 80, 26);
-    defer frame.deinit();
-    frame.begin();
-    const inner = (try renderTestWidget(widget, &window, &picker, &frame.next, 0)).content();
+    const inner = (try renderTestWidget(widget, &window, &picker, 0)).content();
     const x = inner.x + inner.width - 1;
     const y = inner.y + 1;
-    const i = frame.next.index(x, y);
-    const thumb_color = frame.next.bg[i];
+    const i = window.grid().index(x, y);
+    const thumb_color = window.grid().bg[i];
     try std.testing.expect(widget.scrollbar_visible);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 500);
+    _ = try renderTestWidget(widget, &window, &picker, 500);
     try std.testing.expect(!widget.scrollbar_visible);
-    try std.testing.expect(thumb_color != frame.next.bg[i]);
+    try std.testing.expect(thumb_color != window.grid().bg[i]);
     var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
     _ = widget.handleMouse(&picker, &event);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 900);
+    _ = try renderTestWidget(widget, &window, &picker, 900);
     try std.testing.expect(widget.scrollbar_visible);
     try std.testing.expect(widget.over_thumb);
-    try std.testing.expect(frame.next.bg[i] != thumb_color);
+    try std.testing.expect(window.grid().bg[i] != thumb_color);
     event.kind = .down;
     event.button = .left;
     _ = widget.handleMouse(&picker, &event);
@@ -1906,14 +1886,14 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     event.kind = .up;
     _ = widget.handleMouse(&picker, &event);
     try std.testing.expect(widget.drag == null);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 1000);
+    _ = try renderTestWidget(widget, &window, &picker, 1000);
     event = .{ .kind = .click, .x = x, .y = y, .button = .left };
     _ = widget.handleMouse(&picker, &event);
     try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
     try std.testing.expect(picker.isVisible());
     try std.testing.expect(picker.selected_index == null);
     try picker.setItems(items[0..2]);
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 1100);
+    _ = try renderTestWidget(widget, &window, &picker, 1100);
     try std.testing.expect(widget.scrollbar == null);
 }
 
@@ -1931,15 +1911,12 @@ test "QuickPickWidget: session title, password and validation render without exp
     window.document().setRoot(try window.document().createElement(.div));
     const widget = try QuickPickWidget.init(a);
     defer widget.deinit();
-    var frame = try ui.Frame.init(a, 40, 10);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
-    const header = try frame.next.rowText(a, layout.content().y);
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
+    const header = try window.grid().rowText(a, layout.content().y);
     defer a.free(header);
-    const value = try frame.next.rowText(a, layout.inputContent().y);
+    const value = try window.grid().rowText(a, layout.inputContent().y);
     defer a.free(value);
-    const footer = try frame.next.rowText(a, layout.content().y + layout.content().height - 1);
+    const footer = try window.grid().rowText(a, layout.content().y + layout.content().height - 1);
     defer a.free(footer);
     try std.testing.expect(std.mem.indexOf(u8, header, "Credential") != null);
     try std.testing.expect(std.mem.indexOf(u8, value, "***") != null);
@@ -1977,16 +1954,12 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
         }
     };
     widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
-    var frame = try ui.Frame.init(a, 50, 10);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    const layout = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     var toggle = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(widget.handleKey(&picker, &toggle));
     try std.testing.expect(picker.isChecked("a"));
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
-    const row = try frame.next.rowText(a, layout.inputContent().y + 1);
+    _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
+    const row = try window.grid().rowText(a, layout.inputContent().y + 1);
     defer a.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "☑") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "Alpha") != null);
@@ -2021,10 +1994,7 @@ test "QuickPickWidget: item buttons are hidden until their row is active" {
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     const root = window.document().root.?;
     // The active first row and the always-visible button of the second row
     // take a cell; the third row's idle button is hidden like the upstream
@@ -2032,8 +2002,7 @@ test "QuickPickWidget: item buttons are hidden until their row is active" {
     try std.testing.expectEqual(@as(usize, 2), countPart(root, "button"));
 
     widget.hover_index = 2;
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, clock.milliTimestamp(picker.io));
+    _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     try std.testing.expectEqual(@as(usize, 3), countPart(root, "button"));
 }
 
@@ -2073,16 +2042,13 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
     widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
 
-    var frame = try ui.Frame.init(allocator, 50, 12);
-    defer frame.deinit();
-    frame.begin();
     const now = picker.busy_since_ms + 1000;
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, now);
+    const layout = try renderTestWidget(widget, &window, &picker, now);
     try std.testing.expect(layout.list_rows > 0);
     try std.testing.expect(picker.rows.items.len > layout.list_rows);
 
     // Inspect the rendered DOM snapshot.
-    const surface_row = try (&frame.next).rowText(allocator, layout.inputContent().y - layout.y + 1);
+    const surface_row = try (window.grid()).rowText(allocator, layout.inputContent().y - layout.y + 1);
     defer allocator.free(surface_row);
     try std.testing.expect(std.mem.indexOf(u8, surface_row, "alpha") != null);
 
@@ -2138,13 +2104,11 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     // Unchanged state reuses the retained subtree; flipping the check state
     // rebuilds it in place.
     const fingerprint = widget.dom_fingerprint;
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, now);
+    _ = try renderTestWidget(widget, &window, &picker, now);
     try std.testing.expectEqual(fingerprint, widget.dom_fingerprint);
     try std.testing.expect(findPart(root, "label").? == label);
     try picker.toggleActiveChecked();
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, now);
+    _ = try renderTestWidget(widget, &window, &picker, now);
     const unchecked = try findPart(root, "checkbox").?.textContentAlloc(allocator);
     defer allocator.free(unchecked);
     try std.testing.expectEqualStrings("☐ ", unchecked);
@@ -2178,10 +2142,7 @@ test "QuickPickWidget: file rows use the supplied icon presentation and full lab
     defer widget.deinit();
     widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
 
-    var frame = try ui.Frame.init(allocator, 60, 8);
-    defer frame.deinit();
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, picker.busy_since_ms);
+    const layout = try renderTestWidget(widget, &window, &picker, picker.busy_since_ms);
 
     const doc = window.document();
     const root = doc.root.?;
@@ -2198,7 +2159,7 @@ test "QuickPickWidget: file rows use the supplied icon presentation and full lab
     expected[expected_len] = ' ';
     try std.testing.expectEqualStrings(expected[0 .. expected_len + 1], icon_text);
 
-    const row = try (&frame.next).rowText(allocator, layout.inputContent().y - layout.y + 1);
+    const row = try (window.grid()).rowText(allocator, layout.inputContent().y - layout.y + 1);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "AudioDiagnostics.cs") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "Speech") != null);
@@ -2214,8 +2175,6 @@ test "QuickPickWidget: multi-select header, right-aligned group, keyboard and OK
     defer widget.deinit();
     var picker = try QuickPick.init(a, std.testing.io);
     defer picker.deinit();
-    var frame = try ui.Frame.init(a, 100, 20);
-    defer frame.deinit();
 
     var accepted = false;
     picker.on_accept_context = &accepted;
@@ -2233,23 +2192,22 @@ test "QuickPickWidget: multi-select header, right-aligned group, keyboard and OK
         .{ .item = .{ .id = "feature", .label = "feature", .description = "abc1234", .icon = icon_presentation.codicon(codicons.Codicon.gitBranch, "B") } },
     });
     try picker.setCheckedIds(&.{"hidden"});
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
+    const layout = try renderTestWidget(widget, &window, &picker, 0);
     const inner = layout.inputContent();
-    const header = try frame.next.rowText(a, inner.y);
+    const header = try window.grid().rowText(a, inner.y);
     defer a.free(header);
     try std.testing.expect(std.mem.indexOf(u8, header, picker.placeholder) != null);
     try std.testing.expect(std.mem.indexOf(u8, header, "1 Selected") != null);
     try std.testing.expect(std.mem.indexOf(u8, header, "OK") != null);
-    const row = try frame.next.rowText(a, inner.y + 1);
+    const row = try window.grid().rowText(a, inner.y + 1);
     defer a.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "☐ B feature abc1234") != null);
     const group = findPart(doc.root.?, "separator").?;
     try std.testing.expect(ui.cell.snap(group.boundingRect().floatX()) >= inner.x + inner.width - 12);
     const ok_x = inner.x + inner.width - 2;
     try std.testing.expectEqual(ui.Pointer.pointer, widget.pointerAt(&picker, ok_x, inner.y));
-    try std.testing.expectEqual(ui.cell.packColor(widget.styles.button_background), frame.next.bg[frame.next.index(ok_x, inner.y)]);
-    try std.testing.expectEqual(ui.cell.packColor(widget.styles.badge_background), frame.next.bg[frame.next.index(ok_x - 6, inner.y)]);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.button_background), window.grid().bg[window.grid().index(ok_x, inner.y)]);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.badge_background), window.grid().bg[window.grid().index(ok_x - 6, inner.y)]);
     try std.testing.expect(findPart(doc.root.?, "ok").?.hasClass(css.Class.overlay_label));
 
     var down = ui.KeyEvent{ .key = .down };
@@ -2257,12 +2215,11 @@ test "QuickPickWidget: multi-select header, right-aligned group, keyboard and OK
     try std.testing.expect(widget.handleKey(&picker, &down));
     try std.testing.expect(widget.handleKey(&picker, &space));
     try std.testing.expect(picker.isChecked("feature"));
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
-    const updated = try frame.next.rowText(a, inner.y);
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    const updated = try window.grid().rowText(a, inner.y);
     defer a.free(updated);
     try std.testing.expect(std.mem.indexOf(u8, updated, "2 Selected") != null);
-    try std.testing.expectEqual(@as(u32, '│'), frame.next.cluster[frame.next.index(layout.x, inner.y + 1)]);
+    try std.testing.expectEqual(@as(u32, '│'), window.grid().cluster[window.grid().index(layout.x, inner.y + 1)]);
     var letter = ui.KeyEvent{ .key = .{ .char = 'a' } };
     try std.testing.expect(widget.handleKey(&picker, &letter));
     try std.testing.expectEqualStrings("a", picker.value.items);
@@ -2286,15 +2243,12 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     widget.description_hover.bind(&queue, null);
     var picker = try QuickPick.init(a, std.testing.io);
     defer picker.deinit();
-    var frame = try ui.Frame.init(a, 100, 20);
-    defer frame.deinit();
     picker.can_select_many = true;
     try picker.setItems(&.{
         .{ .item = .{ .id = "main", .label = "main", .description = "abc1234" } },
         .{ .item = .{ .id = "next", .label = "next" } },
     });
-    frame.begin();
-    const layout = try renderTestWidget(widget, &window, &picker, &frame.next, 0);
+    const layout = try renderTestWidget(widget, &window, &picker, 0);
     const description = findPart(doc.root.?, "description").?;
     var event = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(description.boundingRect().floatX()) + 2, .y = layout.inputContent().y + 1 };
     try std.testing.expect(widget.handleMouse(&picker, &event));
@@ -2302,9 +2256,8 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     _ = queue.dispatch(deadline - 1);
     try std.testing.expect(!widget.description_hover.visible);
     _ = queue.dispatch(deadline);
-    frame.begin();
-    _ = try renderTestWidget(widget, &window, &picker, &frame.next, deadline);
-    const tooltip = try frame.next.rowText(a, event.y + 1);
+    _ = try renderTestWidget(widget, &window, &picker, deadline);
+    const tooltip = try window.grid().rowText(a, event.y + 1);
     defer a.free(tooltip);
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "abc1234") != null);
     event.y += 1;

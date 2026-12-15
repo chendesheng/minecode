@@ -22,9 +22,33 @@ fn hasChildren(_: *anyopaque, element: *const TestNode) bool {
     return element.children.len > 0;
 }
 
-fn renderRow(_: *anyopaque, row: *const list.Row, node: *const Data.Node) void {
-    const element = node.element orelse return;
-    row.grid.putCodepoint(row.x, row.y, element.label, 1, .{});
+var renderer_context: u8 = 0;
+
+fn domTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
+}
+
+fn domElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const node: *const Data.Node = @ptrCast(@alignCast(element));
+    const value = node.element orelse return;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    const buffer = [_]u8{value.label};
+    try text.setTextContent(&buffer);
+}
+
+fn domRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&renderer_context),
+        .template_id = 1,
+        .render_template = domTemplate,
+        .render_element = domElement,
+    };
 }
 
 test "DataTree: setInput resolves children" {
@@ -40,21 +64,31 @@ test "DataTree: setInput resolves children" {
     var context: u8 = 0;
     _ = &context;
     const tree = try Data.init(allocator, "test", .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, .{
         .context = &context,
         .get_children = getChildren,
         .has_children = hasChildren,
     }, false, .{});
-    defer tree.deinit();
+    tree.setDomRenderer(domRenderer());
 
     try tree.setInput(&root);
     try testing.expectEqual(@as(usize, 3), tree.count());
 
-    var grid = try ui.CellGrid.init(allocator, 10, 3);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
+    var window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer window.deinit();
+    defer tree.deinit();
+    const doc = window.document();
+    const root_node = try doc.createElement(.div);
+    try root_node.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 3 },
+    });
+    doc.setRoot(root_node);
+    try tree.renderDom(doc, root_node, ui.Rect.fromFloats(0, 0, 10, 3), null);
+    try window.paintFrame();
+    const grid = window.grid();
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'b'), grid.cluster[grid.index(0, 2)]);

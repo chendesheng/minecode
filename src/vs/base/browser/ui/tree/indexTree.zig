@@ -1,7 +1,7 @@
 // Port of `src/vs/base/browser/ui/tree/indexTree.ts`.
 //
 // Terminal adaptation: `IndexTreeModel` plus a virtualized `ListWidget`
-// viewport. Rows are painted through the terminal renderer; expansion,
+// viewport. Rows are mounted as DOM templates through the row host; expansion,
 // selection, scrolling and keyboard navigation follow the ported list view.
 
 const std = @import("std");
@@ -17,29 +17,17 @@ pub fn IndexTree(comptime T: type) type {
     return struct {
         pub const Node = IndexNode;
 
-        pub const RenderRow = *const fn (
-            context: *anyopaque,
-            row: *const list.Row,
-            node: *const IndexNode,
-        ) void;
-
-        pub const Renderer = struct {
-            context: *anyopaque,
-            render: RenderRow,
-        };
-
         allocator: std.mem.Allocator,
         user: []const u8,
         model: IndexModel,
         widget: list_widget.ListWidget,
-        renderer: Renderer,
+        dom_renderer: ?list.DomRenderer = null,
         rendered: std.array_list.Managed(*IndexNode),
 
         pub fn init(
             allocator: std.mem.Allocator,
             user: []const u8,
             root_element: T,
-            renderer: Renderer,
         ) !*IndexTree(T) {
             const self = try allocator.create(IndexTree(T));
             errdefer allocator.destroy(self);
@@ -51,15 +39,10 @@ pub fn IndexTree(comptime T: type) type {
                     .context = undefined,
                     .get_height = getHeight,
                     .get_template_id = getTemplateId,
-                }, .{
-                    .context = undefined,
-                    .render = renderCallback,
                 }),
-                .renderer = renderer,
                 .rendered = std.array_list.Managed(*IndexNode).init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
-            if (self.widget.view.renderer) |*cell_renderer| cell_renderer.context = @ptrCast(self);
             try self.refresh();
             return self;
         }
@@ -75,14 +58,9 @@ pub fn IndexTree(comptime T: type) type {
             return 1;
         }
 
-        fn getTemplateId(_: *anyopaque, _: list.Element) usize {
-            return 0;
-        }
-
-        fn renderCallback(context: *anyopaque, row: *const list.Row, element: list.Element) void {
+        fn getTemplateId(context: *anyopaque, _: list.Element) usize {
             const self: *IndexTree(T) = @ptrCast(@alignCast(context));
-            const node: *const IndexNode = @ptrCast(@alignCast(element));
-            self.renderer.render(self.renderer.context, row, node);
+            return if (self.dom_renderer) |renderer| renderer.template_id else 0;
         }
 
         pub fn splice(self: *IndexTree(T), location: []const usize, delete_count: usize, children: []const IndexModel.Element) !void {
@@ -117,8 +95,19 @@ pub fn IndexTree(comptime T: type) type {
             self.widget.setFocus(focus);
         }
 
-        pub fn render(self: *IndexTree(T), grid: *ui.CellGrid, rect: ui.Rect) void {
-            self.widget.render(grid, rect);
+        pub fn setDomRenderer(self: *IndexTree(T), renderer: ?list.DomRenderer) void {
+            self.dom_renderer = renderer;
+        }
+
+        pub fn renderDom(
+            self: *IndexTree(T),
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            self.widget.view.setDomRenderer(self.dom_renderer orelse return error.MissingDomRenderer);
+            try self.widget.renderDom(doc, parent, rect, background);
         }
 
         pub fn handleKey(self: *IndexTree(T), event: *const ui.KeyEvent) bool {

@@ -50,7 +50,14 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
             const self: *@This() = @ptrCast(@alignCast(context));
             if (event.kind == .move) self.moves += 1;
             if (event.kind == .wheel) {
-                self.wheel_index = dom_list.getItemIndexFromEventTarget(event);
+                self.wheel_index = null;
+                var current = event.target;
+                while (current) |node| : (current = node.parent) {
+                    if (!node.isElement()) continue;
+                    const value = node.getAttribute("data-index") orelse continue;
+                    self.wheel_index = std.fmt.parseUnsigned(usize, value, 10) catch continue;
+                    break;
+                }
                 self.wheels += 1;
             }
             return true;
@@ -83,7 +90,7 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     const rect = ui.Rect.fromFloats(0, 0, 20, 12);
     try container.create(root);
     container.setVisible(true);
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     const graph_y = container.bodyRect("graph").?.y.snap();
     const child = (try window.elementFromPoint(1, graph_y)).?;
     _ = child.focus();
@@ -98,20 +105,20 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     var header: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 2, .y = container.sections.items[0].header_rect.y.snap() };
     _ = try window.dispatchMouseAt(&header);
     try testing.expectEqual(captures + 1, doc.active_capture_listeners);
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     var release_header: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = header.x, .y = header.y };
     _ = try window.dispatchMouseAt(&release_header);
     try testing.expectEqual(captures, doc.active_capture_listeners);
     try testing.expect(model.isCollapsed("changes"));
     _ = doc.dispatchKey(.right, .{});
     try testing.expect(!model.isCollapsed("changes"));
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     const sash_y = container.sashes.items[0].rect.y.snap();
     var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 1, .y = sash_y };
     _ = try window.dispatchMouseAt(&press);
     try testing.expect(container.sash_dragging != null);
     try testing.expectEqual(captures + 1, doc.active_capture_listeners);
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     var move: ui.MouseEvent = .{ .kind = .move, .x = 1, .y = graph_y };
     _ = try window.dispatchMouseAt(&move);
     try testing.expectEqual(@as(usize, 0), second.moves);
@@ -119,7 +126,7 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     _ = try window.dispatchMouseAt(&release);
     try testing.expect(container.sash_dragging == null);
     try testing.expectEqual(captures, doc.active_capture_listeners);
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     try testing.expect(container.sashes.items[0].rect.y.snap() > sash_y);
     press.y = container.sashes.items[0].rect.y.snap();
     _ = try window.dispatchMouseAt(&press);
@@ -128,7 +135,7 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     container.removePane("graph");
     try testing.expectEqual(captures, doc.active_capture_listeners);
     try testing.expect(container.sash_dragging == null);
-    try container.render(null, rect, true, null);
+    try container.render(rect, true, null);
     _ = try window.dispatchMouseAt(&wheel);
     try testing.expectEqual(@as(usize, 1), second.wheels);
     try testing.expectEqual(@as(usize, 1), first.wheels);
@@ -204,10 +211,9 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
     }
 
     const rect = ui.Rect.fromFloats(0, 0, 20, 10);
-    var grid = try ui.CellGrid.init(allocator, 20, 10);
-    defer grid.deinit();
     try container.create(parent);
-    try container.render(&grid, rect, false, null);
+    try container.render(rect, false, null);
+    try ui_window.paintFrame();
 
     const header_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     const action_node = blk: {
@@ -252,7 +258,8 @@ test "ViewPaneContainer: pointer motion over a header never toggles the section"
     // the pointer cell; the surface re-resolves it against the new nodes.
     container.setHoveredAt(action_x.?, header_y);
     container.setActive("graph");
-    try container.render(&grid, rect, true, null);
+    try container.render(rect, true, null);
+    try ui_window.paintFrame();
     const rebuilt_action = blk: {
         for (container.headers.items[1].nodes.items) |entry| {
             if (entry.id.len != 0) break :blk entry.node;
@@ -325,19 +332,18 @@ test "ViewPaneContainer: CSS action visibility and keyboard focus follow pane st
         allocator.destroy(container);
     }
     const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 20, 12);
-    var grid = try ui.CellGrid.init(allocator, 20, 12);
-    defer grid.deinit();
     try container.create(parent);
-    try container.render(&grid, rect, false, null);
+    try container.render(rect, false, null);
+    try ui_window.paintFrame();
     try testing.expectEqual(@as(usize, 0), container.headers.items[0].actions.len);
     try testing.expectEqual(@as(usize, 1), container.headers.items[1].actions.len);
     container.always_show_header_actions = true;
-    try container.render(&grid, rect, false, null);
+    try container.render(rect, false, null);
     try testing.expectEqual(@as(usize, 1), container.headers.items[0].actions.len);
     container.always_show_header_actions = false;
 
     container.setHoveredAt(3, 2); // Hovering the body also reveals the header toolbar.
-    try container.render(&grid, rect, false, null);
+    try container.render(rect, false, null);
     try testing.expectEqual(@as(usize, 1), container.headers.items[0].actions.len);
     container.clearHover();
 
@@ -358,7 +364,7 @@ test "ViewPaneContainer: CSS action visibility and keyboard focus follow pane st
     try testing.expectEqualStrings("graph", container.focused_header.?);
     key.key = .left;
     try testing.expect(try container.handleKey(&key));
-    try container.render(&grid, rect, true, null);
+    try container.render(rect, true, null);
     try testing.expect(model.isCollapsed("graph"));
     try testing.expectEqual(@as(usize, 0), container.headers.items[1].actions.len);
     key.key = .right;
@@ -406,31 +412,32 @@ test "ViewPaneContainer: a sash resizes the nearest expanded panes and dragging 
     try testing.expectEqual(first_size, container.bodyRect("a").?.h);
     try testing.expectEqual(middle_size.add(ui.LayoutUnit.fromInt(2)), container.bodyRect("b").?.h);
 
-    var grid = try ui.CellGrid.init(allocator, 20, 20);
-    defer grid.deinit();
     event.kind = .down;
     event.y = ui.cell.snap(container.sections.items[2].header_rect.floatY());
     try testing.expect(try container.handleMouse(&event, rect));
     const source_y = event.y;
     try container.create(parent);
-    try container.render(&grid, rect, true, null);
+    try container.render(rect, true, null);
+    try ui_window.paintFrame();
     const upper_body_y: usize = 1;
     const lower_body_y = ui.cell.snap(container.sections.items[0].body_rect.floatBottom()) - 1;
-    const upper_bg = grid.bg[grid.index(event.x, upper_body_y)];
-    const lower_bg = grid.bg[grid.index(event.x, lower_body_y)];
-    const header_bg = grid.bg[grid.index(event.x, 0)];
+    const upper_bg = ui_window.grid().bg[ui_window.grid().index(event.x, upper_body_y)];
+    const lower_bg = ui_window.grid().bg[ui_window.grid().index(event.x, lower_body_y)];
+    const header_bg = ui_window.grid().bg[ui_window.grid().index(event.x, 0)];
     event.kind = .move;
     event.y = upper_body_y;
     try testing.expect(try container.handleMouse(&event, rect));
-    try container.render(&grid, rect, true, null);
-    try testing.expect(upper_bg != grid.bg[grid.index(event.x, upper_body_y)]);
-    try testing.expectEqual(lower_bg, grid.bg[grid.index(event.x, lower_body_y)]);
+    try container.render(rect, true, null);
+    try ui_window.paintFrame();
+    try testing.expect(upper_bg != ui_window.grid().bg[ui_window.grid().index(event.x, upper_body_y)]);
+    try testing.expectEqual(lower_bg, ui_window.grid().bg[ui_window.grid().index(event.x, lower_body_y)]);
     event.y = lower_body_y;
     try testing.expect(try container.handleMouse(&event, rect));
-    try container.render(&grid, rect, true, null);
-    try testing.expectEqual(header_bg, grid.bg[grid.index(event.x, 0)]);
-    try testing.expectEqual(upper_bg, grid.bg[grid.index(event.x, upper_body_y)]);
-    try testing.expect(lower_bg != grid.bg[grid.index(event.x, lower_body_y)]);
+    try container.render(rect, true, null);
+    try ui_window.paintFrame();
+    try testing.expectEqual(header_bg, ui_window.grid().bg[ui_window.grid().index(event.x, 0)]);
+    try testing.expectEqual(upper_bg, ui_window.grid().bg[ui_window.grid().index(event.x, upper_body_y)]);
+    try testing.expect(lower_bg != ui_window.grid().bg[ui_window.grid().index(event.x, lower_body_y)]);
     event.y = source_y;
     try testing.expect(try container.handleMouse(&event, rect));
     try testing.expect(container.drop_target == null);
@@ -672,17 +679,15 @@ test "Tree View: DOM rows keep selection, hover and message output" {
 
     const pane = view.pane();
     const rect = ui.Rect.fromFloats(0, 0, 40, 6);
-    var grid = try ui.CellGrid.init(allocator, 40, 6);
-    defer grid.deinit();
     try pane.mount.?(pane.context, parent);
     try pane.render_body(pane.context, rect, true);
-    try view.body.paint(&grid);
+    try ui_window.paintFrame();
 
-    const first_row = try grid.rowText(allocator, 0);
+    const first_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "Alpha") != null);
     try testing.expect(std.mem.indexOf(u8, first_row, "first") != null);
-    try testing.expectEqual(@as(u32, '▸'), grid.cluster[grid.index(1, 0)]);
+    try testing.expectEqual(@as(u32, '▸'), ui_window.grid().cluster[ui_window.grid().index(1, 0)]);
 
     // A contributed tree uses the same product-icon presenter as Explorer;
     // the provider cannot force the old hard-coded triangle.
@@ -694,12 +699,12 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     };
     pane.set_icon_presenter.?(pane.context, .{ .context = &host_context, .resolve = Presenter.resolve });
     try pane.render_body(pane.context, rect, true);
-    try view.body.paint(&grid);
-    try testing.expectEqual(@as(u32, 0xeab6), grid.cluster[grid.index(1, 0)]);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(u32, 0xeab6), ui_window.grid().cluster[ui_window.grid().index(1, 0)]);
     pane.set_icon_presenter.?(pane.context, null);
     try pane.render_body(pane.context, rect, true);
-    try view.body.paint(&grid);
-    const second_row = try grid.rowText(allocator, 1);
+    try ui_window.paintFrame();
+    const second_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(second_row);
     try testing.expect(std.mem.indexOf(u8, second_row, "Beta") != null);
     try testing.expect(std.mem.indexOf(u8, second_row, "☑") != null);
@@ -720,25 +725,25 @@ test "Tree View: DOM rows keep selection, hover and message output" {
 
     // Focused selection background.
     const selected_bg = ui.cell.packColor(ui.Color{ .r = 4, .g = 57, .b = 94 });
-    try testing.expectEqual(selected_bg, grid.bg[grid.index(0, 0)]);
+    try testing.expectEqual(selected_bg, ui_window.grid().bg[ui_window.grid().index(0, 0)]);
 
     // Hover uses the list's hover row state; indent guides follow the list's
     // hover state too, exactly like the cell renderer.
     view.tree.tree.view.widget.view.hovered = 1;
     view.tree.tree.view.widget.view.mouse_inside = true;
     try pane.render_body(pane.context, rect, true);
-    try view.body.paint(&grid);
+    try ui_window.paintFrame();
     const hover_bg = ui.cell.packColor(ui.Color{ .r = 42, .g = 46, .b = 46 });
-    try testing.expectEqual(hover_bg, grid.bg[grid.index(0, 1)]);
+    try testing.expectEqual(hover_bg, ui_window.grid().bg[ui_window.grid().index(0, 1)]);
 
     // The empty/limit message sits above the rows instead of replacing them.
     try view.setMessage("No tree data");
     try pane.render_body(pane.context, rect, true);
-    try view.body.paint(&grid);
-    const message_row = try grid.rowText(allocator, 0);
+    try ui_window.paintFrame();
+    const message_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(message_row);
     try testing.expect(std.mem.indexOf(u8, message_row, "No tree data") != null);
-    const shifted_row = try grid.rowText(allocator, 1);
+    const shifted_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(shifted_row);
     try testing.expect(std.mem.indexOf(u8, shifted_row, "Alpha") != null);
 }

@@ -10,21 +10,104 @@ const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 const Tree = object_tree.ObjectTree(i32);
 const Element = object_tree.ObjectTreeElement(i32);
 
-fn renderRow(_: *anyopaque, row: *const list.Row, node: *const Tree.Model.Node) void {
-    const element = node.element orelse return;
-    const glyph: u21 = @intCast('0' + @as(u8, @intCast(element)));
-    row.grid.putCodepoint(row.x, row.y, glyph, 1, .{});
+var renderer_context: u8 = 0;
+
+fn textTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
+}
+
+fn objectElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    details: list.DomRowDetails,
+) anyerror!void {
+    const node: *const Tree.Model.Node = @ptrCast(@alignCast(element));
+    const value = node.element orelse return;
+    var buffer: [16]u8 = undefined;
+    const text = if (details.sticky)
+        std.fmt.bufPrint(&buffer, "{d} S", .{value}) catch return error.InvalidCodepoint
+    else
+        std.fmt.bufPrint(&buffer, "{d}", .{value}) catch return error.InvalidCodepoint;
+    const label: *ui.Node = @ptrCast(@alignCast(template));
+    try label.setTextContent(text);
+}
+
+fn objectDomRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&renderer_context),
+        .template_id = 1,
+        .render_template = textTemplate,
+        .render_element = objectElement,
+    };
+}
+
+const WindowFixture = struct {
+    window: ui.Window,
+    root: *ui.Node,
+
+    fn init(self: *WindowFixture, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
+        self.window = try ui.Window.init(allocator, .{ .cols = cols, .rows = rows });
+        errdefer self.window.deinit();
+        const doc = self.window.document();
+        self.root = try doc.createElement(.div);
+        try self.root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(cols) },
+            .height = .{ .cells = @floatFromInt(rows) },
+        });
+        doc.setRoot(self.root);
+    }
+
+    fn deinit(self: *WindowFixture) void {
+        self.window.deinit();
+    }
+};
+
+fn paintTree(fixture: *WindowFixture, tree: anytype, rect: ui.Rect) !void {
+    try tree.renderDom(fixture.window.document(), fixture.root, rect, null);
+    try fixture.window.paintFrame();
+}
+
+const DomTreeCounter = struct {
+    templates: usize = 0,
+    elements: usize = 0,
+    rows: usize = 0,
+};
+
+fn domTreeTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const counter: *DomTreeCounter = @ptrCast(@alignCast(context));
+    counter.templates += 1;
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
+}
+
+fn domTreeElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template_ptr: *anyopaque,
+    details: list.DomRowDetails,
+) anyerror!void {
+    const counter: *DomTreeCounter = @ptrCast(@alignCast(context));
+    counter.elements += 1;
+    const node: *const Tree.Model.Node = @ptrCast(@alignCast(element));
+    const value = node.element orelse return;
+    const label: *ui.Node = @ptrCast(@alignCast(template_ptr));
+    var buffer: [16]u8 = undefined;
+    const text = if (details.sticky)
+        try std.fmt.bufPrint(&buffer, "S{d}", .{value})
+    else
+        try std.fmt.bufPrint(&buffer, "{d}", .{value});
+    try label.setTextContent(text);
 }
 
 test "ObjectTree: setChildren renders through AbstractTree" {
     const allocator = testing.allocator;
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, "test", .{
-        .context = @ptrCast(&context),
-        .render = renderRow,
-    }, false, .{});
-    defer tree.deinit();
+    const tree = try Tree.init(allocator, "test", false, .{});
+    tree.setDomRenderer(objectDomRenderer());
 
     const nested = [_]Element{.{ .element = 2 }};
     try tree.setChildren(null, &.{
@@ -34,9 +117,12 @@ test "ObjectTree: setChildren renders through AbstractTree" {
     try testing.expectEqual(@as(usize, 3), tree.count());
     try testing.expect(tree.hasElement(1));
 
-    var grid = try ui.CellGrid.init(allocator, 10, 3);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 3);
+    defer fixture.deinit();
+    defer tree.deinit();
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 10, 3));
+    const grid = fixture.window.grid();
     try testing.expectEqual(@as(u32, '0'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(0, 2)]);
@@ -45,56 +131,133 @@ test "ObjectTree: setChildren renders through AbstractTree" {
     try testing.expectEqual(@as(usize, 2), tree.count());
 }
 
+test "ObjectTree: DOM templates reuse rows and keep sticky rows in the row host" {
+    const allocator = testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 5 },
+    });
+    doc.setRoot(root);
+
+    const tree = try Tree.init(allocator, "test", false, .{ .enable_sticky_scroll = true, .sticky_scroll_max_item_count = 1 });
+    defer tree.deinit();
+
+    var counter = DomTreeCounter{};
+    tree.setDomRenderer(.{
+        .context = &counter,
+        .render_template = domTreeTemplate,
+        .render_element = domTreeElement,
+    });
+    const children = [_]Element{ .{ .element = 1 }, .{ .element = 2 }, .{ .element = 3 }, .{ .element = 4 }, .{ .element = 5 }, .{ .element = 6 } };
+    try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
+
+    const rect = ui.Rect.fromFloats(0, 0, 10, 5);
+    try tree.renderDom(doc, root, rect, null);
+    try window.paintFrame();
+    try testing.expectEqual(@as(usize, 5), counter.templates);
+    try testing.expectEqual(@as(usize, 5), counter.elements);
+    try testing.expectEqual(@as(usize, 5), tree.view.widget.view.domRowCount());
+    const first = try window.grid().rowText(allocator, 0);
+    defer allocator.free(first);
+    try testing.expect(std.mem.startsWith(u8, first, "0"));
+
+    // An unchanged repaint reuses the row templates and nodes.
+    try tree.renderDom(doc, root, rect, null);
+    try testing.expectEqual(@as(usize, 5), counter.templates);
+    try testing.expectEqual(@as(usize, 10), counter.elements);
+
+    // Scrolling projects the sticky ancestor into a separate overlay and
+    // recycles the row that left the viewport.
+    tree.view.widget.view.setScrollTop(1);
+    try tree.renderDom(doc, root, rect, null);
+    try window.paintFrame();
+    try testing.expectEqual(@as(usize, 7), counter.templates);
+    try testing.expectEqual(@as(usize, 1), tree.view.widget.view.dom_host.?.stickyRowCount());
+    const sticky = tree.view.widget.view.dom_host.?.sticky_root.?.firstChild().?;
+    try testing.expectEqualStrings("0", sticky.getAttribute("data-index").?);
+    try testing.expectEqualStrings("0", sticky.getAttribute("data-sticky-index").?);
+    const sticky_row = try window.grid().rowText(allocator, 0);
+    defer allocator.free(sticky_row);
+    try testing.expect(std.mem.startsWith(u8, sticky_row, "S0"));
+}
+
 // Port of the `CompressibleObjectTree` cases of
 // `src/vs/base/test/browser/ui/tree/objectTree.test.ts`.
 //
-// Terminal adaptation: rows are asserted from the CellGrid instead of DOM text,
-// and upstream `updateOptions({ compressionEnabled })` is `setCompressionEnabled`.
+// Terminal adaptation: rows are asserted from the window's presented cells
+// instead of DOM text, and upstream `updateOptions({ compressionEnabled })` is
+// `setCompressionEnabled`.
 
 const compressible_tree = @import("../../../../browser/ui/tree/compressibleObjectTree.zig");
 
 const CompressibleTree = compressible_tree.CompressibleObjectTree(i32);
 const CompressedElement = CompressibleTree.Element;
 
-fn renderCompressedRow(_: *anyopaque, row: *const list.Row, node: *const CompressibleTree.Node) void {
+fn compressedElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    details: list.DomRowDetails,
+) anyerror!void {
+    const node: *const CompressibleTree.Node = @ptrCast(@alignCast(element));
     const compressed = node.element orelse return;
-    var col = row.x;
-    for (compressed.elements, 0..) |element, index| {
+    var buffer: [128]u8 = undefined;
+    var len: usize = 0;
+    for (compressed.elements, 0..) |value, index| {
         if (index > 0) {
-            row.grid.putCodepoint(col, row.y, '/', 1, .{});
-            col += 1;
+            if (len >= buffer.len) break;
+            buffer[len] = '/';
+            len += 1;
         }
-        var buffer: [16]u8 = undefined;
-        const text = std.fmt.bufPrint(&buffer, "{d}", .{element}) catch return;
-        for (text) |ch| {
-            row.grid.putCodepoint(col, row.y, @intCast(ch), 1, .{});
-            col += 1;
+        const part = std.fmt.bufPrint(buffer[len..], "{d}", .{value}) catch break;
+        len += part.len;
+    }
+    if (details.sticky) {
+        const suffix = " S";
+        if (len + suffix.len <= buffer.len) {
+            @memcpy(buffer[len..][0..suffix.len], suffix);
+            len += suffix.len;
         }
     }
+    const label: *ui.Node = @ptrCast(@alignCast(template));
+    try label.setTextContent(buffer[0..len]);
+}
+
+fn compressedDomRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&renderer_context),
+        .template_id = 2,
+        .render_template = textTemplate,
+        .render_element = compressedElement,
+    };
 }
 
 fn initCompressibleTree(allocator: std.mem.Allocator, enabled: bool) !*CompressibleTree {
-    var context: u8 = 0;
-    _ = &context;
-    return CompressibleTree.init(allocator, "test", enabled, .{
-        .context = @ptrCast(&context),
-        .render = renderCompressedRow,
-    }, .{});
+    const tree = try CompressibleTree.init(allocator, "test", enabled, .{});
+    tree.setDomRenderer(compressedDomRenderer());
+    return tree;
 }
 
 fn expectCompressedRows(
     allocator: std.mem.Allocator,
     tree: *CompressibleTree,
+    fixture: *WindowFixture,
     expected: []const []const u8,
 ) !void {
     try testing.expectEqual(expected.len, tree.count());
     if (expected.len == 0) return;
 
-    var grid = try ui.CellGrid.init(allocator, 24, expected.len);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, @floatFromInt(expected.len)));
+    try paintTree(fixture, tree, ui.Rect.fromFloats(0, 0, 24, @floatFromInt(expected.len)));
     for (expected, 0..) |want, y| {
-        const text = try grid.rowText(allocator, y);
+        const text = try fixture.window.grid().rowText(allocator, y);
         defer allocator.free(text);
         try testing.expectEqualStrings(want, std.mem.trimEnd(u8, text, " "));
     }
@@ -102,14 +265,20 @@ fn expectCompressedRows(
 
 test "CompressibleObjectTree: empty" {
     const allocator = testing.allocator;
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 8);
+    defer fixture.deinit();
     const tree = try initCompressibleTree(allocator, true);
     defer tree.deinit();
 
-    try expectCompressedRows(allocator, tree, &.{});
+    try expectCompressedRows(allocator, tree, &fixture, &.{});
 }
 
 test "CompressibleObjectTree: simple" {
     const allocator = testing.allocator;
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 8);
+    defer fixture.deinit();
     const tree = try initCompressibleTree(allocator, true);
     defer tree.deinit();
 
@@ -124,11 +293,14 @@ test "CompressibleObjectTree: simple" {
         .{ .element = 2 },
     });
 
-    try expectCompressedRows(allocator, tree, &.{ "0", "10", "11", "12", "1", "2" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "0", "10", "11", "12", "1", "2" });
 }
 
 test "CompressibleObjectTree: compressed" {
     const allocator = testing.allocator;
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 8);
+    defer fixture.deinit();
     const tree = try initCompressibleTree(allocator, true);
     defer tree.deinit();
 
@@ -141,7 +313,7 @@ test "CompressibleObjectTree: compressed" {
     const c11 = [_]CompressedElement{.{ .element = 11, .children = &c111 }};
     try tree.setChildren(null, &.{.{ .element = 1, .children = &c11 }});
 
-    try expectCompressedRows(allocator, tree, &.{ "1/11/111", "1111", "1112", "1113" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11/111", "1111", "1112", "1113" });
 
     // Selection resolves to the last element of the compressed group.
     tree.setSelectionElement(11);
@@ -152,23 +324,26 @@ test "CompressibleObjectTree: compressed" {
         .{ .element = 112 },
         .{ .element = 113 },
     });
-    try expectCompressedRows(allocator, tree, &.{ "1/11", "111", "112", "113" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11", "111", "112", "113" });
 
     try tree.setChildren(113, &.{.{ .element = 1131 }});
-    try expectCompressedRows(allocator, tree, &.{ "1/11", "111", "112", "113/1131" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11", "111", "112", "113/1131" });
 
     try tree.setChildren(1131, &.{.{ .element = 1132 }});
-    try expectCompressedRows(allocator, tree, &.{ "1/11", "111", "112", "113/1131/1132" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11", "111", "112", "113/1131/1132" });
 
     try tree.setChildren(1131, &.{
         .{ .element = 1132 },
         .{ .element = 1133 },
     });
-    try expectCompressedRows(allocator, tree, &.{ "1/11", "111", "112", "113/1131", "1132", "1133" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11", "111", "112", "113/1131", "1132", "1133" });
 }
 
 test "CompressibleObjectTree: enableCompression" {
     const allocator = testing.allocator;
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 8);
+    defer fixture.deinit();
     const tree = try initCompressibleTree(allocator, true);
     defer tree.deinit();
 
@@ -181,49 +356,39 @@ test "CompressibleObjectTree: enableCompression" {
     const c11 = [_]CompressedElement{.{ .element = 11, .children = &c111 }};
     try tree.setChildren(null, &.{.{ .element = 1, .children = &c11 }});
 
-    try expectCompressedRows(allocator, tree, &.{ "1/11/111", "1111", "1112", "1113" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11/111", "1111", "1112", "1113" });
 
     try tree.setCompressionEnabled(false);
-    try expectCompressedRows(allocator, tree, &.{ "1", "11", "111", "1111", "1112", "1113" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1", "11", "111", "1111", "1112", "1113" });
 
     try tree.setCompressionEnabled(true);
-    try expectCompressedRows(allocator, tree, &.{ "1/11/111", "1111", "1112", "1113" });
+    try expectCompressedRows(allocator, tree, &fixture, &.{ "1/11/111", "1111", "1112", "1113" });
 }
 
 // Ports of the sticky-scroll cases of
 // `src/vs/base/test/browser/ui/tree/objectTree.test.ts`.
 //
 // Terminal adaptation: row heights are whole cells, so a sticky node is one
-// row and the widget is asserted from the `CellGrid` rather than from DOM
-// elements. The sticky renderer marks its rows with `S` in column 2.
+// row and the widget is asserted from the window's presented cells rather than
+// from DOM elements. The sticky renderer marks its rows with `S` in column 2.
 
 const abstract_tree = @import("../../../../browser/ui/tree/abstractTree.zig");
-
-fn renderStickyAwareRow(_: *anyopaque, row: *const list.Row, node: *const Tree.Model.Node) void {
-    const element = node.element orelse return;
-    const glyph: u21 = @intCast('0' + @as(u8, @intCast(element)));
-    row.grid.putCodepoint(row.x, row.y, glyph, 1, .{});
-    if (row.sticky) row.grid.putCodepoint(row.x + 2, row.y, 'S', 1, .{});
-}
 
 fn initStickyTree(
     allocator: std.mem.Allocator,
     options: abstract_tree.Options,
 ) !*Tree {
-    var context: u8 = 0;
-    _ = &context;
-    return Tree.init(allocator, "test", .{
-        .context = @ptrCast(&context),
-        .render = renderStickyAwareRow,
-    }, false, options);
+    const tree = try Tree.init(allocator, "test", false, options);
+    tree.setDomRenderer(objectDomRenderer());
+    return tree;
 }
 
-fn renderTreeRows(tree: *Tree, grid: *ui.CellGrid, height: usize) void {
-    tree.render(grid, ui.Rect.fromFloats(0, 0, 10, @floatFromInt(height)));
+fn renderTreeRows(tree: *Tree, fixture: *WindowFixture, height: usize) !void {
+    try paintTree(fixture, tree, ui.Rect.fromFloats(0, 0, 10, @floatFromInt(height)));
 }
 
-fn expectRowStartsWith(grid: *const ui.CellGrid, allocator: std.mem.Allocator, y: usize, want: []const u8) !void {
-    const text = try grid.rowText(allocator, y);
+fn expectRowStartsWith(fixture: *WindowFixture, allocator: std.mem.Allocator, y: usize, want: []const u8) !void {
+    const text = try fixture.window.grid().rowText(allocator, y);
     defer allocator.free(text);
     try testing.expect(std.mem.startsWith(u8, text, want));
 }
@@ -234,7 +399,6 @@ test "ObjectTree: shows the default sticky node after its source row starts scro
         .enable_sticky_scroll = true,
         .sticky_scroll_max_item_count = 1,
     });
-    defer tree.deinit();
 
     const children = [_]Element{
         .{ .element = 1 },
@@ -246,24 +410,27 @@ test "ObjectTree: shows the default sticky node after its source row starts scro
     };
     try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
 
-    var grid = try ui.CellGrid.init(allocator, 10, 5);
-    defer grid.deinit();
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
 
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
-    try expectRowStartsWith(&grid, allocator, 0, "0");
+    try expectRowStartsWith(&fixture, allocator, 0, "0");
 
     tree.view.widget.view.setScrollTop(1);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
     const sticky = tree.view.stickyScrollNodes()[0];
     try testing.expectEqual(@as(f64, 0), sticky.position);
     try testing.expectEqual(@as(f64, 1), sticky.height);
+    const grid = fixture.window.grid();
     // Row 0 is the sticky copy of element 0; the list row it covers (element
     // 1) is hidden underneath it.
-    try expectRowStartsWith(&grid, allocator, 0, "0");
+    try expectRowStartsWith(&fixture, allocator, 0, "0");
     try testing.expectEqual(@as(u32, 'S'), grid.cluster[grid.index(2, 0)]);
-    try expectRowStartsWith(&grid, allocator, 1, "2");
+    try expectRowStartsWith(&fixture, allocator, 1, "2");
     try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(2, 1)]);
 }
 
@@ -286,12 +453,7 @@ test "ObjectTree: evaluates a custom sticky source range once per scroll update"
 
     const allocator = testing.allocator;
     var calls = Calls{};
-    var context: u8 = 0;
-    _ = &context;
-    const tree = try Tree.init(allocator, "test", .{
-        .context = @ptrCast(&context),
-        .render = renderStickyAwareRow,
-    }, false, .{
+    const tree = try Tree.init(allocator, "test", false, .{
         .enable_sticky_scroll = true,
         .sticky_scroll_max_item_count = 1,
         .sticky_scroll_node_source_range_provider = .{
@@ -299,7 +461,7 @@ test "ObjectTree: evaluates a custom sticky source range once per scroll update"
             .get = Calls.get,
         },
     });
-    defer tree.deinit();
+    tree.setDomRenderer(objectDomRenderer());
 
     const children = [_]Element{
         .{ .element = 1 },
@@ -311,21 +473,23 @@ test "ObjectTree: evaluates a custom sticky source range once per scroll update"
     };
     try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
 
-    var grid = try ui.CellGrid.init(allocator, 10, 5);
-    defer grid.deinit();
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
 
     tree.view.widget.view.setScrollTop(1);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
 
     tree.view.widget.view.setScrollTop(2);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
     try testing.expectEqual(@as(usize, 2), calls.count);
     try testing.expectEqual(@as(i32, 0), calls.last_element);
     try testing.expectEqual(@as(f64, 0), calls.last_default_start);
     try testing.expectEqual(@as(f64, 1), calls.last_default_end);
-    try expectRowStartsWith(&grid, allocator, 0, "0");
+    try expectRowStartsWith(&fixture, allocator, 0, "0");
 }
 
 test "ObjectTree: sticky selection reveal reserves the sticky widget rows" {
@@ -333,7 +497,6 @@ test "ObjectTree: sticky selection reveal reserves the sticky widget rows" {
     const tree = try initStickyTree(allocator, .{
         .enable_sticky_scroll = true,
     });
-    defer tree.deinit();
 
     const children = [_]Element{
         .{ .element = 1 },
@@ -345,19 +508,22 @@ test "ObjectTree: sticky selection reveal reserves the sticky widget rows" {
     };
     try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
 
-    var grid = try ui.CellGrid.init(allocator, 10, 3);
-    defer grid.deinit();
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 3);
+    defer fixture.deinit();
+    defer tree.deinit();
     tree.view.widget.view.setScrollTop(4);
-    renderTreeRows(tree, &grid, 3);
+    try renderTreeRows(tree, &fixture, 3);
     try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
 
     // Selecting element 2 scrolls it under the row-0 sticky widget when the
     // padding is ignored; with the widget height reserved it lands on row 1.
     tree.view.setSelectionNode(try tree.model.getNode(2));
     try testing.expectEqual(@as(f64, 1), tree.view.widget.view.scroll_top);
-    renderTreeRows(tree, &grid, 3);
-    try expectRowStartsWith(&grid, allocator, 0, "0");
-    try expectRowStartsWith(&grid, allocator, 1, "2");
+    try renderTreeRows(tree, &fixture, 3);
+    const grid = fixture.window.grid();
+    try expectRowStartsWith(&fixture, allocator, 0, "0");
+    try expectRowStartsWith(&fixture, allocator, 1, "2");
     try testing.expectEqual(@as(u32, 'S'), grid.cluster[grid.index(2, 0)]);
     try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(2, 1)]);
 }
@@ -368,7 +534,6 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
         .enable_sticky_scroll = true,
         .sticky_scroll_max_item_count = 1,
     });
-    defer tree.deinit();
     tree.setFocus(true);
 
     const children = [_]Element{
@@ -381,10 +546,12 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
     };
     try tree.setChildren(null, &.{.{ .element = 0, .children = &children }});
 
-    var grid = try ui.CellGrid.init(allocator, 10, 5);
-    defer grid.deinit();
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
     tree.view.widget.view.setScrollTop(2);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
 
     // Clicking a sticky row reveals/selects the node in the tree
@@ -398,7 +565,7 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
     // Down from the keyboard-focused widget moves into the first child of the
     // last sticky node.
     tree.view.widget.view.setScrollTop(2);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     _ = tree.view.focusStickyScroll();
     var down_key = ui.KeyEvent{ .key = .down };
     try testing.expect(tree.handleKey(&down_key));
@@ -409,7 +576,7 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
     // focus to the list, matching `list.stickyScrollselect`. Moving the focus
     // into the tree scrolled the list back to the top, so re-scroll first.
     tree.view.widget.view.setScrollTop(2);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     _ = tree.view.focusStickyScroll();
     var enter = ui.KeyEvent{ .key = .enter };
     try testing.expect(tree.handleKey(&enter));
@@ -418,7 +585,7 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
 
     // Left is `list.stickyScroll.collapse`: reveal then collapse.
     tree.view.widget.view.setScrollTop(2);
-    renderTreeRows(tree, &grid, 5);
+    try renderTreeRows(tree, &fixture, 5);
     _ = tree.view.focusStickyScroll();
     var left = ui.KeyEvent{ .key = .left };
     try testing.expect(tree.handleKey(&left));
@@ -428,15 +595,10 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
 
 test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
     const allocator = testing.allocator;
-    var context: u8 = 0;
-    _ = &context;
     const tree = try CompressibleTree.init(allocator, "test", true, .{
-        .context = @ptrCast(&context),
-        .render = renderCompressedStickyRow,
-    }, .{
         .enable_sticky_scroll = true,
     });
-    defer tree.deinit();
+    tree.setDomRenderer(compressedDomRenderer());
 
     try tree.setChildren(null, &.{
         .{ .element = 1, .children = &.{
@@ -453,32 +615,30 @@ test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
         .{ .element = 8 },
         .{ .element = 9 },
     });
-    var grid = try ui.CellGrid.init(allocator, 24, 5);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, 5));
-    try expectRowStartsWith(&grid, allocator, 0, "1/2");
-    try expectRowStartsWith(&grid, allocator, 1, "3/4");
-    try expectRowStartsWith(&grid, allocator, 2, "5");
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 5);
+    defer fixture.deinit();
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 24, 5));
+    try expectRowStartsWith(&fixture, allocator, 0, "1/2");
+    try expectRowStartsWith(&fixture, allocator, 1, "3/4");
+    try expectRowStartsWith(&fixture, allocator, 2, "5");
 
     tree.view.widget.view.setScrollTop(2);
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, 5));
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 24, 5));
     try testing.expectEqual(@as(usize, 2), tree.view.stickyScrollNodes().len);
-    try expectRowStartsWith(&grid, allocator, 0, "1/2");
-    try expectRowStartsWith(&grid, allocator, 1, "3/4");
-    try expectRowStartsWith(&grid, allocator, 2, "7");
-    try expectRowStartsWith(&grid, allocator, 3, "8");
-    try expectRowStartsWith(&grid, allocator, 4, "9");
+    try expectRowStartsWith(&fixture, allocator, 0, "1/2");
+    try expectRowStartsWith(&fixture, allocator, 1, "3/4");
+    try expectRowStartsWith(&fixture, allocator, 2, "7");
+    try expectRowStartsWith(&fixture, allocator, 3, "8");
+    try expectRowStartsWith(&fixture, allocator, 4, "9");
 
     // With a one-row sticky limit, the two ancestor rows compress into one
     // `1/2/3/4` row, like `CompressibleStickyScrollDelegate`.
     const compressed = try CompressibleTree.init(allocator, "test", true, .{
-        .context = @ptrCast(&context),
-        .render = renderCompressedStickyRow,
-    }, .{
         .enable_sticky_scroll = true,
         .sticky_scroll_max_item_count = 1,
     });
-    defer compressed.deinit();
+    compressed.setDomRenderer(compressedDomRenderer());
     try compressed.setChildren(null, &.{
         .{ .element = 1, .children = &.{
             .{ .element = 2, .children = &.{
@@ -494,25 +654,23 @@ test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
         .{ .element = 8 },
         .{ .element = 9 },
     });
-    var compressed_grid = try ui.CellGrid.init(allocator, 24, 5);
-    defer compressed_grid.deinit();
-    compressed.render(&compressed_grid, ui.Rect.fromFloats(0, 0, 24, 5));
+    var compressed_fixture: WindowFixture = undefined;
+    try compressed_fixture.init(allocator, 24, 5);
+    defer compressed_fixture.deinit();
+    defer tree.deinit();
+    defer compressed.deinit();
+    try paintTree(&compressed_fixture, compressed, ui.Rect.fromFloats(0, 0, 24, 5));
     compressed.view.widget.view.setScrollTop(2);
-    compressed.render(&compressed_grid, ui.Rect.fromFloats(0, 0, 24, 5));
+    try paintTree(&compressed_fixture, compressed, ui.Rect.fromFloats(0, 0, 24, 5));
     try testing.expectEqual(@as(usize, 1), compressed.view.stickyScrollNodes().len);
-    try expectRowStartsWith(&compressed_grid, allocator, 0, "1/2/3/4");
-    try expectRowStartsWith(&compressed_grid, allocator, 1, "6");
-    try expectRowStartsWith(&compressed_grid, allocator, 2, "7");
-    try expectRowStartsWith(&compressed_grid, allocator, 3, "8");
-    try expectRowStartsWith(&compressed_grid, allocator, 4, "9");
+    try expectRowStartsWith(&compressed_fixture, allocator, 0, "1/2/3/4");
+    try expectRowStartsWith(&compressed_fixture, allocator, 1, "6");
+    try expectRowStartsWith(&compressed_fixture, allocator, 2, "7");
+    try expectRowStartsWith(&compressed_fixture, allocator, 3, "8");
+    try expectRowStartsWith(&compressed_fixture, allocator, 4, "9");
 
     // Selecting element 2 (the compressed `1/2` row) descends into the
     // compressed group; its ancestor row count is used as reveal padding.
     const node = try tree.model.getNode(2);
     try testing.expectEqual(@as(f64, 0), tree.view.nodePositionTopBelowWidget(node));
-}
-
-fn renderCompressedStickyRow(_: *anyopaque, row: *const list.Row, node: *const CompressibleTree.Node) void {
-    renderCompressedRow(undefined, row, node);
-    if (row.sticky) row.grid.putCodepoint(row.x + 12, row.y, 'S', 1, .{});
 }

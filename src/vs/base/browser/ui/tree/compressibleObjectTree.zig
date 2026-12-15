@@ -169,7 +169,6 @@ pub fn CompressibleObjectTree(comptime T: type) type {
             allocator: std.mem.Allocator,
             user: []const u8,
             compression_enabled: bool,
-            renderer: View.Renderer,
             options: abstract_tree.Options,
         ) !*CompressibleObjectTree(T) {
             const self = try allocator.create(CompressibleObjectTree(T));
@@ -180,7 +179,7 @@ pub fn CompressibleObjectTree(comptime T: type) type {
             model.* = try Model.init(allocator, user, compression_enabled);
             errdefer model.deinit();
 
-            const view = try View.init(allocator, model, renderer, options);
+            const view = try View.init(allocator, model, options);
             errdefer view.deinit();
 
             var sticky_compression: ?*StickyCompression = null;
@@ -332,8 +331,18 @@ pub fn CompressibleObjectTree(comptime T: type) type {
             return self.view.hasHoveredRow();
         }
 
-        pub fn render(self: *CompressibleObjectTree(T), grid: *ui.CellGrid, rect: ui.Rect) void {
-            self.view.render(grid, rect);
+        pub fn setDomRenderer(self: *CompressibleObjectTree(T), renderer: ?list.DomRenderer) void {
+            self.view.setDomRenderer(renderer);
+        }
+
+        pub fn renderDom(
+            self: *CompressibleObjectTree(T),
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            try self.view.renderDom(doc, parent, rect, background);
         }
 
         pub fn handleKey(self: *CompressibleObjectTree(T), event: *const ui.KeyEvent) bool {

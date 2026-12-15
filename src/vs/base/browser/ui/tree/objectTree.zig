@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
+const list = @import("../list/list.zig");
 const object_model = @import("./objectTreeModel.zig");
 const abstract_tree = @import("./abstractTree.zig");
 
@@ -22,7 +23,6 @@ pub fn ObjectTree(comptime T: type) type {
         pub fn init(
             allocator: std.mem.Allocator,
             user: []const u8,
-            renderer: View.Renderer,
             collapse_by_default: bool,
             options: abstract_tree.Options,
         ) !*ObjectTree(T) {
@@ -36,7 +36,7 @@ pub fn ObjectTree(comptime T: type) type {
             self.* = .{
                 .allocator = allocator,
                 .model = model,
-                .view = try View.init(allocator, model, renderer, options),
+                .view = try View.init(allocator, model, options),
             };
             return self;
         }
@@ -93,8 +93,18 @@ pub fn ObjectTree(comptime T: type) type {
             self.view.setFocus(focus);
         }
 
-        pub fn render(self: *ObjectTree(T), grid: *ui.CellGrid, rect: ui.Rect) void {
-            self.view.render(grid, rect);
+        pub fn setDomRenderer(self: *ObjectTree(T), renderer: ?list.DomRenderer) void {
+            self.view.setDomRenderer(renderer);
+        }
+
+        pub fn renderDom(
+            self: *ObjectTree(T),
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            try self.view.renderDom(doc, parent, rect, background);
         }
 
         pub fn handleKey(self: *ObjectTree(T), event: *const ui.KeyEvent) bool {

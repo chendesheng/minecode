@@ -123,5 +123,71 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(modified_model, view.widget.modifiedModel());
             try testing.expect(!(try view.updateOptions(options)));
         }
+
+        test "DiffView: rapid snapshot replacements render only the latest input" {
+            const allocator = testing.allocator;
+            const ui = @import("ui");
+            var win = try ui.Window.init(allocator, .{ .cols = 80, .rows = 8 });
+            defer win.deinit();
+            const parent = try win.document().createElement(.div);
+            win.document().setRoot(parent);
+            const view = try DiffView.create(
+                View.createHandle,
+                allocator,
+                testing.io,
+                .{
+                    .original_path = "/repo/replace.zig",
+                    .modified_path = "/repo/replace.zig",
+                    .original_label = "HEAD",
+                    .modified_label = "Working Tree",
+                },
+                "first old",
+                "first new",
+                80,
+                8,
+                .{ .use_inline_view_when_space_is_limited = false },
+            );
+            defer view.destroy();
+            const widget = view.widget;
+            try widget.mount(parent, 0, 0);
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const initial = win.grid();
+            var saw_initial = false;
+            for (0..8) |row| {
+                const text = try initial.rowText(allocator, row);
+                defer allocator.free(text);
+                saw_initial = saw_initial or std.mem.indexOf(u8, text, "first new") != null;
+            }
+            try testing.expect(saw_initial);
+            for (0..6) |i| {
+                var original: [16]u8 = undefined;
+                var modified: [16]u8 = undefined;
+                const left = try std.fmt.bufPrint(&original, "old-{d}", .{i});
+                const right = try std.fmt.bufPrint(&modified, "new-{d}", .{i});
+                try view.replace(left, right, 80, 8, .{ .use_inline_view_when_space_is_limited = false });
+            }
+            try widget.paint(0, 0, 80, 8);
+            try win.paintFrame();
+            const latest = win.grid();
+            var saw_latest = false;
+            var saw_stale = false;
+            for (0..8) |row| {
+                const text = try latest.rowText(allocator, row);
+                defer allocator.free(text);
+                saw_latest = saw_latest or std.mem.indexOf(u8, text, "new-5") != null;
+                saw_stale = saw_stale or std.mem.indexOf(u8, text, "old-0") != null or std.mem.indexOf(u8, text, "new-4") != null;
+            }
+            try testing.expect(saw_latest);
+            try testing.expect(!saw_stale);
+            try testing.expectEqual(widget, view.widget);
+            try testing.expectEqual(@as(usize, 1), widget.changeCount());
+            var line = try widget.modifiedModel().getLineContent(1);
+            defer line.deinit();
+            try testing.expectEqualStrings("new-5", line.items);
+            var original_line = try widget.originalModel().getLineContent(1);
+            defer original_line.deinit();
+            try testing.expectEqualStrings("old-5", original_line.items);
+        }
     };
 }

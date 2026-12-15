@@ -15,6 +15,13 @@
 //! `src/extensions/markdown-language-features`. Displayable images are published as
 //! `ui` `img` elements inside that tab, so the ui layout/paint pipeline
 //! owns their placeholder cells and alt-text fallback.
+//!
+//! Webview APIs (`WebviewPanel.webview.html`, `postMessage`/
+//! `onDidReceiveMessage`, serialization and script execution) are unavailable
+//! in the terminal and are isolated at the `PanelInput`/`PreviewSurface`
+//! boundary below. The preview itself is the DOM projection in
+//! `documentRenderer.zig` and this file's mounted rows; there is no simulated
+//! webview or secondary window.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -215,8 +222,8 @@ pub const MarkdownPreview = struct {
             fn destroy(ctx: *anyopaque) void {
                 get(ctx).deinit();
             }
-            fn paint(ctx: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-                try get(ctx).paint(frame, x, y, w, h);
+            fn paint(ctx: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
+                try get(ctx).paint(x, y, w, h);
             }
             fn pointer(ctx: *anyopaque, x: usize, y: usize) !?ui.Pointer {
                 return get(ctx).pointerAt(x, y);
@@ -502,11 +509,10 @@ pub const MarkdownPreview = struct {
         return true;
     }
 
-    pub fn paint(self: *MarkdownPreview, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *MarkdownPreview, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or w == 0 or h == 0) return;
         _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        try self.body.paint(if (frame) |target| &target.next else null);
     }
 
     /// The pointer shape under a preview-relative cell. The content root is
@@ -1248,10 +1254,8 @@ test "markdownPreview: links request the pointer shape" {
 
     try preview.resize(40, 4);
     try preview.open(null);
-    var frame = try ui.Frame.init(allocator, 40, 4);
-    defer frame.deinit();
-    frame.begin();
-    try preview.paint(&frame, 0, 0, 40, 4);
+    try preview.paint(0, 0, 40, 4);
+    try ui_window.paintFrame();
 
     // The line node starts after the one-cell content margin: "See " is text,
     // "link" is an inline link element with the hand shape.
@@ -1261,6 +1265,79 @@ test "markdownPreview: links request the pointer shape" {
     // The overflowing document paints a scrollbar in the last column; it is
     // chrome, not text.
     try std.testing.expectEqual(ui.Pointer.default, (try preview.pointerAt(39, 0)).?);
+}
+
+test "markdownPreview: scroll, source edits and disposal update the mounted window" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const editor = try Editor.createFromText(
+        allocator,
+        io,
+        "# First\n\nParagraph one\n\nParagraph two\n\nParagraph three\n\nParagraph four\n\nParagraph five",
+        "/tmp/docs/window.md",
+        40,
+        6,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, null);
+    var disposed = false;
+    defer if (!disposed) preview.deinit();
+    try preview.body.mount(parent);
+    try preview.resize(40, 6);
+    try preview.open(null);
+    try preview.paint(0, 0, 40, 6);
+    try ui_window.paintFrame();
+    const initial = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(initial);
+    try std.testing.expect(std.mem.indexOf(u8, initial, "First") != null);
+
+    var wheel = ui.MouseEvent{ .kind = .wheel, .delta_y = 2 };
+    _ = preview.handleMouse(&wheel);
+    try std.testing.expect(preview.scroll > 0);
+    try preview.paint(0, 0, 40, 6);
+    try ui_window.paintFrame();
+    const scrolled = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(scrolled);
+    try std.testing.expect(!std.mem.eql(u8, initial, scrolled));
+
+    // Rapid wheel input is applied to the retained DOM and every repaint
+    // presents a fresh grid.
+    var rapid_wheel = ui.MouseEvent{ .kind = .wheel, .delta_y = 1 };
+    for (0..3) |_| {
+        _ = preview.handleMouse(&rapid_wheel);
+        try preview.paint(0, 0, 40, 6);
+        try ui_window.paintFrame();
+        try std.testing.expectEqual(@as(usize, 40), ui_window.grid().cols);
+    }
+
+    // A source edit triggers the upstream content listener and debounced
+    // refresh timer; the next paint updates the mounted document rows.
+    try editor.document.applyFileOperationContents("# Second\n\nUpdated body.", false);
+    _ = preview.refresh_timer.tick(time_compat.milliTimestamp(preview.clockIo()) + 1000);
+    preview.scroll = 0;
+    preview.dirty = true;
+    try preview.paint(0, 0, 40, 6);
+    try ui_window.paintFrame();
+    const updated = try ui_window.grid().rowText(allocator, 0);
+    defer allocator.free(updated);
+    try std.testing.expect(std.mem.indexOf(u8, updated, "Second") != null);
+    try std.testing.expect(std.mem.indexOf(u8, updated, "First") == null);
+
+    preview.deinit();
+    disposed = true;
+    try ui_window.paintFrame();
+    for (0..6) |row| {
+        const text = try ui_window.grid().rowText(allocator, row);
+        defer allocator.free(text);
+        try std.testing.expectEqual(@as(usize, 0), std.mem.trim(u8, text, " ").len);
+    }
 }
 
 /// A 1x1 PNG fixture for the preview's image-source test.

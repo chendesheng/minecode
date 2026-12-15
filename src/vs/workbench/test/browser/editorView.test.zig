@@ -1779,7 +1779,7 @@ test "View: model-anchored view zones render retained content and recompute on h
     try std.testing.expectEqual(@as(usize, 3), state.computed_height);
     try view.paint();
     try std.testing.expectEqual(@as(f64, 1), state.top);
-    const text = try view.grid().rowText(allocator, 1);
+    const text = try view.surface.grid().rowText(allocator, 1);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "zone text") != null);
     try std.testing.expectEqual(@as(usize, 1), state.builds);
@@ -4034,7 +4034,7 @@ test "View: viewport change resizes in place and retains chrome roots" {
     try std.testing.expect(view.scrollbar_root.? == scrollbar_before);
     try std.testing.expect(view.status_root.? == status_before);
 
-    const row = try view.grid().rowText(allocator, 0);
+    const row = try view.surface.grid().rowText(allocator, 0);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
 }
@@ -4181,7 +4181,7 @@ test "View: char-insert fills the rest of a continuing row but not the final row
     const view = try View.init(allocator, editor);
     defer view.deinit();
     try view.paint();
-    const grid = view.grid();
+    const grid = view.surface.grid();
     const gutter = editor.gutterWidth();
     const expected = ui.cell.packColor(color(diff_insert_char_background));
     try std.testing.expectEqual(expected, grid.bg[grid.index(gutter + 1, 0)]);

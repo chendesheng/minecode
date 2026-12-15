@@ -752,13 +752,14 @@ pub fn Tests(comptime ViewType: type) type {
             try fixture.updateProvider();
             _ = fixture.editor.setTopViewLine(9);
             try fixture.view.?.refresh();
-            try fixture.view.?.paint();
+            try fixture.view.?.surface.paintFrame();
 
-            const row0 = try fixture.view.?.grid().rowText(allocator, 0);
+            const window = &fixture.view.?.surface;
+            const row0 = try window.grid().rowText(allocator, 0);
             defer allocator.free(row0);
-            const row1 = try fixture.view.?.grid().rowText(allocator, 1);
+            const row1 = try window.grid().rowText(allocator, 1);
             defer allocator.free(row1);
-            const row2 = try fixture.view.?.grid().rowText(allocator, 2);
+            const row2 = try window.grid().rowText(allocator, 2);
             defer allocator.free(row2);
 
             try testing.expect(std.mem.indexOf(u8, row0, "class TestClass") != null);
@@ -1123,9 +1124,9 @@ pub fn Tests(comptime ViewType: type) type {
             try testing.expect(std.mem.indexOfScalar(usize, state120.start_line_numbers, 115) != null);
             _ = editor.setTopViewLine(135);
             try view.refresh();
-            try view.paint();
+            try view.surface.paintFrame();
             try testing.expect(controller.getStickyScrollWidgetHeight() > 0);
-            const row0 = try view.grid().rowText(allocator, 0);
+            const row0 = try view.surface.grid().rowText(allocator, 0);
             defer allocator.free(row0);
             try testing.expect(std.mem.indexOf(u8, row0, "async function ensureWebDevExtensions") != null);
         }

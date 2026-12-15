@@ -170,13 +170,13 @@ pub const MultiDiffEditorWithFileListWidget = struct {
         self.widget.impl.setThemeColors(if (palette) |value| value.interface() else null) catch {};
         if (self.file_list) |list| list.theme = palette;
     }
-    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
+    pub fn paint(self: *Self, x: usize, y: usize, width: usize, height: usize) !void {
         if (width != self.width or height != self.height) try self.layoutWidget(width, height);
         self.origin_x = x;
         self.origin_y = y;
-        try self.widget.paint(frame, x + self.diffX(), y, self.diffWidth(), height);
+        try self.widget.paint(x + self.diffX(), y, self.diffWidth(), height);
         if (self.isFileListVisible()) if (self.file_list) |list| {
-            try list.render(if (frame) |target| &target.next else null, ui.Rect.fromFloats(@floatFromInt(x + self.listX()), @floatFromInt(y), @floatFromInt(self.current_list_width), @floatFromInt(height)));
+            try list.render(ui.Rect.fromFloats(@floatFromInt(x + self.listX()), @floatFromInt(y), @floatFromInt(self.current_list_width), @floatFromInt(height)));
             const border = if (self.theme) |palette| palette.color("multiDiffEditor.border", .{ 69, 69, 69 }) else ui.Color{ .r = 69, .g = 69, .b = 69 };
             try self.sash.mount(self.widget.impl.host.parent);
             const sash = try self.sash.layout(x + self.sashX(), y, 1, height, null);
@@ -185,7 +185,6 @@ pub const MultiDiffEditorWithFileListWidget = struct {
                 .g = 30,
                 .b = 30,
             } } });
-            if (frame) |target| try self.sash.paint(&target.next);
         };
     }
     pub fn focusFileList(self: *Self) !void {

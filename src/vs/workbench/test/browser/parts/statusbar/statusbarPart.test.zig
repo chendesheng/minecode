@@ -14,8 +14,8 @@ const item_mod = @import("../../../../browser/parts/statusbar/statusbarItem.zig"
 const StatusbarItem = item_mod.StatusbarItem;
 const statusbar = @import("../../../../services/statusbar/browser/statusbar.zig");
 
-fn rowText(grid: *ui.CellGrid, row: usize) ![]u8 {
-    return grid.rowText(std.testing.allocator, row);
+fn rowText(window: *ui.Window, row: usize) ![]u8 {
+    return window.grid().rowText(std.testing.allocator, row);
 }
 
 test "StatusbarPart: horizontal padding stays outside entry hit and hover areas" {
@@ -30,18 +30,17 @@ test "StatusbarPart: horizontal padding stays outside entry hit and hover areas"
     const right = try part.addEntry(.{ .name = "right", .text = "R" }, "right", .right, .{ .number = 1 });
     _ = try part.addEntry(.{ .name = "second right", .text = "X" }, "other", .right, .{ .number = 2 });
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 24, 1);
-    defer grid.deinit();
     const background = ui.cell.packColor(.{ .r = 0, .g = 122, .b = 204 });
     for ([_]usize{ 24, 5, 2, 1 }) |width| {
         for ([_]@TypeOf(left.handle){ left.handle, right.handle }) |handle| {
             part.setHovered(handle);
-            try part.render(&grid, ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1), .{});
-            const row = try rowText(&grid, 0);
+            try part.render(ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1), .{});
+            try window.paintFrame();
+            const row = try rowText(&window, 0);
             defer std.testing.allocator.free(row);
             for ([_]usize{ 0, width - 1 }) |column| {
                 try std.testing.expectEqual(@as(u8, ' '), row[column]);
-                try std.testing.expectEqual(background, grid.bg[grid.index(column, 0)]);
+                try std.testing.expectEqual(background, window.grid().bg[window.grid().index(column, 0)]);
                 try std.testing.expectEqual(@as(part_mod.Hit, .part), (try part.hitAt(column, 0)).?);
             }
             if (width == 24) {
@@ -76,11 +75,11 @@ test "StatusbarPart: left/right order, compact location and hit testing" {
     });
     _ = compact;
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 24, 1);
-    defer grid.deinit();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 24, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 24, 1), .{});
 
-    const row = try rowText(&grid, 0);
+    try window.paintFrame();
+
+    const row = try rowText(&window, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "L") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "C") != null);
@@ -104,34 +103,37 @@ test "StatusbarPart: visibility, overrides and duplicate-id disposal" {
 
     const first = try part.addEntry(.{ .name = "first", .text = "A" }, "same", .left, .{ .number = 2 });
     const second = try part.addEntry(.{ .name = "second", .text = "B" }, "same", .left, .{ .number = 1 });
-    var grid = try ui.CellGrid.init(std.testing.allocator, 16, 1);
-    defer grid.deinit();
 
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
-    var row = try rowText(&grid, 0);
+    try part.render(ui.Rect.fromFloats(0, 0, 16, 1), .{});
+
+    try window.paintFrame();
+    var row = try rowText(&window, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "A") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "B") != null);
 
     part.updateEntryVisibility("same", false);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try window.paintFrame();
     std.testing.allocator.free(row);
-    row = try rowText(&grid, 0);
+    row = try rowText(&window, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "A") == null);
     try std.testing.expect(std.mem.indexOf(u8, row, "B") == null);
 
     part.updateEntryVisibility("same", true);
     const override = try part.overrideEntry("same", .{ .text = "OVR" });
     defer override.dispose();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try window.paintFrame();
     std.testing.allocator.free(row);
-    row = try rowText(&grid, 0);
+    row = try rowText(&window, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "OVR") != null);
 
     second.dispose();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 16, 1), .{});
+    try window.paintFrame();
     std.testing.allocator.free(row);
-    row = try rowText(&grid, 0);
+    row = try rowText(&window, 0);
     try std.testing.expect(std.mem.indexOf(u8, row, "OVR") != null);
     first.dispose();
 }
@@ -157,11 +159,10 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     try std.testing.expectEqualStrings("first", focused.id);
     try std.testing.expect(part.focusNextEntry() == null);
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 24, 2);
-    defer grid.deinit();
     part.setHovered(first.handle);
-    try part.render(&grid, ui.Rect.fromFloats(0, 1, 24, 1), .{});
-    const tooltip = try rowText(&grid, 0);
+    try part.render(ui.Rect.fromFloats(0, 1, 24, 1), .{});
+    try window.paintFrame();
+    const tooltip = try rowText(&window, 0);
     defer std.testing.allocator.free(tooltip);
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "first tooltip") != null);
 
@@ -181,7 +182,7 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     // The tooltip cells above the bar are filled with the widget background.
     try std.testing.expectEqual(
         ui.cell.packColor(ui.Color{ .r = 37, .g = 37, .b = 38 }),
-        grid.bg[grid.index(1, 0)],
+        window.grid().bg[window.grid().index(1, 0)],
     );
     // Hover still drives hit testing and focus is unchanged.
     try std.testing.expectEqualStrings("first", part.focusedEntry().?.id);
@@ -212,10 +213,10 @@ test "StatusbarPart: multiple right entries stay on the row" {
     _ = try part.addEntry(.{ .name = "r2", .text = "R2" }, "r2", .right, .{ .number = 2 });
     _ = try part.addEntry(.{ .name = "r3", .text = "R3" }, "r3", .right, .{ .number = 1 });
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 30, 1);
-    defer grid.deinit();
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 30, 1), .{});
-    const row = try rowText(&grid, 0);
+    try part.render(ui.Rect.fromFloats(0, 0, 30, 1), .{});
+
+    try window.paintFrame();
+    const row = try rowText(&window, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "R1") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "R2") != null);
@@ -234,12 +235,11 @@ test "StatusbarPart: hover background covers only the hovered item" {
     const middle = try part.addEntry(.{ .name = "b", .text = "B" }, "b", .right, .{ .number = 2 });
     _ = try part.addEntry(.{ .name = "c", .text = "C" }, "c", .right, .{ .number = 1 });
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
-    defer grid.deinit();
     part.setHovered(middle.handle);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 20, 1), .{});
+    try window.paintFrame();
 
-    const row = try rowText(&grid, 0);
+    const row = try rowText(&window, 0);
     defer std.testing.allocator.free(row);
     const middle_column = std.mem.indexOfScalar(u8, row, 'B').?;
     const hover_bg = ui.cell.packColor(StatusbarItem.init(.{
@@ -249,8 +249,8 @@ test "StatusbarPart: hover background covers only the hovered item" {
 
     var hover_start: ?usize = null;
     var hover_cells: usize = 0;
-    for (0..grid.cols) |column| {
-        if (grid.bg[grid.index(column, 0)] != hover_bg) continue;
+    for (0..window.grid().cols) |column| {
+        if (window.grid().bg[window.grid().index(column, 0)] != hover_bg) continue;
         if (hover_start == null) hover_start = column;
         hover_cells += 1;
     }
@@ -260,8 +260,8 @@ test "StatusbarPart: hover background covers only the hovered item" {
     // background in the terminal.
     try std.testing.expectEqual(@as(usize, 1), hover_cells);
     try std.testing.expectEqual(middle_column, hover_start.?);
-    try std.testing.expect(grid.bg[grid.index(middle_column - 1, 0)] != hover_bg);
-    try std.testing.expect(grid.bg[grid.index(middle_column + 1, 0)] != hover_bg);
+    try std.testing.expect(window.grid().bg[window.grid().index(middle_column - 1, 0)] != hover_bg);
+    try std.testing.expect(window.grid().bg[window.grid().index(middle_column + 1, 0)] != hover_bg);
 }
 
 test "StatusbarPart: compact hover highlights hovered item brighter, partners subtler, and hit boxes do not overlap" {
@@ -294,16 +294,14 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     const compact_hover = ui.cell.packColor(item_mod.Theme.dark().compact_hover_background);
     const base_bg = ui.cell.packColor(.{ .r = 0, .g = 122, .b = 204 });
 
-    var grid = try ui.CellGrid.init(std.testing.allocator, 40, 1);
-    defer grid.deinit();
-
     // Hovering "main" paints "main" with compact_hover_background and its
     // partners ("repo" and "S") with standard_hover_background, leaving
     // "Problems" at the base bar background.
     part.setHovered(branch.handle);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
+    try part.render(ui.Rect.fromFloats(0, 0, 40, 1), .{});
+    try window.paintFrame();
 
-    const row = try rowText(&grid, 0);
+    const row = try rowText(&window, 0);
     defer std.testing.allocator.free(row);
     const repo_col = std.mem.indexOf(u8, row, "repo").?;
     const main_col = std.mem.indexOf(u8, row, "main").?;
@@ -314,20 +312,20 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     // the label content; the 1-cell seams between entries keep the bar
     // background so each highlight hugs its own text.
     try std.testing.expectEqual(@as(usize, 1), repo_col);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(repo_col + 4, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(repo_col, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(repo_col + 4, 0)]);
 
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(main_col - 1, 0)]);
-    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col, 0)]);
-    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col + 3, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(main_col + 4, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(main_col - 1, 0)]);
+    try std.testing.expectEqual(compact_hover, window.grid().bg[window.grid().index(main_col, 0)]);
+    try std.testing.expectEqual(compact_hover, window.grid().bg[window.grid().index(main_col + 3, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(main_col + 4, 0)]);
 
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col - 1, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(sync_col - 1, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(sync_col, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(sync_col + 1, 0)]);
 
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col - 1, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col - 1, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col, 0)]);
 
     // Hit testing matches each item's exact container box without overlap.
     try std.testing.expectEqual(part_mod.Hit{ .entry = provider.handle }, (try part.hitAt(repo_col + 4, 0)).?);
@@ -339,19 +337,21 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
 
     // Transitive compact group: hovering "repo" also lights "S".
     part.setHovered(provider.handle);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
-    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(repo_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(main_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
+    try part.render(ui.Rect.fromFloats(0, 0, 40, 1), .{});
+    try window.paintFrame();
+    try std.testing.expectEqual(compact_hover, window.grid().bg[window.grid().index(repo_col, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(main_col, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(sync_col, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col, 0)]);
 
     // Hovering "Problems" (last left-aligned item) highlights the text only,
     // leaving the seam before "S" and the trailing padding untouched.
     part.setHovered(problems.handle);
-    try part.render(&grid, ui.Rect.fromFloats(0, 0, 40, 1), .{});
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col - 1, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col, 0)]);
-    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col + 2, 0)]);
-    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col + 3, 0)]);
+    try part.render(ui.Rect.fromFloats(0, 0, 40, 1), .{});
+    try window.paintFrame();
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(sync_col + 1, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col - 1, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(prob_col, 0)]);
+    try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(prob_col + 2, 0)]);
+    try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col + 3, 0)]);
 }

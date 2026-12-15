@@ -2233,3 +2233,64 @@ test "CodeEditorWidget: drag and drop moves and copies a UTF-8 selection as one 
         try std.testing.expectEqualStrings("abéde", restored.items);
     }
 }
+test "CodeEditorWidget: a mounted view paints the owning window and reuses its document across repaints" {
+    const a = std.testing.allocator;
+    const ui = @import("ui");
+    var window = try ui.Window.init(a, .{ .cols = 64, .rows = 16 });
+    defer window.deinit();
+    const doc = window.document();
+    try @import("../../../browser/editorCss.zig").register(doc);
+    try @import("../../../contrib/editorContribCss.zig").register(doc);
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const pane = try doc.createElement(.div);
+    const mount_x: usize = 5;
+    const mount_y: usize = 3;
+    try pane.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(mount_x) },
+        .top = .{ .cells = @floatFromInt(mount_y) },
+        .width = .{ .cells = 50 },
+        .height = .{ .cells = 10 },
+    });
+    _ = try root.appendChild(pane);
+
+    const editor = try editor_all.createFromText(a, std.testing.io, "alpha\nbeta", "mounted.txt", 50, 10);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const NativeView = @import("../../../standalone/browser/terminalEditorView.zig").View;
+    const view = try NativeView.createHandle(a, editor);
+    defer view.deinit();
+    const binding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+    try binding.setView(editor, view);
+    defer binding.setView(editor, null) catch unreachable;
+
+    try view.mountInto(pane, mount_x, mount_y, 0);
+    _ = view.setFocused(true);
+    try view.refresh();
+    try window.paintFrame();
+    const context = view.surfaceContext();
+    try std.testing.expectEqual(&window, context.surface);
+    try std.testing.expectEqual(mount_x, context.x);
+    try std.testing.expectEqual(mount_y, context.y);
+    const native = NativeView.nativeView(view);
+    try std.testing.expect(!native.owns_surface);
+    try std.testing.expectEqual(doc, native.root_node.?.ownerDocument());
+    const first = try window.grid().rowText(a, mount_y);
+    defer a.free(first);
+    try std.testing.expect(std.mem.indexOf(u8, first, "alpha") != null);
+    try std.testing.expect(window.textCursor() == null);
+    try std.testing.expect(view.cursorCell() != null);
+    try std.testing.expect(native.cursorPresentation() != null);
+
+    try editor.insertText("changed ");
+    try view.refresh();
+    try window.paintFrame();
+    const later = try window.grid().rowText(a, mount_y);
+    defer a.free(later);
+    try std.testing.expect(std.mem.indexOf(u8, later, "changed alpha") != null);
+    try std.testing.expectEqual(&window, view.surfaceContext().surface);
+    try std.testing.expect(!native.owns_surface);
+}

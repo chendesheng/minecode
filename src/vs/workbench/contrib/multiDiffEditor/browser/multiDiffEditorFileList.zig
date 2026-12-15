@@ -18,7 +18,6 @@ const runOnChangeModule = @import("../../../../base/common/observableInternal/ut
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const ResourceTree = @import("../../../../base/common/resourceTree.zig").ResourceTree;
 const object_tree = @import("../../../../base/browser/ui/tree/compressibleObjectTree.zig");
-const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const event = @import("../../../../base/common/event.zig");
@@ -131,7 +130,7 @@ pub const MultiDiffEditorFileList = struct {
     pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
-        const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{ .context = self, .render = renderCellRow }, .{});
+        const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{});
         errdefer tree.deinit();
         self.* = .{
             .allocator = allocator,
@@ -324,13 +323,12 @@ pub const MultiDiffEditorFileList = struct {
     /// Builds the visible file/folder rows as DOM elements under a
     /// mounted `ScrollView` and paints the body in window coordinates.
     /// The tree keeps selection, focus, hover, hit testing and scrolling.
-    pub fn render(self: *Self, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
+    pub fn render(self: *Self, rect: ui.Rect) !void {
         const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
-        if (grid) |target| target.fillLayoutRect(rect, .{ .bg = ui.cell.packColor(background) });
-        try self.renderDomBody(grid, rect, background);
+        try self.renderDomBody(rect, background);
     }
 
-    fn renderDomBody(self: *Self, grid: ?*ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
+    fn renderDomBody(self: *Self, rect: ui.Rect, background: ui.Color) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -364,7 +362,6 @@ pub const MultiDiffEditorFileList = struct {
             const node = self.tree.renderedNode(index) orelse continue;
             try self.renderDomRow(doc, self.dom_scroll.contentNode(), index, node, content_width);
         }
-        try self.dom_body.paint(grid);
     }
 
     fn renderDomRow(self: *Self, doc: *ui.Document, parent: *ui.Node, index: usize, node: *const Tree.Node, width: usize) !void {
@@ -506,9 +503,6 @@ pub const MultiDiffEditorFileList = struct {
     fn color(self: *Self, name: []const u8, fallback: ui.Color) ui.Color {
         return if (self.theme) |palette| palette.color(name, .{ fallback.r, fallback.g, fallback.b }) else fallback;
     }
-    /// The tree still requires a cell renderer contract; the DOM body
-    /// renders every visible row itself, so this adapter paints nothing.
-    fn renderCellRow(_: *anyopaque, _: *const list_mod.Row, _: *const Tree.Node) void {}
 };
 
 const TextOptions = struct {

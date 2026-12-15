@@ -719,7 +719,6 @@ pub const ViewPaneContainer = struct {
 
     pub fn render(
         self: *ViewPaneContainer,
-        grid: ?*ui.CellGrid,
         content: ui.Rect,
         focused: bool,
         palette: ?*const theme_colors_mod.ThemeColors,
@@ -762,7 +761,7 @@ pub const ViewPaneContainer = struct {
                 header.setActions(if (show) pane.title_actions(pane.context) else &.{});
                 header.focused_action = if (header_focused) self.focused_action else null;
                 header.native_outline = self.native_outline;
-                try header.render(self.element orelse return error.ViewNotMounted, null, section.header_rect, palette, header_focused and self.focused_action == null);
+                try header.render(self.element orelse return error.ViewNotMounted, section.header_rect, palette, header_focused and self.focused_action == null);
             }
             if (section.body_rect.floatH() > 0) {
                 if (pane.mount) |mount| {
@@ -806,9 +805,6 @@ pub const ViewPaneContainer = struct {
                 try overlay.setDecoration(decoration);
                 break;
             }
-        }
-        if (grid) |target| {
-            if (self.element) |element| try element.ownerDocument().defaultView().?.paintElementInto(element, target);
         }
     }
 

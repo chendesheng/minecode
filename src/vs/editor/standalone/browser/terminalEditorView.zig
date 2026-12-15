@@ -1937,11 +1937,6 @@ pub const View = struct {
         return self.renderSurface().cellBorders();
     }
 
-    pub fn grid(self: *View) *const ui.CellGrid {
-        std.debug.assert(self.owns_surface);
-        return self.surface.grid();
-    }
-
     /// Paints the ported `BlockDecorations` ranges into the content layer.
     ///
     /// Upstream creates one positioned DOM block per decoration and styles it

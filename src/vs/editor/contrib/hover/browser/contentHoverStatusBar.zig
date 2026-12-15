@@ -315,8 +315,9 @@ test "status bar: renders action labels in one row" {
     _ = iface.add_action(iface.context, .{ .label = "Copy", .command_id = "test.copy" });
     try testing.expect(bar.hasContent());
 
-    var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 4 });
-    defer doc.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{
         .position = .absolute,
@@ -325,13 +326,15 @@ test "status bar: renders action labels in one row" {
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
     });
+    doc.setRoot(root);
 
-    const rows = try bar.build(&doc, root, 40, 1);
+    const rows = try bar.build(doc, root, 40, 1);
     try testing.expectEqual(@as(usize, 1), rows);
 
-    const text = try root.textContentAlloc(allocator);
-    defer allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "[Copy]") != null);
+    try window.paintFrame();
+    const painted = try window.grid().rowText(allocator, 1);
+    defer allocator.free(painted);
+    try testing.expect(std.mem.indexOf(u8, painted, "[Copy]") != null);
 }
 
 test "status bar: transient message and distinct focusable actions retain their indices at narrow widths" {
@@ -357,15 +360,17 @@ test "status bar: transient message and distinct focusable actions retain their 
     try std.testing.expectEqual(@as(usize, 3), bar.heightAt(16));
     iface.set_message.?(iface.context, null);
     try std.testing.expectEqual(@as(usize, 2), bar.heightAt(16));
-    var doc = try ui.Document.init(a, .{ .cols = 16, .rows = 5 });
-    defer doc.deinit();
+    var window = try ui.Window.init(a, .{ .cols = 16, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
-    _ = try bar.build(&doc, root, 16, 0);
-    var grid = try ui.CellGrid.init(a, 16, 5);
-    defer grid.deinit();
-    try ui.paint.paintDocument(&doc, &grid);
+    _ = try bar.build(doc, root, 16, 0);
+    try window.paintFrame();
+    const painted = try window.grid().rowText(a, 0);
+    defer a.free(painted);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "[Quick Fix...]") != null);
     try std.testing.expect(doc.moveFocusWithin(root, .forward));
     _ = doc.dispatchKey(.enter, .{});
     try std.testing.expect(doc.moveFocusWithin(root, .forward));

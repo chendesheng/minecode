@@ -136,14 +136,11 @@ pub const CustomTreeView = struct {
             .message = try a.dupe(u8, ""),
         };
         errdefer a.free(self.message);
-        // Rows are built as DOM nodes by `renderDomBody`; the tree's cell
-        // renderer is never used but the shared tree still requires the
-        // contract at construction.
         self.tree = try Tree.init(a, id, .{
             .context = self,
             .has_children = hasChildren,
             .get_children = getChildren,
-        }, .{ .context = self, .render = ignoreCellRow }, .{ .compression_enabled = false });
+        }, .{ .compression_enabled = false });
         self.tree.setCollapseByDefault(.{ .context = self, .callback = defaultCollapsed });
         self.tree.setActivateHandler(self, activateItem);
         self.tree.on_change = .{ .context = self, .callback = treeChanged };
@@ -625,8 +622,6 @@ pub const CustomTreeView = struct {
         }
     }
 };
-
-fn ignoreCellRow(_: *anyopaque, _: *const Row, _: *Tree.Node, _: []const *Tree.Node) void {}
 
 /// One styled run of cells for the DOM row body. Colors and attributes are the
 /// same terminal theme end states the cell renderer used.

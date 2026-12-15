@@ -226,10 +226,11 @@ pub const AccessibleDiffViewer = struct {
         try self.updateView();
     }
 
-    pub fn paint(self: *AccessibleDiffViewer, grid: ?*ui.CellGrid, x: usize, y: usize) !void {
+    /// Positions the mounted accessible viewer over the diff widget's area.
+    /// The rows are painted with the owning window's DOM.
+    pub fn layoutAt(self: *AccessibleDiffViewer, x: usize, y: usize) !void {
         if (self.view) |*view| {
             _ = try view.body.layout(x, y, view.width, view.height, null);
-            try view.body.paint(grid);
         }
     }
 

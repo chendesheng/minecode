@@ -206,16 +206,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         pub const ElementType = T;
         pub const Node = NodeType;
         pub const Tree = CompressedTree;
-        pub const RenderRow = *const fn (
-            context: *anyopaque,
-            row: *const list.Row,
-            node: *NodeType,
-            elements: []const *NodeType,
-        ) void;
-        pub const Renderer = struct {
-            context: *anyopaque,
-            render: RenderRow,
-        };
 
         const children_bucket_count = 11;
         const max_pooled_children = 256;
@@ -224,7 +214,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         user: []const u8,
         data_source: DataSource,
         tree: *CompressedTree,
-        renderer: Renderer,
         options: Options,
         compression_delegate: ?CompressionDelegate(T) = null,
         collapse_by_default: ?CollapseByDefault(T) = null,
@@ -244,7 +233,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             allocator: std.mem.Allocator,
             user: []const u8,
             data_source: DataSource,
-            renderer: Renderer,
             options: Options,
         ) !*Self {
             const self = try allocator.create(Self);
@@ -260,11 +248,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .loaded = true,
             };
 
-            const tree_renderer: CompressedTree.ViewType.Renderer = .{
-                .context = @ptrCast(self),
-                .render = renderCallback,
-            };
-            const view = try CompressedTree.init(allocator, user, compressible and options.compression_enabled, tree_renderer, .{
+            const view = try CompressedTree.init(allocator, user, compressible and options.compression_enabled, .{
                 .indent = options.indent,
                 .render_indent_guides = options.render_indent_guides,
                 .enable_sticky_scroll = options.enable_sticky_scroll,
@@ -279,7 +263,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .user = user,
                 .data_source = data_source,
                 .tree = view,
-                .renderer = renderer,
                 .options = options,
                 .nodes = std.AutoHashMap(T, *NodeType).init(allocator),
                 .root = root,
@@ -559,8 +542,18 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return self.tree.view.focused();
         }
 
-        pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) void {
-            self.tree.render(grid, rect);
+        pub fn setDomRenderer(self: *Self, renderer: ?list.DomRenderer) void {
+            self.tree.setDomRenderer(renderer);
+        }
+
+        pub fn renderDom(
+            self: *Self,
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            try self.tree.renderDom(doc, parent, rect, background);
         }
 
         pub fn isCollapsible(self: *Self, element: T) bool {
@@ -962,14 +955,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .collapsed = collapsed,
                 .incompressible = node.element != null and self.isIncompressible(node.element.?),
             };
-        }
-
-        fn renderCallback(context: *anyopaque, row: *const list.Row, model_node: *const CompressedTree.Node) void {
-            const self: *Self = @ptrCast(@alignCast(context));
-            const compressed = model_node.element orelse return;
-            const elements = compressed.elements;
-            if (elements.len == 0) return;
-            self.renderer.render(self.renderer.context, row, elements[elements.len - 1], elements);
         }
 
         fn compressedLast(compressed: *const CompressedNode) ?*NodeType {

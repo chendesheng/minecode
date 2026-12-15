@@ -135,10 +135,10 @@ pub const NotificationsList = struct {
         });
     }
 
-    pub fn endFrame(self: *NotificationsList, grid: ?*ui.CellGrid) !void {
+    pub fn endFrame(self: *NotificationsList) !void {
         const root = self.dom_root orelse return;
         const window = root.ownerDocument().defaultView().?;
-        if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
+        try window.ensureLayout();
         // Use the actual inline fragments, not character counts or the
         // bounding rectangle of a multiline link. Keep the original keyboard
         // hit ordering relative to the row toolbar and buttons.

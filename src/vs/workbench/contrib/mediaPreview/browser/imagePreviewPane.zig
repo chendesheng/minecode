@@ -1,9 +1,9 @@
 //! View adaptation of imagePreviewEditor.ts and imageViewer.ts.
 //!
 //! The browser view (`imageViewer.ts` + `imagePreviewEditor.ts` + their CSS) is
-//! replaced by a `ui.Window` for the message/background chrome and by kitty
-//! Unicode placeholder cells for the image itself. The portable state and
-//! load/reload controller live in
+//! replaced by DOM for the message/background chrome mounted under the owning
+//! `ui.Window`, and by kitty Unicode placeholder cells for the image itself.
+//! The portable state and load/reload controller live in
 //! `src/vs/workbench/contrib/mediaPreview/browser/`; this file owns painting,
 //! hit testing, scroll/zoom input and the terminal image handle.
 //!
@@ -265,12 +265,11 @@ pub const ImagePreviewPane = struct {
         return .{ .file_size = self.editor.file_size };
     }
 
-    pub fn paint(self: *ImagePreviewPane, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *ImagePreviewPane, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
         try self.layout(w, h);
         _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
-        try self.body.paint(if (frame) |target| &target.next else null);
     }
 
     /// The pointer shape under a pane-relative cell. The message area keeps
@@ -557,14 +556,14 @@ test "imagePreview: unsupported terminal shows the message and button" {
     defer pane.deinit();
     try pane.body.mount(parent);
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    try pane.paint(&frame, 0, 0, 40, 10);
+    try pane.paint(0, 0, 40, 10);
+    try ui_window.paintFrame();
+    const grid = ui_window.grid();
 
     var found = false;
     var row: usize = 0;
     while (row < 10) : (row += 1) {
-        const text = try frame.next.rowText(allocator, row);
+        const text = try grid.rowText(allocator, row);
         defer allocator.free(text);
         if (std.mem.indexOf(u8, text, "kitty graphics") != null) found = true;
     }
@@ -596,11 +595,9 @@ test "imagePreview: capable terminal paints placeholders and zooms" {
     defer pane.deinit();
     try pane.body.mount(parent);
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    try pane.paint(&frame, 0, 0, 40, 10);
-
-    const grid = &frame.next;
+    try pane.paint(0, 0, 40, 10);
+    try ui_window.paintFrame();
+    const grid = ui_window.grid();
     var saw_placeholder = false;
     var row: usize = 0;
     while (row < 10) : (row += 1) {
@@ -654,10 +651,9 @@ test "imagePreview: async load reads and decodes off the caller thread" {
     try std.testing.expect(pane.editor.hasImage());
     try std.testing.expect(!pane.hasPendingLoad());
 
-    var frame = try ui.Frame.init(allocator, 40, 10);
-    defer frame.deinit();
-    try pane.paint(&frame, 0, 0, 40, 10);
-    const grid = &frame.next;
+    try pane.paint(0, 0, 40, 10);
+    try ui_window.paintFrame();
+    const grid = ui_window.grid();
     var saw_placeholder = false;
     var row: usize = 0;
     while (row < 10) : (row += 1) {
@@ -667,6 +663,72 @@ test "imagePreview: async load reads and decodes off the caller thread" {
         }
     }
     try std.testing.expect(saw_placeholder);
+}
+
+fn gridHasPlaceholder(window: *ui.Window) bool {
+    const grid = window.grid();
+    for (0..grid.rows) |row| {
+        for (0..grid.cols) |col| {
+            if (grid.cluster[grid.index(col, row)] == ui.image.placeholder_codepoint) return true;
+        }
+    }
+    return false;
+}
+
+test "imagePreview: zoom, scroll and disposal repaint through the owning window" {
+    const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "image.png", .data = &png_1x1 });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPathFile(io, "image.png", &path_buffer);
+    const path = path_buffer[0..length];
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+    runtime.setCellSize(1, 1);
+
+    const pane = try ImagePreviewPane.init(allocator, io, &runtime, path);
+    var disposed = false;
+    defer if (!disposed) pane.deinit();
+    try pane.body.mount(parent);
+
+    try pane.paint(0, 0, 10, 4);
+    try ui_window.paintFrame();
+    try std.testing.expect(gridHasPlaceholder(&ui_window));
+
+    // Zooming to a grid larger than the viewport starts a clamped scroll;
+    // each input change is applied through the mounted window, not a frame.
+    pane.setScale(.{ .number = 20 });
+    try pane.paint(0, 0, 10, 4);
+    try ui_window.paintFrame();
+    try std.testing.expect(pane.editor.viewer.scroll_top > 0);
+    const before_scroll = pane.editor.viewer.scroll_top;
+    try std.testing.expectEqual(Action.changed, pane.handleKey(&.{ .key = .up }));
+    try std.testing.expect(pane.editor.viewer.scroll_top < before_scroll);
+    try pane.paint(0, 0, 10, 4);
+    try ui_window.paintFrame();
+    try std.testing.expect(gridHasPlaceholder(&ui_window));
+
+    for (0..4) |_| {
+        _ = pane.handleKey(&.{ .key = .up });
+        try pane.paint(0, 0, 10, 4);
+        try ui_window.paintFrame();
+        try std.testing.expect(gridHasPlaceholder(&ui_window));
+    }
+
+    // Disposal detaches the pane DOM; the next presented frame no longer has
+    // the pane's placeholders.
+    pane.deinit();
+    disposed = true;
+    try ui_window.paintFrame();
+    try std.testing.expect(!gridHasPlaceholder(&ui_window));
 }
 
 const png_1x1 = [_]u8{
@@ -727,8 +789,8 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
     return tab;
 }
 
-fn paintControl(context: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-    try control(context).paint(frame, x, y, w, h);
+fn paintControl(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
+    try control(context).paint(x, y, w, h);
 }
 fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
     try control(context).body.mount(parent);

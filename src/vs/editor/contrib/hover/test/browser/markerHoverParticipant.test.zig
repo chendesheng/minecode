@@ -129,17 +129,17 @@ test "marker hover: multiline message, source and code render as rows" {
     const rendered = try interface.render_hover_parts.?(interface.context, &context, &[1]hoverTypes.IHoverPart{part});
     try testing.expectEqual(@as(usize, 1), rendered.len);
 
-    var doc = try ui.Document.init(allocator, .{ .cols = 60, .rows = 8 });
-    defer doc.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
 
     const rendered_part = rendered[0];
-    _ = try rendered_part.build(rendered_part.context, &doc, root, 40, 0);
-    var grid = try ui.CellGrid.init(allocator, 60, 8);
-    defer grid.deinit();
-    try ui.paint.paintDocument(&doc, &grid);
+    _ = try rendered_part.build(rendered_part.context, doc, root, 40, 0);
+    try window.paintFrame();
+    const grid = window.grid();
 
     const row0 = try grid.rowText(allocator, 0);
     defer allocator.free(row0);
@@ -187,15 +187,15 @@ test "marker hover: preserves a single diagnostic with multiline text, code and 
     try std.testing.expectEqual(@as(usize, 1), rendered.len);
     try std.testing.expectEqual(part.data, rendered[0].hover_part.data);
     try std.testing.expectEqualStrings("Warning: First line\nSecond line\nrelated.ts(2, 3): Related message", interface.get_accessible_content.?(interface.context, &part));
-    var doc = try ui.Document.init(a, .{ .cols = 60, .rows = 8 });
-    defer doc.deinit();
+    var window = try ui.Window.init(a, .{ .cols = 60, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
     const root = try doc.createElement(.div);
     try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
-    _ = try rendered[0].build(rendered[0].context, &doc, root, 40, 0);
-    var grid = try ui.CellGrid.init(a, 60, 8);
-    defer grid.deinit();
-    try ui.paint.paintDocument(&doc, &grid);
+    _ = try rendered[0].build(rendered[0].context, doc, root, 40, 0);
+    try window.paintFrame();
+    const grid = window.grid();
     for ([_][]const u8{ "First line", "Second line", "test-source", "related.ts(2, 3): Related message" }, 0..) |expected, i| {
         const row = try grid.rowText(a, i);
         defer a.free(row);

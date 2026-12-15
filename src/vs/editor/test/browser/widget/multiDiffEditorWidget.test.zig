@@ -147,6 +147,7 @@ fn textItem(path: []const u8, original_text: []const u8, modified_text: []const 
 pub fn Tests(comptime View: type) type {
     return struct {
         const Widget = widget_mod.MultiDiffEditorWidget;
+        const Grid = @TypeOf(@as(*ui.Window, undefined).grid());
 
         fn findByClass(node: *ui.Node, class_name: []const u8) ?*ui.Node {
             if (node.getAttribute("class")) |class| {
@@ -202,6 +203,11 @@ pub fn Tests(comptime View: type) type {
                 try self.widget.impl.setScrollState(top, null);
                 try testing.expect(self.widget.impl.last_error == null);
             }
+            fn draw(self: *@This(), width: usize, height: usize) !Grid {
+                try self.widget.paint(0, 0, width, height);
+                try self.window.paintFrame();
+                return self.window.grid();
+            }
         };
 
         test "View: MultiDiffEditorWidget resolves original line number visibility from variant and explicit options" {
@@ -231,8 +237,6 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{ a, b }, .noCards, 80, 12);
             defer f.deinit();
-            var frame = try ui.Frame.init(testing.allocator, 80, 12);
-            defer frame.deinit();
             const first = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             const second = f.widget.impl.bindingFor(f.vm.items()[1]).?;
             for (0..5) |step| {
@@ -248,10 +252,9 @@ pub fn Tests(comptime View: type) type {
                     4 => try f.widget.setFocused(false),
                     else => {},
                 }
-                frame.begin();
-                try f.widget.paint(&frame, 0, 0, 80, 12);
+                const grid = try f.draw(80, 12);
                 for ([_]*@TypeOf(first.*){ first, second }, 0..) |binding, index| {
-                    const text = try frame.next.rowText(testing.allocator, binding.headerRange().start);
+                    const text = try grid.rowText(testing.allocator, binding.headerRange().start);
                     defer testing.allocator.free(text);
                     try testing.expectEqual(if (index == 0) step == 1 or step == 3 else step == 2, std.mem.indexOf(u8, text, "↗") != null);
                 }
@@ -268,12 +271,9 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             try f.widget.setFocused(true);
             try f.documents.setDocuments(.{ .items = &.{ a, b } });
-            var frame = try ui.Frame.init(testing.allocator, 80, 12);
-            defer frame.deinit();
             for ([_]bool{ true, false }) |side_by_side| {
                 try f.widget.setRenderSideBySide(side_by_side);
-                frame.begin();
-                try f.widget.paint(&frame, 0, 0, 80, 12);
+                _ = try f.draw(80, 12);
                 const item = f.vm.items()[0];
                 try testing.expect(item.isFocused());
                 var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 0 };
@@ -281,10 +281,8 @@ pub fn Tests(comptime View: type) type {
                 try testing.expect(item.collapsed() and f.widget.cursorCell() == null);
                 click = .{ .kind = .down, .button = .left, .x = 1, .y = 0 };
                 try testing.expect(try f.widget.dispatchMouse(&click));
-                frame.begin();
-                try f.widget.paint(&frame, 0, 0, 80, 12);
                 const start = f.widget.cursorCell() orelse return error.MissingCursor;
-                const grid = frame.next;
+                const grid = try f.draw(80, 12);
                 try testing.expectEqual(@as(u32, 'n'), grid.cluster[grid.index(start.col, start.row)]);
                 try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(start.col - 2, start.row)]);
                 const sign = grid.index(start.col - 1, start.row);
@@ -307,12 +305,9 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{ a, b, c }, .noCardsNonCompact, 80, 5);
             defer f.deinit();
-            var frame = try ui.Frame.init(testing.allocator, 80, 5);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 5);
-            const thumb = frame.next.bg[frame.next.index(79, 0)];
-            const background = frame.next.bg[frame.next.index(78, 0)];
+            const grid = try f.draw(80, 5);
+            const thumb = grid.bg[grid.index(79, 0)];
+            const background = grid.bg[grid.index(78, 0)];
             try testing.expect(thumb != background);
             var down = ui.MouseEvent{ .kind = .down, .x = 79, .y = 4, .button = .left };
             try testing.expect(try f.widget.dispatchMouse(&down));
@@ -347,13 +342,10 @@ pub fn Tests(comptime View: type) type {
             }.changed);
             try testing.expectEqual(a.original.?.textModel.?.model, first.originalModel());
             try testing.expectEqual(a.modified.?.textModel.?.model, first.modifiedModel());
-            var frame = try ui.Frame.init(testing.allocator, 80, 5);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 5);
+            const grid = try f.draw(80, 5);
             var header_found = false;
             for (0..5) |row| {
-                const text = try frame.next.rowText(testing.allocator, row);
+                const text = try grid.rowText(testing.allocator, row);
                 defer testing.allocator.free(text);
                 header_found = header_found or std.mem.indexOf(u8, text, "first.txt") != null;
             }
@@ -424,10 +416,7 @@ pub fn Tests(comptime View: type) type {
             try f.init(&.{ first, second }, .noCards, 120, 8);
             defer f.deinit();
             try f.widget.setRenderSideBySide(true);
-            var frame = try ui.Frame.init(testing.allocator, 120, 8);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 120, 8);
+            _ = try f.draw(120, 8);
 
             const item = f.vm.items()[0];
             const editor = f.widget.impl.bindingFor(item).?.editor.?;
@@ -444,8 +433,7 @@ pub fn Tests(comptime View: type) type {
             const restored = f.widget.impl.bindingFor(item).?.editor.?;
             const expected = @TypeOf(hidden).init(hidden.startLineNumber + revealed, hidden.endLineNumberExclusive);
             try testing.expectEqual(expected, item.diffEditorViewModel.unchangedRegions()[0].getHiddenModifiedRange());
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 120, 8);
+            _ = try f.draw(120, 8);
             try testing.expectEqual(expected, item.diffEditorViewModel.unchangedRegions()[0].getHiddenModifiedRange());
             try testing.expectEqual(caret, restored.modified_editor.modelCursorPosition().lineNumber);
             try testing.expectEqual(revealed > 0, restored.original_editor.isModelLineVisible(1));
@@ -465,36 +453,31 @@ pub fn Tests(comptime View: type) type {
             try f.init(&.{item}, .noCards, 80, 12);
             defer f.deinit();
             f.window.setCellBorders(cell_borders);
-            var frame = try ui.Frame.init(testing.allocator, 80, 12);
-            defer frame.deinit();
             const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
-            const normal = frame.next.bg[frame.next.index(5, 0)];
+            const first_grid = try f.draw(80, 12);
+            const normal = first_grid.bg[first_grid.index(5, 0)];
             const label_y = binding.template.primary_path.boundingRect().y;
             const focused = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 });
             try testing.expect(normal != focused);
             try testing.expect(try f.widget.focusTabEdge(.forward));
             for ([_]*ui.Node{ binding.template.root, binding.template.collapse_button, binding.template.actions }) |stop| {
                 try testing.expectEqual(stop, f.window.document().focusedElement().?);
-                frame.begin();
-                try f.widget.paint(&frame, 0, 0, 80, 12);
+                const grid = try f.draw(80, 12);
                 try testing.expectEqual(label_y, binding.template.primary_path.boundingRect().y);
                 for (0..binding.headerRange().length()) |row| {
                     for (0..binding.width) |col| {
-                        const i = frame.next.index(col, row);
-                        try testing.expectEqual(focused, frame.next.bg[i]);
-                        try testing.expectEqual(@as(u16, 0), frame.next.attrs[i] & ui.cell.Attr.underline);
-                        try testing.expectEqual(@as(u16, 0), frame.next.border[i]);
+                        const i = grid.index(col, row);
+                        try testing.expectEqual(focused, grid.bg[i]);
+                        try testing.expectEqual(@as(u16, 0), grid.attrs[i] & ui.cell.Attr.underline);
+                        try testing.expectEqual(@as(u16, 0), grid.border[i]);
                     }
                 }
                 var tab: ui.KeyEvent = .{ .key = .tab };
                 try testing.expect(try f.widget.dispatchKey(&tab));
             }
             try testing.expect(!binding.hasHeaderFocus());
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
-            try testing.expectEqual(normal, frame.next.bg[frame.next.index(5, 0)]);
+            const final_grid = try f.draw(80, 12);
+            try testing.expectEqual(normal, final_grid.bg[final_grid.index(5, 0)]);
         }
 
         test "View: MultiDiffEditorWidget standalone Go to File hover stays within the button" {
@@ -503,28 +486,23 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{item}, .noCards, 80, 12);
             defer f.deinit();
-            var frame = try ui.Frame.init(testing.allocator, 80, 12);
-            defer frame.deinit();
             try testing.expect(try f.widget.focusTabEdge(.forward));
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
+            const first_grid = try f.draw(80, 12);
             const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             const rect = binding.template.actions.boundingRect();
             const x = rect.x.snap() + 1;
             const y = rect.y.snap();
-            const icon = frame.next.index(x, y);
-            const idle = frame.next.bg[icon];
+            const icon = first_grid.index(x, y);
+            const idle = first_grid.bg[icon];
             var move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
             _ = try f.widget.dispatchMouse(&move);
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
-            try testing.expectEqual(ui.cell.packColor(.{ .r = 64, .g = 64, .b = 64 }), frame.next.bg[icon]);
-            try testing.expectEqual(idle, frame.next.bg[frame.next.index(x - 2, y)]);
+            const hovered_grid = try f.draw(80, 12);
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 64, .g = 64, .b = 64 }), hovered_grid.bg[icon]);
+            try testing.expectEqual(idle, hovered_grid.bg[hovered_grid.index(x - 2, y)]);
             move.x -= 2;
             _ = try f.widget.dispatchMouse(&move);
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
-            try testing.expectEqual(idle, frame.next.bg[icon]);
+            const restored_grid = try f.draw(80, 12);
+            try testing.expectEqual(idle, restored_grid.bg[icon]);
         }
 
         test "View: MultiDiffEditorWidget header disclosure, action and body follow DOM keyboard focus" {
@@ -535,10 +513,7 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             const vm_item = f.vm.items()[0];
             const binding = f.widget.impl.bindingFor(vm_item).?;
-            var frame = try ui.Frame.init(testing.allocator, 80, 12);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 80, 12);
+            _ = try f.draw(80, 12);
             const header = binding.headerRange();
             const button = binding.template.collapse_button;
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(button.boundingRect().floatX()) + 1, .y = header.start - binding.rendered_viewport.start + ui.cell.snap(button.boundingRect().floatY()) };
@@ -565,13 +540,10 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{}, .noCardsNonCompact, 60, 8);
             defer f.deinit();
-            var frame = try ui.Frame.init(testing.allocator, 60, 8);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 60, 8);
+            const grid = try f.draw(60, 8);
             var found = false;
             for (0..8) |row| {
-                const text = try frame.next.rowText(testing.allocator, row);
+                const text = try grid.rowText(testing.allocator, row);
                 defer testing.allocator.free(text);
                 found = found or std.mem.indexOf(u8, text, "No Changed Files") != null;
             }
@@ -587,15 +559,12 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             try testing.expect(binding.editor == null);
-            var frame = try ui.Frame.init(testing.allocator, 70, 12);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 70, 12);
+            const grid = try f.draw(70, 12);
             const Point = struct { x: usize, y: usize };
             var placeholder: ?Point = null;
             var open_diff: ?Point = null;
             for (0..12) |row| {
-                const text = try frame.next.rowText(testing.allocator, row);
+                const text = try grid.rowText(testing.allocator, row);
                 defer testing.allocator.free(text);
                 if (std.mem.indexOf(u8, text, "Binary file changed")) |col| placeholder = .{ .x = col, .y = row };
                 if (std.mem.indexOf(u8, text, "Open Diff")) |col| open_diff = .{ .x = col, .y = row };
@@ -658,15 +627,12 @@ pub fn Tests(comptime View: type) type {
             const outer_before = f.widget.impl.scroll_view.layout.contentViewport.start;
             const view_line_before = editor.modified_editor.viewPositionOfModelPosition(.{ .lineNumber = line, .column = 1 }).lineNumber;
             const line_top_before: isize = @intFromFloat(editor.modified_editor.viewLayout().getVerticalOffsetForLineNumber(view_line_before, false));
-            var frame = try ui.Frame.init(a, 120, 9);
-            defer frame.deinit();
-            frame.begin();
-            try f.widget.paint(&frame, 0, 0, 120, 9);
+            const grid = try f.draw(120, 9);
             const column_start = binding.template.config.variant.horizontalInsets.left + editor.paneWidths().modifiedLeft();
             const Hit = struct { row: usize, col: usize };
             const hit: Hit = blk: {
                 for (0..9) |row| for (column_start..120) |col| {
-                    if (frame.next.cluster[frame.next.index(col, row)] == '↓') break :blk .{ .row = row, .col = col };
+                    if (grid.cluster[grid.index(col, row)] == '↓') break :blk .{ .row = row, .col = col };
                 };
                 return error.DisclosureMissing;
             };
@@ -804,6 +770,75 @@ pub fn Tests(comptime View: type) type {
             try f.scroll(0);
             try first.setCollapsed(false);
             try testing.expectEqual(expanded, f.widget.impl.bindingFor(first).?.getExpandedContentHeight());
+        }
+
+        test "View: MultiDiffEditorWidget keeps the item header sticky while its body scrolls" {
+            const lines = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
+            const first = try textItem("/sticky-first.txt", "old\n" ++ lines, "new\n" ++ lines);
+            defer first.release();
+            const second = try textItem("/sticky-second.txt", "old\n" ++ lines, "new\n" ++ lines);
+            defer second.release();
+            const third = try textItem("/sticky-third.txt", "old\n" ++ lines, "new\n" ++ lines);
+            defer third.release();
+            const last = try textItem("/sticky-last.txt", "old\n" ++ lines, "new\n" ++ lines);
+            defer last.release();
+            var f: Fixture = .{};
+            try f.init(&.{ first, second, third, last }, .noCardsNonCompact, 80, 6);
+            defer f.deinit();
+            try f.widget.setRenderSideBySide(true);
+            try f.scroll(3);
+            const grid = try f.draw(80, 6);
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
+            try testing.expectEqual(binding.rendered_viewport.start, binding.headerRange().start);
+            try testing.expectEqual(@as(usize, 3), binding.rendered_viewport.start);
+            const top = try grid.rowText(testing.allocator, 0);
+            defer testing.allocator.free(top);
+            try testing.expect(std.mem.indexOf(u8, top, "sticky-first.txt") != null);
+            try testing.expect(std.mem.indexOf(u8, top, "sticky-second.txt") == null);
+            // Scrolled away items do not leave their header behind.
+            try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
+            const bottom = try f.draw(80, 6);
+            var found_last = false;
+            var found_first = false;
+            for (0..6) |row| {
+                const text = try bottom.rowText(testing.allocator, row);
+                defer testing.allocator.free(text);
+                found_last = found_last or std.mem.indexOf(u8, text, "sticky-last.txt") != null;
+                found_first = found_first or std.mem.indexOf(u8, text, "sticky-first.txt") != null;
+            }
+            try testing.expect(found_last);
+            try testing.expect(!found_first);
+        }
+
+        test "View: MultiDiffEditorWidget repaints after rapid input switches" {
+            const stale = try textItem("/stale-a.txt", "stale\nold", "STALE\nOLD");
+            defer stale.release();
+            const middle = try textItem("/middle-b.txt", "middle\nold", "MIDDLE\nOLD");
+            defer middle.release();
+            const fresh = try textItem("/fresh-c.txt", "fresh\nnew", "FRESH\nNEW");
+            defer fresh.release();
+            var f: Fixture = .{};
+            try f.init(&.{stale}, .noCardsNonCompact, 80, 8);
+            defer f.deinit();
+            _ = try f.draw(80, 8);
+            try f.documents.setDocuments(.{ .items = &.{middle} });
+            try f.documents.setDocuments(.{ .items = &.{fresh} });
+            const grid = try f.draw(80, 8);
+            var found_fresh = false;
+            var found_stale = false;
+            var found_middle = false;
+            for (0..8) |row| {
+                const text = try grid.rowText(testing.allocator, row);
+                defer testing.allocator.free(text);
+                found_fresh = found_fresh or std.mem.indexOf(u8, text, "fresh-c.txt") != null;
+                found_stale = found_stale or std.mem.indexOf(u8, text, "stale-a.txt") != null;
+                found_middle = found_middle or std.mem.indexOf(u8, text, "middle-b.txt") != null;
+            }
+            try testing.expect(found_fresh);
+            try testing.expect(!found_stale);
+            try testing.expect(!found_middle);
+            try testing.expectEqual(@as(usize, 1), f.vm.items().len);
+            try testing.expect(f.widget.impl.bindingFor(f.vm.items()[0]) != null);
         }
     };
 }

@@ -209,3 +209,68 @@ test "RowHost: sticky rows live in an overlay above the scrolling content" {
     try testing.expectEqual(@as(usize, 0), host.stickyRowCount());
     try testing.expect(host.sticky_root == null);
 }
+
+test "RowHost: placement template id selects renderer and disposes changed templates" {
+    const allocator = testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 3 },
+    });
+    doc.setRoot(root);
+
+    var counter0 = Counter{};
+    var counter1 = Counter{};
+    var renderer0 = makeRenderer(&counter0);
+    renderer0.template_id = 0;
+    var renderer1 = makeRenderer(&counter1);
+    renderer1.template_id = 1;
+
+    var host = try ui.RowHost.init(allocator, &doc, root, renderer0, .{
+        .width = 10,
+        .height = 3,
+        .content_height = 2,
+    });
+    defer host.deinit();
+    defer host.destroy();
+    try host.setRenderers(&.{ renderer0, renderer1 });
+
+    const element: *const anyopaque = @ptrCast(&element_sentinel);
+    var placements = [_]ui.RowPlacement{
+        .{ .index = 0, .element = element, .top = 0, .template_id = 0 },
+        .{ .index = 1, .element = element, .top = 1, .template_id = 1 },
+    };
+    try host.render(2, 0, &placements, .{});
+    try testing.expectEqual(@as(usize, 1), counter0.templates);
+    try testing.expectEqual(@as(usize, 1), counter1.templates);
+    try testing.expectEqual(@as(usize, 2), host.rowCount());
+
+    // Stable placement ids reuse both renderer templates.
+    try host.render(2, 0, &placements, .{});
+    try testing.expectEqual(@as(usize, 1), counter0.templates);
+    try testing.expectEqual(@as(usize, 1), counter1.templates);
+    try testing.expectEqual(@as(usize, 2), counter0.elements);
+    try testing.expectEqual(@as(usize, 2), counter1.elements);
+
+    // The same element changing its delegate template id disposes the old
+    // element/template pair and recreates the row with the newly selected one.
+    placements[0].template_id = 1;
+    try host.render(2, 0, &placements, .{});
+    try testing.expectEqual(@as(usize, 1), counter0.disposed_elements);
+    try testing.expectEqual(@as(usize, 1), counter0.disposed);
+    try testing.expectEqual(@as(usize, 0), counter1.disposed);
+    try testing.expectEqual(@as(usize, 2), counter1.templates);
+    try testing.expectEqual(@as(usize, 2), host.rowCount());
+
+    placements[0].template_id = 0;
+    try host.render(2, 0, &placements, .{});
+    try testing.expectEqual(@as(usize, 1), counter1.disposed_elements);
+    try testing.expectEqual(@as(usize, 1), counter1.disposed);
+    try testing.expectEqual(@as(usize, 2), counter0.templates);
+    try testing.expectEqual(@as(usize, 2), host.rowCount());
+}

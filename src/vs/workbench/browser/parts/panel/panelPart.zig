@@ -26,7 +26,8 @@
 // `panel.dropBorder` insertion line, an 800 ms hover activates the target tab,
 // and the drop pins/moves the item and saves `workbench.panel.pinnedPanels` to
 // profile storage. Cross-location/view drags and the overflow switcher remain
-// unported; the browser drag ghost is a one-row cell image.
+// unported; the browser drag ghost is an element snapshot owned by the UI
+// drag session.
 //
 // PanelTitle menu actions are resolved through MenuService and reserve the
 // trailing title cells. Floating panels and the overflow switcher are not
@@ -115,8 +116,6 @@ pub const PanelPart = struct {
     /// The tab pressed by the current mouse gesture (activation on release,
     /// like the browser action bar's click).
     pressed_tab: ?[]const u8 = null,
-    /// Palette captured by the last title paint for the drag image.
-    last_palette: ?*const theme_colors_mod.ThemeColors = null,
     /// The title row rect from the last paint; drag targets use the same
     /// coordinates as the tab boxes (the panel frame may be inset by a border).
     title_rect: ?ui.Rect = null,
@@ -694,7 +693,7 @@ pub const PanelPart = struct {
         switch (event.kind) {
             .dragstart => {
                 self.pressed_tab = null;
-                if (self.buildDragImage(event.source.id) catch null) |image| event.data_transfer.setDragImage(image, 0, 0);
+                if (self.titleNode(event.source.id)) |node| event.data_transfer.setDragImage(node, 0, 0);
                 self.on_did_change.fire({}) catch {};
             },
             .dragenter, .drag => {},
@@ -748,6 +747,13 @@ pub const PanelPart = struct {
         self.on_did_change.fire({}) catch {};
     }
 
+    fn titleNode(self: *const PanelPart, id: []const u8) ?*ui.Node {
+        for (self.title_nodes.items) |tab| {
+            if (std.mem.eql(u8, tab.id, id)) return tab.node;
+        }
+        return null;
+    }
+
     fn scheduleActivation(self: *PanelPart) void {
         const queue = self.activation_task.queue orelse return;
         const target = self.drag_target orelse return;
@@ -767,57 +773,6 @@ pub const PanelPart = struct {
         self.title_signature = null;
         self.on_did_change.fire({}) catch {};
         return true;
-    }
-
-    /// One-row cell image of the dragged tab, matching the tab's current
-    /// foreground/background. The browser ghost is the tab element; the
-    /// terminal renders the same label row through `DragSession.paintImage`.
-    fn buildDragImage(self: *PanelPart, id: []const u8) !?ui.CellGrid {
-        const descriptor = self.pane.getPaneComposite(id) orelse return null;
-        const doc = if (self.base.title_area) |element| element.ownerDocument() else return null;
-        var width: usize = 0;
-        for (self.title_nodes.items) |tab| {
-            if (!std.mem.eql(u8, tab.id, id)) continue;
-            width = tab.node.boundingRect().w.snap();
-            break;
-        }
-        var name_buf: [96]u8 = undefined;
-        const text = if (self.show_labels)
-            upperAscii(&name_buf, descriptor.name)
-        else if (descriptor.icon) |icon|
-            (if (self.last_palette) |colors| colors.icon(icon) else icon.fallback)
-        else
-            "?";
-        if (width == 0) width = @max(doc.measureText(text) + 2, 3);
-        var image = try ui.CellGrid.init(self.allocator, width, 1);
-        errdefer image.deinit();
-        const palette = self.last_palette;
-        const background = if (palette) |colors|
-            colors.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 })
-        else
-            ui.Color{ .r = 30, .g = 30, .b = 33 };
-        const active = self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, id);
-        const foreground = if (palette) |colors|
-            colors.color(if (active) "panelTitle.activeForeground" else "panelTitle.inactiveForeground", if (active) .{ 255, 255, 255 } else .{ 150, 150, 150 })
-        else if (active)
-            ui.Color{ .r = 255, .g = 255, .b = 255 }
-        else
-            ui.Color{ .r = 150, .g = 150, .b = 150 };
-        const bg = ui.cell.packColor(background);
-        const fg = ui.cell.packColor(foreground);
-        image.fillRect(0, 0, @floatFromInt(width), 1, .{ .bg = bg });
-        var col: usize = 1;
-        var offset: usize = 0;
-        while (offset < text.len and col < width -| 1) {
-            const decoded = ui.dom.decodeAt(text, offset);
-            if (decoded.len == 0) break;
-            const cell_width = @max(1, ui.dom.defaultMeasureWidth(decoded.cp));
-            if (col + cell_width > width) break;
-            image.putCodepoint(col, 0, decoded.cp, cell_width, .{ .fg = fg, .bg = bg });
-            col += cell_width;
-            offset += decoded.len;
-        }
-        return image;
     }
 };
 
@@ -865,7 +820,6 @@ pub fn renderTitle(
     const parent = part.base.getContainer() orelse return;
     const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
-    part.last_palette = palette;
     const cell_borders = window.cellBorders();
 
     var hasher = std.hash.Wyhash.init(0);
@@ -1202,9 +1156,6 @@ fn addFourPanelTabs(part: *PanelPart) !void {
 
 test "panelPart: title order, badges and hit testing" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 100, 2);
-    defer grid.deinit();
-
     var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
     defer window.deinit();
     const doc = window.document();
@@ -1220,9 +1171,9 @@ test "panelPart: title order, badges and hit testing" {
     try renderTitle(&part, rect, true, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);
-    try window.paintInto(&grid);
+    try window.paintFrame();
 
-    const row = try grid.rowText(allocator, 0);
+    const row = try window.grid().rowText(allocator, 0);
     defer allocator.free(row);
     const problems_index = std.mem.indexOf(u8, row, "PROBLEMS") orelse return error.TestUnexpectedResult;
     const output_index = std.mem.indexOf(u8, row, "OUTPUT") orelse return error.TestUnexpectedResult;
@@ -1236,10 +1187,10 @@ test "panelPart: title order, badges and hit testing" {
     try std.testing.expect(std.mem.indexOfScalar(u8, row, '>') == null);
     const problems_col = part.title_nodes.items[0].node.boundingRect().x.snap() + 1;
     const terminal_col = part.title_nodes.items[3].node.boundingRect().x.snap() + 1;
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[problems_col]);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[terminal_col]);
-    try std.testing.expectEqual(grid.bg[terminal_col], grid.bg[problems_col]);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[problems_col] & ui.cell.Attr.underline);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), window.grid().fg[problems_col]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), window.grid().fg[terminal_col]);
+    try std.testing.expectEqual(window.grid().bg[terminal_col], window.grid().bg[problems_col]);
+    try std.testing.expectEqual(@as(u16, 0), window.grid().attrs[problems_col] & ui.cell.Attr.underline);
 
     try std.testing.expectEqualStrings("workbench.panel.markers", hitTest(&part, rect, problems_col, 0).?);
     try std.testing.expectEqualStrings("terminal", hitTest(&part, rect, terminal_col, 0).?);
@@ -1249,17 +1200,14 @@ test "panelPart: title order, badges and hit testing" {
     try renderTitle(&part, rect, false, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
     }, 0);
-    try window.paintInto(&grid);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[problems_col]);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[terminal_col]);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[terminal_col] & ui.cell.Attr.underline);
+    try window.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), window.grid().fg[problems_col]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), window.grid().fg[terminal_col]);
+    try std.testing.expectEqual(@as(u16, 0), window.grid().attrs[terminal_col] & ui.cell.Attr.underline);
 }
 
 test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 100, 2);
-    defer grid.deinit();
-
     var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
     defer window.deinit();
     window.setCellBorders(true);
@@ -1274,20 +1222,17 @@ test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     try renderTitle(&part, rect, true, null, &.{}, 0);
-    try window.paintInto(&grid);
+    try window.paintFrame();
 
     const output_bounds = part.title_nodes.items[1].node.boundingRect();
     const problems_bounds = part.title_nodes.items[0].node.boundingRect();
-    const stroke = grid.borderSetAt(output_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) orelse return error.MissingActiveBorder;
+    const stroke = window.grid().borderSetAt(output_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) orelse return error.MissingActiveBorder;
     try std.testing.expectEqual(ui.cell_border.ColorValue{ .rgb = .{ .r = 255, .g = 255, .b = 255 } }, stroke.color);
-    try std.testing.expect(grid.borderSetAt(problems_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) == null);
+    try std.testing.expect(window.grid().borderSetAt(problems_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.top) == null);
 }
 
 test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 100, 2);
-    defer grid.deinit();
-
     var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
     defer window.deinit();
     const doc = window.document();
@@ -1300,7 +1245,7 @@ test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     try renderTitle(&part, rect, true, null, &.{}, 0);
-    try window.paintInto(&grid);
+    try window.paintFrame();
 
     const output = part.title_nodes.items[1];
     const bounds = output.node.boundingRect();
@@ -1335,9 +1280,6 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     defer storage.deinit();
     const storage_api = storage.interface();
 
-    var grid = try ui.CellGrid.init(allocator, 100, 2);
-    defer grid.deinit();
-
     var window = try ui.Window.init(allocator, .{ .cols = 100, .rows = 2 });
     defer window.deinit();
     window.setCellBorders(true);
@@ -1353,7 +1295,7 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     part.base.bounds = rect;
     try renderTitle(&part, rect, true, null, &.{}, 0);
-    try window.paintInto(&grid);
+    try window.paintFrame();
 
     const terminal_bounds = part.title_nodes.items[3].node.boundingRect();
     const start_x = part.title_nodes.items[0].node.boundingRect().x.snap() + 1;
@@ -1362,7 +1304,13 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     var moved = ui.MouseEvent{ .kind = .move, .button = .left, .x = start_x + 3, .y = 0 };
     try std.testing.expect(part.handleDragMouse(&moved));
     try std.testing.expect(part.dragActive());
-    try std.testing.expect(part.drag.data_transfer.image != null);
+    const drag_image = part.drag.data_transfer.image orelse return error.MissingDragImage;
+    const source_bounds = part.title_nodes.items[0].node.boundingRect();
+    try std.testing.expectEqual(source_bounds.w.snap(), drag_image.cols);
+    try std.testing.expectEqual(@as(usize, 1), drag_image.rows);
+    const drag_row = try drag_image.rowText(allocator, 0);
+    defer allocator.free(drag_row);
+    try std.testing.expect(std.mem.indexOf(u8, drag_row, "PROBLEMS") != null);
 
     moved.x = terminal_bounds.x.snap() + 1;
     try std.testing.expect(part.handleDragMouse(&moved));
@@ -1370,15 +1318,15 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     try std.testing.expect(part.drag_target.?.before);
     // Re-rendering paints the insertion line on the target tab.
     try renderTitle(&part, rect, true, null, &.{}, 0);
-    try window.paintInto(&grid);
-    try std.testing.expect(grid.borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
+    try window.paintFrame();
+    try std.testing.expect(window.grid().borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
 
     // The after-target uses the tab's right edge.
     part.drag_target = .{ .id = "terminal", .before = false };
     part.title_signature = null;
     try renderTitle(&part, rect, true, null, &.{}, 0);
-    try window.paintInto(&grid);
-    try std.testing.expect(grid.borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
+    try window.paintFrame();
+    try std.testing.expect(window.grid().borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
     part.drag_target = .{ .id = "terminal", .before = true };
     part.title_signature = null;
 

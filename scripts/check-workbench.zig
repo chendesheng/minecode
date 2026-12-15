@@ -369,6 +369,67 @@ fn lineOf(source: []const u8, offset: usize) usize {
     return std.mem.count(u8, source[0..offset], "\n") + 1;
 }
 
+/// Views belong to the DOM/window pipeline. Portable code may read a presented
+/// window through `Window.grid()`, but it must not name a framebuffer type,
+/// mutate a frame, pass an explicit paint target, or call `paintFrame` outside
+/// tests. Tokenizing keeps comments and string literals out of the check;
+/// imports and aliases are covered because their declarations contain the same
+/// forbidden identifiers.
+fn checkFramebufferBoundary(path: []const u8, source: [:0]const u8, ok: *bool) void {
+    if (!std.mem.startsWith(u8, path, "src/vs/") and !std.mem.startsWith(u8, path, "src/extensions/")) return;
+    const is_test_file = isTestPath(path);
+    const has_inline_tests = std.mem.indexOf(u8, source, "test ") != null;
+    const standalone_preview = std.mem.startsWith(u8, path, "src/vs/editor/standalone/");
+    const imports_ui = std.mem.indexOf(u8, source, "@import(\"ui\")") != null;
+    var tokens = std.zig.Tokenizer.init(source);
+    var inline_test = false;
+    var test_braces: usize = 0;
+    var previous_tag: std.zig.Token.Tag = .eof;
+    var pending: ?std.zig.Token = null;
+    while (true) {
+        const token = pending orelse tokens.next();
+        pending = null;
+        if (token.tag == .eof) break;
+        const text = source[token.loc.start..token.loc.end];
+        if (token.tag == .keyword_test) inline_test = true;
+        if (token.tag == .l_brace and inline_test) test_braces += 1;
+        if (token.tag == .r_brace and inline_test and test_braces != 0) {
+            test_braces -= 1;
+            if (test_braces == 0) inline_test = false;
+        }
+
+        var violation: ?[]const u8 = null;
+        if (token.tag == .identifier) {
+            if (std.mem.eql(u8, text, "CellGrid")) {
+                violation = "framebuffer type CellGrid";
+            } else if (std.mem.eql(u8, text, "Frame") and imports_ui) {
+                violation = "framebuffer type Frame";
+            } else if (std.mem.eql(u8, text, "paintInto") or
+                std.mem.eql(u8, text, "paintElementInto") or
+                std.mem.eql(u8, text, "presentMut"))
+            {
+                violation = "explicit framebuffer paint target";
+            } else if (std.mem.eql(u8, text, "paintFrame") and
+                !is_test_file and !inline_test and !has_inline_tests and !standalone_preview)
+            {
+                violation = "view calls paintFrame instead of its owning window";
+            } else if (std.mem.eql(u8, text, "frame") and previous_tag == .period) {
+                const next = tokens.next();
+                if (next.tag == .l_paren) {
+                    violation = "mutable frame access";
+                } else {
+                    pending = next;
+                }
+            }
+        }
+        if (violation) |what| {
+            std.log.err("framebuffer boundary: {s}:{d}: {s}", .{ path, lineOf(source, token.loc.start), what });
+            ok.* = false;
+        }
+        previous_tag = token.tag;
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     var allowed: std.StringHashMapUnmanaged(bool) = .empty;
@@ -439,6 +500,7 @@ pub fn main(init: std.process.Init) !void {
         const test_edge = isTestPath(path);
         if (is_shell) saw_shell = true;
         if (is_native) saw_native = true;
+        checkFramebufferBoundary(path, source, &ok);
 
         const graph_node = if (from != null and !test_edge and !std.mem.containsAtLeast(u8, path, 1, "/fixtures/")) try graph.intern(path) else null;
         var inline_test = false;

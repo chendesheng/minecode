@@ -1,6 +1,7 @@
 // Port of the portable cases from
 // `src/vs/base/test/browser/ui/tree/asyncDataTree.test.ts`, adapted to the
-// terminal CellGrid/list renderer and the poll-based async contract.
+// DOM list renderer, a test-owned `ui.Window`, and the poll-based async
+// contract.
 
 const std = @import("std");
 const testing = std.testing;
@@ -68,15 +69,64 @@ fn getChildrenAsync(context: *anyopaque, element: async_tree.DataElement(*const 
     }
 }
 
-fn renderNode(
-    _: *anyopaque,
-    row: *const list.Row,
-    node: *async_tree.AsyncDataTree(*const Element, *const Element).Node,
-    _: []const *async_tree.AsyncDataTree(*const Element, *const Element).Node,
-) void {
-    const element = node.element orelse return;
-    row.grid.putCodepoint(row.x, row.y, @intCast('a' + element.id), 1, .{});
+var renderer_context: u8 = 0;
+
+fn domTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(try container.appendChild(try container.ownerDocument().createText("")));
 }
+
+fn domElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const AsyncNodeType = async_tree.AsyncDataTree(*const Element, *const Element).Node;
+    const model_node: *const async_tree.AsyncDataTree(*const Element, *const Element).Tree.Node = @ptrCast(@alignCast(element));
+    const compressed = model_node.element orelse return;
+    if (compressed.elements.len == 0) return;
+    const async_node: *const AsyncNodeType = compressed.elements[compressed.elements.len - 1];
+    const value = async_node.element orelse return;
+    const glyph: u21 = @intCast('a' + value.id);
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(glyph, &buffer) catch return error.InvalidCodepoint;
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0..len]);
+}
+
+fn domRenderer() list.DomRenderer {
+    return .{
+        .context = @ptrCast(&renderer_context),
+        .template_id = 1,
+        .render_template = domTemplate,
+        .render_element = domElement,
+    };
+}
+
+const WindowFixture = struct {
+    window: ui.Window,
+    root: *ui.Node,
+
+    fn init(self: *WindowFixture, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
+        self.window = try ui.Window.init(allocator, .{ .cols = cols, .rows = rows });
+        errdefer self.window.deinit();
+        const doc = self.window.document();
+        self.root = try doc.createElement(.div);
+        try self.root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(cols) },
+            .height = .{ .cells = @floatFromInt(rows) },
+        });
+        doc.setRoot(self.root);
+    }
+
+    fn deinit(self: *WindowFixture) void {
+        self.window.deinit();
+    }
+};
 
 test "AsyncDataTree: setInput resolves loaded children and expand requests only the child" {
     const allocator = testing.allocator;
@@ -93,11 +143,7 @@ test "AsyncDataTree: setInput resolves loaded children and expand requests only 
         .context = &context,
         .has_children = hasChildren,
         .get_children = getChildren,
-    }, .{
-        .context = &context,
-        .render = renderNode,
     }, .{});
-    defer tree.deinit();
 
     _ = try tree.setInput(&root);
     try testing.expectEqual(@as(usize, 1), context.calls);
@@ -110,9 +156,14 @@ test "AsyncDataTree: setInput resolves loaded children and expand requests only 
     try testing.expect(!tree.isCollapsed(&a));
     try testing.expectEqual(@as(usize, 3), tree.count());
 
-    var grid = try ui.CellGrid.init(allocator, 10, 3);
-    defer grid.deinit();
-    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
+    tree.setDomRenderer(domRenderer());
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 3);
+    defer fixture.deinit();
+    defer tree.deinit();
+    try tree.renderDom(fixture.window.document(), fixture.root, ui.Rect.fromFloats(0, 0, 10, 3), null);
+    try fixture.window.paintFrame();
+    const grid = fixture.window.grid();
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'b'), grid.cluster[grid.index(0, 2)]);
@@ -135,9 +186,6 @@ test "AsyncDataTree: pending children are applied by poll" {
         .context = &context,
         .has_children = hasChildren,
         .get_children = getChildrenAsync,
-    }, .{
-        .context = &context,
-        .render = renderNode,
     }, .{});
     defer tree.deinit();
 
@@ -171,9 +219,6 @@ test "AsyncDataTree: refreshing a collapsed node keeps it stale without getChild
         .context = &context,
         .has_children = hasChildren,
         .get_children = getChildren,
-    }, .{
-        .context = &context,
-        .render = renderNode,
     }, .{});
     defer tree.deinit();
 
@@ -226,7 +271,7 @@ test "AsyncDataTree: event completion updates lazy children and cancellation det
     var root = Element{ .id = 0, .children = &.{&child} };
     var job: JobEvent = .{};
     const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
-    const tree = try Tree.init(a, "event-tree", .{ .context = &job, .get_children = JobEvent.get, .has_children = hasChildren }, .{ .context = &job, .render = renderNode }, .{});
+    const tree = try Tree.init(a, "event-tree", .{ .context = &job, .get_children = JobEvent.get, .has_children = hasChildren }, .{});
     defer tree.deinit();
     tree.on_change = .{ .context = &job, .callback = JobEvent.changed };
     try testing.expect(try tree.setInput(&root));

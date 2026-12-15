@@ -44,7 +44,7 @@ pub const MultiDiffControl = struct {
         entry: *const fn (*anyopaque, usize) Entry,
         detach: *const fn (*anyopaque) void,
         cursor: *const fn (*anyopaque) ?Cell,
-        paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
+        paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
         layout: *const fn (*anyopaque, usize, usize) void,
         set_theme_colors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
         pointer_at: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
@@ -153,7 +153,7 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 pub const ImageControl = struct {
     context: *anyopaque,
     mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
-    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     pointer: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     layout: *const fn (*anyopaque, usize, usize) anyerror!void,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
@@ -169,7 +169,7 @@ pub const PreviewSurface = struct {
     context: *anyopaque,
     mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     destroy: *const fn (*anyopaque) void,
-    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
     invalidate_images: *const fn (*anyopaque) void,
@@ -183,7 +183,7 @@ pub const RegisteredPane = struct {
     context: *anyopaque,
     /// Control exposed by the pane in place of the tab's text editor.
     editor_control: ?*anyopaque = null,
-    paint: *const fn (*anyopaque, ?*ui.Frame, usize, usize, usize, usize) anyerror!void,
+    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     pointer: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     destroy: *const fn (*anyopaque) void,
@@ -204,8 +204,8 @@ pub const RegisteredPane = struct {
             fn get(context: *anyopaque) T {
                 return @ptrCast(@alignCast(context));
             }
-            fn paint(context: *anyopaque, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-                try get(context).paint(frame, x, y, w, h);
+            fn paint(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
+                try get(context).paint(x, y, w, h);
             }
             fn pointer(context: *anyopaque, x: usize, y: usize) !ui.Pointer {
                 return (try get(context).pointerAt(x, y)) orelse .default;
@@ -727,8 +727,8 @@ pub const Tab = struct {
     }
 
     /// Prepares shared editor elements and paints preview and terminal cells.
-    pub fn paint(self: *Tab, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-        if (self.registered_pane) |pane| return pane.paint(pane.context, frame, x, y, w, h);
+    pub fn paint(self: *Tab, x: usize, y: usize, w: usize, h: usize) !void {
+        if (self.registered_pane) |pane| return pane.paint(pane.context, x, y, w, h);
         if (self.terminal_control) |control| return control.render(control.instance, self.element.?, w, h);
         const zone_rows = self.editorTopInset();
         if (zone_rows != self.top_view_zone_rows and self.last_width > 0 and self.last_height > 0) {
@@ -736,19 +736,19 @@ pub const Tab = struct {
         }
         if (self.image_preview) |pane| {
             if (self.last_width != w or self.last_height != h) try self.layoutImage(w, h);
-            try pane.paint(pane.context, frame, x, y, w, h);
+            try pane.paint(pane.context, x, y, w, h);
             return;
         }
         if (self.multi_diff) |multi| {
-            try multi.vtable.paint(multi.context, frame, x, y, w, h);
+            try multi.vtable.paint(multi.context, x, y, w, h);
             return;
         }
         if (self.diff) |diff| {
-            try diff.paint(frame, x, y, w, h);
+            try diff.paint(x, y, w, h);
             return;
         }
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
-        if (self.markdown_preview) |preview| return preview.paint(preview.context, frame, x, y, w, h);
+        if (self.markdown_preview) |preview| return preview.paint(preview.context, x, y, w, h);
         try self.view.paint();
     }
 

@@ -1,6 +1,6 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionEditor.ts`.
 // Terminal adaptation: header, action bar, navbar, feature column and the
-// visible Markdown rows are DOM nodes on a retained `ui.Window`; the shared
+// visible Markdown rows are DOM nodes in the owning `ui.Window`; the shared
 // Markdown document layout replaces the README/changelog webviews. Local
 // or gallery manifest/README/changelog data is displayed without executing HTML.
 // README images are published as replaced `img` elements over the row layout
@@ -894,7 +894,7 @@ pub const ExtensionEditor = struct {
         self.body = body.retain();
     }
 
-    pub fn paint(self: *ExtensionEditor, frame: ?*ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn paint(self: *ExtensionEditor, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
         self.action_origin_x = x;
         self.action_origin_y = y + 3;
@@ -916,7 +916,6 @@ pub const ExtensionEditor = struct {
         }
         self.viewport = h -| 7;
         self.clampScroll();
-        _ = frame;
         const body = self.body orelse return;
         try body.setStyle(.{ .position = .absolute, .width = .{ .cells = @floatFromInt(w) }, .height = .{ .cells = @floatFromInt(h) }, .background = bg, .overflow = .hidden });
         body.clearChildren();

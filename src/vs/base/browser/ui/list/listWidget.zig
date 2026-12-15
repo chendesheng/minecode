@@ -1,8 +1,8 @@
 // Port of the core of `src/vs/base/browser/ui/list/listWidget.ts`.
 //
 // Terminal adaptation: focus, selection, keyboard and wheel/click routing are
-// host-side; rendering is delegated to `ListView`/the terminal `Renderer`.
-// Drag/drop, context menus and DOM focus are not part of this terminal subset.
+// host-side; rendering is delegated to `ListView`'s DOM row host. Drag/drop,
+// context menus and DOM focus are not part of this terminal subset.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -11,7 +11,6 @@ const list_view_mod = @import("./listView.zig");
 
 pub const Element = list.Element;
 pub const VirtualDelegate = list.VirtualDelegate;
-pub const Renderer = list.Renderer;
 pub const ListView = list_view_mod.ListView;
 
 pub const ListWidget = struct {
@@ -26,9 +25,8 @@ pub const ListWidget = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         delegate: VirtualDelegate,
-        renderer: ?Renderer,
     ) ListWidget {
-        return .{ .view = ListView.init(allocator, delegate, renderer) };
+        return .{ .view = ListView.init(allocator, delegate) };
     }
 
     pub fn deinit(self: *ListWidget) void {
@@ -93,10 +91,18 @@ pub const ListWidget = struct {
         self.view.setViewportHeight(@floatFromInt(rect.h.snap()));
     }
 
-    pub fn render(self: *ListWidget, grid: *ui.CellGrid, rect: ui.Rect) void {
+    /// DOM counterpart of `render`. The list owns its row host through
+    /// `ListView.renderDom`; callers only supply the mount point and geometry.
+    pub fn renderDom(
+        self: *ListWidget,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        rect: ui.Rect,
+        background: ?ui.Color,
+    ) !void {
         self.prepareRender(rect);
         self.view.focused = self.focused;
-        self.view.render(grid, rect);
+        try self.view.renderDom(doc, parent, rect, background);
     }
 
     /// Keyboard navigation follows the list widget's focus/selection model.
@@ -164,7 +170,7 @@ pub const ListWidget = struct {
         // Non-DOM callers (including standalone list model tests) supply
         // coordinates only. A dispatched event never selects through a gap.
         if (event.target == null) return self.indexAt(event.x, event.y);
-        const index = list_view_mod.getItemIndexFromEventTarget(event) orelse return null;
+        const index = self.view.getItemIndexFromEventTarget(event) orelse return null;
         return if (index < self.view.count()) index else null;
     }
 

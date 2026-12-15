@@ -44,10 +44,6 @@ const TestRow = struct {
         try widget.drawDom(doc, root, 0, self.width, style, focused);
         try self.surface.paintFrame();
     }
-
-    fn grid(self: *TestRow) *const ui.CellGrid {
-        return self.surface.grid();
-    }
 };
 
 test "breadcrumbsWidget draws items, separators and hits" {
@@ -75,7 +71,7 @@ test "breadcrumbsWidget draws items, separators and hits" {
     };
     try row.draw(&widget, style, true);
 
-    const text = try row.grid().rowText(allocator, 0);
+    const text = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "src") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
@@ -111,7 +107,7 @@ test "breadcrumbsWidget scrolls to reveal the last item" {
         .icon = .{},
     };
     try row.draw(&widget, style, true);
-    const text = try row.grid().rowText(allocator, 0);
+    const text = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "…") == null);
@@ -119,7 +115,7 @@ test "breadcrumbsWidget scrolls to reveal the last item" {
     try std.testing.expect(widget.hitStart(0) == null);
     try std.testing.expect(widget.scrollBy(-100, 0));
     try row.draw(&widget, style, true);
-    const at_start = try row.grid().rowText(allocator, 0);
+    const at_start = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(at_start);
     try std.testing.expect(std.mem.indexOf(u8, at_start, "very") != null);
     try std.testing.expect(widget.hitStart(3) == null);
@@ -159,8 +155,8 @@ test "breadcrumbsWidget paints a coloured file glyph" {
     try row.draw(&widget, style, true);
 
     const icon_column = widget.hitStart(0).?;
-    try std.testing.expectEqual(@as(u32, 0xE628), row.grid().cluster[row.grid().index(icon_column, 0)]);
-    try std.testing.expectEqual(ui.cell.packColor(color), row.grid().fg[row.grid().index(icon_column, 0)]);
+    try std.testing.expectEqual(@as(u32, 0xE628), row.surface.grid().cluster[row.surface.grid().index(icon_column, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(color), row.surface.grid().fg[row.surface.grid().index(icon_column, 0)]);
     try std.testing.expectEqual(@as(usize, 1 + 1 + "file.ts".len), widget_mod.itemWidth(items[0]));
 }
 
@@ -245,7 +241,7 @@ test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
     try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
     try std.testing.expectEqual(@as(?usize, 18), widget.hitStart(1));
     try std.testing.expectEqual(@as(?usize, 20), widget.hitEnd(1));
-    const clipped = try row.grid().rowText(allocator, 0);
+    const clipped = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(clipped);
     try std.testing.expect(std.mem.endsWith(u8, clipped, "Lo"));
 
@@ -253,7 +249,7 @@ test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
     widget.revealLast();
     try row.draw(&widget, style, true);
     try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
-    const revealed = try row.grid().rowText(allocator, 0);
+    const revealed = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(revealed);
     try std.testing.expect(std.mem.indexOf(u8, revealed, "Long heading") != null);
     try std.testing.expect(std.mem.endsWith(u8, revealed, "…"));

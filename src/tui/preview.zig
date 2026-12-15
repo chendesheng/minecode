@@ -133,7 +133,7 @@ pub fn run(
 /// Hides the hardware cursor when it has no cell, otherwise moves it to the
 /// view's caret and shows it.
 fn syncCursor(out: *Io.Writer, view: *View) !void {
-    if (view.grid().text_cursor != null) return; // Surface.render positioned the input cursor.
+    if (view.surface.textCursor() != null) return; // Surface.render positioned the input cursor.
     if (view.cursorPresentation()) |cursor| {
         try tui.moveCursor(out, .{ .row = cursor.cell.row + 1, .col = cursor.cell.col + 1 });
         try ui.screen.setCursorStyle(out, cursor.shape, cursor.blinking);

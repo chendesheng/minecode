@@ -170,7 +170,7 @@ pub const MultiDiffEditorWidget = struct {
         const cell = self.impl.cursorCell() orelse return null;
         return .{ .row = cell.row, .col = cell.col };
     }
-    pub fn paint(self: *Self, frame: ?*ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
-        try self.impl.paint(frame, x, y, width, height);
+    pub fn paint(self: *Self, x: usize, y: usize, width: usize, height: usize) !void {
+        try self.impl.paint(x, y, width, height);
     }
 };

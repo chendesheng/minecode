@@ -273,6 +273,38 @@ pub const Window = struct {
         try paint.paintElement(self.box_tree, element, target, self.border_capabilities);
     }
 
+    /// Captures the visible cells of a mounted element into an owned snapshot.
+    /// Drag images retain this snapshot instead of borrowing the source node,
+    /// which may be replaced or detached while the drag is in progress.
+    pub fn captureElement(self: *Window, element: *dom.Node) !cell.CellGrid {
+        if (element.ownerDocument() != &self.doc) return error.WrongDocument;
+        try self.ensureLayout();
+        self.resolveHover();
+        const bounds = element.boundingRect();
+        const x = bounds.x.snap();
+        const y = bounds.y.snap();
+        if (x >= self.doc.cols or y >= self.doc.rows) return error.OutOfBounds;
+        const width = @min(bounds.w.snap(), self.doc.cols - x);
+        const height = @min(bounds.h.snap(), self.doc.rows - y);
+        if (width == 0 or height == 0) return error.EmptyElement;
+
+        var scratch = try cell.CellGrid.init(self.allocator, self.doc.cols, self.doc.rows);
+        defer scratch.deinit();
+        try paint.paintElement(self.box_tree, element, &scratch, self.border_capabilities);
+
+        // Keep the interning tables alive for the cropped snapshot so grapheme
+        // clusters and border sets keep their ids after the scratch grid drops.
+        var image = try cell.CellGrid.initWithTables(self.allocator, width, height, scratch.borders, scratch.graphemes);
+        errdefer image.deinit();
+        try image.blitSub(&scratch, 0, 0, x, y, width, height);
+        image.text_cursor = null;
+        scratch.owns_borders = false;
+        scratch.owns_graphemes = false;
+        image.owns_borders = true;
+        image.owns_graphemes = true;
+        return image;
+    }
+
     /// Lays out the current tree, paints it, diffs it against the previous
     /// frame and writes the ANSI delta. An unchanged frame writes nothing.
     pub fn render(self: *Window, writer: *std.Io.Writer, options: RenderOptions) !void {

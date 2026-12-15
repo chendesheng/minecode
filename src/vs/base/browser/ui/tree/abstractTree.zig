@@ -1,19 +1,19 @@
 // Port of the core view behavior of `src/vs/base/browser/ui/tree/abstractTree.ts`.
 //
-// Terminal adaptation: rows are painted through `ListWidget` into a CellGrid
-// instead of DOM rows. `AbstractTreeForModel` keeps the view model-agnostic so
-// `CompressibleObjectTree` can drive it with `CompressedObjectTreeModel`, the
-// same composition as upstream's `CompressibleObjectTree extends ObjectTree`.
-// Filtering lives in the tree models; async nodes are wrapped by
+// Terminal adaptation: rows are mounted as retained DOM rows through
+// `ListWidget.renderDom`. `AbstractTreeForModel` keeps the view model-agnostic
+// so `CompressibleObjectTree` can drive it with `CompressedObjectTreeModel`,
+// the same composition as upstream's `CompressibleObjectTree extends
+// ObjectTree`. Filtering lives in the tree models; async nodes are wrapped by
 // `asyncDataTree.zig`. Drag/drop, context menus and the browser accessibility
 // layer are not ported.
 //
 // Sticky scroll is ported from `StickyScrollController`/`StickyScrollWidget`/
-// `StickyScrollFocus`. The terminal has no retained DOM overlay, so the
-// controller recomputes the pinned ancestor rows before every paint and paints
-// them over the list through the same renderer. Rows are whole cells, so a
-// pinned row that upstream would clip in pixels at the viewport edge is either
-// painted whole or hidden (see `docs/terminal-ui.md`).
+// `StickyScrollFocus`. The terminal has no retained DOM overlay for sticky
+// nodes, so the controller recomputes the pinned ancestor rows before every
+// paint and projects them into the row host's sticky overlay. Rows are whole
+// cells, so a pinned row that upstream would clip in pixels at the viewport
+// edge is either painted whole or hidden (see `docs/terminal-ui.md`).
 
 const std = @import("std");
 const ui = @import("ui");
@@ -144,21 +144,11 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             end_index: usize,
         };
 
-        pub const RenderRow = *const fn (
-            context: *anyopaque,
-            row: *const list.Row,
-            node: *const Node,
-        ) void;
-
-        pub const Renderer = struct {
-            context: *anyopaque,
-            render: RenderRow,
-        };
-
         allocator: std.mem.Allocator,
         model: *Model,
         widget: list_widget.ListWidget,
-        renderer: Renderer,
+        /// Browser-shaped row templates.
+        dom_renderer: ?list.DomRenderer = null,
         options: Options = .{},
         rendered: std.array_list.Managed(*Node),
         selection_context: ?*anyopaque = null,
@@ -181,7 +171,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pub fn init(
             allocator: std.mem.Allocator,
             model: *Model,
-            renderer: Renderer,
             options: Options,
         ) !*AbstractTreeForModel(T, Model) {
             const self = try allocator.create(AbstractTreeForModel(T, Model));
@@ -198,18 +187,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     .context = undefined,
                     .get_height = getHeight,
                     .get_template_id = getTemplateId,
-                }, .{
-                    .context = undefined,
-                    .render = renderCallback,
                 }),
-                .renderer = renderer,
                 .options = validated_options,
                 .rendered = std.array_list.Managed(*Node).init(allocator),
                 .sticky_nodes = .empty,
                 .sticky_constrained = .empty,
             };
             self.widget.view.delegate.context = @ptrCast(self);
-            if (self.widget.view.renderer) |*cell_renderer| cell_renderer.context = @ptrCast(self);
             try self.refresh();
             return self;
         }
@@ -229,27 +213,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn getTemplateId(context: *anyopaque, _: list.Element) usize {
-            _ = context;
-            return 0;
-        }
-
-        fn renderCallback(context: *anyopaque, row: *const list.Row, element: list.Element) void {
             const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
-            const node: *const Node = @ptrCast(@alignCast(element));
-            self.renderNodeRow(row, node);
-        }
-
-        fn renderNodeRow(self: *AbstractTreeForModel(T, Model), row: *const list.Row, node: *const Node) void {
-            var options_row = row.*;
-            options_row.depth = node.depth;
-            options_row.collapsed = node.collapsed;
-            options_row.indent = self.options.indent;
-            options_row.render_indent_guides = switch (self.options.render_indent_guides) {
-                .none => false,
-                .always => true,
-                .on_hover => row.list_hovered,
-            };
-            self.renderer.render(self.renderer.context, &options_row, node);
+            return if (self.dom_renderer) |renderer| renderer.template_id else 0;
         }
 
         /// Installs the sticky-scroll delegate. `CompressibleObjectTree` sets
@@ -947,10 +912,29 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
         }
 
-        pub fn render(self: *AbstractTreeForModel(T, Model), grid: *ui.CellGrid, rect: ui.Rect) void {
+        pub fn setDomRenderer(self: *AbstractTreeForModel(T, Model), renderer: ?list.DomRenderer) void {
+            self.dom_renderer = renderer;
+        }
+
+        /// Mounts the visible rows as reusable DOM templates through the list
+        /// view's row host. The sticky overlay is updated from the same
+        /// prepared sticky projection and participates in normal painting.
+        pub fn renderDom(
+            self: *AbstractTreeForModel(T, Model),
+            doc: *ui.Document,
+            parent: *ui.Node,
+            rect: ui.Rect,
+            background: ?ui.Color,
+        ) !void {
+            self.widget.view.setDomRenderer(self.dom_renderer orelse return error.MissingDomRenderer);
             self.prepareRender(rect);
-            self.widget.render(grid, rect);
-            self.renderStickyScroll(grid, rect);
+            self.widget.view.render_indent_guides = switch (self.options.render_indent_guides) {
+                .none => false,
+                .always => true,
+                .on_hover => self.widget.view.mouse_inside,
+            };
+            try self.widget.renderDom(doc, parent, rect, background);
+            try self.renderStickyScrollDom(rect);
         }
 
         /// Updates viewport geometry and the sticky-scroll projection without
@@ -962,19 +946,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.updateStickyScroll();
         }
 
-        /// Port of `StickyScrollWidget.renderState`: paint each sticky row
-        /// through the same tree renderer as a normal row, after the list rows
-        /// so it overlays them. Rows are whole cells, so a sticky node whose
-        /// source is scrolling out is clipped to the rows it still covers
-        /// (upstream clips in pixels).
-        fn renderStickyScroll(self: *AbstractTreeForModel(T, Model), grid: *ui.CellGrid, rect: ui.Rect) void {
-            if (self.sticky_nodes.items.len == 0) return;
-            const x = rect.x.snap();
-            const y = rect.y.snap();
-            const width = rect.w.snap();
+        fn renderStickyScrollDom(self: *AbstractTreeForModel(T, Model), rect: ui.Rect) !void {
+            const host = if (self.widget.view.dom_host) |*mounted| mounted else return;
             const height = rect.h.snap();
-            if (width == 0 or height == 0) return;
-            self.sticky_rect = rect;
+            if (height == 0 or self.sticky_nodes.items.len == 0) {
+                try host.renderSticky(&.{});
+                return;
+            }
 
             var last_painted: ?usize = null;
             for (self.sticky_nodes.items, 0..) |sticky, index| {
@@ -983,7 +961,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
                 last_painted = index;
             }
+            if (last_painted == null) {
+                try host.renderSticky(&.{});
+                return;
+            }
 
+            var rows: std.ArrayList(ui.StickyRow) = .empty;
+            defer rows.deinit(self.allocator);
+            const guides = switch (self.options.render_indent_guides) {
+                .none => false,
+                .always => true,
+                .on_hover => self.sticky_hovered_index != null,
+            };
             for (self.sticky_nodes.items, 0..) |sticky, index| {
                 const visible_top = @ceil(sticky.position);
                 const visible_bottom = @floor(sticky.position + sticky.height);
@@ -991,28 +980,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 const clipped_top = @max(visible_top, 0);
                 const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(height)));
                 if (clipped_bottom <= clipped_top) continue;
-
-                const row_top: usize = @intFromFloat(clipped_top);
-                const row_bottom: usize = @intFromFloat(clipped_bottom);
-                var row = list.Row{
-                    .grid = grid,
-                    .x = x,
-                    .y = y + row_top,
-                    .width = width,
-                    .height = row_bottom - row_top,
+                try rows.append(self.allocator, .{
                     .index = sticky.start_index,
-                    .selected = false,
-                    .focused = false,
-                    .focused_selection = false,
+                    .element = @ptrCast(sticky.node),
+                    .top = clipped_top,
+                    .height = clipped_bottom - clipped_top,
+                    .template_id = if (self.dom_renderer) |renderer| renderer.template_id else 0,
+                    .focused = self.sticky_focused and self.sticky_focused_index == index,
                     .hovered = self.sticky_hovered_index != null and self.sticky_hovered_index.? == index,
                     .list_hovered = self.sticky_hovered_index != null,
-                    .sticky = true,
-                    .sticky_focused = self.sticky_focused and self.sticky_focused_index == index,
-                    .sticky_hovered = self.sticky_hovered_index != null and self.sticky_hovered_index.? == index,
-                    .sticky_last = last_painted != null and last_painted.? == index,
-                };
-                self.renderNodeRow(&row, sticky.node);
+                    .render_indent_guides = guides,
+                    .last = last_painted.? == index,
+                });
             }
+            try host.renderSticky(rows.items);
         }
 
         pub fn handleKey(self: *AbstractTreeForModel(T, Model), event: *const ui.KeyEvent) bool {

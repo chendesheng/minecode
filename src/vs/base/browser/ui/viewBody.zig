@@ -75,9 +75,4 @@ pub const ViewBody = struct {
         element.clearChildren();
         return element;
     }
-
-    pub fn paint(self: *ViewBody, grid: ?*ui.CellGrid) !void {
-        const element = self.element orelse return;
-        try element.ownerDocument().defaultView().?.paintElementInto(element, grid orelse return);
-    }
 };
