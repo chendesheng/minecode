@@ -281,7 +281,20 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     style.background = if (workbench.theme_palette) |palette| palette.background else null;
     if (!std.meta.eql(style, main.style())) try main.setStyle(style);
     workbench.removeHostLabels();
-    try renderActivityBar(workbench);
+    // The activity bar is a part of its own: it stays visible when the
+    // side bar is hidden (default location) and moves into the side bar
+    // title area for the top/bottom locations.
+    if (workbench.geometry().workbenchGridLayout().activity_bar.floatW() > 0) {
+        try activity_bar_mod.renderDom(
+            &workbench.activity_bar_part,
+            &workbench.activity_service,
+            ui_window.document(),
+            workbench.geometry().workbenchGridLayout().activity_bar,
+            workbench.activeActivity(),
+            workbench.focus == .sidebar,
+            workbench.theme_palette,
+        );
+    }
     if (workbench.geometry().sidebarShown()) try renderSidebarContents(workbench);
     if (workbench.layout.isVisible(.editor)) try renderEditorGroups(workbench);
     if (workbench.geometry().panelShown()) try renderPanel(workbench);
@@ -398,23 +411,6 @@ fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
         caret.blinking = style.blinking;
     }
     return caret;
-}
-
-fn renderActivityBar(self: *Workbench) !void {
-    // The activity bar is a part of its own: it stays visible when the
-    // side bar is hidden (default location) and moves into the side bar
-    // title area for the top/bottom locations.
-    if (self.geometry().workbenchGridLayout().activity_bar.floatW() > 0) {
-        try activity_bar_mod.renderDom(
-            &self.activity_bar_part,
-            &self.activity_service,
-            self.ui_window.document(),
-            self.geometry().workbenchGridLayout().activity_bar,
-            self.activeActivity(),
-            self.focus == .sidebar,
-            self.theme_palette,
-        );
-    }
 }
 
 /// Paints the `/` type-navigation query over the side bar title row, keeping
