@@ -304,23 +304,31 @@ fn relativeUnderRoot(path: []const u8, root_input: []const u8) ?[]const u8 {
     while (root.len > 0 and (root[root.len - 1] == '/' or root[root.len - 1] == '\\')) root = root[0 .. root.len - 1];
     if (root.len == 0) return null;
     if (std.fs.path.isAbsolute(root)) {
-        if (path.len < root.len or !std.mem.startsWith(u8, path, root)) return null;
+        if (path.len < root.len or !pathPrefixMatches(path, root)) return null;
         if (path.len == root.len) return "";
         if (path[root.len] != '/' and path[root.len] != '\\') return null;
         return path[root.len + 1 ..];
     }
     // Relative workspace roots (used by terminal test harnesses) are matched
     // at a directory boundary inside the absolute marker path.
-    var search: usize = 0;
-    while (std.mem.indexOfPos(u8, path, search, root)) |index| {
-        if (index > 0 and (path[index - 1] == '/' or path[index - 1] == '\\')) {
-            const end = index + root.len;
-            if (end == path.len) return "";
-            if (path[end] == '/' or path[end] == '\\') return path[end + 1 ..];
-        }
-        search = index + 1;
+    var search: usize = 1;
+    while (search + root.len <= path.len) : (search += 1) {
+        if (path[search - 1] != '/' and path[search - 1] != '\\') continue;
+        if (!pathPrefixMatches(path[search..], root)) continue;
+        const end = search + root.len;
+        if (end == path.len) return "";
+        if (path[end] == '/' or path[end] == '\\') return path[end + 1 ..];
     }
     return null;
+}
+
+fn pathPrefixMatches(text: []const u8, prefix: []const u8) bool {
+    for (text[0..prefix.len], prefix) |text_ch, prefix_ch| {
+        if (text_ch == prefix_ch) continue;
+        if ((text_ch == '/' or text_ch == '\\') and (prefix_ch == '/' or prefix_ch == '\\')) continue;
+        return false;
+    }
+    return true;
 }
 
 const SiblingContext = struct {
@@ -364,6 +372,16 @@ fn includeOrExcludeSource(
     const lowered = try arena.alloc(u8, source.len);
     for (source, 0..) |ch, index| lowered[index] = std.ascii.toLower(ch);
     if (negated) try excludes.append(arena, lowered) else try includes.append(arena, lowered);
+}
+
+test "MarkersFilterOptions: files.exclude root matches Windows separators" {
+    var exclude = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, "{\"**/diag-table.txt\":true}", .{});
+    defer exclude.deinit();
+    const roots = [_]FilesExcludeRoot{.{ .root = ".zig-cache/tmp/test", .value = &exclude.value }};
+    var options = try FilterOptions.initWithFilesExcludeRoots(std.testing.allocator, "", true, true, true, null, &roots, null);
+    defer options.deinit();
+    try std.testing.expect(options.matchesFilesExcludePath("C:\\work\\.zig-cache\\tmp\\test\\diag-table.txt"));
+    try std.testing.expect(!options.matchesFilesExcludePath("C:\\work\\.zig-cache\\tmp\\test\\other.txt"));
 }
 
 fn findSourceFilter(text: []const u8, from: usize) ?usize {
