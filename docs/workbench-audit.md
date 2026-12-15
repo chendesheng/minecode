@@ -65,6 +65,14 @@ Proxy-based early event subscription and idle activation for delayed services
 remain unported because Zig has no runtime property lookup on service
 values.
 
+Problems view ownership now sits with the markers contribution:
+`markersQuickFix.Controller` owns quick-fix requests/actions/pickers and
+`markersViewState.State` owns view mode, filter state and memento persistence.
+Sidebar view-state persistence lives in the views-layer `sidebarViewState.State`,
+the sticky-scroll definition lookup cache lives in `stickyDefinition.Cache`,
+and language-provider command execution is provided directly by
+`CommandRegistry.commandHost` rather than a window callback adapter.
+
 The desktop launch path now lives in `src/vs/code/electron-main/app.zig` and
 its `main.zig` entry wrapper; the executable installs logging through
 `src/vs/platform/log/common/processLog.zig` and delegates through that entry
