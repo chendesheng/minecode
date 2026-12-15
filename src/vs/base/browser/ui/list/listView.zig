@@ -92,6 +92,7 @@ const MeasurementPoolEntry = struct {
 pub const OptionsUpdate = struct {
     padding_bottom: ?f64 = null,
     horizontal_scrolling: ?bool = null,
+    scroll_by_page: ?bool = null,
     mouse_wheel_scroll_sensitivity: ?f64 = null,
     fast_scroll_sensitivity: ?f64 = null,
 };
@@ -110,6 +111,7 @@ pub const Options = struct {
     support_dynamic_heights: bool = false,
     padding_bottom: f64 = 0,
     user_selection: bool = false,
+    scroll_by_page: bool = false,
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
 };
@@ -151,6 +153,9 @@ pub const ListView = struct {
     /// after entering the row window; `contentWidth` is the widest measured
     /// item. Dynamic heights and horizontal scrolling are mutually exclusive.
     horizontal_scrolling: bool = false,
+    /// Mirrors upstream `ListView.options.scrollByPage`: scrollbar track
+    /// clicks page instead of centering the slider.
+    scroll_by_page: bool = false,
     /// Upstream ScrollableElement wheel multipliers (defaults 1 and 5).
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
@@ -220,6 +225,7 @@ pub const ListView = struct {
         view.support_dynamic_heights = options.support_dynamic_heights;
         view.padding_bottom = options.padding_bottom;
         view.user_selection = options.user_selection;
+        view.scroll_by_page = options.scroll_by_page;
         view.mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity;
         view.fast_scroll_sensitivity = options.fast_scroll_sensitivity;
         return view;
@@ -580,6 +586,7 @@ pub const ListView = struct {
     /// Partial port of `ListView.updateOptions` for `paddingBottom`,
     /// `horizontalScrolling` and the wheel sensitivity options.
     pub fn updateOptions(self: *ListView, options: OptionsUpdate) !void {
+        if (options.scroll_by_page) |value| self.scroll_by_page = value;
         if (options.mouse_wheel_scroll_sensitivity) |value| {
             self.mouse_wheel_scroll_sensitivity = value;
         }

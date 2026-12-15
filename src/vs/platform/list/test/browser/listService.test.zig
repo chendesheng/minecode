@@ -73,6 +73,10 @@ const HorizontalScrollingConfiguration = struct {
                 .key = mod.fast_scroll_sensitivity_setting_key,
                 .default = .{ .integer = 5 },
             },
+            .{
+                .key = mod.scroll_by_page_setting_key,
+                .default = .{ .bool = false },
+            },
         });
         const service = try configuration_service_mod.ConfigurationService.init(allocator, registry);
         errdefer service.deinit();
@@ -105,6 +109,10 @@ const HorizontalScrollingConfiguration = struct {
             .{ .float = value },
             .USER,
         );
+    }
+
+    fn setScrollByPage(self: *HorizontalScrollingConfiguration, enabled: bool) !void {
+        try self.service.updateValue(mod.scroll_by_page_setting_key, .{ .bool = enabled }, .USER);
     }
 };
 
@@ -353,6 +361,59 @@ test "ListService applies wheel scroll sensitivities to registered ListWidgets a
     try std.testing.expectEqual(@as(f64, 5), widget.view.fast_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 1), explicit.view.mouse_wheel_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 5), explicit.view.fast_scroll_sensitivity);
+}
+
+test "ListService applies scrollByPage to registered list widgets and option sinks" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &widget,
+        .focus = &focus,
+        .run = NoopList.run,
+        .list_widget = &widget,
+    });
+    try std.testing.expect(!widget.view.scroll_by_page);
+
+    const OptionsSink = struct {
+        scroll_by_page: bool = false,
+
+        fn apply(context: *anyopaque, options: list_widget_mod.OptionsUpdate) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (options.scroll_by_page) |value| self.scroll_by_page = value;
+        }
+    };
+    var sink = OptionsSink{};
+    var sink_focus = mod.ListFocus.init(allocator);
+    defer sink_focus.deinit();
+    try service.register(.{
+        .context = &sink,
+        .focus = &sink_focus,
+        .run = NoopList.run,
+        .update_options = OptionsSink.apply,
+    });
+    try std.testing.expect(!sink.scroll_by_page);
+
+    try config.setScrollByPage(true);
+    try std.testing.expect(widget.view.scroll_by_page);
+    try std.testing.expect(sink.scroll_by_page);
+
+    config.service.user.removeValue(mod.scroll_by_page_setting_key);
+    config.api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expect(!widget.view.scroll_by_page);
+    try std.testing.expect(!sink.scroll_by_page);
 }
 
 test "ListService clearSelection clears or collapses the focused ListWidget" {
@@ -855,6 +916,11 @@ test "WorkbenchTable horizontalScrolling follows configuration unless explicitly
     try std.testing.expectEqual(@as(f64, 3), default_table.table.list.view.fast_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 2), disabled_table.table.list.view.mouse_wheel_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 3), enabled_table.table.list.view.fast_scroll_sensitivity);
+
+    try config.setScrollByPage(true);
+    try std.testing.expect(default_table.table.list.view.scroll_by_page);
+    try std.testing.expect(disabled_table.table.list.view.scroll_by_page);
+    try std.testing.expect(enabled_table.table.list.view.scroll_by_page);
 }
 
 fn workbenchPagedDelegate() list_mod.VirtualDelegate {
@@ -950,6 +1016,7 @@ test "WorkbenchPagedList applies options and exposes selection navigation at reg
                 .horizontal_scrolling = true,
                 .padding_bottom = 1.5,
                 .multiple_selection_support = false,
+                .scroll_by_page = true,
                 .mouse_wheel_scroll_sensitivity = 2.5,
                 .fast_scroll_sensitivity = 4,
             },
@@ -963,6 +1030,7 @@ test "WorkbenchPagedList applies options and exposes selection navigation at reg
     try std.testing.expect(paged.paged.widget().view.horizontal_scrolling);
     try std.testing.expectEqual(@as(f64, 1.5), paged.paged.widget().view.padding_bottom);
     try std.testing.expect(!paged.paged.widget().multiple_selection_support);
+    try std.testing.expect(paged.paged.widget().view.scroll_by_page);
     try std.testing.expectEqual(@as(f64, 2.5), paged.paged.widget().view.mouse_wheel_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 4), paged.paged.widget().view.fast_scroll_sensitivity);
 }
@@ -1025,4 +1093,9 @@ test "WorkbenchPagedList horizontalScrolling follows configuration unless explic
     try std.testing.expectEqual(@as(f64, 3), default_paged.paged.widget().view.fast_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 2), disabled_paged.paged.widget().view.mouse_wheel_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 3), enabled_paged.paged.widget().view.fast_scroll_sensitivity);
+
+    try config.setScrollByPage(true);
+    try std.testing.expect(default_paged.paged.widget().view.scroll_by_page);
+    try std.testing.expect(disabled_paged.paged.widget().view.scroll_by_page);
+    try std.testing.expect(enabled_paged.paged.widget().view.scroll_by_page);
 }

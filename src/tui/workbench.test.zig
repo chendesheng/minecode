@@ -11066,6 +11066,12 @@ test "Workbench: horizontalScrolling configuration updates registered list views
 
     try wb.setUserConfigurationValue("workbench.list.horizontalScrolling", .{ .bool = false });
     try std.testing.expect(!list.view.horizontal_scrolling);
+
+    try std.testing.expect(!list.view.scroll_by_page);
+    try wb.setUserConfigurationValue("workbench.list.scrollByPage", .{ .bool = true });
+    try std.testing.expect(list.view.scroll_by_page);
+    try wb.setUserConfigurationValue("workbench.list.scrollByPage", .{ .bool = false });
+    try std.testing.expect(!list.view.scroll_by_page);
 }
 
 test "Workbench: wheel scroll sensitivity configuration updates registered list views" {

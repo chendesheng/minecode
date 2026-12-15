@@ -238,6 +238,25 @@ test "ListWidget: wheel scroll applies mouse and fast scroll sensitivities" {
     try testing.expectEqual(@as(usize, 24), widget.view.scrollLeft());
 }
 
+test "ListWidget: scrollByPage option flows through init and updateOptions" {
+    const allocator = testing.allocator;
+    var widget = try ListWidget.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&renderer_context),
+            .get_height = getHeight,
+            .get_template_id = getTemplateId,
+        },
+        .{ .scroll_by_page = true },
+    );
+    defer widget.deinit();
+    try testing.expect(widget.view.scroll_by_page);
+    try widget.updateOptions(.{ .scroll_by_page = false });
+    try testing.expect(!widget.view.scroll_by_page);
+    try widget.updateOptions(.{ .scroll_by_page = true });
+    try testing.expect(widget.view.scroll_by_page);
+}
+
 const DetailState = struct {
     rows: [2]list.DomRowDetails = @splat(.{}),
 };

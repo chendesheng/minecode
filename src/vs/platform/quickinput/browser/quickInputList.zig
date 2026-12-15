@@ -31,6 +31,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const list_service = @import("../../list/browser/listService.zig");
+const list_widget_mod = @import("../../../base/browser/ui/list/listWidget.zig");
 const codicons = @import("../../../base/common/codicons.zig");
 const icon_presentation = @import("../../theme/common/iconPresentation.zig");
 const QuickPick = @import("./quickInput.zig").QuickPick;
@@ -138,6 +139,7 @@ pub const QuickPickWidget = struct {
     scrollbar: ?ScrollbarState = null,
     scrollbar_visible: bool = false,
     scrollbar_hide_at: i64 = 0,
+    scroll_by_page: bool = false,
     over_list: bool = false,
     over_thumb: bool = false,
     drag: ?struct { state: ScrollbarState, start_y: usize } = null,
@@ -181,6 +183,7 @@ pub const QuickPickWidget = struct {
             .context = self,
             .focus = focus,
             .run = runListCommand,
+            .update_options = applyListOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .supports_find = false,
@@ -188,6 +191,11 @@ pub const QuickPickWidget = struct {
             .clear_selection = clearListSelection,
         });
         if (self.list_focused) focus.setFocused(true);
+    }
+
+    fn applyListOptions(context: *anyopaque, options: list_widget_mod.OptionsUpdate) !void {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context));
+        if (options.scroll_by_page) |value| self.scroll_by_page = value;
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -1304,7 +1312,10 @@ pub const QuickPickWidget = struct {
                 if ((event.kind == .down or event.kind == .click) and event.button == .left) {
                     var initial = state;
                     if (!self.over_thumb) {
-                        const desired = state.getDesiredScrollPositionFromOffset(offset);
+                        const desired = if (self.scroll_by_page)
+                            state.getDesiredScrollPositionFromOffsetPaged(offset)
+                        else
+                            state.getDesiredScrollPositionFromOffset(offset);
                         picker.scroll_top = @min(picker.rows.items.len -| inner.list_rows, ui.cell.snap(@max(0, desired)));
                         _ = initial.setScrollPosition(@floatFromInt(picker.scroll_top));
                     }
@@ -1987,6 +1998,16 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
     try std.testing.expect(picker.isVisible());
     try std.testing.expect(picker.selected_index == null);
+    widget.scroll_by_page = true;
+    picker.scroll_top = 0;
+    _ = try renderTestWidget(widget, &window, &picker, 1010);
+    event = .{ .kind = .click, .x = x, .y = inner.y + inner.list_rows, .button = .left };
+    _ = widget.handleMouse(&picker, &event);
+    try std.testing.expectEqual(inner.list_rows, picker.scroll_top);
+    _ = try renderTestWidget(widget, &window, &picker, 1020);
+    event.y = inner.y + 1;
+    _ = widget.handleMouse(&picker, &event);
+    try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
     try picker.setItems(items[0..2]);
     _ = try renderTestWidget(widget, &window, &picker, 1100);
     try std.testing.expect(widget.scrollbar == null);

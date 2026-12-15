@@ -17,6 +17,7 @@ pub const multiple_select_modifier_setting_key = "workbench.list.multiSelectModi
 pub const horizontal_scrolling_setting_key = "workbench.list.horizontalScrolling";
 pub const mouse_wheel_scroll_sensitivity_setting_key = "workbench.list.mouseWheelScrollSensitivity";
 pub const fast_scroll_sensitivity_setting_key = "workbench.list.fastScrollSensitivity";
+pub const scroll_by_page_setting_key = "workbench.list.scrollByPage";
 
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
@@ -142,6 +143,11 @@ pub const WorkbenchListWidget = struct {
     /// null follows `workbench.list.horizontalScrolling`; a non-null value is
     /// the wrapper's explicit option and ignores later configuration changes.
     horizontal_scrolling: ?bool = null,
+    /// Option sink for owners whose scroll surface is not one ListWidget -
+    /// for example the breadcrumb picker shell owns two trees and quick input
+    /// owns its own scrollbar state. Called alongside `list_widget` whenever
+    /// configuration-driven options are applied.
+    update_options: ?*const fn (context: *anyopaque, options: list_widget_mod.OptionsUpdate) anyerror!void = null,
     /// Optional type-navigation support. The terminal host owns the `/` input,
     /// matching and input row; the focused widget supplies its visible rows.
     type_navigation: ?ListTypeNavigation = null,
@@ -332,7 +338,8 @@ pub const ListService = struct {
         if (change.keys.len == 0 or
             configuration.affectsConfiguration(change, horizontal_scrolling_setting_key) or
             configuration.affectsConfiguration(change, mouse_wheel_scroll_sensitivity_setting_key) or
-            configuration.affectsConfiguration(change, fast_scroll_sensitivity_setting_key))
+            configuration.affectsConfiguration(change, fast_scroll_sensitivity_setting_key) or
+            configuration.affectsConfiguration(change, scroll_by_page_setting_key))
         {
             try self.refreshConfiguredOptions();
         }
@@ -364,16 +371,33 @@ pub const ListService = struct {
     }
 
     fn applyConfiguredOptions(self: *ListService, widget: WorkbenchListWidget) !void {
-        const list_widget = widget.list_widget orelse return;
         if (self.configuration == null) return;
         var update: list_widget_mod.OptionsUpdate = .{
             .mouse_wheel_scroll_sensitivity = self.configuredNumber(mouse_wheel_scroll_sensitivity_setting_key, 1),
             .fast_scroll_sensitivity = self.configuredNumber(fast_scroll_sensitivity_setting_key, 5),
+            .scroll_by_page = self.configuration.?.getBool(scroll_by_page_setting_key, false),
         };
         if (widget.horizontal_scrolling == null) {
             update.horizontal_scrolling = self.configuredHorizontalScrolling();
         }
-        try list_widget.updateOptions(update);
+        if (widget.list_widget) |list_widget| try list_widget.updateOptions(update);
+        if (widget.update_options) |callback| try callback(widget.context, update);
+    }
+
+    /// Applies the current configuration-driven options and the shared
+    /// multiple-selection controller to a low-level list created after its
+    /// owner registered with ListService.
+    pub fn configureListWidget(self: *ListService, list_widget: *list_widget_mod.ListWidget) !void {
+        if (list_widget.multiple_selection_controller == null) {
+            list_widget.multiple_selection_controller = self.multipleSelectionController();
+        }
+        if (self.configuration == null) return;
+        try list_widget.updateOptions(.{
+            .mouse_wheel_scroll_sensitivity = self.configuredNumber(mouse_wheel_scroll_sensitivity_setting_key, 1),
+            .fast_scroll_sensitivity = self.configuredNumber(fast_scroll_sensitivity_setting_key, 5),
+            .horizontal_scrolling = self.configuredHorizontalScrolling(),
+            .scroll_by_page = self.configuration.?.getBool(scroll_by_page_setting_key, false),
+        });
     }
 
     fn refreshConfiguredOptions(self: *ListService) !void {

@@ -963,6 +963,7 @@ pub const Picker = struct {
     /// reach the visible picker tree through `runListCommand`, so the
     /// VSCodeVim list bindings need no separate key translation here.
     list_focus: list_service.ListFocus,
+    list_service: ?*list_service.ListService = null,
 
     pub fn init(allocator: Allocator, file_host: FileHost, outline_host: OutlineHost) !*Picker {
         const self = try allocator.create(Picker);
@@ -981,6 +982,7 @@ pub const Picker = struct {
         if (self.outline) |picker| picker.deinit();
         self.file = null;
         self.outline = null;
+        self.list_service = null;
         self.list_focus.deinit();
         self.allocator.destroy(self);
     }
@@ -991,10 +993,12 @@ pub const Picker = struct {
     /// and forwards each navigation to the visible one.
     pub fn registerList(self: *Picker, service: ?*list_service.ListService) !void {
         const lists = service orelse return;
+        self.list_service = lists;
         try lists.register(.{
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .update_options = applyListOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
@@ -1002,6 +1006,12 @@ pub const Picker = struct {
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
         });
+    }
+
+    fn applyListOptions(context: *anyopaque, options: list_view_mod.OptionsUpdate) !void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| try picker.tree.tree.view.widget.updateOptions(options);
+        if (self.outline) |picker| try picker.tree.tree.view.widget.updateOptions(options);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -1081,20 +1091,22 @@ pub const Picker = struct {
         }
     }
 
-    fn bindFileListHandle(self: *Picker) void {
+    fn bindFileListHandle(self: *Picker) !void {
         const list_widget = &self.file.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
         list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
+        if (self.list_service) |service| try service.configureListWidget(list_widget);
     }
 
-    fn bindOutlineListHandle(self: *Picker) void {
+    fn bindOutlineListHandle(self: *Picker) !void {
         const list_widget = &self.outline.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
         list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
+        if (self.list_service) |service| try service.configureListWidget(list_widget);
     }
 
     /// Mirrors the tree visibility into the list focus registration so the
@@ -1141,7 +1153,7 @@ pub const Picker = struct {
             self.file = try FilePicker.init(self.allocator, self.file_host);
             self.file.?.setThemeColors(self.theme);
         }
-        self.bindFileListHandle();
+        try self.bindFileListHandle();
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showWorkspace(folders, focus_path);
@@ -1154,7 +1166,7 @@ pub const Picker = struct {
             self.file = try FilePicker.init(self.allocator, self.file_host);
             self.file.?.setThemeColors(self.theme);
         }
-        self.bindFileListHandle();
+        try self.bindFileListHandle();
         self.file.?.anchor = anchor;
         self.file.?.anchor_y = anchor_y;
         try self.file.?.showDirectory(directory, focus_path);
@@ -1167,7 +1179,7 @@ pub const Picker = struct {
             self.outline = try OutlinePicker.init(self.allocator, self.outline_host);
             self.outline.?.setThemeColors(self.theme);
         }
-        self.bindOutlineListHandle();
+        try self.bindOutlineListHandle();
         self.outline.?.anchor = anchor;
         self.outline.?.anchor_y = anchor_y;
         try self.outline.?.show(outline, element);
@@ -1505,9 +1517,13 @@ fn handleScrollbar(dom: *DomLayer, rect: ui.Rect, view: *list_view_mod.ListView,
         const thumb_top = scroll.verticalThumbTop();
         if (row >= thumb_top and row < thumb_top + scroll.thumb_height) {
             dom.scrollbar_grab = row - thumb_top;
-        } else {
+        } else if (view.scroll_by_page) {
             const page: f64 = @floatFromInt(scroll.viewport_height);
             view.scrollBy(if (row < thumb_top) -page else page);
+        } else {
+            scroll.scrollThumbTo(row, scroll.thumb_height / 2);
+            view.setScrollTop(@floatFromInt(scroll.scrollTop()));
+            dom.scrollbar_grab = scroll.thumb_height / 2;
         }
     }
     return true;

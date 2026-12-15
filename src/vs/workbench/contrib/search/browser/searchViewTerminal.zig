@@ -1280,6 +1280,33 @@ pub const SearchView = struct {
         }
         const has_scrollbar = width > 1 and self.rows.items.len > self.visible_rows and self.visible_rows > 0;
         if (has_scrollbar and local_x == width - 1) {
+            const track_y = local_y - results_top;
+            const max_scroll = self.maxScroll();
+            const thumb_height = @min(
+                self.visible_rows,
+                @max(@as(usize, 1), (self.visible_rows * self.visible_rows) / self.rows.items.len),
+            );
+            if (self.visible_rows > thumb_height) {
+                const thumb_top = if (max_scroll == 0)
+                    0
+                else
+                    (self.scroll * (self.visible_rows - thumb_height)) / max_scroll;
+                if (self.tree.tree.view.widget.view.scroll_by_page and
+                    (event.kind == .down or event.kind == .click) and
+                    event.button == .left and
+                    track_y < self.visible_rows and
+                    (track_y < thumb_top or track_y >= thumb_top + thumb_height))
+                {
+                    if (track_y < thumb_top) {
+                        self.scroll -|= self.visible_rows;
+                    } else {
+                        self.scroll = @min(max_scroll, self.scroll + self.visible_rows);
+                    }
+                    self.scrollbar_drag = false;
+                    self.list_focus.notifyScrollChanged();
+                    return true;
+                }
+            }
             switch (event.kind) {
                 .down, .click => self.scrollbar_drag = true,
                 .up => {
@@ -1289,13 +1316,7 @@ pub const SearchView = struct {
                 .move => if (!self.scrollbar_drag) return true,
                 else => {},
             }
-            const track_y = local_y - results_top;
             if (track_y < self.visible_rows) {
-                const max_scroll = self.maxScroll();
-                const thumb_height = @min(
-                    self.visible_rows,
-                    @max(@as(usize, 1), (self.visible_rows * self.visible_rows) / self.rows.items.len),
-                );
                 if (self.visible_rows > thumb_height) {
                     self.scroll = @min(
                         max_scroll,

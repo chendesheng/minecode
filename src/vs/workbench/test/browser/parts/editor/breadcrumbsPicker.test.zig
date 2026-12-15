@@ -11,6 +11,8 @@ const FileElement = @import("../../../../browser/parts/editor/breadcrumbsModel.z
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
 const outline_mod = @import("../../../../services/outline/browser/outline.zig");
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
+const configuration_service_mod = @import("../../../../../platform/configuration/common/configurationService.zig");
+const configuration_registry = @import("../../../../../platform/configuration/common/configurationRegistry.zig");
 const inputDirectory = picker.inputDirectory;
 const list = picker.list;
 const freeEntries = picker.freeEntries;
@@ -182,6 +184,69 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     try std.testing.expect(!file_picker.isVisible());
 }
 
+test "breadcrumbsPicker: scrollByPage controls scrollbar track clicks" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "scroll");
+    for (0..30) |index| {
+        var name_buffer: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buffer, "scroll/f{d:0>2}.txt", .{index});
+        var file = try tmp.dir.createFile(io, name, .{});
+        file.close(io);
+    }
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &path_buffer);
+    const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "scroll" });
+    defer allocator.free(root);
+
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 14 });
+    defer surface.deinit();
+    surface.document().setRoot(try surface.document().createElement(.div));
+
+    const State = struct {
+        fn open(_: *anyopaque, _: []const u8) !void {}
+        fn icon(_: *anyopaque) file_icon.FileIconThemeData {
+            return .{};
+        }
+        fn render(_: *anyopaque) void {}
+    };
+    var context: u8 = 0;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const file_picker = try picker.FilePicker.init(allocator, .{
+        .context = &context,
+        .io = io,
+        .arena = arena.allocator(),
+        .open_file = State.open,
+        .file_icon_theme = State.icon,
+        .request_render = State.render,
+    });
+    defer file_picker.deinit();
+    try file_picker.showDirectory(root, null);
+    try file_picker.renderDom(surface.document().root.?, false);
+
+    const view = &file_picker.tree.tree.view.widget.view;
+    const scroll = &file_picker.dom.scroll_view.?;
+    try std.testing.expect(scroll.hasVerticalScrollbar());
+    try std.testing.expect(!view.scroll_by_page);
+    const top = file_picker.rect.y.snap() + 1;
+    const bar_x = file_picker.rect.right().snap() -| 2;
+    const click_y = top + scroll.viewport_height - 1;
+    var click = ui.MouseEvent{ .kind = .down, .x = bar_x, .y = click_y, .button = .left };
+    try std.testing.expect(file_picker.handleMouse(&click));
+    try std.testing.expectEqual(@as(f64, @floatFromInt(scroll.maxScroll())), view.scroll_top);
+    try std.testing.expect(file_picker.handleMouse(&.{ .kind = .up, .x = bar_x, .y = click_y, .button = .left }));
+
+    _ = scroll.scrollTo(0);
+    view.setScrollTop(0);
+    view.scroll_by_page = true;
+    try std.testing.expect(file_picker.handleMouse(&click));
+    try std.testing.expectEqual(@as(f64, @floatFromInt(scroll.viewport_height)), view.scroll_top);
+}
+
 test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -242,8 +307,19 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     var outline_state = OutlineState{};
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
+    const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.registerConfiguration("_breadcrumbsPickerTest", &.{
+        .{ .key = list_service.scroll_by_page_setting_key, .default = .{ .bool = false } },
+    });
+    const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
+    defer config.deinit();
+    try config.initialize();
+    var config_api = config.interface();
+    config_api.on_did_change_configuration = &config.onDidChange;
     var lists = list_service.ListService.init(allocator);
     defer lists.deinit();
+    try lists.bindConfiguration(config_api);
     const popup = try picker.Picker.init(allocator, .{
         .context = &file_state,
         .io = io,
@@ -269,6 +345,9 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     const file_picker = popup.file.?;
     const collapsed_count = file_picker.count();
     try std.testing.expectEqual(@as(usize, 3), collapsed_count);
+    try std.testing.expect(!file_picker.tree.tree.view.widget.view.scroll_by_page);
+    try config.updateValue(list_service.scroll_by_page_setting_key, .{ .bool = true }, .USER);
+    try std.testing.expect(file_picker.tree.tree.view.widget.view.scroll_by_page);
 
     try registered.run(registered.context, .focus_first);
     try std.testing.expectEqualStrings("folder", std.fs.path.basename(file_picker.selectedPath().?));
@@ -305,6 +384,10 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     };
     try popup.showOutline(&outline, null, .{ .start = 0, .end = 0 }, 0);
     const outline_picker = popup.outline.?;
+    try std.testing.expect(outline_picker.tree.tree.view.widget.view.scroll_by_page);
+    try config.updateValue(list_service.scroll_by_page_setting_key, .{ .bool = false }, .USER);
+    try std.testing.expect(!file_picker.tree.tree.view.widget.view.scroll_by_page);
+    try std.testing.expect(!outline_picker.tree.tree.view.widget.view.scroll_by_page);
     try std.testing.expect(registered.focus.focused);
     try std.testing.expectEqual(@as(usize, 2), outline_picker.count());
     try registered.run(registered.context, .focus_first);

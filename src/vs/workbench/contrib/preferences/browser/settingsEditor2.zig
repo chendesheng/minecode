@@ -1779,7 +1779,14 @@ pub const SettingsEditor2 = struct {
         if (event.kind == .down and event.button == .left) {
             const row = event.y - rect.y.snap();
             const thumb = view.verticalThumbTop();
-            const grab = if (row >= thumb and row < thumb + view.thumb_height) row - thumb else view.thumb_height / 2;
+            const on_thumb = row >= thumb and row < thumb + view.thumb_height;
+            if (!on_thumb and self.input.configuration.getBool("workbench.list.scrollByPage", false)) {
+                const page: i32 = @intCast(view.viewport_height);
+                _ = view.scrollBy(if (row < thumb) -page else page);
+                self.saveScroll(toc, view);
+                return true;
+            }
+            const grab = if (on_thumb) row - thumb else view.thumb_height / 2;
             self.drag = .{ .toc = toc, .grab = grab };
             self.dragScroll(event.y);
             if (self.window) |window| window.capturePointer(.{ .context = self, .dispatch = capturedScroll, .cancel = cancelScroll });
