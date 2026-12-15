@@ -218,7 +218,7 @@ and `listView.ts`, then `tree/abstractTree.ts` (`TreeRenderer` and
   Recycle a row, then click its label and nested icon. Check that the new
   item receives the event, a gap selects nothing and a wheel event scrolls
   once. Coordinate-only model tests cannot prove DOM targeting.
-- [ ] **Workbench controls.** Trace `platform/list/browser/listService.ts`
+- [x] **Workbench controls.** Trace `platform/list/browser/listService.ts`
   through the base widgets, including `listPaging.ts` and the table when
   required. Port the workbench wrappers' focus, selection, configuration,
   context keys and service registrations. Use the pinned control for each
