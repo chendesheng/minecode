@@ -431,6 +431,7 @@ pub const SearchView = struct {
         const list = &self.tree.tree.view.widget;
         list.selection_context = self;
         list.on_selection = onListSelection;
+        list.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
@@ -438,6 +439,8 @@ pub const SearchView = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .selection_navigation = true,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
         });
     }
 
@@ -451,8 +454,28 @@ pub const SearchView = struct {
         self.list_focus.notifySelectionChanged();
     }
 
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(self.scroll),
+            @floatFromInt(self.rows.items.len),
+            @floatFromInt(self.visible_rows),
+        );
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return list_service.treeElementStateFromNode(self.tree.tree.view.focusedNode());
+    }
+
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *SearchView = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         self.focusResults();
         if (operation == .toggle_expand) {
             const row = self.selectedRow() orelse return;
@@ -1264,6 +1287,7 @@ pub const SearchView = struct {
                         max_scroll,
                         (track_y * max_scroll) / (self.visible_rows - thumb_height),
                     );
+                    self.list_focus.notifyScrollChanged();
                 }
             }
             return true;
@@ -1275,6 +1299,7 @@ pub const SearchView = struct {
             } else if (event.delta_y < 0) {
                 self.scroll -|= 3;
             }
+            self.list_focus.notifyScrollChanged();
             return true;
         }
         const row = if (event.target != null) dom_list.getRowIndexFromEventTarget(event) orelse self.rows.items.len else local_y - results_top + self.scroll;

@@ -997,6 +997,8 @@ pub const Picker = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
         });
     }
 
@@ -1016,11 +1018,45 @@ pub const Picker = struct {
         self.list_focus.notifySelectionChanged();
     }
 
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) {
+                const view = &picker.tree.tree.view.widget.view;
+                return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+            }
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) {
+                const view = &picker.tree.tree.view.widget.view;
+                return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+            }
+        }
+        return .none;
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return list_service.treeElementStateFromNode(picker.tree.tree.view.focusedNode());
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return list_service.treeElementStateFromNode(picker.tree.tree.view.focusedNode());
+        }
+        return null;
+    }
+
     fn bindFileListHandle(self: *Picker) void {
         const list_widget = &self.file.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
+        list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
     }
 
     fn bindOutlineListHandle(self: *Picker) void {
@@ -1028,6 +1064,7 @@ pub const Picker = struct {
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
+        list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
     }
 
     /// Mirrors the tree visibility into the list focus registration so the
@@ -1038,6 +1075,7 @@ pub const Picker = struct {
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *Picker = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         if (self.file) |picker| {
             if (picker.isVisible()) {
                 if (operation == .toggle_expand) {

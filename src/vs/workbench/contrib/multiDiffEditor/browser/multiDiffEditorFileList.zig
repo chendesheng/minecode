@@ -167,6 +167,7 @@ pub const MultiDiffEditorFileList = struct {
         self.tree.setDomRenderer(self.fileListDomRenderer());
         self.tree.view.widget.selection_context = self;
         self.tree.view.widget.on_selection = onListSelection;
+        self.tree.view.widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         self.layout_listener = try widget.on_did_change_layout.listenDisposable(self, onLayout);
         if (workspace) |service| self.workspace_listener = try service.on_did_add_folder.listenDisposable(self, onWorkspaceFolder);
         if (lists) |service| try service.register(.{
@@ -175,6 +176,8 @@ pub const MultiDiffEditorFileList = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -188,6 +191,22 @@ pub const MultiDiffEditorFileList = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const view = &self.tree.view.widget.view;
+        return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return list_service.treeElementStateFromNode(self.tree.view.focusedNode());
     }
     fn detachListeners(self: *Self) void {
         if (self.model_listener) |listener| listener.destroy();
@@ -558,6 +577,7 @@ pub const MultiDiffEditorFileList = struct {
     }
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *Self = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         _ = self.handleKey(&.{ .key = operation.key() });
     }
     fn onActivate(context: ?*anyopaque, element: Element) void {

@@ -4,7 +4,43 @@
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const contextkey = @import("../../contextkey/common/contextkey.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
+
+pub const ListScrollBoundary = enum { none, top, bottom, both };
+
+pub const TreeElementState = struct {
+    can_collapse: bool = false,
+    has_parent: bool = false,
+    can_expand: bool = false,
+    has_child: bool = false,
+};
+
+pub const scroll_at_boundary_context_key = "listScrollAtBoundary";
+const scroll_at_boundary_top = contextkey.Expr{ .Equals = .{ .key = scroll_at_boundary_context_key, .value = .{ .string = "top" } } };
+const scroll_at_boundary_bottom = contextkey.Expr{ .Equals = .{ .key = scroll_at_boundary_context_key, .value = .{ .string = "bottom" } } };
+const scroll_at_boundary_both = contextkey.Expr{ .Equals = .{ .key = scroll_at_boundary_context_key, .value = .{ .string = "both" } } };
+pub const scroll_at_top_context_key = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &scroll_at_boundary_top, &scroll_at_boundary_both }) };
+pub const scroll_at_bottom_context_key = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &scroll_at_boundary_bottom, &scroll_at_boundary_both }) };
+
+pub fn scrollBoundaryFor(scroll_top: f64, scroll_height: f64, render_height: f64) ListScrollBoundary {
+    const at_top = scroll_top == 0;
+    const at_bottom = scroll_height - render_height - scroll_top < 1;
+    if (at_top and at_bottom) return .both;
+    if (at_top) return .top;
+    if (at_bottom) return .bottom;
+    return .none;
+}
+
+pub fn treeElementStateFromNode(node: anytype) ?TreeElementState {
+    const focused = node orelse return null;
+    return .{
+        .can_collapse = focused.collapsible and !focused.collapsed,
+        .has_parent = focused.parent != null and focused.parent.?.element != null,
+        .can_expand = focused.collapsible and focused.collapsed,
+        .has_child = focused.children.items.len > 0,
+    };
+}
 
 pub const Navigation = enum {
     focus_previous,
@@ -41,6 +77,7 @@ pub const ListFocus = struct {
     on_did_focus: Emitter(void),
     on_did_change: Emitter(void),
     on_did_change_selection: Emitter(void),
+    on_did_change_scroll: Emitter(void),
     on_did_dispose: Emitter(void),
 
     pub fn init(allocator: std.mem.Allocator) ListFocus {
@@ -48,6 +85,7 @@ pub const ListFocus = struct {
             .on_did_focus = .init(allocator),
             .on_did_change = .init(allocator),
             .on_did_change_selection = .init(allocator),
+            .on_did_change_scroll = .init(allocator),
             .on_did_dispose = .init(allocator),
         };
     }
@@ -66,11 +104,16 @@ pub const ListFocus = struct {
         self.on_did_change_selection.fire({}) catch {};
     }
 
+    pub fn notifyScrollChanged(self: *ListFocus) void {
+        self.on_did_change_scroll.fire({}) catch {};
+    }
+
     pub fn deinit(self: *ListFocus) void {
         self.on_did_dispose.fire({}) catch {};
         self.on_did_focus.deinit();
         self.on_did_change.deinit();
         self.on_did_change_selection.deinit();
+        self.on_did_change_scroll.deinit();
         self.on_did_dispose.deinit();
     }
 };
@@ -94,6 +137,12 @@ pub const WorkbenchListWidget = struct {
     /// Upstream `WorkbenchListSelectionNavigation` mirrors the widget's
     /// `selectionNavigation` option.
     selection_navigation: bool = false,
+    /// Upstream `WorkbenchListSupportsFind`, bound by trees from
+    /// `findWidgetEnabled` (plain lists leave the raw default true).
+    supports_find: bool = true,
+    /// Scroll boundary computed from the widget's current viewport/content.
+    scroll_boundary: ?*const fn (context: *anyopaque) ListScrollBoundary = null,
+    tree_element_state: ?*const fn (context: *anyopaque) ?TreeElementState = null,
 };
 
 /// The visible-row access a list exposes to the terminal's type-navigation
@@ -135,6 +184,7 @@ pub const ListService = struct {
     last_focused_widget: ?*Registration = null,
     on_did_change_focus: Emitter(void),
     on_did_change_selection: Emitter(void),
+    on_did_change_scroll: Emitter(void),
 
     const Registration = struct {
         service: *ListService,
@@ -142,6 +192,7 @@ pub const ListService = struct {
         focus_listener: usize,
         focus_change_listener: usize,
         selection_listener: usize,
+        scroll_listener: usize,
         dispose_listener: usize,
 
         fn onFocus(_: void, self: *Registration) !void {
@@ -156,6 +207,10 @@ pub const ListService = struct {
             self.service.on_did_change_selection.fire({}) catch {};
         }
 
+        fn onScrollChange(_: void, self: *Registration) !void {
+            self.service.on_did_change_scroll.fire({}) catch {};
+        }
+
         fn onDispose(_: void, self: *Registration) !void {
             self.service.unregister(self);
         }
@@ -166,6 +221,7 @@ pub const ListService = struct {
             .allocator = allocator,
             .on_did_change_focus = .init(allocator),
             .on_did_change_selection = .init(allocator),
+            .on_did_change_scroll = .init(allocator),
         };
     }
 
@@ -174,6 +230,7 @@ pub const ListService = struct {
         self.lists.deinit(self.allocator);
         self.on_did_change_focus.deinit();
         self.on_did_change_selection.deinit();
+        self.on_did_change_scroll.deinit();
     }
 
     pub fn interface(self: *ListService) IListService {
@@ -227,6 +284,21 @@ pub const ListService = struct {
         return widget.selection_navigation;
     }
 
+    pub fn supportsFind(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return true;
+        return widget.supports_find;
+    }
+
+    pub fn scrollAtBoundary(self: *const ListService) ListScrollBoundary {
+        const widget = self.lastFocusedList() orelse return .none;
+        return if (widget.scroll_boundary) |scroll_boundary| scroll_boundary(widget.context) else .none;
+    }
+
+    pub fn treeElementState(self: *const ListService) ?TreeElementState {
+        const widget = self.lastFocusedList() orelse return null;
+        return if (widget.tree_element_state) |tree_element_state| tree_element_state(widget.context) else null;
+    }
+
     /// The native widget lifetime owns the registration; its dispose event
     /// releases it automatically.
     pub fn register(self: *ListService, widget: WorkbenchListWidget) !void {
@@ -241,6 +313,7 @@ pub const ListService = struct {
             .focus_listener = try widget.focus.on_did_focus.listen(entry, Registration.onFocus),
             .focus_change_listener = undefined,
             .selection_listener = undefined,
+            .scroll_listener = undefined,
             .dispose_listener = undefined,
         };
         errdefer widget.focus.on_did_focus.unlisten(entry.focus_listener);
@@ -248,6 +321,8 @@ pub const ListService = struct {
         errdefer widget.focus.on_did_change.unlisten(entry.focus_change_listener);
         entry.selection_listener = try widget.focus.on_did_change_selection.listen(entry, Registration.onSelectionChange);
         errdefer widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
+        entry.scroll_listener = try widget.focus.on_did_change_scroll.listen(entry, Registration.onScrollChange);
+        errdefer widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         try self.lists.append(self.allocator, entry);
@@ -261,6 +336,7 @@ pub const ListService = struct {
         entry.widget.focus.on_did_focus.unlisten(entry.focus_listener);
         entry.widget.focus.on_did_change.unlisten(entry.focus_change_listener);
         entry.widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
+        entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         self.allocator.destroy(entry);
     }

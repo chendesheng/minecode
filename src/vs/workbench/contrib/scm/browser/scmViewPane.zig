@@ -1191,7 +1191,10 @@ pub const SCMViewPane = struct {
 
     fn clampScroll(self: *SCMViewPane) void {
         const max_scroll = self.contentRowCount() -| self.visible_rows;
-        if (self.scroll > max_scroll) self.scroll = max_scroll;
+        if (self.scroll > max_scroll) {
+            self.scroll = max_scroll;
+            self.list_focus.notifyScrollChanged();
+        }
     }
 
     fn contentRowCount(self: *const SCMViewPane) usize {
@@ -1236,12 +1239,22 @@ pub const SCMViewPane = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
+            .scroll_boundary = listScrollBoundary,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         return if (self.selectedRowIndex() != null) 1 else 0;
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(self.scroll),
+            @floatFromInt(self.contentRowCount()),
+            @floatFromInt(self.visible_rows),
+        );
     }
 
     pub fn setPaneFocused(self: *SCMViewPane, focused: bool) void {
@@ -1320,6 +1333,7 @@ pub const SCMViewPane = struct {
                     const input = self.activeInput() orelse return false;
                     if (!input.enabled()) return false;
                     self.scroll = 0;
+                    self.list_focus.notifyScrollChanged();
                     self.setInputFocused(true);
                     self.input_box.focused = true;
                     return true;
@@ -1677,6 +1691,7 @@ pub const SCMViewPane = struct {
         const next = offsetClamped(self.scroll, delta, self.contentRowCount() - list_height);
         if (next == self.scroll) return false;
         self.scroll = next;
+        self.list_focus.notifyScrollChanged();
         return true;
     }
 
@@ -1826,7 +1841,10 @@ pub const SCMViewPane = struct {
         self.visible_rows = list_height;
         self.list_focused = focused and !self.input_focused;
         self.clampScroll();
-        if (resized) self.ensureSelectionVisible();
+        if (resized) {
+            self.ensureSelectionVisible();
+            self.list_focus.notifyScrollChanged();
+        }
 
         const visible_input_rows = @min(list_height, self.input_rows -| self.scroll);
         if (visible_input_rows > 0) {

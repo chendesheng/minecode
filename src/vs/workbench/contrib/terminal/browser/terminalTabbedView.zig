@@ -23,6 +23,7 @@ pub const TerminalTabbedView = struct {
     host: ?MouseHost = null,
     service: ?*TerminalService = null,
     panel_rect: ui.Rect = .{},
+    visible_tabs: usize = 0,
     tab_list: tabs.TerminalTabList = .{},
     list_focus: ?list_service.ListFocus = null,
     width_storage_path: ?[]u8 = null,
@@ -61,6 +62,7 @@ pub const TerminalTabbedView = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .selection_navigation = true,
+            .scroll_boundary = listScrollBoundary,
         });
         if (self.tab_list.focused) self.list_focus.?.setFocused(true);
     }
@@ -69,6 +71,16 @@ pub const TerminalTabbedView = struct {
         const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
         const service = self.service orelse return 0;
         return if (service.count() > 0) 1 else 0;
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return .none;
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(self.tab_list.first_visible),
+            @floatFromInt(service.count()),
+            @floatFromInt(self.visible_tabs),
+        );
     }
 
     pub fn setProfileStorage(self: *TerminalTabbedView, allocator: std.mem.Allocator, io: std.Io, user_data_dir: []const u8) !void {
@@ -332,6 +344,7 @@ pub const TerminalTabbedView = struct {
         }
         if (event.kind == .wheel and (hit == .tab or hit == .empty_tabs or hit == .split or hit == .kill) and event.y != rect.y.snap()) {
             list.scroll(event.delta_y, service.count(), geometry.tabs.h.snap());
+            if (self.list_focus) |*focus| focus.notifyScrollChanged();
             return true;
         }
         switch (hit) {
@@ -450,7 +463,11 @@ pub const TerminalTabbedView = struct {
 
     pub fn revealActive(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect) void {
         const l = self.layoutForService(rect, service);
+        const visible_tabs = if (l.sash_x != null) l.tabs.h.snap() else 0;
+        const tabs_resized = self.visible_tabs != visible_tabs;
+        self.visible_tabs = visible_tabs;
         self.tab_list.reveal(service.group.active, service.count(), l.tabs.h.snap());
+        if (tabs_resized) if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
     pub fn focusedInstance(self: *const TerminalTabbedView, service: *TerminalService) ?*@import("terminalInstance.zig").TerminalInstance {
@@ -514,6 +531,9 @@ pub const TerminalTabbedView = struct {
         self.service = service;
         self.panel_rect = rect;
         const l = self.layoutForService(rect, service);
+        const visible_tabs = if (l.sash_x != null) l.tabs.h.snap() else 0;
+        const tabs_resized = self.visible_tabs != visible_tabs;
+        self.visible_tabs = visible_tabs;
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
         try self.terminals.mountWithListener(parent, self.inputListener());
@@ -545,6 +565,7 @@ pub const TerminalTabbedView = struct {
         self.body.element.?.setFocusable(true);
         try self.body.element.?.setTabIndex(-1);
         try self.renderChromeDom(service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
+        if (tabs_resized) if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
     fn renderChromeDom(

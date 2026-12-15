@@ -183,6 +183,8 @@ pub const QuickPickWidget = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .supports_find = false,
+            .scroll_boundary = listScrollBoundary,
         });
         if (self.list_focused) focus.setFocused(true);
     }
@@ -193,9 +195,32 @@ pub const QuickPickWidget = struct {
         return if (picker.activeItem() != null) 1 else 0;
     }
 
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context));
+        const picker = self.active_picker orelse return .none;
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(picker.scroll_top),
+            @floatFromInt(picker.rows.items.len),
+            @floatFromInt(self.layout.list_rows),
+        );
+    }
+
     fn notifySelectionChangedIfNeeded(self: *QuickPickWidget, picker: *const QuickPick, had_selection: bool) void {
         if (had_selection == (picker.activeItem() != null)) return;
         if (self.list_focus) |*focus| focus.notifySelectionChanged();
+    }
+
+    fn notifyScrollChangedIfNeeded(
+        self: *QuickPickWidget,
+        picker: *const QuickPick,
+        previous_scroll: usize,
+        previous_row_count: usize,
+        previous_list_rows: usize,
+    ) void {
+        if (previous_scroll == picker.scroll_top and
+            previous_row_count == picker.rows.items.len and
+            previous_list_rows == self.layout.list_rows) return;
+        if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
     fn setListFocused(self: *QuickPickWidget, focused: bool) void {
@@ -268,6 +293,10 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn render(self: *QuickPickWidget, parent: *ui.Node, picker: *QuickPick, now: i64) !Layout {
+        const previous_scroll = picker.scroll_top;
+        const previous_row_count = picker.rows.items.len;
+        const previous_list_rows = self.layout.list_rows;
+        defer self.notifyScrollChangedIfNeeded(picker, previous_scroll, previous_row_count, previous_list_rows);
         const doc = parent.ownerDocument();
         const layout = self.computeLayout(picker, doc.cols, doc.rows);
         const opening = !self.controller.visible;
@@ -1055,6 +1084,10 @@ pub const QuickPickWidget = struct {
     pub fn handleKey(self: *QuickPickWidget, picker: *QuickPick, event: *ui.KeyEvent) bool {
         const had_selection = picker.activeItem() != null;
         defer self.notifySelectionChangedIfNeeded(picker, had_selection);
+        const previous_scroll = picker.scroll_top;
+        const previous_row_count = picker.rows.items.len;
+        const previous_list_rows = self.layout.list_rows;
+        defer self.notifyScrollChangedIfNeeded(picker, previous_scroll, previous_row_count, previous_list_rows);
         self.description_hover.hide();
         self.active_picker = picker;
         self.syncInput(picker);
@@ -1197,6 +1230,10 @@ pub const QuickPickWidget = struct {
     ) bool {
         const had_selection = picker.activeItem() != null;
         defer self.notifySelectionChangedIfNeeded(picker, had_selection);
+        const previous_scroll = picker.scroll_top;
+        const previous_row_count = picker.rows.items.len;
+        const previous_list_rows = self.layout.list_rows;
+        defer self.notifyScrollChangedIfNeeded(picker, previous_scroll, previous_row_count, previous_list_rows);
         self.active_picker = picker;
         if (!picker.enabled) return true;
         const full = self.layout.content();

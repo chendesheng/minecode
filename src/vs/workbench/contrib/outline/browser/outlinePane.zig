@@ -204,12 +204,15 @@ pub const OutlinePane = struct {
         const list = &self.tree.tree.view.widget;
         list.selection_context = self;
         list.on_selection = onListSelection;
+        list.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -228,6 +231,22 @@ pub const OutlinePane = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *OutlinePane = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        const view = &self.tree.tree.view.widget.view;
+        return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        return list_service.treeElementStateFromNode(self.tree.tree.view.focusedNode());
     }
 
     fn typeNavigationCount(context: *anyopaque) usize {
@@ -262,6 +281,7 @@ pub const OutlinePane = struct {
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *OutlinePane = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         self.setFocused(true);
         defer self.setFocused(self.list_focus.focused);
         _ = try self.handleKey(&.{ .key = operation.key() });

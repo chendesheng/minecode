@@ -1062,7 +1062,10 @@ pub const SCMHistoryViewPane = struct {
 
     fn clampScroll(self: *SCMHistoryViewPane) void {
         const max = self.rows.items.len -| self.visible_rows;
-        if (self.scroll > max) self.scroll = max;
+        if (self.scroll > max) {
+            self.scroll = max;
+            self.list_focus.notifyScrollChanged();
+        }
     }
 
     fn toggleSelected(self: *SCMHistoryViewPane) !void {
@@ -1152,12 +1155,22 @@ pub const SCMHistoryViewPane = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .scroll_boundary = listScrollBoundary,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
         return if (self.selection_active and self.rows.items.len > 0) 1 else 0;
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(self.scroll),
+            @floatFromInt(self.rows.items.len),
+            @floatFromInt(self.visible_rows),
+        );
     }
 
     pub fn setPaneFocused(self: *SCMHistoryViewPane, focused: bool) void {
@@ -1280,6 +1293,7 @@ pub const SCMHistoryViewPane = struct {
                 self.scroll += @intCast(event.delta_y);
             }
             self.clampScroll();
+            self.list_focus.notifyScrollChanged();
             if (self.config.page_on_scroll and self.scroll + self.visible_rows >= self.rows.items.len and
                 self.rows.items.len > 0 and std.meta.activeTag(self.rows.items[self.rows.items.len - 1]) == .load_more)
             {
@@ -1509,10 +1523,12 @@ pub const SCMHistoryViewPane = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
+        const resized = self.visible_rows != height;
         self.visible_rows = height;
         self.list_focused = focused;
         self.last_rect = rect;
         self.clampScroll();
+        if (resized) self.list_focus.notifyScrollChanged();
 
         const colors = self.viewColors();
         const holder = try self.body.layout(x, y, width, height, colors.background);

@@ -116,6 +116,17 @@ pub const SelectionBounds = struct {
     end: usize,
 };
 
+pub const ScrollObserver = struct {
+    context: *anyopaque,
+    callback: *const fn (context: *anyopaque) void,
+};
+
+const ScrollObservation = struct {
+    scroll_top: f64,
+    scroll_height: f64,
+    render_height: f64,
+};
+
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
@@ -124,6 +135,8 @@ pub const ListView = struct {
     scroll_top: f64 = 0,
     viewport_height: f64 = 0,
     padding_bottom: f64 = 0,
+    scroll_observer: ?ScrollObserver = null,
+    last_scroll_observation: ?ScrollObservation = null,
     /// Mirrors upstream `supportDynamicHeights`. When enabled, rendered rows
     /// are measured and `get_dynamic_height` results update row geometry.
     support_dynamic_heights: bool = false,
@@ -219,6 +232,28 @@ pub const ListView = struct {
         self.selection_indexes.deinit();
         self.selection_sorted.deinit();
         self.content_width_emitter.deinit();
+    }
+
+    pub fn setScrollObserver(self: *ListView, observer: ?ScrollObserver) void {
+        self.scroll_observer = observer;
+        self.last_scroll_observation = null;
+        if (observer != null) self.notifyScrollChanged();
+    }
+
+    fn notifyScrollChanged(self: *ListView) void {
+        const observer = self.scroll_observer orelse return;
+        const observation = ScrollObservation{
+            .scroll_top = self.scroll_top,
+            .scroll_height = self.scrollHeight(),
+            .render_height = self.viewport_height,
+        };
+        if (self.last_scroll_observation) |last| {
+            if (last.scroll_top == observation.scroll_top and
+                last.scroll_height == observation.scroll_height and
+                last.render_height == observation.render_height) return;
+        }
+        self.last_scroll_observation = observation;
+        observer.callback(observer.context);
     }
 
     /// Number of materialized DOM row nodes.
@@ -440,10 +475,12 @@ pub const ListView = struct {
 
     pub fn clampScroll(self: *ListView) void {
         self.scroll_top = std.math.clamp(self.scroll_top, 0, self.maxScroll());
+        self.notifyScrollChanged();
     }
 
     pub fn setScrollTop(self: *ListView, value: f64) void {
         self.scroll_top = std.math.clamp(value, 0, self.maxScroll());
+        self.notifyScrollChanged();
     }
 
     pub fn scrollBy(self: *ListView, delta: f64) void {
@@ -516,7 +553,7 @@ pub const ListView = struct {
 
         try self.range_map.splice(index, 1, &.{.{ .size = new_size }});
         if (self.scroll_anchor_at_bottom) {
-            self.scroll_top = self.bottomScrollTop(self.viewport_height);
+            self.setScrollTop(self.bottomScrollTop(self.viewport_height));
         } else {
             self.setScrollTop(@max(0, self.scroll_top + height_diff));
         }
@@ -569,6 +606,7 @@ pub const ListView = struct {
                 _ = host.scroll_view.scrollToX(0);
             }
         }
+        self.notifyScrollChanged();
     }
 
     fn resolveDelegateRowWidth(context: *anyopaque, element: ui.list_view_dom.Element) ?usize {
@@ -874,7 +912,7 @@ pub const ListView = struct {
         }
         self.setViewportHeight(@floatFromInt(height));
         if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) {
-            self.scroll_top = self.bottomScrollTop(self.viewport_height);
+            self.setScrollTop(self.bottomScrollTop(self.viewport_height));
         }
         // `rect` is in viewport coordinates for input and virtualization, while
         // the row host's root is positioned inside `parent`. Resolve the
@@ -984,11 +1022,12 @@ pub const ListView = struct {
             }
             if (self.support_dynamic_heights) {
                 geometry_changed = try self.probeDynamicHeights(doc, &retained);
+                if (geometry_changed) self.notifyScrollChanged();
             }
             if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) {
                 const bottom = self.bottomScrollTop(self.viewport_height);
                 if (bottom != self.scroll_top) {
-                    self.scroll_top = bottom;
+                    self.setScrollTop(bottom);
                     geometry_changed = true;
                 }
             }

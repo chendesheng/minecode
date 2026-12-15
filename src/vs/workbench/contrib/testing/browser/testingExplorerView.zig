@@ -83,6 +83,7 @@ pub const TestingExplorerView = struct {
         self.tree.setDomRenderer(testingExplorerDomRenderer(self));
         self.tree.view.widget.selection_context = self;
         self.tree.view.widget.on_selection = onListSelection;
+        self.tree.view.widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         self.collection_listener = try service.collection.on_did_change.listenSignal(self, collectionChanged);
         errdefer self.collection_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
@@ -143,6 +144,9 @@ pub const TestingExplorerView = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
+            .supports_find = false,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
         });
     }
 
@@ -156,8 +160,25 @@ pub const TestingExplorerView = struct {
         self.list_focus.notifySelectionChanged();
     }
 
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        const view = &self.tree.view.widget.view;
+        return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        return list_service.treeElementStateFromNode(self.tree.view.focusedNode());
+    }
+
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         _ = self.tree.handleKey(&.{ .key = operation.key() });
     }
 

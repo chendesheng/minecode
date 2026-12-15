@@ -156,6 +156,7 @@ pub const ExtensionsListView = struct {
         self.list.multiple_selection_support = false;
         self.list.selection_context = self;
         self.list.on_selection = onListSelection;
+        self.list.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
         if (options.lists) |lists| try lists.register(.{
@@ -164,6 +165,7 @@ pub const ExtensionsListView = struct {
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
+            .scroll_boundary = listScrollBoundary,
         });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
@@ -178,6 +180,16 @@ pub const ExtensionsListView = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return list_service.scrollBoundaryFor(self.list.view.scroll_top, self.list.view.scrollHeight(), self.list.view.viewport_height);
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
     }
 
     pub fn deinit(self: *ExtensionsListView) void {

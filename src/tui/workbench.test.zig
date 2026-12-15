@@ -85,6 +85,7 @@ const encoding_mod = @import("../vs/workbench/services/textfile/common/encoding.
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_view = @import("../vs/workbench/contrib/terminal/browser/terminalRenderer.test.zig");
 const TerminalService = terminal_service_mod.TerminalService;
+const list_service = @import("../vs/platform/list/browser/listService.zig");
 
 // The lifetime test compares an editor pointer against currently owned tabs
 // without dereferencing a closed editor; production listeners use disposal.
@@ -10976,6 +10977,52 @@ test "Workbench: list selection and capability context keys follow the focused l
     try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
     try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
     try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+}
+
+test "Workbench: listScrollAtBoundary follows the focused list scroll position" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var first_path: []u8 = undefined;
+    for (0..30) |index| {
+        var name_buf: [48]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buf, "scroll-boundary-{d}.txt", .{index});
+        const file_path = try seedFile(allocator, io, &tmp, name, "row");
+        if (index == 0) first_path = file_path else allocator.free(file_path);
+    }
+    defer allocator.free(first_path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{first_path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const explorer = wb.sidebar.?;
+    const view = &explorer.tree.tree.view.widget.view;
+    try std.testing.expect(view.maxScroll() > 2);
+    try std.testing.expect(keys.getContextKeyValue("listSupportsFind").boolean);
+
+    view.setScrollTop(0);
+    try std.testing.expectEqualStrings("top", keys.getContextKeyValue("listScrollAtBoundary").string);
+    try std.testing.expect(keys.contextMatchesRules(&list_service.scroll_at_top_context_key));
+    try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_bottom_context_key));
+
+    view.setScrollTop(view.maxScroll());
+    try std.testing.expectEqualStrings("bottom", keys.getContextKeyValue("listScrollAtBoundary").string);
+    try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_top_context_key));
+    try std.testing.expect(keys.contextMatchesRules(&list_service.scroll_at_bottom_context_key));
+
+    view.setScrollTop(view.maxScroll() / 2);
+    try std.testing.expectEqualStrings("none", keys.getContextKeyValue("listScrollAtBoundary").string);
+    try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_top_context_key));
+    try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_bottom_context_key));
 }
 
 test "Workbench: panel positions, alignment and orthogonal sash sizes follow Layout" {

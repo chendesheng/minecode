@@ -706,6 +706,47 @@ test "ListView: empty viewport" {
     try testing.expect(view.domRowCount() == 0);
 }
 
+test "ListView: scroll observer reports scrollTop and bounds changes" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+    defer view.deinit();
+    var items: [10]Item = undefined;
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, index| {
+        item.* = .{ .label = @intCast('a' + index) };
+        refs[index] = @ptrCast(item);
+    }
+    try view.splice(0, 0, &refs);
+    view.setViewportHeight(4);
+
+    var observer = struct {
+        calls: usize = 0,
+        fn changed(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+    }{};
+    view.setScrollObserver(.{ .context = &observer, .callback = @TypeOf(observer).changed });
+    try testing.expectEqual(@as(usize, 1), observer.calls);
+    view.setScrollTop(0);
+    try testing.expectEqual(@as(usize, 1), observer.calls);
+    view.setScrollTop(2);
+    try testing.expectEqual(@as(usize, 2), observer.calls);
+    view.setScrollTop(100);
+    try testing.expectEqual(@as(usize, 3), observer.calls);
+    view.setViewportHeight(5);
+    try testing.expectEqual(@as(usize, 4), observer.calls);
+    view.setViewportHeight(5);
+    try testing.expectEqual(@as(usize, 4), observer.calls);
+    view.setScrollTop(0);
+    try testing.expectEqual(@as(usize, 5), observer.calls);
+    view.setViewportHeight(10);
+    try testing.expectEqual(@as(usize, 6), observer.calls);
+    view.setScrollObserver(null);
+    view.setScrollTop(1);
+    try testing.expectEqual(@as(usize, 6), observer.calls);
+}
+
 test "ListView: renders visible rows and clips the viewport" {
     const allocator = testing.allocator;
     var view = makeView(allocator);

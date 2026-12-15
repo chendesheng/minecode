@@ -340,12 +340,15 @@ pub const Sidebar = struct {
         const list_widget = &self.tree.tree.view.widget;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
+        list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
+            .scroll_boundary = listScrollBoundary,
+            .tree_element_state = treeElementState,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -364,6 +367,22 @@ pub const Sidebar = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *Sidebar = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        const view = &self.tree.tree.view.widget.view;
+        return list_service.scrollBoundaryFor(view.scroll_top, view.scrollHeight(), view.viewport_height);
+    }
+
+    fn onListScroll(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.list_focus.notifyScrollChanged();
+    }
+
+    fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return list_service.treeElementStateFromNode(self.tree.tree.view.focusedNode());
     }
 
     fn typeNavigationCount(context: *anyopaque) usize {
@@ -425,6 +444,7 @@ pub const Sidebar = struct {
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
+        defer self.list_focus.notifySelectionChanged();
         self.tree.setFocus(true);
         // Upstream `list.toggleExpand` only toggles collapsible tree elements;
         // on a file it selects without opening. The terminal's Space path

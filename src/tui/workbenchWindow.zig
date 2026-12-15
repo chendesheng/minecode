@@ -582,6 +582,7 @@ pub const TerminalWorkbench = struct {
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
     list_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
+    list_scroll_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
@@ -718,6 +719,7 @@ pub const TerminalWorkbench = struct {
         self.focus_subscriptions = .{ null, null, null, null, null };
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
+        self.list_scroll_subscription = null;
         self.activity_bar_subscription = null;
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
@@ -1883,6 +1885,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.lists.deinit();
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
+        self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
         try self.terminal_tabbed_view.attachList(&self.lists);
         self.list_search = .{};
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
@@ -2141,6 +2144,8 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = null;
         if (self.list_selection_subscription) |subscription| subscription.dispose();
         self.list_selection_subscription = null;
+        if (self.list_scroll_subscription) |subscription| subscription.dispose();
+        self.list_scroll_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
         // Unregister before the panel and Problems views are disposed: later
@@ -5570,6 +5575,7 @@ pub const TerminalWorkbench = struct {
             }
             break :blk false;
         };
+        const tree_element = self.lists.treeElementState();
         self.workbench_context.updateWindowContext(.{
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
@@ -5607,6 +5613,12 @@ pub const TerminalWorkbench = struct {
             .list_multi_selection = self.lists.hasMultiSelection(),
             .list_selection_navigation = self.lists.selectionNavigation(),
             .list_supports_multiselect = self.lists.supportsMultiselect(),
+            .list_supports_find = self.lists.supportsFind(),
+            .list_scroll_at_boundary = @tagName(self.lists.scrollAtBoundary()),
+            .tree_element_can_collapse = if (tree_element) |state| state.can_collapse else false,
+            .tree_element_has_parent = if (tree_element) |state| state.has_parent else false,
+            .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
+            .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .list_search_active = self.list_search.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
@@ -6210,6 +6222,10 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onListSelectionChanged(self: *TerminalWorkbench) !void {
+        self.updateContextKeys();
+    }
+
+    fn onListScrollChanged(self: *TerminalWorkbench) !void {
         self.updateContextKeys();
     }
 

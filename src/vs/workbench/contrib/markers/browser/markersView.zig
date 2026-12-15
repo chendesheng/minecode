@@ -75,6 +75,7 @@ pub const MarkersView = struct {
     marker_rows: std.array_list.Managed(MarkerRow),
     selection: usize = 0,
     scroll: usize = 0,
+    visible_rows: usize = 0,
     counts: Counts = .{},
     /// Retained DOM body for the header, empty state and the shared row host.
     body: ViewBody = .{},
@@ -145,12 +146,22 @@ pub const MarkersView = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .selection_navigation = true,
+            .scroll_boundary = listScrollBoundary,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *MarkersView = @ptrCast(@alignCast(context));
         return if (self.selectedMarker() != null) 1 else 0;
+    }
+
+    fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        return list_service.scrollBoundaryFor(
+            @floatFromInt(self.scroll),
+            @floatFromInt(self.rowCount()),
+            @floatFromInt(self.visible_rows),
+        );
     }
 
     pub fn setListFocused(self: *MarkersView, focused: bool) void {
@@ -382,12 +393,17 @@ pub const MarkersView = struct {
     pub const Thumb = struct { start: usize, length: usize };
 
     pub fn updateScroll(self: *MarkersView, height: usize) void {
+        const previous_scroll = self.scroll;
+        const previous_height = self.visible_rows;
+        self.visible_rows = height;
         if (height == 0 or self.rows.items.len == 0) {
             self.scroll = 0;
+            if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
             return;
         }
         const selected_row = self.selectedRowIndex() orelse {
             self.scroll = 0;
+            if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
             return;
         };
         if (selected_row < self.scroll) self.scroll = selected_row;
@@ -396,11 +412,20 @@ pub const MarkersView = struct {
         }
         const max_scroll = self.rows.items.len -| height;
         if (self.scroll > max_scroll) self.scroll = max_scroll;
+        if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
+    }
+
+    fn notifyScrollChanged(self: *MarkersView) void {
+        if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
     pub fn scrollBy(self: *MarkersView, delta: isize, height: usize) void {
+        const previous_scroll = self.scroll;
+        const previous_height = self.visible_rows;
+        self.visible_rows = height;
         const max_scroll = self.rows.items.len -| height;
         self.scroll = offsetClamped(self.scroll, delta, max_scroll);
+        if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
     }
 
     pub fn scrollbarThumb(self: *const MarkersView, height: usize) Thumb {
