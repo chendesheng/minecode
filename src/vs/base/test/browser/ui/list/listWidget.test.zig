@@ -575,3 +575,52 @@ test "ListWidget: clear selection honors selection navigation and clears the anc
     try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
     try testing.expect(widget.anchor == null);
 }
+
+test "ListWidget: focus rows are independent from selection and follow keyboard navigation" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+    defer widget.deinit();
+    var items: [5]Item = undefined;
+    var elements: [5]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+
+    widget.setFocus(true);
+    widget.setFocusIndices(&.{1});
+    try testing.expectEqualSlices(usize, &.{1}, widget.getFocus());
+    try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+
+    // Selection changes do not implicitly rewrite the focus trait.
+    widget.setSelectionArray(&.{ 0, 2 });
+    try testing.expectEqualSlices(usize, &.{1}, widget.getFocus());
+    try testing.expectEqualSlices(usize, &.{ 0, 2 }, widget.getSelection());
+
+    var down = ui.KeyEvent{ .key = .down };
+    try testing.expect(widget.handleKey(&down));
+    try testing.expectEqualSlices(usize, &.{2}, widget.getFocus());
+    try testing.expectEqualSlices(usize, &.{2}, widget.getSelection());
+
+    // A multi-selection cleared without selection navigation keeps the focus
+    // row, matching upstream list.clear. With selection navigation it
+    // collapses to that focus row; single-selection clear also clears focus.
+    widget.setFocusIndices(&.{1});
+    widget.setSelectionArray(&.{ 0, 2, 3 });
+    widget.clearSelection(false);
+    try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+    try testing.expectEqualSlices(usize, &.{1}, widget.getFocus());
+
+    widget.setSelectionArray(&.{ 0, 2, 3 });
+    widget.setFocusIndices(&.{1});
+    widget.clearSelection(true);
+    try testing.expectEqualSlices(usize, &.{1}, widget.getSelection());
+    try testing.expectEqualSlices(usize, &.{1}, widget.getFocus());
+
+    widget.setSelection(4);
+    widget.setFocusIndices(&.{4});
+    widget.clearSelection(true);
+    try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+    try testing.expectEqualSlices(usize, &.{}, widget.getFocus());
+}

@@ -34,9 +34,15 @@ pub const ListWidget = struct {
     /// has no Meta state, so the workbench's `ctrlCmd` modifier maps to Ctrl.
     multiple_selection_controller: ?IMultipleSelectionController = null,
     anchor: ?usize = null,
+    /// Upstream `List.focus` trait: focused row indexes, independent from the
+    /// selection indexes in `view`. Selection changes do not implicitly
+    /// overwrite this state; keyboard/mouse navigation updates both so the
+    /// terminal's existing selection-driven behavior is preserved.
+    focus_rows: std.ArrayList(usize) = .empty,
     last_rect: ui.Rect = .{},
     selection_context: ?*anyopaque = null,
     on_selection: ?*const fn (context: ?*anyopaque, selection: ?usize) void = null,
+    on_focus: ?*const fn (context: ?*anyopaque) void = null,
     activation_context: ?*anyopaque = null,
     on_activate: ?*const fn (context: ?*anyopaque, index: usize) void = null,
 
@@ -57,6 +63,7 @@ pub const ListWidget = struct {
     }
 
     pub fn deinit(self: *ListWidget) void {
+        self.focus_rows.deinit(self.view.allocator);
         self.view.deinit();
     }
 
@@ -156,6 +163,34 @@ pub const ListWidget = struct {
         return self.view.getSelection();
     }
 
+    /// Upstream `List.getFocus()`: the independently tracked focused rows.
+    pub fn getFocus(self: *const ListWidget) []const usize {
+        return self.focus_rows.items;
+    }
+
+    /// Upstream `List.setFocus(indexes)`: replace the focus trait without
+    /// touching selection. Named setFocusIndices because this port's
+    /// `setFocus(bool)` retains its existing DOM-focus meaning.
+    pub fn setFocusIndices(self: *ListWidget, indexes: []const usize) void {
+        var changed = false;
+        if (indexes.len != self.focus_rows.items.len) {
+            changed = true;
+        } else {
+            for (indexes, self.focus_rows.items) |index, previous| {
+                if (index != previous) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (!changed) return;
+        self.focus_rows.clearRetainingCapacity();
+        for (indexes) |index| {
+            if (index < self.count()) self.focus_rows.append(self.view.allocator, index) catch break;
+        }
+        if (self.on_focus) |callback| callback(self.selection_context);
+    }
+
     pub fn setSelection(self: *ListWidget, index: ?usize) void {
         self.setSelectionWithPadding(index, 0);
     }
@@ -206,13 +241,14 @@ pub const ListWidget = struct {
     /// always cleared. Callers that own a separate focus row clear it when the
     /// selection was not multi-selection.
     pub fn clearSelection(self: *ListWidget, use_selection_navigation: bool) void {
-        self.clearSelectionWithFocus(use_selection_navigation, null);
+        self.clearSelectionWithFocus(use_selection_navigation, self.primaryFocus());
     }
 
     pub fn clearSelectionWithFocus(self: *ListWidget, use_selection_navigation: bool, focused_index: ?usize) void {
         const selected = self.getSelection();
+        const had_multiple = selected.len > 1;
         if (selected.len > 1 and use_selection_navigation) {
-            const focused = focused_index orelse self.view.selection() orelse selected[0];
+            const focused = focused_index orelse self.primaryFocus() orelse self.view.selection() orelse selected[0];
             if (focused < self.count()) {
                 self.selectOnlyArray(&.{focused});
             } else {
@@ -221,7 +257,14 @@ pub const ListWidget = struct {
         } else {
             self.selectOnlyArray(&.{});
         }
+        // Upstream list.clear only clears the focus trait in the single/empty
+        // selection branch. A multi-selection clear keeps its focus row.
+        if (!had_multiple) self.setFocusIndices(&.{});
         self.anchor = null;
+    }
+
+    fn primaryFocus(self: *const ListWidget) ?usize {
+        return if (self.focus_rows.items.len > 0) self.focus_rows.items[0] else null;
     }
 
     pub fn clearHover(self: *ListWidget) void {
@@ -266,30 +309,32 @@ pub const ListWidget = struct {
     pub fn handleKeyWithPadding(self: *ListWidget, event: *const ui.KeyEvent, padding_top: f64) bool {
         if (!self.focused or self.view.count() == 0) return false;
         const item_count = self.view.count();
-        const current = self.view.selection() orelse 0;
+        const current = self.primaryFocus() orelse self.view.selection() orelse 0;
         switch (event.key) {
             .up => {
-                self.setSelection(if (current == 0) 0 else current - 1);
+                self.selectAndFocus(if (current == 0) 0 else current - 1);
                 return true;
             },
             .down => {
-                self.setSelection(@min(current + 1, item_count - 1));
+                self.selectAndFocus(@min(current + 1, item_count - 1));
                 return true;
             },
             .home => {
-                self.setSelection(0);
+                self.selectAndFocus(0);
                 return true;
             },
             .end => {
-                self.setSelection(item_count - 1);
+                self.selectAndFocus(item_count - 1);
                 return true;
             },
             .page_up => {
                 self.focusPreviousPage(padding_top);
+                self.syncFocusToSelection();
                 return true;
             },
             .page_down => {
                 self.focusNextPage();
+                self.syncFocusToSelection();
                 return true;
             },
             .enter => {
@@ -297,6 +342,19 @@ pub const ListWidget = struct {
                 return true;
             },
             else => return false,
+        }
+    }
+
+    fn selectAndFocus(self: *ListWidget, index: usize) void {
+        self.setSelection(index);
+        self.setFocusIndices(&.{index});
+    }
+
+    fn syncFocusToSelection(self: *ListWidget) void {
+        if (self.view.selection()) |index| {
+            self.setFocusIndices(&.{index});
+        } else {
+            self.setFocusIndices(&.{});
         }
     }
 
@@ -451,6 +509,7 @@ pub const ListWidget = struct {
                         next.appendAssumeCapacity(candidate);
                     }
                     self.selectOnlyArray(next.items);
+                    self.setFocusIndices(&.{index});
                     return true;
                 }
                 if (self.multiple_selection_support and self.isSelectionSingleChangeEvent(event)) {
@@ -469,10 +528,12 @@ pub const ListWidget = struct {
                     if (!found) next.appendAssumeCapacity(index);
                     self.anchor = index;
                     self.selectOnlyArray(next.items);
+                    self.setFocusIndices(&.{index});
                     return true;
                 }
                 self.setSelection(index);
                 self.anchor = index;
+                self.setFocusIndices(&.{index});
                 return true;
             },
             else => return false,

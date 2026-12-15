@@ -206,6 +206,10 @@ pub const WorkbenchListWidget = struct {
     focus_index: ?*const fn (context: *anyopaque) ?usize = null,
     selection_indices: ?*const fn (context: *anyopaque) []const usize = null,
     set_selection_indices: ?*const fn (context: *anyopaque, indices: []const usize) void = null,
+    /// Array-based focus hooks for List-backed wrappers. Tree wrappers keep
+    /// `focus_index` above for their single terminal focus trait.
+    focus_indices: ?*const fn (context: *anyopaque) []const usize = null,
+    set_focus_indices: ?*const fn (context: *anyopaque, indices: []const usize) void = null,
     /// Tree-only navigation capabilities used by the upstream list commands.
     focus_parent: ?*const fn (context: *anyopaque) void = null,
     collapse_all: ?*const fn (context: *anyopaque) void = null,
@@ -489,23 +493,23 @@ pub const ListService = struct {
     /// selection traits and reproduce updateFocus after it completes.
     pub fn navigate(self: *ListService, operation: Navigation) !void {
         const widget = self.lastFocusedList() orelse return;
+        const has_focus_hooks = widget.focus_indices != null or widget.focus_index != null or widget.list_widget != null;
+        const has_selection_hooks = (widget.selection_indices != null and widget.set_selection_indices != null) or widget.list_widget != null;
         if (operation == .focus_parent) {
             const focus_parent = widget.focus_parent orelse return;
-            if (!widget.selection_navigation or widget.focus_index == null or
-                widget.selection_indices == null or widget.set_selection_indices == null)
-            {
+            if (!widget.selection_navigation or !has_focus_hooks or !has_selection_hooks) {
                 focus_parent(widget.context);
                 return;
             }
-        } else if (!widget.selection_navigation or widget.focus_index == null or
-            widget.selection_indices == null or widget.set_selection_indices == null)
-        {
+        } else if (!widget.selection_navigation or !has_focus_hooks or !has_selection_hooks) {
             try widget.run(widget.context, operation);
             return;
         }
 
-        const old_focus = widget.focus_index.?(widget.context);
-        const old_selection = try self.allocator.dupe(usize, widget.selection_indices.?(widget.context));
+        var old_focus_buffer = [_]usize{0};
+        const old_focus = try self.allocator.dupe(usize, widgetFocusIndices(widget, &old_focus_buffer));
+        defer self.allocator.free(old_focus);
+        const old_selection = try self.allocator.dupe(usize, widgetSelectionIndices(widget));
         defer self.allocator.free(old_selection);
 
         // The terminal tree handlers navigate from the selection row. Upstream
@@ -513,13 +517,8 @@ pub const ListService = struct {
         // trait. Temporarily align selection to the old focus so focus moves
         // from the right row; updateFocus below restores the selection
         // snapshot unless the old selection equaled that focus.
-        var focus_unit = [_]usize{0};
-        const old_focus_indices: []const usize = if (old_focus) |index| blk: {
-            focus_unit[0] = index;
-            break :blk focus_unit[0..1];
-        } else &.{};
-        if (!std.mem.eql(usize, old_selection, old_focus_indices)) {
-            widget.set_selection_indices.?(widget.context, old_focus_indices);
+        if (!std.mem.eql(usize, old_selection, old_focus)) {
+            widgetSetSelectionIndices(widget, old_focus);
         }
 
         if (operation == .focus_parent) {
@@ -528,32 +527,48 @@ pub const ListService = struct {
             try widget.run(widget.context, operation);
         }
 
-        const new_focus = widget.focus_index.?(widget.context);
-        const focus_equals_selection = switch (old_selection.len) {
-            0 => old_focus == null,
-            1 => old_focus != null and old_focus.? == old_selection[0],
-            else => false,
-        };
-        if (old_selection.len > 1 or !focus_equals_selection or
-            (old_focus == null and new_focus == null) or
-            (old_focus != null and new_focus != null and old_focus.? == new_focus.?))
+        var new_focus_buffer = [_]usize{0};
+        const new_focus = widgetFocusIndices(widget, &new_focus_buffer);
+        if (old_selection.len > 1 or !std.mem.eql(usize, old_focus, old_selection) or
+            std.mem.eql(usize, old_focus, new_focus))
         {
             // The terminal tree handlers currently navigate through the
             // selection API. Restore the snapshot when upstream updateFocus
             // would not copy the new focus into the selection.
-            const current = widget.selection_indices.?(widget.context);
+            const current = widgetSelectionIndices(widget);
             if (!std.mem.eql(usize, current, old_selection)) {
-                widget.set_selection_indices.?(widget.context, old_selection);
+                widgetSetSelectionIndices(widget, old_selection);
             }
             return;
         }
 
-        if (new_focus) |index| {
-            const one = [_]usize{index};
-            widget.set_selection_indices.?(widget.context, &one);
-        } else {
-            widget.set_selection_indices.?(widget.context, &.{});
+        widgetSetSelectionIndices(widget, new_focus);
+    }
+
+    fn widgetFocusIndices(widget: WorkbenchListWidget, buffer: *[1]usize) []const usize {
+        if (widget.focus_indices) |focus_indices| return focus_indices(widget.context);
+        if (widget.focus_index) |focus_index| {
+            if (focus_index(widget.context)) |index| {
+                buffer[0] = index;
+                return buffer[0..1];
+            }
+            return &.{};
         }
+        if (widget.list_widget) |list_widget| return list_widget.getFocus();
+        return &.{};
+    }
+
+    fn widgetSelectionIndices(widget: WorkbenchListWidget) []const usize {
+        if (widget.selection_indices) |selection_indices| return selection_indices(widget.context);
+        if (widget.list_widget) |list_widget| return list_widget.getSelection();
+        return &.{};
+    }
+
+    fn widgetSetSelectionIndices(widget: WorkbenchListWidget, indices: []const usize) void {
+        if (widget.set_selection_indices) |set_selection_indices| {
+            return set_selection_indices(widget.context, indices);
+        }
+        if (widget.list_widget) |list_widget| list_widget.selectOnlyArray(indices);
     }
 
     pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {
@@ -606,7 +621,11 @@ pub const ListService = struct {
     pub fn hasSelectionOrFocus(self: *const ListService) bool {
         const widget = self.lastFocusedList() orelse return false;
         if (self.selectionCount() > 0) return true;
-        return if (widget.has_focus) |has_focus| has_focus(widget.context) else false;
+        if (widget.has_focus) |has_focus| return has_focus(widget.context);
+        if (widget.focus_indices) |focus_indices| return focus_indices(widget.context).len > 0;
+        if (widget.focus_index) |focus_index| return focus_index(widget.context) != null;
+        if (widget.list_widget) |list_widget| return list_widget.getFocus().len > 0;
+        return false;
     }
 
     /// The last focused list's tree sticky-scroll focus state. Plain lists and
@@ -810,6 +829,31 @@ pub const WorkbenchTable = struct {
         return self.table.getSelection().len;
     }
 
+    fn selectionIndices(context: *anyopaque) []const usize {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        return self.table.list.getSelection();
+    }
+
+    fn setSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        self.table.list.selectOnlyArray(indices);
+    }
+
+    fn focusIndices(context: *anyopaque) []const usize {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        return self.table.list.getFocus();
+    }
+
+    fn setFocusIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        self.table.list.setFocusIndices(indices);
+    }
+
+    fn hasFocus(context: *anyopaque) bool {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        return self.table.list.getFocus().len > 0;
+    }
+
     fn scrollBoundary(context: *anyopaque) ListScrollBoundary {
         const self: *WorkbenchTable = @ptrCast(@alignCast(context));
         return scrollBoundaryFor(
@@ -827,6 +871,11 @@ pub const WorkbenchTable = struct {
             .list_widget = &self.table.list,
             .horizontal_scrolling = self.horizontal_scrolling,
             .selection_count = selectionCount,
+            .has_focus = hasFocus,
+            .selection_indices = selectionIndices,
+            .set_selection_indices = setSelectionIndices,
+            .focus_indices = focusIndices,
+            .set_focus_indices = setFocusIndices,
             .multiple_selection_support = self.multiple_selection_support,
             .selection_navigation = self.selection_navigation,
             .scroll_boundary = scrollBoundary,
@@ -956,6 +1005,31 @@ pub fn WorkbenchPagedList(comptime T: type) type {
             return self.paged.widget().getSelection().len;
         }
 
+        fn selectionIndices(context: *anyopaque) []const usize {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.paged.widget().getSelection();
+        }
+
+        fn setSelectionIndices(context: *anyopaque, indices: []const usize) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.paged.widget().selectOnlyArray(indices);
+        }
+
+        fn focusIndices(context: *anyopaque) []const usize {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.paged.widget().getFocus();
+        }
+
+        fn setFocusIndices(context: *anyopaque, indices: []const usize) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.paged.widget().setFocusIndices(indices);
+        }
+
+        fn hasFocus(context: *anyopaque) bool {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.paged.widget().getFocus().len > 0;
+        }
+
         fn scrollBoundary(context: *anyopaque) ListScrollBoundary {
             const self: *Self = @ptrCast(@alignCast(context));
             const view = &self.paged.widget().view;
@@ -974,6 +1048,11 @@ pub fn WorkbenchPagedList(comptime T: type) type {
                 .list_widget = self.paged.widget(),
                 .horizontal_scrolling = self.horizontal_scrolling,
                 .selection_count = selectionCount,
+                .has_focus = hasFocus,
+                .selection_indices = selectionIndices,
+                .set_selection_indices = setSelectionIndices,
+                .focus_indices = focusIndices,
+                .set_focus_indices = setFocusIndices,
                 .multiple_selection_support = self.multiple_selection_support,
                 .selection_navigation = self.selection_navigation,
                 .scroll_boundary = scrollBoundary,

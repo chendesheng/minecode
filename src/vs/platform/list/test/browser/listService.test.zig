@@ -952,6 +952,25 @@ test "WorkbenchTable selection navigation option is exposed at registration" {
     table.domFocus();
     try std.testing.expect(service.selectionNavigation());
     try std.testing.expect(!service.supportsMultiselect());
+
+    var rows = [_]u8{ 1, 2, 3 };
+    const elements = [_]table_mod.Element{
+        @ptrCast(&rows[0]),
+        @ptrCast(&rows[1]),
+        @ptrCast(&rows[2]),
+    };
+    try table.table.splice(0, 0, &elements);
+    table.table.list.setFocusIndices(&.{0});
+    table.table.list.setSelectionArray(&.{0});
+    try service.navigate(.focus_next);
+    try std.testing.expectEqualSlices(usize, &.{1}, table.table.list.getFocus());
+    try std.testing.expectEqualSlices(usize, &.{1}, table.table.list.getSelection());
+
+    table.table.list.setFocusIndices(&.{1});
+    table.table.list.setSelectionArray(&.{ 0, 2 });
+    try service.navigate(.focus_next);
+    try std.testing.expectEqualSlices(usize, &.{2}, table.table.list.getFocus());
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, table.table.list.getSelection());
 }
 
 test "WorkbenchTable horizontalScrolling follows configuration unless explicitly set" {
