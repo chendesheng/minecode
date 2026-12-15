@@ -157,7 +157,7 @@ Rules:
   | `blockDecorations.css` | `0x0000` | container, block |
   | `viewLines.css` (structural) | `0x0010` | view-lines, view-line |
   | `overlayWidgets.css` | `0x0020` | overlayWidgets |
-  | `sash.css` | `0x0030` | sash, vertical, horizontal, vertical minimum/maximum |
+  | `sash.css` | `0x0030` | sash, vertical, horizontal, vertical/horizontal minimum/maximum, disabled |
   | `folding.css` | `0x0040` | codicon-folding, codicon-folding-collapsed, alwaysShowFoldIcons |
   | `gridview.css` | `0x0050` | monaco-grid-view |
   | `splitview.css` | `0x0060` | split-view-view, hidden view |
@@ -250,8 +250,9 @@ The sidebar, editor splits, diff gutter and terminal splitters use the sash
 cursor declarations with their cell hit tests. The find widget attaches the
 sheet's `HoverStyle` to its sash node. The sidebar and editor splits use the
 same `sash.hoverBorder` declaration for native cell borders or line glyphs.
-The terminal uses one-cell sash geometry. Linked orthogonal handles and the
-browser's sash limit and disabled styling are outside the port.
+The terminal uses one-cell sash geometry. Limit and disabled state are
+explicit `SashState` classes with state-aware cursors and drag gating; linked
+orthogonal handles, hover delay and class leases remain outside the port.
 
 ## Examples
 
