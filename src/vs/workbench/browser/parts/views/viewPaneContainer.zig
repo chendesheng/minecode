@@ -48,6 +48,18 @@ pub const Pane = struct {
     /// (including the single-view merge) at the transition instead of on a
     /// separate Pane object.
     on_did_change_expansion_state: ?*const fn (*anyopaque, bool) void = null,
+    /// Upstream `Pane.onDidChange`: `null` is the `undefined` payload fired by
+    /// the minimum/maximum/header-visible setters. Expansion reports the pane's
+    /// last expanded size, matching `setExpanded`'s payload.
+    on_did_change: ?*const fn (*anyopaque, ?usize) void = null,
+    /// Upstream `IPaneOptions.minimumBodySize` / `maximumBodySize`. The
+    /// terminal defaults match the existing one-row minimum and unbounded
+    /// maximum; callers can override per pane.
+    minimum_body_size: usize = 1,
+    maximum_body_size: usize = std.math.maxInt(usize),
+    /// Upstream `Pane.headerVisible`. A hidden header gives its row to the
+    /// pane body, just like `Pane.headerSize` returning 0.
+    header_visible: bool = true,
 
     /// A view may be created after its registration. Resolve it at the event
     /// boundary so replacing it never leaves a stale listener.
@@ -99,6 +111,10 @@ pub const HeaderEvent = union(enum) {
 /// descriptor id.
 pub const ExpansionStateChange = struct { id: []const u8, expanded: bool };
 
+/// Container-level counterpart of `Pane.onDidChange`: the descriptor id and
+/// the same `number | undefined` payload, represented as `?usize`.
+pub const PaneChange = struct { id: []const u8, size: ?usize };
+
 const HeaderPress = struct {
     id: []const u8,
     x: usize,
@@ -130,7 +146,16 @@ const SashDrag = struct {
 };
 
 pub const ViewPaneContainer = struct {
-    const PaneVisibility = struct { view: bool = false, body: bool = false, expanded: bool = false, element: ?*ui.Node = null };
+    const PaneVisibility = struct {
+        view: bool = false,
+        body: bool = false,
+        expanded: bool = false,
+        element: ?*ui.Node = null,
+        expanded_size: ?usize = null,
+        minimum_body_size: usize = 1,
+        maximum_body_size: usize = std.math.maxInt(usize),
+        header_visible: bool = true,
+    };
 
     allocator: Allocator,
     io: std.Io,
@@ -150,6 +175,7 @@ pub const ViewPaneContainer = struct {
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
     on_did_change_expansion_state: Emitter(ExpansionStateChange),
+    on_did_change: Emitter(PaneChange),
     boundary_sashes: ?sash_ui.IBoundarySashes = null,
     layout_bounds: ?ui.Rect = null,
     container_menu_action: ?views.TitleAction = null,
@@ -198,6 +224,7 @@ pub const ViewPaneContainer = struct {
             .visibility = .empty,
             .on_title_area_update = .init(allocator),
             .on_did_change_expansion_state = .init(allocator),
+            .on_did_change = .init(allocator),
             .headers = .empty,
             .sections = .empty,
         };
@@ -209,6 +236,7 @@ pub const ViewPaneContainer = struct {
             self.sections.deinit(self.allocator);
             self.on_title_area_update.deinit();
             self.on_did_change_expansion_state.deinit();
+            self.on_did_change.deinit();
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         }
         try self.panes.appendSlice(self.allocator, panes);
@@ -216,7 +244,12 @@ pub const ViewPaneContainer = struct {
         @memset(self.visibility.items, .{});
         for (panes) |pane| try self.headers.append(allocator, view_pane.Header.init(allocator, pane.title));
         const merged = self.isMergedView();
-        for (self.visibility.items, panes) |*state, pane| state.expanded = merged or !model.isCollapsed(pane.id);
+        for (self.visibility.items, panes) |*state, pane| {
+            state.expanded = merged or !model.isCollapsed(pane.id);
+            state.minimum_body_size = pane.minimum_body_size;
+            state.maximum_body_size = pane.maximum_body_size;
+            state.header_visible = pane.header_visible;
+        }
         self.active_id = model.activeView();
         self.model_listeners[0] = try model.on_did_add_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
         self.model_listeners[1] = try model.on_did_remove_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
@@ -253,6 +286,7 @@ pub const ViewPaneContainer = struct {
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
         self.on_did_change_expansion_state.deinit();
+        self.on_did_change.deinit();
         if (self.fixed_header_element) |element| {
             element.remove();
             element.release();
@@ -282,7 +316,12 @@ pub const ViewPaneContainer = struct {
         try self.visibility.ensureUnusedCapacity(self.allocator, 1);
         try self.headers.ensureUnusedCapacity(self.allocator, 1);
         self.panes.appendAssumeCapacity(pane);
-        self.visibility.appendAssumeCapacity(.{ .expanded = self.isMergedView() or !self.model.isCollapsed(pane.id) });
+        self.visibility.appendAssumeCapacity(.{
+            .expanded = self.isMergedView() or !self.model.isCollapsed(pane.id),
+            .minimum_body_size = pane.minimum_body_size,
+            .maximum_body_size = pane.maximum_body_size,
+            .header_visible = pane.header_visible,
+        });
         self.headers.appendAssumeCapacity(view_pane.Header.init(self.allocator, pane.title));
         // If the model's visibility event preceded the factory mount, deliver
         // the pane's initial state now rather than waiting for layout.
@@ -389,13 +428,14 @@ pub const ViewPaneContainer = struct {
             self.visibility.items[index].view = view_visible;
             self.visibility.items[index].body = body_visible;
             self.visibility.items[index].expanded = expanded;
-            if (!view_visible or merged) if (self.headers.items[index].body.element) |element| element.remove();
+            if (!view_visible or merged or !self.visibility.items[index].header_visible) if (self.headers.items[index].body.element) |element| element.remove();
             if (!body_visible) {
                 if (previous.element) |element| element.remove();
             }
             if (previous.expanded != expanded) {
                 if (pane.on_did_change_expansion_state) |callback| callback(pane.context, expanded);
                 self.on_did_change_expansion_state.fire(.{ .id = pane.id, .expanded = expanded }) catch {};
+                self.notifyPaneChange(pane, if (expanded) self.visibility.items[index].expanded_size else null);
             }
             if (previous.view != view_visible) if (pane.set_visible) |callback| callback(pane.context, view_visible);
             if (previous.body != body_visible) if (pane.set_body_visible) |callback| callback(pane.context, body_visible);
@@ -471,6 +511,76 @@ pub const ViewPaneContainer = struct {
         return count == 1;
     }
 
+    fn effectivePaneMinimum(self: *const ViewPaneContainer, id: []const u8) usize {
+        const index = self.paneIndex(id) orelse return 1;
+        if (index >= self.visibility.items.len) return 1;
+        return @max(self.visibility.items[index].minimum_body_size, 1);
+    }
+
+    fn effectivePaneMaximum(self: *const ViewPaneContainer, id: []const u8) usize {
+        const index = self.paneIndex(id) orelse return std.math.maxInt(usize);
+        if (index >= self.visibility.items.len) return std.math.maxInt(usize);
+        return @max(self.visibility.items[index].maximum_body_size, self.effectivePaneMinimum(id));
+    }
+
+    fn effectivePaneHeaderVisible(self: *const ViewPaneContainer, id: []const u8) bool {
+        const index = self.paneIndex(id) orelse return true;
+        if (index >= self.visibility.items.len) return true;
+        return self.visibility.items[index].header_visible;
+    }
+
+    fn notifyPaneChange(self: *ViewPaneContainer, pane: Pane, size: ?usize) void {
+        if (pane.on_did_change) |callback| callback(pane.context, size);
+        self.on_did_change.fire(.{ .id = pane.id, .size = size }) catch {};
+    }
+
+    pub fn getPaneMinimumBodySize(self: *const ViewPaneContainer, id: []const u8) ?usize {
+        const index = self.paneIndex(id) orelse return null;
+        if (index >= self.visibility.items.len) return null;
+        return self.visibility.items[index].minimum_body_size;
+    }
+
+    pub fn getPaneMaximumBodySize(self: *const ViewPaneContainer, id: []const u8) ?usize {
+        const index = self.paneIndex(id) orelse return null;
+        if (index >= self.visibility.items.len) return null;
+        return self.visibility.items[index].maximum_body_size;
+    }
+
+    pub fn isPaneHeaderVisible(self: *const ViewPaneContainer, id: []const u8) ?bool {
+        const index = self.paneIndex(id) orelse return null;
+        if (index >= self.visibility.items.len) return null;
+        return self.visibility.items[index].header_visible;
+    }
+
+    /// Upstream `Pane.minimumBodySize = size`: mutate and fire `onDidChange`
+    /// with `undefined` (unconditionally, as upstream's setter does).
+    pub fn setPaneMinimumBodySize(self: *ViewPaneContainer, id: []const u8, size: usize) void {
+        const index = self.paneIndex(id) orelse return;
+        self.visibility.items[index].minimum_body_size = size;
+        self.panes.items[index].minimum_body_size = size;
+        self.notifyPaneChange(self.panes.items[index], null);
+    }
+
+    /// Upstream `Pane.maximumBodySize = size`.
+    pub fn setPaneMaximumBodySize(self: *ViewPaneContainer, id: []const u8, size: usize) void {
+        const index = self.paneIndex(id) orelse return;
+        self.visibility.items[index].maximum_body_size = size;
+        self.panes.items[index].maximum_body_size = size;
+        self.notifyPaneChange(self.panes.items[index], null);
+    }
+
+    /// Upstream `Pane.headerVisible = visible`: no-op and no event when the
+    /// value is unchanged, otherwise update the header surface and fire
+    /// `onDidChange` with `undefined`.
+    pub fn setPaneHeaderVisible(self: *ViewPaneContainer, id: []const u8, visible: bool) void {
+        const index = self.paneIndex(id) orelse return;
+        if (self.visibility.items[index].header_visible == visible) return;
+        self.visibility.items[index].header_visible = visible;
+        self.panes.items[index].header_visible = visible;
+        if (!visible) if (self.headers.items[index].body.element) |element| element.remove();
+        self.notifyPaneChange(self.panes.items[index], null);
+    }
+
     /// Upstream `PaneView.getPaneSize`: the pane's size along the split axis,
     /// including its header. Terminal layouts only materialize visible panes,
     /// so an absent pane or one outside the current layout reports `null`
@@ -514,8 +624,15 @@ pub const ViewPaneContainer = struct {
         if (expanded_count <= 1 or available <= expanded_count) return;
         const header = self.sections.items[target].header_rect.h.snap();
         const requested_body = if (size > header) size - header else 0;
-        const maximum = available - (expanded_count - 1);
-        const target_body = std.math.clamp(requested_body, 1, maximum);
+        var other_minimum: usize = 0;
+        for (self.sections.items, self.body_rows.items) |section, rows| {
+            if (rows == 0 or std.mem.eql(u8, section.id, id)) continue;
+            other_minimum += self.effectivePaneMinimum(section.id);
+        }
+        if (other_minimum >= available) return;
+        const maximum = @min(available - other_minimum, self.effectivePaneMaximum(id));
+        const minimum = @min(self.effectivePaneMinimum(id), maximum);
+        const target_body = std.math.clamp(requested_body, minimum, maximum);
         if (target_body == self.body_rows.items[target]) return;
         const target_weight = @as(f64, @floatFromInt(others_total)) * @as(f64, @floatFromInt(target_body)) / @as(f64, @floatFromInt(available - target_body));
         for (self.sections.items, self.body_rows.items) |section, rows| {
@@ -577,6 +694,7 @@ pub const ViewPaneContainer = struct {
                 .collapsed = false,
                 .merged = true,
             });
+            if (self.paneIndex(visible[0].id)) |pane_index| self.visibility.items[pane_index].expanded_size = content.h.snap();
             if (!idEquals(self.active_id, visible[0].id)) {
                 self.active_id = visible[0].id;
                 self.updateFocusedBody();
@@ -588,35 +706,120 @@ pub const ViewPaneContainer = struct {
         var last_expanded: ?usize = null;
         var expanded_count: usize = 0;
         var total_weight: f64 = 0;
+        var header_total: usize = 0;
+        var constrained = false;
         for (visible, 0..) |descriptor, index| {
+            if (self.effectivePaneHeaderVisible(descriptor.id)) header_total += 1;
             if (descriptor.collapsed and visible.len > 1) continue;
             if (first_expanded == null) first_expanded = index;
             last_expanded = index;
             expanded_count += 1;
             total_weight += paneWeight(descriptor);
+            if (self.effectivePaneMinimum(descriptor.id) != 1 or self.effectivePaneMaximum(descriptor.id) != std.math.maxInt(usize)) constrained = true;
         }
         const max_sashes = (last_expanded orelse 0) - (first_expanded orelse 0);
-        const sash_rows = @min(max_sashes, height -| (visible.len + expanded_count));
-        const available = height -| (visible.len + sash_rows);
+        const sash_rows = @min(max_sashes, height -| (header_total + expanded_count));
+        const available = height -| (header_total + sash_rows);
         try self.body_rows.resize(self.allocator, visible.len);
         @memset(self.body_rows.items, 0);
-        var remaining = available;
-        var remaining_panes = expanded_count;
-        var distributed: f64 = 0;
-        for (visible, 0..) |descriptor, index| {
+        var minimum_total: usize = 0;
+        for (visible) |descriptor| {
             if (descriptor.collapsed and visible.len > 1) continue;
-            remaining_panes -= 1;
-            if (remaining == 0) break;
-            distributed += @as(f64, @floatFromInt(available)) * paneWeight(descriptor) / total_weight;
-            const target = ui.cell.snap(distributed) -| (available - remaining);
-            const maximum = remaining - @min(remaining - 1, remaining_panes);
-            const size = if (remaining_panes == 0) remaining else std.math.clamp(target, 1, maximum);
-            self.body_rows.items[index] = size;
-            remaining -= size;
+            minimum_total += self.effectivePaneMinimum(descriptor.id);
+        }
+        var remaining = available;
+        if (!constrained or minimum_total > available) {
+            var remaining_panes = expanded_count;
+            var distributed: f64 = 0;
+            for (visible, 0..) |descriptor, index| {
+                if (descriptor.collapsed and visible.len > 1) continue;
+                remaining_panes -= 1;
+                if (remaining == 0) break;
+                distributed += @as(f64, @floatFromInt(available)) * paneWeight(descriptor) / total_weight;
+                const target = ui.cell.snap(distributed) -| (available - remaining);
+                const maximum = remaining - @min(remaining - 1, remaining_panes);
+                const size = if (remaining_panes == 0) remaining else std.math.clamp(target, 1, maximum);
+                self.body_rows.items[index] = size;
+                remaining -= size;
+            }
+        } else {
+            const fixed = try self.allocator.alloc(bool, visible.len);
+            defer self.allocator.free(fixed);
+            @memset(fixed, false);
+            const fractions = try self.allocator.alloc(f64, visible.len);
+            defer self.allocator.free(fractions);
+            remaining = available;
+            while (true) {
+                var active_weight: f64 = 0;
+                var active_count: usize = 0;
+                for (visible, 0..) |descriptor, index| {
+                    if (descriptor.collapsed and visible.len > 1) continue;
+                    if (fixed[index]) continue;
+                    active_count += 1;
+                    active_weight += paneWeight(descriptor);
+                }
+                if (active_count == 0) break;
+                var changed = false;
+                for (visible, 0..) |descriptor, index| {
+                    if (descriptor.collapsed and visible.len > 1) continue;
+                    if (fixed[index]) continue;
+                    const ideal = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
+                    const minimum = self.effectivePaneMinimum(descriptor.id);
+                    if (ideal < @as(f64, @floatFromInt(minimum))) {
+                        self.body_rows.items[index] = minimum;
+                        remaining -= minimum;
+                        fixed[index] = true;
+                        changed = true;
+                    }
+                }
+                if (changed) continue;
+                for (visible, 0..) |descriptor, index| {
+                    if (descriptor.collapsed and visible.len > 1) continue;
+                    if (fixed[index]) continue;
+                    const ideal = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
+                    const maximum = self.effectivePaneMaximum(descriptor.id);
+                    if (ideal > @as(f64, @floatFromInt(maximum))) {
+                        self.body_rows.items[index] = maximum;
+                        remaining -= maximum;
+                        fixed[index] = true;
+                        changed = true;
+                    }
+                }
+                if (changed) continue;
+                var floor_total: usize = 0;
+                for (visible, 0..) |descriptor, index| {
+                    if (descriptor.collapsed and visible.len > 1) continue;
+                    if (fixed[index]) continue;
+                    const quota = @as(f64, @floatFromInt(remaining)) * paneWeight(descriptor) / active_weight;
+                    const base: usize = @intFromFloat(@floor(quota));
+                    self.body_rows.items[index] = base;
+                    fractions[index] = quota - @as(f64, @floatFromInt(base));
+                    floor_total += base;
+                }
+                var leftover = remaining - floor_total;
+                while (leftover > 0) {
+                    var pick: ?usize = null;
+                    var best_fraction: f64 = -1;
+                    for (visible, 0..) |descriptor, index| {
+                        if (descriptor.collapsed and visible.len > 1) continue;
+                        if (fixed[index]) continue;
+                        if (self.body_rows.items[index] >= self.effectivePaneMaximum(descriptor.id)) continue;
+                        if (fractions[index] > best_fraction) {
+                            best_fraction = fractions[index];
+                            pick = index;
+                        }
+                    }
+                    const chosen = pick orelse break;
+                    self.body_rows.items[chosen] += 1;
+                    fractions[chosen] = -1;
+                    leftover -= 1;
+                }
+                break;
+            }
         }
 
         var cursor = content.y.snap();
-        var headers_left = @min(visible.len, height);
+        var headers_left = @min(header_total, height);
         var preceding_body: ?usize = null;
         for (visible, 0..) |descriptor, index| {
             if (preceding_body != null and index <= (last_expanded orelse 0) and self.sashes.items.len < sash_rows) {
@@ -629,7 +832,7 @@ pub const ViewPaneContainer = struct {
                 });
                 cursor += 1;
             }
-            const header_h: usize = if (headers_left > 0) 1 else 0;
+            const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id) and headers_left > 0);
             headers_left -|= header_h;
             const header_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(header_h));
             cursor += header_h;
@@ -637,6 +840,9 @@ pub const ViewPaneContainer = struct {
             const body_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(body_h));
             cursor += body_h;
             if (body_h > 0) preceding_body = index;
+            if (!(descriptor.collapsed and visible.len > 1)) {
+                if (self.paneIndex(descriptor.id)) |pane_index| self.visibility.items[pane_index].expanded_size = header_h + body_h;
+            }
             try self.sections.append(self.allocator, .{
                 .id = descriptor.id,
                 .header_rect = header_rect,
@@ -734,29 +940,39 @@ pub const ViewPaneContainer = struct {
         const now = time_compat.milliTimestamp(self.io);
         if (self.last_sash_click) |last| {
             if (last.index == index and now - last.time < 300) {
-                self.storeSizes(sash, .{ (total + 1) / 2, total / 2 });
+                const bounds = self.sashViewSizes(sash);
+                var first_size = (total + 1) / 2;
+                const lower = @max(bounds[0].minimum, total -| bounds[1].maximum);
+                const upper = @min(bounds[0].maximum, total -| bounds[1].minimum);
+                if (lower <= upper) first_size = std.math.clamp(first_size, lower, upper);
+                self.storeSizes(sash, .{ first_size, total - first_size });
                 self.last_sash_click = null;
                 return true;
             }
         }
         self.last_sash_click = .{ .index = index, .time = now };
-        const sizes: [2]split_view.ViewSize = .{
-            .{ .size = first, .minimum = 1, .maximum = total - 1 },
-            .{ .size = second, .minimum = 1, .maximum = total - 1 },
-        };
+        const sizes = self.sashViewSizes(sash);
         self.sash_dragging = .{ .index = index, .state = split_view.SashDragState.onSashStart(event.y, sizes), .views = sizes };
         return true;
     }
 
-    fn sashState(self: *const ViewPaneContainer, index: usize) sash_ui.SashState {
-        const sash = self.sashes.items[index];
+    fn sashViewSizes(self: *const ViewPaneContainer, sash: Sash) [2]split_view.ViewSize {
         const first = self.body_rows.items[sash.first];
         const second = self.body_rows.items[sash.second];
         const total = first + second;
-        return split_view.sashState(.{
-            .{ .size = first, .minimum = 1, .maximum = total -| 1 },
-            .{ .size = second, .minimum = 1, .maximum = total -| 1 },
-        });
+        const first_min = @min(self.effectivePaneMinimum(self.sections.items[sash.first].id), total);
+        const second_min = @min(self.effectivePaneMinimum(self.sections.items[sash.second].id), total);
+        const first_max = @max(first_min, @min(self.effectivePaneMaximum(self.sections.items[sash.first].id), total -| second_min));
+        const second_max = @max(second_min, @min(self.effectivePaneMaximum(self.sections.items[sash.second].id), total -| first_min));
+        return .{
+            .{ .size = first, .minimum = first_min, .maximum = first_max },
+            .{ .size = second, .minimum = second_min, .maximum = second_max },
+        };
+    }
+
+    fn sashState(self: *const ViewPaneContainer, index: usize) sash_ui.SashState {
+        const sash = self.sashes.items[index];
+        return split_view.sashState(self.sashViewSizes(sash));
     }
 
     /// Pointer shape for the hovered or dragged pane divider.
