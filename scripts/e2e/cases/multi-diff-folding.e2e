@@ -33,8 +33,12 @@ click .editor, text="16 hidden lines"
 expect screen(.editor) "16 hidden lines"
 click .editor, on-row="16 hidden lines", text="Show all"
 expect-not screen(.editor) "16 hidden lines"
-scroll .editor, text="review" up 20
+# Each wheel report scrolls three lines; leave enough headroom to reach the
+# top after load-dependent virtualization adjustments move the start position.
+scroll .editor, text="review" up 60
 expect screen(.editor) "doc02-row11"
+scroll .editor, text="review" up 60
+expect screen(.editor) "doc02-row1"
 click .editor, on-row="doc02-row1", text="▾"
 expect screen(.editor) "16 hidden lines"
 expect-not screen(.editor) "doc02-row11"

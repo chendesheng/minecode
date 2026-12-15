@@ -161,6 +161,7 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
             .click, .hover, .scroll, .drag => {
                 if (frame.?.search(s, s.loc.text.?).first) |hit| {
                     try r.app.?.send(try screen.mouse(a, s, hit));
+                    if (s.cmd == .scroll) try settleScroll(r, deadline);
                     return;
                 }
             },
@@ -188,6 +189,27 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
     }
     return error.AssertionTimeout;
 }
+
+/// Wheel reports are processed asynchronously. Wait for the last burst to
+/// finish and the viewport to stop repainting before the next step locates UI.
+fn settleScroll(r: *Runner, deadline: i64) !void {
+    const app = r.app orelse return;
+    const io = r.f.io;
+    var last_length = app.transcript.items.len;
+    var quiet_since = now(io);
+    while (now(io) < deadline) {
+        try Io.sleep(io, .fromMilliseconds(5), .awake);
+        if (try app.pump()) return error.UnexpectedExit;
+        if (app.transcript.items.len != last_length) {
+            last_length = app.transcript.items.len;
+            quiet_since = now(io);
+        } else if (now(io) - quiet_since >= 500) {
+            return;
+        }
+    }
+    return error.AssertionTimeout;
+}
+
 fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
     const f = r.f;
     const v = s.args;
