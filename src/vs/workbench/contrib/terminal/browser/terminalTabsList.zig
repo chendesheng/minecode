@@ -73,6 +73,13 @@ pub const TerminalTabList = struct {
     dragged_instance: ?usize = null,
     drag_start_y: usize = 0,
     drag_target: ?usize = null,
+    /// Selection and focus are independent from the active terminal: moving
+    /// focus (and selectionNavigation) must not activate a terminal.
+    selection_index: ?usize = null,
+    focus_index: ?usize = null,
+    selection_buffer: [1]usize = .{0},
+    /// Last active terminal index observed by the selection bridge.
+    last_active_index: ?usize = null,
 
     pub fn scroll(self: *TerminalTabList, amount: isize, count: usize, height: usize) void {
         const next = @as(isize, @intCast(self.first_visible)) + amount;
@@ -190,6 +197,8 @@ pub fn renderDom(
 
     const first = @min(list.first_visible, service.count() -| height);
     const end = @min(first + height, service.count());
+    const selected = list.selection_index orelse service.group.active;
+    const focused = list.focus_index orelse selected;
     var index = first;
     while (index < end) : (index += 1) {
         const instance = service.at(index).?;
@@ -200,8 +209,8 @@ pub fn renderDom(
             .title = instance.displayTitle(),
             .description = instance.labels.description,
             .running = instance.isRunning(),
-            .active = service.group.active == index or instance.tab_selected,
-            .focused = list.focused,
+            .active = selected == index or instance.tab_selected,
+            .focused = list.focused and focused == index,
             .hovered = list.hovered == index,
             .drag_target = list.drag_target == index and list.dragged_instance != instance.id,
             .group_first = in_group and index == group.first,

@@ -77,6 +77,49 @@ test "terminal tabs register their list focus with IListService" {
     try std.testing.expect(!lists.lastFocusedList().?.focus.focused);
 }
 
+test "terminal tabs navigate focus independently from the active terminal" {
+    const allocator = std.testing.allocator;
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    defer service.deinit();
+    _ = try service.create();
+    _ = try service.create();
+    _ = try service.create();
+    _ = service.setActive(0);
+
+    var view: TerminalTabbedView = .{};
+    defer view.deinit(allocator);
+    view.service = service;
+    view.panel_rect = ui.Rect.fromFloats(3, 8, 70, 9);
+    try view.attachList(&lists);
+    view.setListFocused(true);
+    try std.testing.expectEqual(@as(?usize, 0), view.tab_list.focus_index);
+    try std.testing.expectEqual(@as(?usize, 0), view.tab_list.selection_index);
+
+    try lists.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 1), view.tab_list.focus_index);
+    try std.testing.expectEqual(@as(?usize, 1), view.tab_list.selection_index);
+    try std.testing.expectEqual(@as(usize, 0), service.group.active);
+
+    try lists.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 2), view.tab_list.focus_index);
+    try std.testing.expectEqual(@as(?usize, 2), view.tab_list.selection_index);
+    try std.testing.expectEqual(@as(usize, 0), service.group.active);
+
+    try lists.navigate(.focus_previous);
+    try std.testing.expectEqual(@as(?usize, 1), view.tab_list.focus_index);
+    try std.testing.expectEqual(@as(?usize, 1), view.tab_list.selection_index);
+    try std.testing.expectEqual(@as(usize, 0), service.group.active);
+
+    // Activating the selected row changes the active terminal and leaves
+    // terminal-tab focus as before activation.
+    try lists.navigate(.select);
+    try std.testing.expectEqual(@as(usize, 1), service.group.active);
+    try std.testing.expectEqual(@as(?usize, 1), view.tab_list.focus_index);
+    try std.testing.expect(!view.tab_list.focused);
+}
+
 test "terminal tabs apply the configured hide condition to groups and instances" {
     var config: Config = .{ .tabs_hide_condition = .singleGroup };
     try std.testing.expect(!TerminalTabbedView.shouldShowTabs(config, 2, 1));

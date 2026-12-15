@@ -26,6 +26,7 @@ pub const TerminalTabbedView = struct {
     visible_tabs: usize = 0,
     tab_list: tabs.TerminalTabList = .{},
     list_focus: ?list_service.ListFocus = null,
+    list_service: ?*list_service.ListService = null,
     width_storage_path: ?[]u8 = null,
     on_list_focus: ?struct { context: *anyopaque, changed: *const fn (*anyopaque) void } = null,
 
@@ -40,6 +41,10 @@ pub const TerminalTabbedView = struct {
         self.tab_list.focused = focused;
         if (self.list_focus) |*focus| focus.setFocused(focused);
         if (focused) {
+            if (self.service) |service| self.syncListSelection(service);
+            self.tab_list.focus_index = self.tab_list.selection_index;
+        }
+        if (focused) {
             if (self.body.element) |node| _ = node.focus();
         } else if (self.body.element) |node| {
             if (node.contains(node.ownerDocument().focusedElement())) node.blur();
@@ -49,6 +54,7 @@ pub const TerminalTabbedView = struct {
 
     pub fn attachList(self: *TerminalTabbedView, service: *list_service.ListService) !void {
         if (self.list_focus != null) return;
+        self.list_service = service;
         self.list_focus = .init(service.allocator);
         errdefer {
             self.list_focus.?.deinit();
@@ -63,6 +69,10 @@ pub const TerminalTabbedView = struct {
             .multiple_selection_support = true,
             .selection_navigation = true,
             .scroll_boundary = listScrollBoundary,
+            .has_focus = listHasFocus,
+            .focus_index = listFocusIndex,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
         if (self.tab_list.focused) self.list_focus.?.setFocused(true);
     }
@@ -70,7 +80,68 @@ pub const TerminalTabbedView = struct {
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
         const service = self.service orelse return 0;
-        return if (service.count() > 0) 1 else 0;
+        self.syncListSelection(service);
+        return if (self.tab_list.selection_index != null) 1 else 0;
+    }
+
+    fn syncListSelection(self: *TerminalTabbedView, service: *const TerminalService) void {
+        const count = service.count();
+        if (count == 0) {
+            self.tab_list.selection_index = null;
+            self.tab_list.focus_index = null;
+            self.tab_list.last_active_index = null;
+            return;
+        }
+        const active = @min(service.group.active, count - 1);
+        if (self.tab_list.selection_index == null or self.tab_list.last_active_index == null or
+            self.tab_list.last_active_index.? != active)
+        {
+            self.tab_list.selection_index = active;
+        }
+        self.tab_list.last_active_index = active;
+        if (self.tab_list.selection_index) |selected| {
+            if (selected >= count) self.tab_list.selection_index = active;
+        }
+        if (self.tab_list.focus_index) |focused| {
+            if (focused >= count) self.tab_list.focus_index = self.tab_list.selection_index;
+        } else if (self.tab_list.focused) {
+            self.tab_list.focus_index = self.tab_list.selection_index;
+        }
+    }
+
+    fn listHasFocus(context: *anyopaque) bool {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return false;
+        self.syncListSelection(service);
+        return if (self.tab_list.focus_index) |index| index < service.count() else false;
+    }
+
+    fn listFocusIndex(context: *anyopaque) ?usize {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return null;
+        self.syncListSelection(service);
+        const index = self.tab_list.focus_index orelse return null;
+        return if (index < service.count()) index else null;
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return &.{};
+        self.syncListSelection(service);
+        const index = self.tab_list.selection_index orelse return &.{};
+        self.tab_list.selection_buffer[0] = index;
+        return self.tab_list.selection_buffer[0..1];
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        const count = service.count();
+        const next: ?usize = if (indices.len > 0 and indices[0] < count) indices[0] else null;
+        self.syncListSelection(service);
+        if (self.tab_list.selection_index == next) return;
+        self.tab_list.selection_index = next;
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
@@ -111,6 +182,7 @@ pub const TerminalTabbedView = struct {
         if (self.width_storage_path) |path| allocator.free(path);
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
+        self.list_service = null;
         self.unmount();
     }
 
@@ -223,9 +295,14 @@ pub const TerminalTabbedView = struct {
         const service = self.service orelse return;
         if (self.tab_list.focused) {
             switch (event.key) {
-                .up, .down => self.focusListRow(service, self.panel_rect, event.key == .down),
-                .delete => if (self.host) |host| host.kill(service.group.active, true),
-                .enter, .escape, .tab => self.setListFocused(false),
+                .up, .down => {
+                    if (self.list_service) |lists| {
+                        lists.navigate(if (event.key == .down) .focus_next else .focus_previous) catch {};
+                    } else self.focusListRow(service, self.panel_rect, event.key == .down);
+                },
+                .delete => if (self.host) |host| host.kill(self.tab_list.focus_index orelse service.group.active, true),
+                .enter => self.activateFocusedTab(service),
+                .escape, .tab => self.setListFocused(false),
                 else => {},
             }
         } else {
@@ -360,6 +437,10 @@ pub const TerminalTabbedView = struct {
                     }
                     const anchor = if (event.mods.shift) service.group.active else null;
                     service.group.selectTab(index, anchor, event.mods.ctrl);
+                    self.tab_list.selection_index = index;
+                    self.tab_list.focus_index = index;
+                    self.tab_list.last_active_index = service.group.active;
+                    if (self.list_focus) |*focus| focus.notifySelectionChanged();
                     const id = service.at(index).?.id;
                     const now = now_ms;
                     const double_click = list.last_clicked == id and now - list.last_click_ms <= 400;
@@ -481,9 +562,32 @@ pub const TerminalTabbedView = struct {
 
     pub fn focusListRow(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, next: bool) void {
         if (service.count() == 0) return;
-        const index = if (next) @min(service.count() - 1, service.group.active + 1) else service.group.active -| 1;
+        self.syncListSelection(service);
+        const current = self.tab_list.focus_index orelse self.tab_list.selection_index orelse service.group.active;
+        const index = if (next) @min(service.count() - 1, current + 1) else current -| 1;
+        self.tab_list.focus_index = index;
+        self.revealFocused(service, rect);
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
+    }
+
+    fn revealFocused(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect) void {
+        const l = self.layoutForService(rect, service);
+        const visible_tabs = if (l.sash_x != null) l.tabs.h.snap() else 0;
+        const tabs_resized = self.visible_tabs != visible_tabs;
+        self.visible_tabs = visible_tabs;
+        self.tab_list.reveal(self.tab_list.focus_index orelse service.group.active, service.count(), l.tabs.h.snap());
+        if (tabs_resized) if (self.list_focus) |*focus| focus.notifyScrollChanged();
+    }
+
+    fn activateFocusedTab(self: *TerminalTabbedView, service: *TerminalService) void {
+        const index = self.tab_list.focus_index orelse self.tab_list.selection_index orelse return;
+        if (index >= service.count()) return;
         service.group.selectTab(index, null, false);
-        self.revealActive(service, rect);
+        self.tab_list.selection_index = index;
+        self.tab_list.last_active_index = service.group.active;
+        self.tab_list.focus_index = index;
+        self.revealActive(service, self.panel_rect);
+        self.setListFocused(false);
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
@@ -496,10 +600,20 @@ pub const TerminalTabbedView = struct {
             .focus_first, .focus_last => {
                 if (count == 0) return;
                 const index = if (operation == .focus_first) 0 else count - 1;
-                service.group.selectTab(index, null, false);
-                self.revealActive(service, self.panel_rect);
+                self.tab_list.focus_index = index;
+                self.revealFocused(service, self.panel_rect);
             },
-            .select => self.setListFocused(false),
+            .focus_previous_page, .focus_next_page => {
+                if (count == 0) return;
+                self.syncListSelection(service);
+                const current: isize = @intCast(self.tab_list.focus_index orelse self.tab_list.selection_index orelse service.group.active);
+                const amount: isize = @intCast(@max(self.visible_tabs, 1));
+                const delta: isize = if (operation == .focus_next_page) amount else -amount;
+                const target = std.math.clamp(current + delta, 0, @as(isize, @intCast(count - 1)));
+                self.tab_list.focus_index = @intCast(target);
+                self.revealFocused(service, self.panel_rect);
+            },
+            .select => self.activateFocusedTab(service),
             else => {},
         }
     }
@@ -530,6 +644,7 @@ pub const TerminalTabbedView = struct {
     pub fn layoutDom(self: *TerminalTabbedView, parent: *ui.Node, service: *TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, palette: ?*const ThemeColors, paint: bool) !void {
         self.service = service;
         self.panel_rect = rect;
+        self.syncListSelection(service);
         const l = self.layoutForService(rect, service);
         const visible_tabs = if (l.sash_x != null) l.tabs.h.snap() else 0;
         const tabs_resized = self.visible_tabs != visible_tabs;
@@ -696,6 +811,8 @@ pub const TerminalTabbedView = struct {
             self.tab_list.hovered orelse std.math.maxInt(usize),
             self.tab_list.drag_target orelse std.math.maxInt(usize),
             self.tab_list.dragged_instance orelse std.math.maxInt(usize),
+            self.tab_list.selection_index orelse std.math.maxInt(usize),
+            self.tab_list.focus_index orelse std.math.maxInt(usize),
         };
         hasher.update(std.mem.asBytes(&list_state));
         hasher.update(&[_]u8{@intFromBool(self.tab_list.focused)});
