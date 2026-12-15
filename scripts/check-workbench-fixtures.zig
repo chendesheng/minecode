@@ -114,10 +114,13 @@ pub fn addTests(b: *std.Build, step: *std.Build.Step, checker: *std.Build.Step.C
         dependency_cycles,
         allowed_window_snapshot,
         forbidden_framebuffer,
+        production_tui_dependency,
+        production_tui_test_only,
     };
     inline for (std.meta.tags(Scenario)) |scenario| {
         var fixture: Fixture = .{ .b = b };
         for (acyclic) |path| _ = fixture.file(path);
+        _ = fixture.file("src/main.zig");
         for (allowed) |edge| fixture.addImport(edge, false);
         fixture.addImport(.{ .from = panes ++ "editorPane.zig", .to = find }, true);
         fixture.addImport(.{ .from = workbench ++ "test/browser/probe.zig", .to = all }, false);
@@ -148,6 +151,8 @@ pub fn addTests(b: *std.Build, step: *std.Build.Step, checker: *std.Build.Step.C
                     fixture.addImport(edge, false);
                     run.expectStdErrMatch(b.fmt("concrete implementation import: {s} -> {s}", .{ edge.from, edge.to }));
                 }
+                fixture.addImport(.{ .from = "src/vs/workbench/browser/workbench.zig", .to = workbench ++ "contrib/markers/browser/markers.zig" }, false);
+                run.expectStdErrMatch("feature import in portable Workbench: " ++ workbench ++ "contrib/markers/browser/markers.zig");
                 run.expectExitCode(1);
             },
             .dependency_cycles => {
@@ -202,6 +207,19 @@ pub fn addTests(b: *std.Build, step: *std.Build.Step, checker: *std.Build.Step.C
                 run.expectStdErrMatch("explicit framebuffer paint target");
                 run.expectStdErrMatch("view calls paintFrame");
                 run.expectExitCode(1);
+            },
+            .production_tui_dependency => {
+                fixture.addImport(.{ .from = composition, .to = all }, false);
+                fixture.addImport(.{ .from = "src/main.zig", .to = "src/helper.zig" }, false);
+                fixture.addImport(.{ .from = "src/helper.zig", .to = "src/tui/shell.zig" }, false);
+                run.expectStdErrMatch("production dependency on src/tui: src/tui/shell.zig");
+                run.expectExitCode(1);
+            },
+            .production_tui_test_only => {
+                fixture.addImport(.{ .from = composition, .to = all }, false);
+                fixture.addImport(.{ .from = "src/main.zig", .to = "src/helper.zig" }, false);
+                fixture.addImport(.{ .from = "src/helper.zig", .to = "src/tui/tool.zig" }, true);
+                run.expectExitCode(0);
             },
         }
         const tree = b.addWriteFiles();

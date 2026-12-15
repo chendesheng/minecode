@@ -1,4 +1,4 @@
-const pager = @import("pager.zig");
+const pager = @import("../vs/workbench/contrib/files/browser/pager.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const word_character_classifier = @import("../vs/editor/common/core/wordCharacterClassifier.zig");
@@ -9,6 +9,7 @@ const tui = ui.tty;
 const input = ui.input;
 const vscode_profile = @import("../vs/platform/environment/node/userDataPath.zig");
 const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 const desktop_main = @import("../vs/workbench/electron-browser/desktop.main.zig");
 const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
 const terminal_workbench = @import("workbench.zig");
@@ -28,65 +29,20 @@ const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/media
 const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const factory_registry = @import("../vs/workbench/common/editor/editorFactory.zig");
 const EditorFactoryRegistry = factory_registry.EditorFactoryRegistry;
-const Range = @import("../vs/editor/common/core/range.zig").Range;
 const time_compat = @import("../vs/base/common/timeCompat.zig");
-const logger = @import("../vs/platform/log/common/fileLog.zig");
 const log_module = @import("../vs/platform/log/common/log.zig");
 const native_window = @import("../vs/workbench/electron-browser/window.zig");
-const cli_mod = @import("../vs/code/node/cli.zig");
-const env_argv = @import("../vs/platform/environment/node/argv.zig");
-const env_argv_helper = @import("../vs/platform/environment/node/argvHelper.zig");
-const product = @import("../vs/platform/product/common/product.zig");
-const extpath = @import("../vs/base/common/extpath.zig");
 const MergeEditorSession = @import("../vs/workbench/contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
-const merge_model = @import("../vs/workbench/contrib/mergeEditor/browser/model/modifiedBaseRange.zig");
-const ContentHoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
-const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 
 const reload_status = desktop_main.reload_status;
 const ReloadState = desktop_main.ReloadState;
 const ShutdownExit = desktop_main.ShutdownExit;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 
-/// Process-wide `std.log` sink. The TUI owns the terminal, so engine
-/// diagnostics (libghostty-vt's parser included) must never reach stderr while
-/// the alternate screen is active; they are routed through the workbench
-/// logger instead.
-pub var std_log_sink: ?log_module.ILogger = null;
-/// True while the alternate screen owns the terminal.
-var screen_owns_terminal = false;
-
-/// `std.log` hook installed as `std_options.logFn` in `src/main.zig`. While the
-/// workbench log file is available every engine log line goes there (the file
-/// logger's level decides which levels are kept). With no log file, logs are
-/// dropped as soon as the TUI owns the screen; before that stderr is still a
-/// useful destination.
-pub fn logStd(
-    comptime level: std.log.Level,
-    comptime scope: @EnumLiteral(),
-    comptime format: []const u8,
-    args: anytype,
-) void {
-    const mapped: log_module.LogLevel = switch (level) {
-        .debug => .debug,
-        .info => .info,
-        .warn => .warning,
-        .err => .err,
-    };
-    if (std_log_sink) |sink| {
-        if (!log_module.canLog(sink.getLevel(), mapped)) return;
-        var buffer: [4096]u8 = undefined;
-        const scoped_format: []const u8 = if (scope == .default)
-            format
-        else
-            @tagName(scope) ++ ": " ++ format;
-        const text = std.fmt.bufPrint(&buffer, scoped_format, args) catch return;
-        log_module.log(sink, mapped, text) catch {};
-        return;
-    }
-    if (screen_owns_terminal) return;
-    std.log.defaultLog(level, scope, format, args);
-}
+const process_log = @import("../vs/platform/log/common/processLog.zig");
+const report = process_log.report;
+const reportText = process_log.reportText;
+const infoLog = process_log.infoLog;
 
 /// Mirrors the previous `std.debug.print` error reporting, now also written to
 /// the main log file. While the alternate screen is active the message goes to
@@ -96,249 +52,34 @@ pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Win
 }
 
 pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
-    var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
-    defer services.deinit();
-    const workbench = try Workbench.init(allocator, io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, surface, &services, options, previous);
-    errdefer workbench.deinit();
-    _ = try workbench.startup();
-    for (paths) |path| try workbench.openPath(path);
-    return workbench;
+    return desktop_main.createWorkbench(Workbench, allocator, io, surface, paths, previous, options);
 }
 
-fn report(log_service: ?log_module.ILogger, comptime fmt: []const u8, args: anytype) void {
-    var buffer: [1024]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-    reportText(log_service, text);
+fn runWindowFromLauncher(
+    _: ?*anyopaque,
+    window_init: std.process.Init,
+    allocator: std.mem.Allocator,
+    args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs,
+    profile: *const vscode_profile.Profile,
+    launch_paths: []const []const u8,
+    installed_extensions: []const u8,
+    executable_dir: []const u8,
+    log_service: ?log_module.ILogger,
+    reload_state: *const ReloadState,
+    next_reload_state: *ReloadState,
+    invocation: ?*native_window.EditorInvocation,
+) anyerror!u8 {
+    return runWindow(window_init, allocator, args, profile, launch_paths, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
 }
 
-fn reportText(log_service: ?log_module.ILogger, text: []const u8) void {
-    if (!screen_owns_terminal) std.debug.print("{s}\n", .{text});
-    const logger_value = log_service orelse return;
-    logger_value.err(.{ .string = text }, &.{}) catch {};
-}
-
-fn infoLog(log_service: ?log_module.ILogger, comptime fmt: []const u8, args: anytype) void {
-    const logger_value = log_service orelse return;
-    var buffer: [1024]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-    logger_value.info(text, &.{}) catch {};
-}
-
-/// `--goto` operands are already syntax-checked by argvHelper; this applies
-/// the upstream `parseLineAndColumnAware` split and carries the selection into
-/// the editor-open request so the first display reveals the caret.
-fn openGotoPath(allocator: std.mem.Allocator, workbench: *Workbench, path: []const u8) !void {
-    var parsed = try extpath.parseLineAndColumnAware(allocator, path);
-    defer parsed.deinit(allocator);
-    if (parsed.path.len == 0) return error.InvalidGotoArgument;
-    var options: Workbench.OpenOptions = .{};
-    if (parsed.line) |line| {
-        const line_number = @max(line, 1);
-        const column = @max(parsed.column orelse 1, 1);
-        options.selection_model = Range.init(line_number, column, line_number, column);
-    }
-    try workbench.openPathWithOptions(parsed.path, options);
-}
-
-/// The runtime's Debug allocator records a stack trace for every allocation
-/// and free; the profile shows that unwinding is 70-94% of active CPU for the
-/// default build. Keep the debug allocator's safety and leak checks but skip
-/// the traces for the long-running TUI process. Tests keep using the testing
-/// allocator, which reports full traces. For investigating runtime leaks,
-/// `-Dallocator-stack-traces=true` enables allocation traces on request.
-const app_build_options = @import("build_options");
-var app_debug_allocator: std.heap.DebugAllocator(.{
-    .stack_trace_frames = if (@hasDecl(app_build_options, "allocator_stack_traces") and app_build_options.allocator_stack_traces) 16 else 0,
-}) = .{};
-
-pub fn main(init: std.process.Init) !u8 {
-    const io = init.io;
-    const allocator = if (comptime builtin.mode == .debug) app_debug_allocator.allocator() else init.gpa;
-    defer if (comptime builtin.mode == .debug) {
-        if (app_debug_allocator.deinit() == .leak) {
-            std.debug.print("app allocator: allocations leaked at exit\n", .{});
-        }
-    };
-    // Raw arguments without the executable name. `initAllocator` owns the
-    // copies, so they stay valid until `argument_iterator` is deinitialized at
-    // the end of the launch.
-    var argument_iterator = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
-    defer argument_iterator.deinit();
-    _ = argument_iterator.next();
-    var raw_args: std.ArrayList([]const u8) = .empty;
-    defer raw_args.deinit(allocator);
-    while (argument_iterator.next()) |arg| try raw_args.append(allocator, arg);
-
-    if (raw_args.items.len == 2) {
-        const client = @import("../extensions/git/src/ipc/ipcClient.zig");
-        const kind: ?client.Kind = if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-askpass")) .askpass else if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-editor")) .editor else null;
-        if (kind) |k| return client.run(allocator, io, init.environ_map, k, raw_args.items[1]) catch 1;
-    }
-
-    // The terminal host is a detached child of the workbench process. It is
-    // launched with a private IPC endpoint and never touches the TUI.
-    if (raw_args.items.len >= 2 and std.mem.eql(u8, raw_args.items[0], "--minecode-pty-host")) {
-        return @import("../vs/platform/terminal/node/ptyHost.zig").run(allocator, io, raw_args.items[1]);
-    }
-
-    // Standard streams remain available until the TUI takes over the
-    // alternate screen. `--help`, `--version` and headless extension commands
-    // write here; the interactive launch does not use these writers.
-    var stdout_buffer: [8192]u8 = undefined;
-    var stdout_file_writer = std.Io.File.stdout().writer(io, &stdout_buffer);
-    defer stdout_file_writer.interface.flush() catch {};
-    var stderr_buffer: [8192]u8 = undefined;
-    var stderr_file_writer = std.Io.File.stderr().writer(io, &stderr_buffer);
-    defer stderr_file_writer.interface.flush() catch {};
-    const report_warnings = !env_argv_helper.isLaunchedFromCli(init.environ_map);
-    const stream_columns = if (std.Io.File.stdout().isTty(io) catch false) blk: {
-        const terminal_size = tui.getTerminalSize() catch break :blk 80;
-        break :blk terminal_size.width;
-    } else 80;
-    const streams = cli_mod.Streams{
-        .stdout = &stdout_file_writer.interface,
-        .stderr = &stderr_file_writer.interface,
-        .columns = stream_columns,
-    };
-
-    // Pre-parse without diagnostics: profile discovery needs the directory
-    // overrides, and the dispatcher below owns the single warning pass.
-    var pre_args = try env_argv.parseNativeArgs(allocator, raw_args.items, null);
-    defer pre_args.deinit();
-
-    // Help, version and an unsupported native subcommand never touch the
-    // profile or the terminal.
-    if (pre_args.help or pre_args.version or pre_args.subcommand != null) {
-        const early = try cli_mod.dispatch(allocator, io, raw_args.items, .{}, streams, report_warnings);
-        switch (early) {
-            .handled => |status| return status,
-            .launch => |launched| {
-                var launch = launched;
-                launch.deinit();
-                return 0;
-            },
-        }
-    }
-
-    // Profile discovery resolves the TUI user-data dir with upstream's
-    // `MINECODE_PORTABLE`/`VSCODE_APPData`/`--user-data-dir` precedence and the
-    // extensions path with `--extensions-dir`/`MINECODE_EXTENSIONS`/
-    // `MINECODE_PORTABLE`. The VS Code `Code/User` profile is the base layer.
-    var vscode_environment = vscode_profile.Environment.fromProcess(init.environ_map);
-    vscode_environment.cli_extensions_dir = pre_args.extensions_dir;
-    vscode_environment.cli_user_data_dir = pre_args.user_data_dir;
-    vscode_environment.cli_logs_path = pre_args.logs_path;
-    var profile = try vscode_profile.discover(allocator, vscode_environment);
-    defer profile.deinit();
-
-    var file_logger: ?*logger.FileLogger = null;
-    const log_path = if (pre_args.pager) null else profile.mainLogPath(allocator) catch null;
-    defer if (log_path) |path| allocator.free(path);
-    if (log_path) |path| {
-        file_logger = logger.FileLogger.create(allocator, io, path) catch |err| blk: {
-            std.debug.print("log file unavailable: {s}\n", .{@errorName(err)});
-            break :blk null;
-        };
-    }
-    defer if (file_logger) |value| value.destroy();
-    const log_service: ?log_module.ILogger = if (file_logger) |value| value.logger() else null;
-    // Route `std.log` (the embedded terminal engine uses it) into the workbench
-    // log instead of the tty. Cleared before the file logger is destroyed.
-    std_log_sink = log_service;
-    defer std_log_sink = null;
-    defer infoLog(log_service, "exit", .{});
-
-    const executable_dir = try std.process.executableDirPathAlloc(io, allocator);
-    defer allocator.free(executable_dir);
-    const installed_extensions = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../share/minecode/extensions" });
-    defer allocator.free(installed_extensions);
-
-    // Headless extension management uses the same profile directories as an
-    // interactive launch and runs before the terminal is initialized.
-    const cli_environment = cli_mod.Environment{
-        .system_extensions_dir = installed_extensions,
-        .extensions_dir = profile.extensions_dir,
-        .gallery_url = init.environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse product.extension_gallery_service_url,
-    };
-    const dispatched = try cli_mod.dispatch(allocator, io, raw_args.items, cli_environment, streams, report_warnings);
-    var args = switch (dispatched) {
-        .handled => |status| return status,
-        .launch => |launch| launch,
-    };
-    defer args.deinit();
-
-    var paths: std.ArrayList([]const u8) = .empty;
-    defer paths.deinit(allocator);
-    try paths.appendSlice(allocator, args.positionals);
-    if (!args.pager) try desktop_main.appendDefaultPath(allocator, &paths, args.session);
-    infoLog(log_service, "starting: session={s} paths={d}", .{
-        args.session orelse "-",
-        paths.items.len,
-    });
-
-    // Keep requested file identities and the exit outcome across Reload Window.
-    if (args.editor) {
-        const files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
-        for (paths.items) |*path| path.* = try files.absolutePath(args.arena.allocator(), io, path.*);
-    }
-    var invocation = if (args.editor) try native_window.EditorInvocation.init(allocator, paths.items) else null;
-    defer if (invocation) |*value| value.deinit(allocator);
-    var reload_state = ReloadState{};
-    defer reload_state.deinit(allocator);
-    while (true) {
-        var next_reload_state: ReloadState = .{};
-        errdefer next_reload_state.deinit(allocator);
-        const status = runWindow(init, allocator, &args, &profile, paths.items, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state, if (invocation) |*value| value else null) catch |err| {
-            if (!args.editor) return err;
-            try streams.stderr.print("minecode --editor: {s}\n", .{@errorName(err)});
-            return 1;
-        };
-        if (args.pager and status == reload_status) return 0;
-        if (status != reload_status) return if (status == 0 and invocation != null) invocation.?.exitStatus() else status;
-        // Old startup options and layout strings remain live until the old
-        // window has disposed all its listeners, parts and services.
-        reload_state.deinit(allocator);
-        reload_state = next_reload_state;
-    }
-}
+/// Native window launcher supplied to the electron-main application owner.
+pub const launcher: @import("../vs/code/electron-main/app.zig").Launcher = .{
+    .run_window = runWindowFromLauncher,
+};
 
 const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
 
-fn finishWindow(workbench: *Workbench, registry: *EditorFactoryRegistry, state: *ReloadState, allocator: std.mem.Allocator) !u8 {
-    return desktop_main.finishWindow(
-        workbench.lifecycle.shutdown_reason,
-        workbench.workspace,
-        workbench.working_copy_backups,
-        workbench.layout,
-        workbench.part,
-        registry,
-        state,
-        allocator,
-    );
-}
-
-/// Native terminal state for the POSIX job-control stop behind
-/// `workbench.action.suspend`.
-const SuspendHost = struct {
-    terminal_session: *ui.TerminalSession,
-    workbench: *Workbench,
-    terminal_host: *TerminalHostLoop,
-    needs_render: *bool,
-};
-
-/// Returns the terminal to the shell, stops the process with `SIGTSTP` and
-/// rebuilds the interactive screen when `fg` resumes it.
-fn suspendToBackground(context: *anyopaque) !void {
-    const host: *SuspendHost = @ptrCast(@alignCast(context));
-    if (builtin.os.tag == .windows) return;
-    try host.workbench.resetPointerShape(host.terminal_session.writer());
-    if (try host.terminal_session.suspendAndResume()) |size| host.terminal_host.resize(size);
-    // The terminal no longer holds the previous frame; present every cell.
-    host.workbench.ui_window.invalidate();
-    host.needs_render.* = true;
-}
-
-fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
+pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     var source = if (args.pager) try pager.Input.open(allocator, io) else null;
     if (args.pager and source == null) return 0;
@@ -458,8 +199,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     var terminal_session: ui.TerminalSession = undefined;
     try terminal_session.enter(allocator, io, keyboard, &out_buffer);
     defer terminal_session.deinit();
-    screen_owns_terminal = true;
-    defer screen_owns_terminal = false;
+    process_log.screen_owns_terminal = true;
+    defer process_log.screen_owns_terminal = false;
     const out = terminal_session.writer();
     const size = terminal_session.size;
 
@@ -610,7 +351,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     var extension_host: ?*extensions.Extensions = null;
     defer workbench.deinit();
     defer if (extension_host) |ext| {
-        workbench.clearProblemsQuickFixState();
+        workbench.problems_quickfix.clear();
         ext.deinit();
     };
 
@@ -720,7 +461,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
                 if (args.editor) {
                     try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
                 } else if (args.goto) {
-                    try openGotoPath(allocator, workbench, path);
+                    try desktop_main.openGotoPath(allocator, workbench, path);
                 } else {
                     try workbench.openPath(path);
                 }
@@ -741,8 +482,8 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer vim_runtime.deinit();
     const helix_runtime = try HelixRuntime.init(allocator, workbench.builtin_host);
     defer helix_runtime.deinit();
-    vim_runtime.setOnEnable(.{ .context = helix_runtime, .on_enable = disableHelixForVim });
-    helix_runtime.setOnEnable(.{ .context = vim_runtime, .on_enable = disableVimForHelix });
+    vim_runtime.setOnEnable(.{ .context = helix_runtime, .on_enable = HelixRuntime.disableOnVimEnable });
+    helix_runtime.setOnEnable(.{ .context = vim_runtime, .on_enable = VimRuntime.disableOnHelixEnable });
 
     const vim_enabled = if (workbench.configuration) |configuration|
         configuration.getBool("vim.enabled", false)
@@ -921,7 +662,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer if (wait_invocation != null) wait_window.deinit();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
-    try renderFirstFrame(&terminal_host);
+    try terminal_host.renderFirst();
     infoLog(log_service, "startup: first-frame={d}ms active-editor-wraps={d}", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
         if (workbench.activeTab()) |active| active.editor.view_lines.rebuildAllCount() else 0,
@@ -945,13 +686,13 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
     };
-    var suspend_host = SuspendHost{
+    var suspend_host = terminal_workbench.SuspendHost{
         .terminal_session = &terminal_session,
         .workbench = workbench,
         .terminal_host = &terminal_host,
         .needs_render = &needs_render,
     };
-    workbench.setSuspendHandler(.{ .context = &suspend_host, .run = suspendToBackground });
+    workbench.setSuspendHandler(.{ .context = &suspend_host, .run = terminal_workbench.suspendToBackground });
     defer workbench.setSuspendHandler(null);
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
@@ -960,12 +701,12 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
         if (try workbench.window_events.dispatchChecked(now_ms)) needs_render = true;
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return desktop_main.finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
         var timeout = workbench.window_events.nextTimeout(now_ms, 250);
         timeout = restore_timer.nextTimeout(timeout);
         const polled = try terminal_host.wait(if (needs_render) 0 else timeout);
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return desktop_main.finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
         if (polled.redraw) needs_render = true;
         const ready = polled.input or terminal_host.hasBufferedInput();
         if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(InputDelivery.restore, .{ &delivery, &restore_timer, !ready and !needs_render });
@@ -983,7 +724,7 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
             needs_render = true;
         }
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return desktop_main.finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
         if (needs_render) {
             if (!ready or delivery.refresh_editor) {
                 if (workbench.activeTab()) |current| try current.refresh();
@@ -993,13 +734,6 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
             try terminal_host.render();
         }
     }
-}
-
-pub fn renderFirstFrame(host: *TerminalHostLoop) !void {
-    // Use the same pane dispatch as later frames. A registered pane owns
-    // its surface and has no mounted text view.
-    if (host.workbench.activeTab()) |active| try active.refresh();
-    try host.render();
 }
 
 const InputDelivery = struct {
@@ -1108,7 +842,9 @@ const InputDelivery = struct {
                 // tab is the launch session. They precede normal key
                 // dispatch so F7/F8/Alt+1/Alt+2 cannot be consumed as text.
                 if (self.merge_session) |merge| {
-                    if (handleMergeKey(merge, workbench, event.*)) {
+                    if (merge.handleKey(event.*)) {
+                        var status_buffer: [128]u8 = undefined;
+                        workbench.setStatusHint("{s}", .{merge.stateText(&status_buffer)});
                         self.needs_render.* = true;
                         return;
                     }
@@ -1189,7 +925,7 @@ const InputDelivery = struct {
                             self.needs_render.* = true;
                         },
                         .open_text => {
-                            try workbench.openActiveImageAsText();
+                            try @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
                             self.needs_render.* = true;
                         },
                         .none => {},
@@ -1296,7 +1032,7 @@ const InputDelivery = struct {
                             self.needs_render.* = true;
                         },
                         .open_text => {
-                            try workbench.openActiveImageAsText();
+                            try @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
                             self.needs_render.* = true;
                         },
                         .none => {},
@@ -1322,14 +1058,15 @@ const InputDelivery = struct {
                     return;
                 }
                 try current.ensureControllers();
-                handleMouseEvent(
+                _ = @import("../vs/editor/contrib/editorInputActions.zig").handleMouseEvent(
                     View.nativeView(current.view),
                     null,
                     null,
                     current.editor,
                     adjusted,
-                ) catch |err| {
+                ) catch |err| blk: {
                     current.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
+                    break :blk false;
                 };
                 // Deliver the click/drag caret change before the next key
                 // reaches an extension that follows the selection.
@@ -1393,72 +1130,4 @@ pub fn dispatchExtensionKey(workbench: *Workbench, host: anytype, event: *ui.Key
     };
     if (workbench.notifyEditorKeyDown(event)) return false;
     return host.dispatchKey(event);
-}
-
-/// Routes one mouse event through the view. The view owns hit testing, focus,
-/// caret placement, drag selection, click synthesis and wheel scrolling.
-fn handleMouseEvent(view: *View, hover: ?*ContentHoverController, suggest: ?*SuggestController, editor: *Editor, event: *input.MouseEvent) !void {
-    _ = try @import("../vs/editor/contrib/editorInputActions.zig").handleMouseEvent(view, hover, suggest, editor, event);
-}
-
-/// TUI keybindings for the merge session. Upstream exposes these actions
-/// through the command palette/toolbars without default keybindings; the
-/// terminal launch needs direct keys until command registration is wired.
-fn handleMergeKey(merge: *MergeEditorSession, workbench: *Workbench, event: input.KeyEvent) bool {
-    var changed = false;
-    if (event.mods.ctrl and !event.mods.alt) {
-        switch (event.key) {
-            .char => |ch| if (ch == 's' or ch == 'S') {
-                // The merge result is an ordinary file editor, but no default
-                // Ctrl+S keybinding is ported yet. Save the model directly so
-                // the `--merge` result operand can always be written.
-                merge.save() catch {};
-                workbench.setStatusHint("Merge result saved to {s}", .{std.fs.path.basename(merge.result_path)});
-                changed = true;
-            },
-            else => {},
-        }
-    } else if (event.mods.alt and !event.mods.ctrl) {
-        switch (event.key) {
-            .char => |ch| switch (ch) {
-                '1' => {
-                    merge.toggleConflict(merge.active_conflict, merge_model.InputNumber.input1) catch {};
-                    changed = true;
-                },
-                '2' => {
-                    merge.toggleConflict(merge.active_conflict, merge_model.InputNumber.input2) catch {};
-                    changed = true;
-                },
-                else => {},
-            },
-            else => {},
-        }
-    } else if (!event.mods.alt and !event.mods.ctrl) {
-        switch (event.key) {
-            .f8 => {
-                _ = merge.nextConflict();
-                changed = true;
-            },
-            .f7 => {
-                _ = merge.previousConflict();
-                changed = true;
-            },
-            else => {},
-        }
-    }
-    if (changed) {
-        var status_buffer: [128]u8 = undefined;
-        workbench.setStatusHint("{s}", .{merge.stateText(&status_buffer)});
-    }
-    return changed;
-}
-
-pub fn disableHelixForVim(context: *anyopaque) void {
-    const helix: *HelixRuntime = @ptrCast(@alignCast(context));
-    if (helix.isEnabled()) helix.setEnabledPersistent(false) catch {};
-}
-
-pub fn disableVimForHelix(context: *anyopaque) void {
-    const vim: *VimRuntime = @ptrCast(@alignCast(context));
-    if (vim.isEnabled()) vim.setEnabledPersistent(false) catch {};
 }

@@ -93,6 +93,15 @@ pub const Window = struct {
     /// paint without the host re-sending the pointer position.
     hover_cell: ?[2]usize = null,
     pressed_control: ?ControlId = null,
+    /// Native presentation scheduler registered by the host. A viewer calls
+    /// `requestPresentation` after changing model/view state; the host
+    /// coalesces the request into one presentation for the next turn.
+    presentation_scheduler: ?PresentationScheduler = null,
+
+    pub const PresentationScheduler = struct {
+        context: *anyopaque,
+        request: *const fn (*anyopaque) void,
+    };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !Window {
         var doc = try dom.Document.init(allocator, .{
@@ -129,6 +138,8 @@ pub const Window = struct {
     }
 
     pub fn deinit(self: *Window) void {
+        self.doc.owner_window = null;
+        self.presentation_scheduler = null;
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -154,7 +165,34 @@ pub const Window = struct {
     }
 
     pub fn document(self: *Window) *dom.Document {
+        self.doc.owner_window = self;
         return &self.doc;
+    }
+
+    /// The window that owns `document`, when it was exposed by a `Window`.
+    pub fn windowOf(doc: *dom.Document) ?*Window {
+        const owner = doc.owner_window orelse return null;
+        return @ptrCast(@alignCast(owner));
+    }
+
+    pub fn addEventListener(self: *Window, listener: @import("dom/event.zig").Listener) !void {
+        try self.doc.addWindowEventListener(listener);
+    }
+
+    pub fn removeEventListener(self: *Window, listener: @import("dom/event.zig").Listener) bool {
+        return self.doc.removeWindowEventListener(listener);
+    }
+
+    pub fn activeElement(self: *const Window) ?*dom.Node {
+        return self.doc.activeElement();
+    }
+
+    pub fn focus(self: *Window, node: *dom.Node) bool {
+        return self.doc.focus(node);
+    }
+
+    pub fn blur(self: *Window) void {
+        self.doc.blur();
     }
 
     /// Switches between cell borders and the box-drawing fallback. The box tree
@@ -179,6 +217,14 @@ pub const Window = struct {
 
     pub fn resetPointer(self: *Window, writer: *std.Io.Writer) !void {
         try self.pointer_state.reset(writer);
+    }
+
+    pub fn setPresentationScheduler(self: *Window, scheduler: ?PresentationScheduler) void {
+        self.presentation_scheduler = scheduler;
+    }
+
+    pub fn requestPresentation(self: *Window) void {
+        if (self.presentation_scheduler) |scheduler| scheduler.request(scheduler.context);
     }
 
     pub fn invalidate(self: *Window) void {

@@ -47,6 +47,35 @@ Only `src/tui/workbenchWindow.zig` and the generic owner test fixture import
 The detailed notes below distinguish the deliberately adapted browser boundaries
 from portable feature behavior that still needs an upstream-faithful port.
 
+Service instantiation now has the upstream descriptor and singleton
+registration contracts in `platform/instantiation/common/descriptors.zig` and
+`extensions.zig`: `SyncDescriptor`, `InstantiationType`, explicit dependency
+declarations, `registerSingleton`, `getSingletonServiceDescriptors` and typed
+`createInstance`. The singleton registry is owned by the composition root for
+each window instead of a module-level array, so two windows get independent
+service instances while a window's action and contribution share one. Eager
+declared dependencies are constructed before their consumer; delayed
+descriptors are created on the first lookup. `OutlineModelService`,
+`CodeLensCache`, `LanguageFeatureDebounceService`,
+`TextResourceConfigurationService` and `GitService` now register through that
+registry as delayed singletons. `TerminalWorkbench.code_lens_cache` and the
+window's eager cache resolution were removed; the CodeLens controller and the
+regression test resolve the cache through the instantiation service.
+Proxy-based early event subscription and idle activation for delayed services
+remain unported because Zig has no runtime property lookup on service
+values.
+
+The desktop launch path now lives in `src/vs/code/electron-main/app.zig` and
+its `main.zig` entry wrapper; the executable installs logging through
+`src/vs/platform/log/common/processLog.zig` and delegates through that entry
+with an explicit terminal window launcher. `desktop.main.zig` owns the shared
+`createWorkbench` construction/startup sequence, and
+`workbench.desktop.main.zig` owns desktop-only action and keybinding
+registrations. The window task queue, events, pointer capture and presentation
+scheduler are UI-library contracts (`ui.window_queue`, `ui.Window`), and
+`vs/base/common/windowDispatch.zig` only re-exports them for scheduler
+adapters.
+
 Final local validation: `zig build` and `zig build test install check-workbench
 --summary all` pass (366/366 build steps, 3,415 tests passed, 20 skipped). All
 151 baseline test names are present and registered. Changed Zig files pass

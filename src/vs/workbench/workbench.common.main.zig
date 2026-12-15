@@ -3,6 +3,7 @@
 const editor_all = @import("../editor/editor.all.zig");
 const std = @import("std");
 const ServiceCollection = @import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
+const SingletonRegistry = @import("../platform/instantiation/common/extensions.zig").SingletonRegistry;
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
 
 pub const registerFileEditorFactory = @import("contrib/files/browser/files.contribution.zig").registerFileEditorFactory;
@@ -11,8 +12,11 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
     @import("../editor/browser/editorExtensions.zig").EditorExtensionsRegistry(Editor).registerContributions(installEditorContributions);
-    try editor_all.registerServices(&services);
-    try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&services);
+    var singletons = SingletonRegistry.init(allocator);
+    defer singletons.deinit();
+    try editor_all.registerSingletonServices(&singletons);
+    try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&singletons);
+    try singletons.apply(&services);
     return services;
 }
 

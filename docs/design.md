@@ -559,10 +559,10 @@ picker are not ported: the TUI owns the terminal (alternate screen, raw mode)
 and has a single log file instead of per-channel resources.
 
 Because the alternate screen belongs to the TUI, nothing may write log output
-to stderr while it is active. `src/main.zig` installs `std_options.logFn`, and
-`src/tui/app.zig` routes `std.log` lines — including libghostty-vt's parser
-diagnostics such as unimplemented OSC sequences — through the same `ILogger`
-into `main.log`. The file logger's level filters them as usual (its `info`
+to stderr while it is active. `src/main.zig` installs `std_options.logFn` from
+`src/vs/platform/log/common/processLog.zig`, which routes `std.log` lines —
+including libghostty-vt's parser diagnostics such as unimplemented OSC
+sequences — through the same `ILogger` into `main.log`. The file logger's level filters them as usual (its `info`
 default drops engine `debug` lines); if no log file is available, engine logs
 are dropped while the TUI is running instead of painting over the cell grid.
 
@@ -4402,8 +4402,10 @@ hand-written in the terminal shell:
 - `src/vs/code/node/cli.zig` selects help, version, extension management or an
   interactive launch before terminal setup. `cliProcessMain.zig` composes the
   scanner, installer and Open VSX gallery for the headless commands, returning
-  the process status. `src/tui/app.zig` only collects process arguments and
-  hands the launch result to the workbench; the previous argument loop is gone.
+  the process status. `src/vs/code/electron-main/app.zig` owns the launch
+  prelude, profile/log discovery, reload loop and the explicit `Launcher`
+  callback for the native window; `electron-main/main.zig` is the executable
+  wrapper and `src/tui/app.zig` supplies the terminal window launcher.
 - `--goto` uses `parseLineAndColumnAware` with upstream segment semantics and
   routes the caret through the editor service's selection options. `--diff`
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping
@@ -4428,19 +4430,27 @@ hand-written in the terminal shell:
   close listener used by `--editor` ends the invocation when the last
   view of the input closes. The pager skips session restore, backups,
   Git activation, language servers and the Node extension host.
-- Keyboard input, terminal probes and raw mode use the controlling
-  terminal independently of stdin. Windows opens `CONIN$` and macOS
-  reopens the terminal device because `poll` rejects the `/dev/tty`
+- Piped-stdin detection and passthrough streaming live in
+  `src/vs/platform/environment/node/stdin.zig` (a terminal adaptation of the
+  upstream helper). The streamed pager session lives in
+  `src/vs/workbench/contrib/files/browser/pager.zig`, bound to text model,
+  editor and window-queue services through the files contribution; the patch
+  parser lives with the Git extension. Keyboard input, terminal probes and raw
+  mode use the controlling terminal independently of stdin. Windows opens `CONIN$` and
+  macOS reopens the terminal device because `poll` rejects the `/dev/tty`
   alias. A single cancellable read posts each block to the window queue.
   The streaming adaptation of ANSI removal in `strings.ts` handles UTF-8
   and escape sequences split across reads. `appendGeneratedContents`
   extends the shared document without dirtying it. The stream grammar
   includes `source.diff` inside patch regions.
 - At EOF, a worker checks standalone Git patches and single-commit
-  `git show` output in Git's default medium format. It reads original blobs
-  by object ID with `git cat-file` and lazy fetching disabled, verifies
-  the context and deletions, then applies the hunks in memory. This keeps
-  staged and historical comparisons independent of the working tree.
+  `git show` output in Git's default medium format. The parser and patch
+  reconstruction live with the built-in Git implementation in
+  `src/extensions/git/src/patch.zig`; they require no JavaScript extension
+  host. It reads original blobs by object ID with `git cat-file` and lazy
+  fetching disabled, verifies the context and deletions, then applies the
+  hunks in memory. This keeps staged and historical comparisons independent
+  of the working tree.
   Missing blobs yield excerpts. Unsupported sections or a context mismatch
   keep the entire stream in the text editor.
 - The pager registers read-only virtual snapshots with the model resolver

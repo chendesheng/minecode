@@ -331,6 +331,17 @@ pub const GeometryProvider = struct {
     list_marker: ?*const fn (*anyopaque, *const Node) []const u8 = null,
 };
 
+fn removeListenerEntry(entries: *std.ArrayListUnmanaged(event.ListenerEntry), listener: event.Listener) bool {
+    for (entries.items) |*entry| {
+        if (entry.removed) continue;
+        if (entry.listener.eql(listener)) {
+            entry.removed = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 const ElementPool = pool.PageSlabPool(ElementNode, 32, elementPoolNext, elementPoolSetNext);
 const TextPool = pool.PageSlabPool(TextNode, 32, textPoolNext, textPoolSetNext);
 const PaintDeclPool = pool.SlabPool(style_mod.CompactPaint, 16, 1024);
@@ -417,6 +428,16 @@ pub const Document = struct {
     measure_width: *const fn (u21) u2,
     observer: ?MutationObserver = null,
     window_document: bool = false,
+    /// Listeners registered on the document itself. They survive `clear()`,
+    /// unlike node listeners, because the document identity outlives its tree.
+    document_listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    /// Listeners registered on the owning window. The event path invokes the
+    /// window outside the document, so they share the document's generation.
+    window_listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    /// The owning `ui.Window`, set when that window exposes the document.
+    /// Stored without a type dependency so the document stays independent of
+    /// window construction; use `ui.windowOf(document)` for the typed view.
+    owner_window: ?*anyopaque = null,
     geometry_provider: ?GeometryProvider = null,
     /// Array-backed class stylesheet. Class IDs are indices into this table;
     /// `clear()` keeps it (like a webpage's stylesheets), `deinit` frees it.
@@ -543,6 +564,8 @@ pub const Document = struct {
         self.pool_128.deinit(self.allocator);
         self.pool_256.deinit(self.allocator);
         self.pool_512.deinit(self.allocator);
+        self.document_listeners.deinit(self.allocator);
+        self.window_listeners.deinit(self.allocator);
         self.images.deinit();
         self.class_styles.deinit(self.allocator);
         self.arena.deinit();
@@ -820,6 +843,32 @@ pub const Document = struct {
     /// The focused element, or the root when nothing is focused. Browsers
     /// return the body in the same situation; our root viewport is that
     /// fallback. Use `focusedElement` when "nothing focused" must be distinct.
+    /// Registers a listener on the document itself.
+    pub fn addEventListener(self: *Document, listener: event.Listener) !void {
+        try self.document_listeners.append(self.allocator, .{ .listener = listener });
+    }
+
+    /// Removes the first equal document listener.
+    pub fn removeEventListener(self: *Document, listener: event.Listener) bool {
+        return removeListenerEntry(&self.document_listeners, listener);
+    }
+
+    /// Registers a listener on the window that owns this document.
+    pub fn addWindowEventListener(self: *Document, listener: event.Listener) !void {
+        try self.window_listeners.append(self.allocator, .{ .listener = listener });
+    }
+
+    /// Removes the first equal window listener.
+    pub fn removeWindowEventListener(self: *Document, listener: event.Listener) bool {
+        return removeListenerEntry(&self.window_listeners, listener);
+    }
+
+    /// The terminal viewport root serves as the document body. It stays the
+    /// same node for the lifetime of the document's tree.
+    pub fn body(self: *const Document) ?*Node {
+        return self.root;
+    }
+
     pub fn activeElement(self: *const Document) ?*Node {
         return event.activeElement(self);
     }

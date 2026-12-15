@@ -7,7 +7,7 @@ const ui = @import("ui");
 const input = ui.input;
 const app = @import("app.zig");
 const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
-const pager = @import("pager.zig");
+const pager = @import("../vs/workbench/contrib/files/browser/pager.zig");
 const terminal_workbench = @import("workbench.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
 const Workbench = terminal_workbench.TerminalWorkbench;
@@ -19,7 +19,6 @@ const desktop = @import("../vs/workbench/electron-browser/desktop.contribution.z
 const desktop_main = @import("../vs/workbench/electron-browser/desktop.main.zig");
 const native_window = @import("../vs/workbench/electron-browser/window.zig");
 const cli_mod = @import("../vs/code/node/cli.zig");
-const log_module = @import("../vs/platform/log/common/log.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
@@ -42,12 +41,8 @@ const ShutdownExit = desktop_main.ShutdownExit;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 const appendDefaultPath = desktop_main.appendDefaultPath;
 const classifyPaths = desktop_main.classifyPaths;
-const renderFirstFrame = app.renderFirstFrame;
 const handleQuickInputOrInlineCompletionKey = app.handleQuickInputOrInlineCompletionKey;
 const dispatchExtensionKey = app.dispatchExtensionKey;
-const logStd = app.logStd;
-const disableHelixForVim = app.disableHelixForVim;
-const disableVimForHelix = app.disableVimForHelix;
 
 test "app: a path-less command line opens the current directory" {
     var paths: std.ArrayList([]const u8) = .empty;
@@ -115,7 +110,7 @@ test "app: first frame renders an SVG image preview without a mounted text view"
     defer out.deinit();
     var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
     defer host.deinit();
-    try renderFirstFrame(&host);
+    try host.renderFirst();
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
 }
@@ -258,24 +253,6 @@ test "app: vim motions reach the hover before the extension key handler" {
     try std.testing.expect(!dispatchExtensionKey(workbench, &host, &motion));
     try std.testing.expectEqual(@as(usize, 0), host.calls);
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
-}
-
-test "app: std.log routes engine diagnostics to the log file" {
-    const allocator = std.testing.allocator;
-    const buffer_log = @import("../vs/platform/log/common/bufferLog.zig");
-    var sink: buffer_log.BufferLogger = undefined;
-    sink.init(allocator, .debug);
-    defer sink.deinit();
-
-    const previous = app.std_log_sink;
-    defer app.std_log_sink = previous;
-    app.std_log_sink = sink.interface();
-
-    logStd(.warn, .osc_iterm2, "unimplemented OSC 1337: {s}", .{"RemoteHost"});
-
-    try std.testing.expectEqual(@as(usize, 1), sink.buffer.items.len);
-    try std.testing.expectEqual(log_module.LogLevel.warning, sink.buffer.items[0].level);
-    try std.testing.expectEqualStrings("osc_iterm2: unimplemented OSC 1337: RemoteHost", sink.buffer.items[0].message);
 }
 
 test "app: Helix mouse reset keeps wrapped sticky header and body click targets" {
@@ -446,8 +423,8 @@ test "app: Helix and Vim modal runtimes disable each other" {
     defer vim.deinit();
     const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
     defer helix.deinit();
-    vim.setOnEnable(.{ .context = helix, .on_enable = disableHelixForVim });
-    helix.setOnEnable(.{ .context = vim, .on_enable = disableVimForHelix });
+    vim.setOnEnable(.{ .context = helix, .on_enable = HelixRuntime.disableOnVimEnable });
+    helix.setOnEnable(.{ .context = vim, .on_enable = VimRuntime.disableOnHelixEnable });
 
     const Persistence = struct {
         fn wait(wb: *Workbench) !void {

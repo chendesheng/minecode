@@ -10,8 +10,12 @@ const Allocator = std.mem.Allocator;
 const instantiation = @import("../../../platform/instantiation/common/instantiation.zig");
 pub const language_feature_debounce_service_id = instantiation.ServiceIdentifier(LanguageFeatureDebounceService, "ILanguageFeatureDebounceService");
 
-pub fn registerSingleton(collection: *@import("../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
-    _ = try collection.setFactory(language_feature_debounce_service_id, createService, disposeService);
+pub fn registerSingleton(registry: *@import("../../../platform/instantiation/common/extensions.zig").SingletonRegistry) !void {
+    try @import("../../../platform/instantiation/common/extensions.zig").registerSingleton(registry, language_feature_debounce_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
 }
 
 fn createService(allocator: Allocator, _: instantiation.ServicesAccessor) !*LanguageFeatureDebounceService {

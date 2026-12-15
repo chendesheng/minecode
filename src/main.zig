@@ -1,6 +1,7 @@
 const std = @import("std");
 const ui = @import("ui");
-const app = @import("./tui/app.zig");
+const tui_app = @import("./tui/app.zig");
+const electron_main = @import("./vs/code/electron-main/main.zig");
 const tty = ui.tty;
 
 pub const panic = tty.panic;
@@ -19,8 +20,8 @@ pub const debug = struct {
 /// The TUI owns the alternate screen, so `std.log` must never use its default
 /// stderr writer while the screen is active. The app routes engine diagnostics
 /// (libghostty-vt's parser included) into the workbench log file instead.
-pub const std_options: std.Options = .{ .logFn = app.logStd };
+pub const std_options: std.Options = .{ .logFn = @import("./vs/platform/log/common/processLog.zig").logStd };
 
 pub fn main(init: std.process.Init) !u8 {
-    return app.main(init);
+    return electron_main.main(init, tui_app.launcher);
 }

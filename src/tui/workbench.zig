@@ -63,7 +63,7 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn scheduleFrames(self: *TerminalHostLoop, needs_render: *bool) void {
-        self.workbench.frame_scheduler = .{ .context = needs_render, .request = requestFrame };
+        self.workbench.ui_window.setPresentationScheduler(.{ .context = needs_render, .request = requestFrame });
     }
 
     fn requestFrame(context: *anyopaque) void {
@@ -75,7 +75,7 @@ pub const TerminalHostLoop = struct {
         self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
-        self.workbench.frame_scheduler = null;
+        self.workbench.ui_window.setPresentationScheduler(null);
         self.extra_fds.deinit(self.workbench.allocator);
         self.extra_sources.deinit(self.workbench.allocator);
         self.loop.deinit();
@@ -258,6 +258,13 @@ pub const TerminalHostLoop = struct {
     pub fn render(self: *TerminalHostLoop) !void {
         try renderFrame(self.workbench, self.output);
         try self.output.flush();
+    }
+
+    pub fn renderFirst(self: *TerminalHostLoop) !void {
+        // Use the same pane dispatch as later frames. A registered pane owns
+        // its surface and has no mounted text view.
+        if (self.workbench.activeTab()) |active| try active.refresh();
+        try self.render();
     }
 };
 
@@ -1511,6 +1518,27 @@ pub fn handleWatermarkKey(self: *Workbench, event: *const ui.KeyEvent) bool {
     if (!pane.isEmpty()) return false;
     const watermark = if (pane.watermark) |*view| view else return false;
     return watermark.handleKey(event);
+}
+
+/// Native terminal state for the POSIX job-control stop behind
+/// `workbench.action.suspend`.
+pub const SuspendHost = struct {
+    terminal_session: *ui.TerminalSession,
+    workbench: *Workbench,
+    terminal_host: *TerminalHostLoop,
+    needs_render: *bool,
+};
+
+/// Returns the terminal to the shell, stops the process with `SIGTSTP` and
+/// rebuilds the interactive screen when `fg` resumes it.
+pub fn suspendToBackground(context: *anyopaque) !void {
+    const host: *SuspendHost = @ptrCast(@alignCast(context));
+    if (builtin.os.tag == .windows) return;
+    try host.workbench.ui_window.resetPointer(host.terminal_session.writer());
+    if (try host.terminal_session.suspendAndResume()) |size| host.terminal_host.resize(size);
+    // The terminal no longer holds the previous frame; present every cell.
+    host.workbench.ui_window.invalidate();
+    host.needs_render.* = true;
 }
 
 pub fn pasteTerminal(self: *Workbench, content: []const u8) !void {

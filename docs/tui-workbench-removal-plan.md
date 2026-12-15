@@ -1,7 +1,35 @@
 # Remove the production TUI workbench shell
 
-**Status** — The standalone `--preview` mode has been removed. The remaining
-workbench and pager migrations are planned.
+**Status** — The standalone `--preview` mode has been removed. The streaming
+pager, Git patch parser, stdin helper, service descriptors/singleton registry,
+UI window queue/events/presentation scheduler, desktop registration/launch
+composition and production TUI reachability check have been extracted from the
+shell. The four workbench shell sources and the remaining feature/input/render
+ownership migrations are still open.
+Implemented in the current branch:
+
+- `src/vs/platform/instantiation/common/{descriptors,extensions}.zig` and
+  `instantiationService.zig` / `serviceCollection.zig`: typed descriptors,
+  explicit dependency declarations, singleton registry, delayed descriptors,
+  child ownership and disposal tests.
+- `src/tui/pagerDiff.zig` retired into `src/extensions/git/src/patch.zig`;
+  `src/tui/pager.zig` retired into
+  `src/vs/workbench/contrib/files/browser/pager.zig`; piped input moved to
+  `src/vs/platform/environment/node/stdin.zig`.
+- `ui.window_queue` owns the queue, timers, wake events, pointer capture and
+  window event emitter; `ui.Window` owns the presentation scheduler, document
+  ownership, focus delegation and window/document listeners; standalone UI
+  tests cover input, resize, timers, wakeups, capture loss, shutdown, frame
+  grid output and event ordering.
+- `src/vs/code/electron-main/{main,app}.zig` own the launch prelude and
+  explicit window launcher; `desktop.main.zig` owns shared window construction;
+  `workbench.desktop.main.zig` owns desktop-only registrations; production TUI
+  reachability is guarded by `scripts/check-workbench.zig`.
+
+Still open: the portable DesktopMain.open/feature-owner migrations that let
+the four `src/tui/` shell files be deleted, plus the remaining input-routing
+and centralized frame-preparation phases.
+
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
 Recheck callers on the implementation branch before each extraction.
@@ -40,6 +68,12 @@ lives**. For example, `InputDelivery.route` still chooses among dialogs,
 panels and editors before dispatch. `renderFrame` still visits parts and
 removes host labels. `Workbench.startup` still calls the concrete window
 through `IWorkbenchHost`. Each needs a different replacement.
+
+A structural snapshot of the four remaining shell sources, their line and
+declaration counts and current direct importers is kept in the
+[workbench shell inventory](workbench-shell-inventory.md). Field-, callback-
+and caller-level rows for the Phase 0 ledger still need to be expanded as
+extractions proceed.
 
 ## Ownership and execution order
 
@@ -155,6 +189,26 @@ resize, timers, worker wakeups, capture loss and shutdown without importing
 Minecode. Frame assertions use `Window.grid()`. No workbench-specific types
 or callback names appear in the library.
 
+**Progress** — The window task queue, window events, timers and pointer capture
+now live in `ui.window_queue`; `vs/base/common/windowDispatch.zig` keeps only
+the VS Code scheduler adapters and re-exports the moved types. The standalone
+`ui/tests/window_queue.zig` drives input, resize, timers, worker completion,
+capture loss and shutdown without importing Minecode, and asserts painted cells
+through `Window.grid()`. `ui.Document` records
+its owning window (`ui.Window.windowOf`) and exposes its viewport body, while
+`Window.activeElement`/`focus`/`blur` delegate to the DOM focus contract.
+The presentation scheduler moved from the terminal window into `ui.Window`
+(`setPresentationScheduler`/`requestPresentation`); the host still owns the
+single presentation flush for pending work. DOM key, mouse, focus and UI
+events now carry their document, whose `owner_window` identifies the owning
+window through `Window.windowOf`. Window teardown cancels every queued task
+before releasing the queue, and nested window-event deliveries are queued to
+preserve listener order. Key, mouse, UI and focus events traverse
+document-level and window-level listeners in capture/bubble order. Remaining contracts in the table (listeners on the
+Document/Window event path itself, presentation flush coalescing at the
+Window boundary, and disposable native readiness registrations) are still
+open.
+
 ### Phase 2 — Complete service instantiation
 
 The existing `ServiceCollection.setFactory` and `InstantiationService` already
@@ -162,21 +216,25 @@ support typed lookup, owned factory results, child scopes and cycle checks.
 Build on them using the pinned `platform/instantiation/common` sources and
 `test/common/instantiationService.test.ts`.
 
-- [ ] Port `SyncDescriptor`, `InstantiationType`, `registerSingleton`,
+- [x] Port `SyncDescriptor`, `InstantiationType`, `registerSingleton`,
   `getSingletonServiceDescriptors` and typed `createInstance`. Explicit Zig
   dependency declarations take the place of decorator metadata.
 - [ ] Distinguish construction when a consumer depends on an eager service
   from construction on first use of a delayed service. Preserve deferred
   event subscriptions, listener disposal before activation and upstream idle
   activation where applicable. Avoid constructing every singleton at startup.
-- [ ] Resolve dependencies in the scope that owns the descriptor. Preserve
+  Declared eager dependencies are created before their consumer and delayed
+  dependencies stay unconstructed until first lookup. The JavaScript proxy
+  that makes event subscriptions before activation is not available in Zig;
+  event pre-subscription and idle activation remain open.
+- [x] Resolve dependencies in the scope that owns the descriptor. Preserve
   child overrides, missing-service errors, cycle diagnostics and the limited
   lifetime of `ServicesAccessor`. No feature may retain an accessor.
-- [ ] Allocate address-sensitive objects at stable addresses. Distinguish
+- [x] Allocate address-sensitive objects at stable addresses. Distinguish
   borrowed bootstrap instances from factory-owned instances. Test failed
   construction, child disposal, repeated shutdown and two independent
   windows. No shared mutable service instances.
-- [ ] Migrate one end-to-end consumer first, including its action, descriptor,
+- [x] Migrate one end-to-end consumer first, including its action, descriptor,
   actual instance and disposal. Remove its old window field and adapter in
   that change. Use the same pattern for subsequent owners.
 
@@ -213,6 +271,15 @@ Use this path for fresh windows, restored sessions, reload and integration
 tests. Replace the `IWorkbenchHost` callbacks one at a time. Remove the host
 parameter and `workbenchHost.zig` once no callback is needed. Keep temporary
 bridges confined to existing files and delete each with its final caller.
+
+**Progress** — The desktop registration entry point exists at
+`src/vs/workbench/workbench.desktop.main.zig`: the window creates its service
+collection through it, and the desktop quit/suspend Action2 registrations and
+desktop keybinding rules are owned there instead of the native window.
+`desktop.main.zig` now owns `createWorkbench`, the shared construction,
+startup and launch-path opening sequence used by the application, tests and
+benchmarks, with the window type supplied explicitly. The full upstream
+`DesktopMain.open` sequencing and feature-owner migration remain open.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
 barriers, shutdown during restore, storage joins and partial startup failure.
@@ -304,6 +371,11 @@ drags outside the original bounds, focus loss, destruction mid-dispatch,
 modal quit interception and immediate typing after opening a file. No test
 relies on invoking a removed router to simulate user input.
 
+**Progress** — The merge editor's terminal keys moved into
+`MergeEditorSession.handleKey` in the merge contribution; the application only
+routes the result and sets its status hint. The other input-routing rows
+remain open.
+
 ### Phase 7 — Finish process launch and retire the shell
 
 Move `app.main` and `runWindow` responsibilities by lifetime.
@@ -325,6 +397,16 @@ Move `app.main` and `runWindow` responsibilities by lifetime.
    session. Keep external-editor invocation identity and exit status across
    reload. A veto leaves the existing window usable.
 
+**Progress** — The CLI/launch prelude, profile and log setup, private Git and
+PTY-host dispatch, `--editor` invocation identity and the reload loop moved
+from `src/tui/app.zig` into `src/vs/code/electron-main/app.zig`. The executable
+installs the `std.log` hook from `src/vs/platform/log/common/processLog.zig`.
+It calls the `src/vs/code/electron-main/main.zig` entry with the terminal
+window launcher supplied explicitly by `src/tui/app.zig`, so the electron-main
+app has no `src/tui/` import; wiring that callback from the executable entry
+still reaches the four temporary terminal-shell sources. `runWindow`, renderer
+bootstrap and window lifetime extraction remain open.
+
 Migrate test constructors and build references before deleting their targets.
 Remove `workbench.zig` after its last runtime, render and input consumer.
 Remove `workbenchWindow.zig` after the final concrete field, test constructor
@@ -339,6 +421,16 @@ Use two distinct changes. The CLI selects pager mode and delegates. Keep
 both implementations out of `main.zig` and `app.zig`.
 
 #### A. Streaming pager
+
+**Progress** — Generic piped-stdin detection and passthrough streaming now live
+in `src/vs/platform/environment/node/stdin.zig` with focused tests. The
+streaming pager session moved from `src/tui/pager.zig` to
+`src/vs/workbench/contrib/files/browser/pager.zig`, where the files
+contribution binds the text model, editor and window-queue services; the
+decoded chunk, split-UTF-8 and pending-read cancellation tests moved with it.
+The pager module is retired from `src/tui/`. Installed-application pager and
+Git verification scenarios remain open.
+
 
 - Put generic piped-stdin detection and streaming in
   `vs/platform/environment/node/stdin.zig`. Keep controlling-terminal access
@@ -371,6 +463,11 @@ both implementations out of `main.zig` and `app.zig`.
 - Test the parser independently and verify real `git diff` and `git show`
   through the installed application. Then retire `pagerDiff.zig`.
 
+**Progress** — `pagerDiff.zig` is retired. The patch parser and snapshot
+reconstruction now live in `src/extensions/git/src/patch.zig` with their
+independent parser tests, and the pager consumes that typed result. Real
+installed-application `git diff`/`git show` verification remains open.
+
 These two components contain product behavior with no exact upstream equivalent.
 Identify the adaptation in the corresponding owner header and design notes.
 Do not claim upstream implements Minecode's pager protocol.
@@ -385,10 +482,14 @@ Make each checker change in the same change as the corresponding migration.
   window edge from [the import list](../scripts/workbench-imports.txt) and
   update [checker fixtures](../scripts/check-workbench-fixtures.zig).
   Keep strict feature, layer, cycle, framebuffer and test discovery checks.
-- [ ] Check the production import graph from `src/main.zig` for reachable
+- [x] Check the production import graph from `src/main.zig` for reachable
   `src/tui/` sources. Add negative fixtures for a transitive TUI dependency,
   a feature import in portable Workbench and a reintroduced shell. Keep
   test-only imports distinguishable. Review ownership manually as well.
+  Checker fixtures cover a transitive `src/tui/` dependency, a feature import
+  from the portable Workbench, and an inline-test-only import that stays
+  allowed. The four remaining production shell sources are listed temporarily
+  in `production_tui_exceptions` until their ownership migration removes them.
 - [ ] Migrate `workbenchTestServices.TestWindow`, TUI integration tests,
   extension-host suites, Git fixtures, golden frames and benchmarks to the
   production bootstrap with injectable test services. Resolve services at

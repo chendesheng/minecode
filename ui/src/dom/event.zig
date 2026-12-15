@@ -311,6 +311,9 @@ pub const KeyEvent = struct {
     from_paste: bool = false,
     /// The node the event was dispatched to; the focused element or the root.
     target: ?*dom.Node = null,
+    /// The document whose event path this event is following. `Window.windowOf`
+    /// resolves the owning window from it.
+    document: ?*dom.Document = null,
     /// The node whose listeners are running.
     current_target: ?*dom.Node = null,
     phase: Phase = .target,
@@ -377,6 +380,7 @@ pub const KeyEvent = struct {
 
 pub const FocusEvent = struct {
     target: ?*dom.Node = null,
+    document: ?*dom.Document = null,
     current_target: ?*dom.Node = null,
     related_target: ?*dom.Node = null,
     /// `target` for focus/blur; `capture`/`bubble` for focusin/focusout.
@@ -405,6 +409,7 @@ pub const UiEventKind = enum { input, change, toggle };
 pub const UiEvent = struct {
     kind: UiEventKind,
     target: ?*dom.Node = null,
+    document: ?*dom.Document = null,
     current_target: ?*dom.Node = null,
     phase: Phase = .target,
     default_prevented: bool = false,
@@ -449,6 +454,8 @@ pub const MouseEvent = struct {
     delta_y: i32 = 0,
     /// The node hit by the pointer.
     target: ?*dom.Node = null,
+    /// The document whose event path this event is following.
+    document: ?*dom.Document = null,
     /// The node whose listeners are running.
     current_target: ?*dom.Node = null,
     phase: Phase = .target,
@@ -646,13 +653,17 @@ pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
     const lifetime = doc.currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
-    var event = UiEvent{ .kind = kind, .target = target };
+    var event = UiEvent{ .kind = kind, .target = target, .document = doc };
     event.current_target = null;
     event.phase = .target;
     event.default_prevented = false;
     event.propagation_stopped = false;
     event.immediate_stopped = false;
 
+    if (!event.propagation_stopped) invokeUiListenerEntries(&doc.window_listeners, &event, true);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeUiListenerEntries(&doc.document_listeners, &event, true);
+    if (!lifetime.isCurrent()) return;
     if (doc.active_capture_listeners != 0) {
         dispatchUiCapture(target, &event, lifetime);
         if (!lifetime.isCurrent()) return;
@@ -660,6 +671,10 @@ pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
     if (!event.propagation_stopped) dispatchUiAtTarget(target, &event);
     if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped and kind != .toggle) dispatchUiBubble(target, &event, lifetime);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped and kind != .toggle) invokeUiListenerEntries(&doc.document_listeners, &event, false);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped and kind != .toggle) invokeUiListenerEntries(&doc.window_listeners, &event, false);
 }
 
 /// The user changed a form control's value: fire `input` and then `change`,
@@ -783,6 +798,18 @@ fn invokeUiListener(listener: Listener, event: *UiEvent) void {
     handler(listener.context, event);
 }
 
+fn invokeUiListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *UiEvent, capture: bool) void {
+    const end = entries.items.len;
+    var index: usize = 0;
+    while (index < end and index < entries.items.len) : (index += 1) {
+        const entry = entries.items[index];
+        if (entry.removed) continue;
+        if (entry.listener.capture != capture) continue;
+        if (event.immediate_stopped) return;
+        invokeUiListener(entry.listener, event);
+    }
+}
+
 /// The same event dispatch, with a native focus-scope boundary. Like WebKit's
 /// focus controller, a scope without a next stop yields to its outer owner
 /// before wrapping. TermDOM likewise lets focus leave a completed sequence.
@@ -798,8 +825,21 @@ pub fn dispatchSyntheticKey(target: *dom.Node, event: *KeyEvent) bool {
     return !event.default_prevented;
 }
 
+fn invokeKeyListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *KeyEvent, capture: bool) void {
+    const end = entries.items.len;
+    var index: usize = 0;
+    while (index < end and index < entries.items.len) : (index += 1) {
+        const entry = entries.items[index];
+        if (entry.removed) continue;
+        if (entry.listener.capture != capture) continue;
+        if (entry.listener.key_down) |handler| handler(entry.listener.context, event);
+        if (event.immediate_stopped) return;
+    }
+}
+
 fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent, scope: ?*dom.Node, native: bool) bool {
     event.target = receiver;
+    event.document = document;
     event.current_target = null;
     event.phase = .target;
     event.default_prevented = false;
@@ -821,6 +861,10 @@ fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent
     if (scope) |root| {
         if (!isWithinScope(target, root)) return false;
     }
+    if (!event.propagation_stopped) invokeKeyListenerEntries(&document.window_listeners, event, true);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeKeyListenerEntries(&document.document_listeners, event, true);
+    if (!lifetime.isCurrent()) return false;
     if (document.selection_clipboard orelse document.copy_support.clipboard) |clipboard| {
         if (native and document.text_selection.handleKey(document, event, clipboard)) return true;
     }
@@ -831,6 +875,10 @@ fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent
     if (!event.propagation_stopped) dispatchAtTarget(target, event);
     if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) dispatchBubble(target, event, lifetime);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeKeyListenerEntries(&document.document_listeners, event, false);
+    if (!lifetime.isCurrent()) return false;
+    if (!event.propagation_stopped) invokeKeyListenerEntries(&document.window_listeners, event, false);
     if (!lifetime.isCurrent()) return false;
     const default_handled = if (native and !event.default_prevented) runDefaultAction(document, event, scope) else false;
     return event.default_prevented or event.propagation_stopped or default_handled;
@@ -987,6 +1035,7 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         if (!lifetime.isCurrent() or !isConnected(document, target)) event.target = null;
     }
     event.target = target;
+    event.document = document;
     event.current_target = null;
     event.phase = .target;
     event.default_prevented = false;
@@ -1008,6 +1057,10 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         if (input.isDisabled()) return;
         input.setChecked(!previous);
     }
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, true);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, true);
+    if (!lifetime.isCurrent()) return;
     if (document.active_capture_listeners != 0) {
         dispatchMouseCapture(target, event, lifetime);
         if (!lifetime.isCurrent()) return;
@@ -1015,6 +1068,10 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
     if (!event.propagation_stopped) dispatchMouseAtTarget(target, event);
     if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchMouseBubble(target, event, lifetime);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, false);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, false);
     if (!lifetime.isCurrent()) return;
     if (checkbox) |input| {
         if (input.isCheckbox()) {
@@ -1174,6 +1231,18 @@ fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
         .wheel => listener.wheel,
     } orelse return;
     handler(listener.context, event);
+}
+
+fn invokeMouseListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *MouseEvent, capture: bool) void {
+    const end = entries.items.len;
+    var index: usize = 0;
+    while (index < end and index < entries.items.len) : (index += 1) {
+        const entry = entries.items[index];
+        if (entry.removed) continue;
+        if (entry.listener.capture != capture) continue;
+        if (event.immediate_stopped) return;
+        invokeMouseListener(entry.listener, event);
+    }
 }
 
 fn runMouseDefaultAction(document: *dom.Document, event: *MouseEvent) void {
@@ -1883,19 +1952,69 @@ const FocusEventOptions = struct {
     related_target: ?*dom.Node = null,
 };
 
+fn invokeFocusListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), kind: FocusKind, event: *FocusEvent, phase: Phase, capture: bool) bool {
+    var ran = false;
+    const end = entries.items.len;
+    var index: usize = 0;
+    while (index < end and index < entries.items.len) : (index += 1) {
+        const entry = entries.items[index];
+        if (entry.removed) continue;
+        if (entry.listener.capture != capture) continue;
+        if (event.immediate_stopped) return ran;
+        const handler = switch (kind) {
+            .focus => entry.listener.focus,
+            .blur => entry.listener.blur,
+            .focus_in => entry.listener.focus_in,
+            .focus_out => entry.listener.focus_out,
+        } orelse continue;
+        event.phase = phase;
+        ran = true;
+        handler(entry.listener.context, event);
+    }
+    return ran;
+}
+
 fn dispatchFocusEvent(target: *dom.Node, kind: FocusKind, options: FocusEventOptions) bool {
+    const document = target.ownerDocument();
+    const lifetime = document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
     var event = FocusEvent{
         .target = target,
+        .document = document,
         .related_target = options.related_target,
     };
 
     event.current_target = target;
     event.phase = .target;
-    return switch (kind) {
+    var ran = invokeFocusListenerEntries(&document.window_listeners, kind, &event, .capture, true);
+    if (!lifetime.isCurrent()) return ran;
+    if (!event.propagation_stopped) {
+        if (invokeFocusListenerEntries(&document.document_listeners, kind, &event, .capture, true)) ran = true;
+    }
+    if (!lifetime.isCurrent()) return ran;
+    if (!event.propagation_stopped) ran = switch (kind) {
         // focus/blur fire at the target only and do not capture or bubble.
-        .focus, .blur => invokeFocusListeners(target, kind, &event, .target),
-        .focus_in, .focus_out => dispatchFocusPathFast(target, kind, &event),
+        .focus, .blur => blk: {
+            const handled = invokeFocusListeners(target, kind, &event, .target);
+            break :blk ran or handled;
+        },
+        .focus_in, .focus_out => blk: {
+            const handled = dispatchFocusPathFast(target, kind, &event);
+            break :blk ran or handled;
+        },
     };
+    if (!lifetime.isCurrent()) return ran;
+    if (kind == .focus_in or kind == .focus_out) {
+        if (!event.propagation_stopped) {
+            if (invokeFocusListenerEntries(&document.document_listeners, kind, &event, .bubble, false)) ran = true;
+        }
+        if (!lifetime.isCurrent()) return ran;
+        if (!event.propagation_stopped) {
+            if (invokeFocusListenerEntries(&document.window_listeners, kind, &event, .bubble, false)) ran = true;
+        }
+    }
+    return ran;
 }
 
 fn dispatchFocusPathFast(target: *dom.Node, kind: FocusKind, event: *FocusEvent) bool {

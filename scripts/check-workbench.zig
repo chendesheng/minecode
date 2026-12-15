@@ -52,6 +52,16 @@ const test_registration_roots = [_][]const u8{
     "src/search_bench_tests.zig",
 };
 
+/// Production sources reachable from `src/main.zig` that still belong to the
+/// terminal workbench shell. Remove each entry with its ownership migration;
+/// any new reachable `src/tui/` source is a regression.
+const production_tui_exceptions = [_][]const u8{
+    "src/tui/app.zig",
+    "src/tui/workbench.zig",
+    "src/tui/workbenchServices.zig",
+    "src/tui/workbenchWindow.zig",
+};
+
 const Folder = enum {
     base,
     platform,
@@ -597,13 +607,41 @@ pub fn main(init: std.process.Init) !void {
             while (keys.next()) |key| allocator.free(key.*);
             reachable.deinit(allocator);
         }
-        try collectReachableFiles(allocator, init.io, &test_registration_roots, &reachable);
+        try collectReachableFiles(allocator, init.io, &test_registration_roots, true, &reachable);
         for (test_files.items) |path| {
             const source_path = try std.fmt.allocPrint(allocator, "src/{s}", .{path});
             defer allocator.free(source_path);
             if (reachable.contains(source_path)) continue;
             std.log.err("test file is not registered in any test root: {s}", .{path});
             ok = false;
+        }
+    }
+
+    // The executable entry point must not reach new terminal-shell sources.
+    // Test blocks and test files are filtered out of this production graph.
+    {
+        var reachable: std.StringHashMapUnmanaged(void) = .empty;
+        defer {
+            var keys = reachable.keyIterator();
+            while (keys.next()) |key| allocator.free(key.*);
+            reachable.deinit(allocator);
+        }
+        try collectReachableFiles(allocator, init.io, &.{"src/main.zig"}, false, &reachable);
+        var keys = reachable.keyIterator();
+        while (keys.next()) |key| {
+            const path = key.*;
+            if (!std.mem.startsWith(u8, path, "src/tui/")) continue;
+            var listed = false;
+            for (production_tui_exceptions) |entry| {
+                if (std.mem.eql(u8, path, entry)) {
+                    listed = true;
+                    break;
+                }
+            }
+            if (!listed) {
+                std.log.err("production dependency on src/tui: {s}", .{path});
+                ok = false;
+            }
         }
     }
 
@@ -650,6 +688,7 @@ fn collectReachableFiles(
     allocator: std.mem.Allocator,
     io: std.Io,
     roots: []const []const u8,
+    include_inline_tests: bool,
     reachable: *std.StringHashMapUnmanaged(void),
 ) !void {
     // Queue entries alias the map keys, which the caller frees.
@@ -666,9 +705,20 @@ fn collectReachableFiles(
         const source = std.Io.Dir.cwd().readFileAllocOptions(io, source_path, allocator, .unlimited, .of(u8), 0) catch continue;
         defer allocator.free(source);
         var tokens = std.zig.Tokenizer.init(source);
+        var inline_test = false;
+        var test_braces: usize = 0;
         while (true) {
             const token = tokens.next();
             if (token.tag == .eof) break;
+            if (!include_inline_tests) {
+                if (token.tag == .keyword_test) inline_test = true;
+                if (token.tag == .l_brace and inline_test) test_braces += 1;
+                if (token.tag == .r_brace and inline_test and test_braces != 0) {
+                    test_braces -= 1;
+                    if (test_braces == 0) inline_test = false;
+                }
+                if (inline_test) continue;
+            }
             if (token.tag != .builtin or !std.mem.eql(u8, source[token.loc.start..token.loc.end], "@import")) continue;
             if (tokens.next().tag != .l_paren) continue;
             const name = tokens.next();

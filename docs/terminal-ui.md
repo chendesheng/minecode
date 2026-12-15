@@ -2592,9 +2592,14 @@ Node.js-style worker messaging layer used by every in-process background worker:
   wake callback, joins the thread, and destroys every unread message.
 
 The workbench owns one `WorkerIo` and a separate concurrent `Io.Threaded`
-backing pool. `windowDispatch.Queue` (`Queue.initWithWorkerIo` /
-`Queue.initWithWorkerIoAndEvents`) links the runtime's native wake callback
-and dispatches one ready fiber per event-loop turn. This shares the existing
+backing pool. `ui.WindowQueue` (`ui.window_queue.Queue`,
+`initWithWorkerIo` / `initWithWorkerIoAndEvents`) links the runtime's native
+wake callback and dispatches one ready fiber per event-loop turn. The window
+task queue, window resize events and pointer capture live in the UI library;
+`vs/base/common/windowDispatch.zig` re-exports them for VS Code scheduler and
+listener adapters. The standalone `ui/tests/window_queue.zig` drives input,
+resize events, timers, worker completions, capture loss and shutdown without
+importing Minecode. This shares the existing
 POSIX pipe or Windows event; no additional polling loop or scheduler thread
 is required. Native input and painting stay on the window thread. Each decoded
 input event and due window callback starts in a window-owned fiber and runs up

@@ -345,3 +345,22 @@ test "toErrorMessage keeps the upstream verbose formatting" {
     const error_object = nativeError("Unexpected error", "Error: Unexpected error\n    at generated.js:1:2");
     try expectFormatted(allocator, .{ .object = &error_object }, "Unexpected error: Error: Unexpected error\n    at generated.js:1:2");
 }
+
+test "processLog routes engine diagnostics to the installed log file" {
+    const allocator = std.testing.allocator;
+    const process_log = @import("../../common/processLog.zig");
+    const buffer_log = @import("../../common/bufferLog.zig");
+    var sink: buffer_log.BufferLogger = undefined;
+    sink.init(allocator, .debug);
+    defer sink.deinit();
+
+    const previous = process_log.std_log_sink;
+    defer process_log.std_log_sink = previous;
+    process_log.std_log_sink = sink.interface();
+
+    process_log.logStd(.warn, .osc_iterm2, "unimplemented OSC 1337: {s}", .{"RemoteHost"});
+
+    try std.testing.expectEqual(@as(usize, 1), sink.buffer.items.len);
+    try std.testing.expectEqual(log.LogLevel.warning, sink.buffer.items[0].level);
+    try std.testing.expectEqualStrings("osc_iterm2: unimplemented OSC 1337: RemoteHost", sink.buffer.items[0].message);
+}

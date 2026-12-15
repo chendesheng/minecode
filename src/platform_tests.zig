@@ -104,6 +104,7 @@ comptime {
     _ = @import("./vs/platform/environment/common/argv.zig");
     _ = @import("./vs/platform/environment/node/argvHelper.zig");
     _ = @import("./vs/platform/environment/test/node/argv.test.zig");
+    _ = @import("./vs/platform/environment/test/node/stdin.test.zig");
     _ = @import("./vs/platform/extensionManagement/common/extensionManagementUtil.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionsScannerService.test.zig");
     _ = @import("./vs/platform/extensionManagement/test/common/extensionNls.test.zig");

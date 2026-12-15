@@ -29,8 +29,8 @@ comptime {
     _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/app.zig");
     _ = @import("./tui/app.test.zig");
-    _ = @import("./tui/pager.zig");
-    _ = @import("./tui/pagerDiff.zig");
+    _ = @import("./vs/workbench/contrib/files/browser/pager.zig");
+    _ = @import("./extensions/git/src/patch.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("extensions/helix/test/helixExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("extensions/helix/test/helixRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);

@@ -17,8 +17,12 @@ pub const code_lens_cache_id = instantiation.ServiceIdentifier(CodeLensCache, "c
 pub fn getCodeLensCache(accessor: instantiation.ServicesAccessor) !*CodeLensCache {
     return accessor.get(code_lens_cache_id);
 }
-pub fn registerSingleton(collection: *@import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
-    _ = try collection.setFactory(code_lens_cache_id, createService, disposeService);
+pub fn registerSingleton(registry: *@import("../../../../platform/instantiation/common/extensions.zig").SingletonRegistry) !void {
+    try @import("../../../../platform/instantiation/common/extensions.zig").registerSingleton(registry, code_lens_cache_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
 }
 fn createService(allocator: Allocator, accessor: instantiation.ServicesAccessor) !*CodeLensCache {
     const self = try allocator.create(CodeLensCache);

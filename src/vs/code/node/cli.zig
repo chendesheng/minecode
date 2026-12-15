@@ -3,8 +3,9 @@
 // Upstream `main` selects help, version, extension management, file writing or
 // an interactive launch from the parsed native arguments. Minecode implements
 // help, version and the headless extension commands here, then hands a launch
-// result back to `src/tui/app.zig`, which owns profile discovery, terminal
-// setup and the workbench. `--wait`, `--locate-shell-integration-path`,
+// result back to `src/vs/code/electron-main/app.zig`, which owns profile
+// discovery, terminal setup and the workbench launch. `--wait`,
+// `--locate-shell-integration-path`,
 // `--file-write` and the native subcommand processes remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;

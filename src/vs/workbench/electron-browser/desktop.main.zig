@@ -28,6 +28,36 @@ const WorkspaceContextService = @import("../services/workspaces/common/workspace
 
 pub const reload_status: u8 = 254;
 
+/// Constructs the window from the desktop registrations, starts it and opens
+/// the launch paths. `Window` is the desktop window type (the terminal
+/// adaptation of electron-browser/window); keeping it a type parameter lets
+/// this VS-layer owner remain independent of `src/tui/`.
+pub fn createWorkbench(
+    comptime Window: type,
+    allocator: Allocator,
+    io: Io,
+    surface: *@import("ui").Window,
+    paths: []const []const u8,
+    previous: ?Window.PreviousState,
+    options: anytype,
+) !*Window {
+    var services = try @import("../workbench.desktop.main.zig").createServices(allocator);
+    defer services.deinit();
+    const workbench = try Window.init(
+        allocator,
+        io,
+        @import("../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle,
+        surface,
+        &services,
+        options,
+        previous,
+    );
+    errdefer workbench.deinit();
+    _ = try workbench.startup();
+    for (paths) |path| try workbench.openPath(path);
+    return workbench;
+}
+
 /// The native host leaves the input loop when the lifecycle reports that the
 /// shutdown sequence finished. Closing is asynchronous: the save confirmation
 /// resolves its last save on the worker after the dialog is gone.
@@ -134,6 +164,27 @@ pub const ReloadState = struct {
         self.* = next;
     }
 };
+
+/// Applies the CLI `--goto` line/column split and opens the referenced path
+/// with a selection model through the window's editor-opening path.
+pub fn openGotoPath(
+    allocator: std.mem.Allocator,
+    workbench: anytype,
+    path: []const u8,
+) !void {
+    const Range = @import("../../editor/common/core/range.zig").Range;
+    var parsed = try @import("../../base/common/extpath.zig").parseLineAndColumnAware(allocator, path);
+    defer parsed.deinit(allocator);
+    if (parsed.path.len == 0) return error.InvalidGotoArgument;
+    const Window = std.meta.Child(@TypeOf(workbench));
+    var options: Window.OpenOptions = .{};
+    if (parsed.line) |line| {
+        const line_number = @max(line, 1);
+        const column = @max(parsed.column orelse 1, 1);
+        options.selection_model = Range.init(line_number, column, line_number, column);
+    }
+    try workbench.openPathWithOptions(parsed.path, options);
+}
 
 pub fn finishWindow(
     shutdown_reason: ?lifecycle.ShutdownReason,

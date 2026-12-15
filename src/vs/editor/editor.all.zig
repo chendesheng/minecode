@@ -207,11 +207,11 @@ const ActionRegistrar = @import("../platform/actions/common/actions.zig").Action
 const sticky_actions = @import("contrib/stickyScroll/browser/stickyScrollActions.zig");
 const hover_actions = @import("contrib/hover/browser/hoverActions.zig");
 
-pub fn registerServices(services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
-    try @import("contrib/documentSymbols/browser/outlineModel.zig").registerSingleton(services);
-    try @import("contrib/codelens/browser/codeLensCache.zig").registerSingleton(services);
-    try @import("common/services/languageFeatureDebounce.zig").registerSingleton(services);
-    try @import("common/services/textResourceConfigurationService.zig").registerSingleton(services);
+pub fn registerSingletonServices(registry: *@import("../platform/instantiation/common/extensions.zig").SingletonRegistry) !void {
+    try @import("contrib/documentSymbols/browser/outlineModel.zig").registerSingleton(registry);
+    try @import("contrib/codelens/browser/codeLensCache.zig").registerSingleton(registry);
+    try @import("common/services/languageFeatureDebounce.zig").registerSingleton(registry);
+    try @import("common/services/textResourceConfigurationService.zig").registerSingleton(registry);
 }
 
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {

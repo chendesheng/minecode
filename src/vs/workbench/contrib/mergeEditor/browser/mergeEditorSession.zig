@@ -7,9 +7,11 @@
 // against the result editor that is already open in the workbench: accepting a
 // conflict applies the model's edit to the result text model, and the normal
 // editor save writes the result resource. Commands are exposed as
-// `nextConflict`/`previousConflict`/`accept`/`reset` and wired to TUI keys by
-// `src/tui/app.zig`; the multi-pane merge view, gutter and conflict-action
-// widgets remain unported terminal gaps.
+// `nextConflict`/`previousConflict`/`accept`/`reset`. The terminal launch's
+// direct keys live on the session in `handleKey` because upstream exposes
+// these actions through the command palette/toolbars without default
+// keybindings. The multi-pane merge view, gutter and conflict-action widgets
+// remain unported terminal gaps.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -244,6 +246,52 @@ pub const MergeEditorSession = struct {
         const unhandled = self.unhandledConflictCount();
         if (total == 0) return std.fmt.bufPrint(buffer, "Merge: no conflicts", .{}) catch "Merge";
         return std.fmt.bufPrint(buffer, "Merge: conflict {d}/{d}, {d} unhandled", .{ self.active_conflict + 1, total, unhandled }) catch "Merge";
+    }
+    /// TUI keybindings for the merge session. Upstream exposes these actions
+    /// through the command palette/toolbars without default keybindings; the
+    /// terminal launch needs direct keys until command registration is wired.
+    pub fn handleKey(self: *MergeEditorSession, event: @import("ui").input.KeyEvent) bool {
+        var changed = false;
+        if (event.mods.ctrl and !event.mods.alt) {
+            switch (event.key) {
+                .char => |ch| if (ch == 's' or ch == 'S') {
+                    // The merge result is an ordinary file editor, but no default
+                    // Ctrl+S keybinding is ported yet. Save the model directly so
+                    // the `--merge` result operand can always be written.
+                    self.save() catch {};
+                    changed = true;
+                },
+                else => {},
+            }
+        } else if (event.mods.alt and !event.mods.ctrl) {
+            switch (event.key) {
+                .char => |ch| switch (ch) {
+                    '1' => {
+                        self.toggleConflict(self.active_conflict, InputNumber.input1) catch {};
+                        changed = true;
+                    },
+                    '2' => {
+                        self.toggleConflict(self.active_conflict, InputNumber.input2) catch {};
+                        changed = true;
+                    },
+                    else => {},
+                },
+                else => {},
+            }
+        } else if (!event.mods.alt and !event.mods.ctrl) {
+            switch (event.key) {
+                .f8 => {
+                    _ = self.nextConflict();
+                    changed = true;
+                },
+                .f7 => {
+                    _ = self.previousConflict();
+                    changed = true;
+                },
+                else => {},
+            }
+        }
+        return changed;
     }
 };
 

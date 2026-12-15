@@ -1,6 +1,9 @@
-// Terminal adaptation for Git's pager protocol. Recognize standalone patches
-// and the default medium format of a single git show. For a commit the
-// original stream stays open alongside the text comparisons.
+// Git-owned patch interpretation for Minecode's pager integration. This has
+// no upstream equivalent: the pager protocol and snapshot reconstruction are a
+// Minecode product behavior, isolated here so it stays usable without a
+// running JavaScript extension host. Recognize standalone patches and the
+// default medium format of a single git show. For a commit the original stream
+// stays open alongside the text comparisons.
 // A patch names objects, not necessarily HEAD, the current index or disk.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -278,7 +281,7 @@ pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
     return .{ .files = files.items, .commit_label = label };
 }
 
-test "app: pager applies zero-context hunks to the original object without guessing the working file" {
+test "git patch: applies zero-context hunks to the original object without guessing the working file" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -291,7 +294,7 @@ test "app: pager applies zero-context hunks to the original object without guess
     try std.testing.expectError(error.InvalidPatch, apply(a, "first\nbetween\nother\n", &changes));
 }
 
-test "app: pager parses Git labels, context, additions, deletions and missing final newlines" {
+test "git patch: parses Git labels, context, additions, deletions and missing final newlines" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const patch =
@@ -331,7 +334,7 @@ test "app: pager parses Git labels, context, additions, deletions and missing fi
     try std.testing.expectEqualStrings("@@ -2,2 +2,2 @@ title\nsame\nnew\n", files[2].modified);
 }
 
-test "app: pager recognizes a single git show with a decorated header and pure renames" {
+test "git patch: recognizes a single git show with a decorated header and pure renames" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -363,7 +366,7 @@ test "app: pager recognizes a single git show with a decorated header and pure r
     }) |patch| try std.testing.expectError(error.InvalidPatch, parse(a, null, patch));
 }
 
-test "app: pager leaves mixed, binary and incomplete output intact" {
+test "git patch: leaves mixed, binary and incomplete output intact" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const valid = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";

@@ -91,7 +91,7 @@ const SmoothResize = struct {
     was_pointer_driven: bool = false,
     pointer_down: bool = false,
     scheduler: window_dispatch.Task = .{},
-    subscription: ?SignalSubscription = null,
+    subscription: ?window_dispatch.WindowEventSubscription = null,
 
     fn attach(self: *SmoothResize, queue: *window_dispatch.Queue) !void {
         if (self.scheduler.queue == queue) return;

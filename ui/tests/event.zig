@@ -1680,3 +1680,180 @@ test "mouse capture targets an element across viewport boundaries and releases o
     try std.testing.expect(!child.hasPointerCapture());
     try std.testing.expectError(error.InvalidState, child.setPointerCapture());
 }
+
+test "event: document and window key listeners participate in capture and bubble order" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    child.setFocusable(true);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+    try std.testing.expect(doc.focus(child));
+
+    const Recorder = struct {
+        log: *std.ArrayList(u8),
+        tag: u8,
+        fn record(context: ?*anyopaque, _: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.log.append(std.testing.allocator, self.tag) catch {};
+        }
+    };
+    var log: std.ArrayList(u8) = .empty;
+    defer log.deinit(allocator);
+    var window_capture = Recorder{ .log = &log, .tag = 'W' };
+    var document_capture = Recorder{ .log = &log, .tag = 'D' };
+    var root_capture = Recorder{ .log = &log, .tag = 'R' };
+    var target = Recorder{ .log = &log, .tag = 'T' };
+    var document_bubble = Recorder{ .log = &log, .tag = 'd' };
+    var window_bubble = Recorder{ .log = &log, .tag = 'w' };
+    try window.addEventListener(.{ .context = &window_capture, .capture = true, .key_down = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_capture, .capture = true, .key_down = Recorder.record });
+    try root.addEventListener(.{ .context = &root_capture, .capture = true, .key_down = Recorder.record });
+    try child.addEventListener(.{ .context = &target, .key_down = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_bubble, .key_down = Recorder.record });
+    try window.addEventListener(.{ .context = &window_bubble, .key_down = Recorder.record });
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqualStrings("WDRTdw", log.items);
+
+    log.clearRetainingCapacity();
+    try std.testing.expect(window.removeEventListener(.{ .context = &window_capture, .capture = true, .key_down = Recorder.record }));
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqualStrings("DRTdw", log.items);
+}
+
+test "event: document and window mouse listeners participate in capture and bubble order" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+
+    const Recorder = struct {
+        log: *std.ArrayList(u8),
+        tag: u8,
+        fn record(context: ?*anyopaque, _: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.log.append(std.testing.allocator, self.tag) catch {};
+        }
+    };
+    var log: std.ArrayList(u8) = .empty;
+    defer log.deinit(allocator);
+    var window_capture = Recorder{ .log = &log, .tag = 'W' };
+    var document_capture = Recorder{ .log = &log, .tag = 'D' };
+    var root_capture = Recorder{ .log = &log, .tag = 'R' };
+    var target = Recorder{ .log = &log, .tag = 'T' };
+    var document_bubble = Recorder{ .log = &log, .tag = 'd' };
+    var window_bubble = Recorder{ .log = &log, .tag = 'w' };
+    try window.addEventListener(.{ .context = &window_capture, .capture = true, .mouse_down = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_capture, .capture = true, .mouse_down = Recorder.record });
+    try root.addEventListener(.{ .context = &root_capture, .capture = true, .mouse_down = Recorder.record });
+    try child.addEventListener(.{ .context = &target, .mouse_down = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_bubble, .mouse_down = Recorder.record });
+    try window.addEventListener(.{ .context = &window_bubble, .mouse_down = Recorder.record });
+    var down = MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 1 };
+    doc.dispatchMouse(child, &down);
+    try std.testing.expectEqualStrings("WDRTdw", log.items);
+}
+
+test "event: document and window focusin listeners participate in capture and bubble order" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    child.setFocusable(true);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+
+    const Recorder = struct {
+        log: *std.ArrayList(u8),
+        tag: u8,
+        fn record(context: ?*anyopaque, _: *FocusEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.log.append(std.testing.allocator, self.tag) catch {};
+        }
+    };
+    var log: std.ArrayList(u8) = .empty;
+    defer log.deinit(allocator);
+    var window_capture = Recorder{ .log = &log, .tag = 'W' };
+    var document_capture = Recorder{ .log = &log, .tag = 'D' };
+    var target = Recorder{ .log = &log, .tag = 'T' };
+    var document_bubble = Recorder{ .log = &log, .tag = 'd' };
+    var window_bubble = Recorder{ .log = &log, .tag = 'w' };
+    try window.addEventListener(.{ .context = &window_capture, .capture = true, .focus_in = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_capture, .capture = true, .focus_in = Recorder.record });
+    try child.addEventListener(.{ .context = &target, .focus_in = Recorder.record });
+    try doc.addEventListener(.{ .context = &document_bubble, .focus_in = Recorder.record });
+    try window.addEventListener(.{ .context = &window_bubble, .focus_in = Recorder.record });
+    try std.testing.expect(doc.focus(child));
+    try std.testing.expectEqualStrings("WDTdw", log.items);
+}
+
+test "event: a document listener added during dispatch waits for the next event" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    child.setFocusable(true);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+    try std.testing.expect(doc.focus(child));
+
+    const State = struct {
+        did_add: bool = false,
+        added_calls: usize = 0,
+        first_calls: usize = 0,
+        doc: *ui.Document = undefined,
+        fn added(context: ?*anyopaque, _: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.added_calls += 1;
+        }
+        fn first(context: ?*anyopaque, _: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.first_calls += 1;
+            if (self.did_add) return;
+            self.did_add = true;
+            self.doc.addEventListener(.{ .context = self, .key_down = @This().added }) catch {};
+        }
+    };
+    var state = State{ .doc = doc };
+    try doc.addEventListener(.{ .context = &state, .key_down = State.first });
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqual(@as(usize, 1), state.first_calls);
+    try std.testing.expectEqual(@as(usize, 0), state.added_calls);
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqual(@as(usize, 2), state.first_calls);
+    try std.testing.expectEqual(@as(usize, 1), state.added_calls);
+}
+
+test "event: document listeners survive Document.clear" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    var calls: usize = 0;
+    try doc.addEventListener(.{ .context = &calls, .key_down = struct {
+        fn count(context: ?*anyopaque, _: *KeyEvent) void {
+            const value: *usize = @ptrCast(@alignCast(context.?));
+            value.* += 1;
+        }
+    }.count });
+    doc.clear();
+    const root = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    child.setFocusable(true);
+    _ = try root.appendChild(child);
+    doc.setRoot(root);
+    try std.testing.expect(doc.focus(child));
+    _ = doc.dispatchKey(.enter, .{});
+    try std.testing.expectEqual(@as(usize, 1), calls);
+}

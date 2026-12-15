@@ -113,7 +113,6 @@ const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../vs/workbench/services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
 const keybinding_service = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig");
 const key_codes = @import("../vs/base/common/keyCodes.zig");
-const keybinding_registry = @import("../vs/platform/keybinding/common/keybindingsRegistry.zig");
 const resolved_keybinding_item = @import("../vs/platform/keybinding/common/resolvedKeybindingItem.zig");
 const keybinding_io = @import("../vs/workbench/services/keybinding/common/keybindingIO.zig");
 const context_key_mod = @import("../vs/platform/contextkey/common/contextkey.zig");
@@ -170,6 +169,7 @@ const DEBUG_PANEL_ID = @import("../vs/workbench/contrib/debug/browser/debug.cont
 const Repl = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
 const MarkersView = @import("../vs/workbench/contrib/markers/browser/markersView.zig").MarkersView;
+const markers_quickfix = @import("../vs/workbench/contrib/markers/browser/markersQuickFix.zig");
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
 const views_mod = @import("../vs/workbench/common/views.zig");
@@ -203,7 +203,6 @@ const hover_actions = @import("../vs/editor/contrib/hover/browser/hoverActions.z
 const MarkdownPreviewManager = @import("../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
-const media_actions = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig");
 const std_uri = @import("../vs/base/common/stdUri.zig");
 const definitions_peek_mod = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.zig");
 const MarkerService = @import("../vs/platform/markers/common/markerService.zig").MarkerService;
@@ -229,11 +228,10 @@ const extensions_workbench_service = @import("../vs/workbench/contrib/extensions
 const extensions_views = @import("../vs/workbench/contrib/extensions/browser/extensionsViews.zig");
 const extensions_viewlet = @import("../vs/workbench/contrib/extensions/browser/extensionsViewlet.zig");
 const workbench_services = @import("workbenchServices.zig");
-const desktop_keybindings = @import("../vs/workbench/electron-browser/desktopKeybindings.zig");
+const workbench_desktop_main = @import("../vs/workbench/workbench.desktop.main.zig");
 const ListSearch = @import("../vs/platform/list/browser/listSearch.zig").ListSearch;
 const TreeFindInput = @import("../vs/platform/list/browser/listSearch.zig").TreeFindInput;
 const scm_common = @import("../vs/workbench/contrib/scm/common/scm.zig");
-const repository_mod = @import("../extensions/git/src/repository.zig");
 const scm_view_mod = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig");
 const scm_history_view_mod = @import("../vs/workbench/contrib/scm/browser/scmHistoryViewPane.zig");
 const scm_common_history = @import("../vs/workbench/contrib/scm/common/history.zig");
@@ -434,11 +432,7 @@ pub const TerminalWorkbench = struct {
     problems_view: ?MarkersView = null,
     markers_memento_store: ?memento_mod.MementoStore = null,
     markers_memento: ?memento_mod.Memento = null,
-    markers_quickfix_request: ?*MarkersQuickFixRequest = null,
-    markers_quickfix_set: ?*code_action_mod.ManagedCodeActionSet = null,
-    markers_quickfix_labels: []const []const u8 = &.{},
-    markers_quickfix_marker: ?*const markers_mod.Marker = null,
-    markers_quickfix_pick_items: []const quick_input_common.QuickPickItem = &.{},
+    problems_quickfix: markers_quickfix.Controller,
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     range_highlights: ?*RangeHighlightDecorations = null,
@@ -536,10 +530,6 @@ pub const TerminalWorkbench = struct {
     builtin_host: *@import("../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost,
     references_view_registered: bool,
     references_view: @import("../extensions/references-view/referencesView.zig").SymbolsTree,
-    frame_scheduler: ?struct {
-        context: *anyopaque,
-        request: *const fn (*anyopaque) void,
-    } = null,
     context_menu_service: context_menus.ContextMenuService,
     accessible_view: @import("../vs/workbench/contrib/accessibility/browser/accessibleView.zig").AccessibleViewService,
     accessible_view_api: @import("../vs/platform/accessibility/browser/accessibleView.zig").IAccessibleViewService,
@@ -593,7 +583,6 @@ pub const TerminalWorkbench = struct {
     word_completion_registration: ?IDisposable = null,
     textual_highlight_feature: ?*@import("../vs/editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature = null,
     default_color_feature: ?*@import("../vs/editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature = null,
-    code_lens_cache: ?*@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache = null,
     focus: Focus = .editor,
     focus_hints: ?hint_overlay.Overlay = null,
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
@@ -667,11 +656,7 @@ pub const TerminalWorkbench = struct {
         self.definitions_peek_model_listener = null;
         self.list_search_label = null;
         self.markers_filter_label = null;
-        self.markers_quickfix_request = null;
-        self.markers_quickfix_set = null;
-        self.markers_quickfix_labels = &.{};
-        self.markers_quickfix_marker = null;
-        self.markers_quickfix_pick_items = &.{};
+        self.problems_quickfix = .{ .allocator = allocator };
         self.markers_memento_store = null;
         self.markers_memento = null;
         self.sidebar_placeholder = null;
@@ -709,7 +694,6 @@ pub const TerminalWorkbench = struct {
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.view_state_storage = null;
-        self.code_lens_cache = null;
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
         self.theme_service = null;
@@ -820,7 +804,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.deinitShellModels();
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
-        self.frame_scheduler = null;
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
@@ -2190,7 +2173,7 @@ pub const TerminalWorkbench = struct {
         }
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
-        self.clearProblemsQuickFixState();
+        self.problems_quickfix.deinit();
         if (self.markers_memento) |*memento| {
             self.saveMarkersViewState();
             memento.deinit();
@@ -2397,11 +2380,7 @@ pub const TerminalWorkbench = struct {
             .markdown = &self.markdown_previews.actionDescriptors(),
             .themes = &theme_actions,
         });
-        try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_action);
-        // POSIX job control only. Windows consoles have no equivalent stop and
-        // must keep Ctrl+Z for the editor's undo.
-        if (builtin.os.tag != .windows)
-            try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").suspend_action);
+        try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation);
         self.tunnel_view = .{
             .commands = &self.commands.platform,
             .message_context = self,
@@ -3333,7 +3312,9 @@ pub const TerminalWorkbench = struct {
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
         if (self.problems_view != null) return;
         self.problems_view = MarkersView.init(self.allocator);
+        self.problems_quickfix.view = &self.problems_view.?;
         errdefer {
+            self.problems_quickfix.view = null;
             self.problems_view.?.deinit();
             self.problems_view = null;
         }
@@ -3356,183 +3337,19 @@ pub const TerminalWorkbench = struct {
         self.problems_view.?.setViewMode(self.savedMarkersViewMode() orelse self.markersViewModeFromConfiguration());
     }
 
-    fn problemsDiagnostics(_: *TerminalWorkbench, arena: Allocator, marker: *const markers_mod.Marker) !std.json.Value {
-        var array = std.json.Array.init(arena);
-        var entry: std.json.ObjectMap = .empty;
-        try entry.put(arena, "code", .{ .string = marker.code orelse marker.source orelse "" });
-        try entry.put(arena, "message", .{ .string = marker.message });
-        const severity: i64 = switch (marker.severity) {
-            markers_mod.MarkerSeverity.Error => 1,
-            markers_mod.MarkerSeverity.Warning => 2,
-            markers_mod.MarkerSeverity.Info => 3,
-            else => 4,
+    fn quickFixServices(self: *TerminalWorkbench) markers_quickfix.Services {
+        return .{
+            .language_features_api = if (self.language_features != null) self.language_features_api else null,
+            .model_service = self.model_service_api,
+            .bulk_edit = self.bulk_edit_api,
+            .provider_command = self.provider_command_api,
+            .quick_input = self.quick_access.inputService(),
         };
-        try entry.put(arena, "severity", .{ .integer = severity });
-        var range: std.json.ObjectMap = .empty;
-        var start: std.json.ObjectMap = .empty;
-        try start.put(arena, "line", .{ .integer = @as(i64, @intCast(marker.start_line_number)) - 1 });
-        try start.put(arena, "character", .{ .integer = @as(i64, @intCast(marker.start_column)) - 1 });
-        var end: std.json.ObjectMap = .empty;
-        try end.put(arena, "line", .{ .integer = @as(i64, @intCast(marker.end_line_number)) - 1 });
-        try end.put(arena, "character", .{ .integer = @as(i64, @intCast(marker.end_column)) - 1 });
-        try range.put(arena, "start", .{ .object = start });
-        try range.put(arena, "end", .{ .object = end });
-        try entry.put(arena, "range", .{ .object = range });
-        try array.append(.{ .object = entry });
-        return .{ .array = array };
-    }
-
-    fn findProblemsTextModel(self: *TerminalWorkbench, marker: *const markers_mod.Marker) ?*@import("../vs/editor/common/model/textModel.zig").TextModel {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const wanted = marker.resource.comparisonKey(a) catch return null;
-        const models = self.model_service_api.getModels(self.allocator) catch return null;
-        defer self.allocator.free(models);
-        for (models) |entry| {
-            const key = std_uri.resourceKey(a, entry.textEditorModel.uri()) catch continue;
-            if (std.mem.eql(u8, wanted, key)) return entry.textEditorModel;
-        }
-        return null;
-    }
-
-    pub fn clearProblemsQuickFixState(self: *TerminalWorkbench) void {
-        if (self.problems_view) |*view| {
-            var iterator = view.view_model.states.valueIterator();
-            while (iterator.next()) |state| {
-                state.*.quick_fix_action.setQuickFixes(&.{});
-                state.*.quick_fix_action.autoFixable(false);
-            }
-        }
-        if (self.markers_quickfix_labels.len > 0) self.allocator.free(@constCast(self.markers_quickfix_labels));
-        self.markers_quickfix_labels = &.{};
-        if (self.markers_quickfix_set) |set| set.dispose();
-        self.markers_quickfix_set = null;
-        self.markers_quickfix_marker = null;
-    }
-
-    fn applyProblemsQuickFixViewState(self: *TerminalWorkbench, marker: *const markers_mod.Marker) void {
-        if (self.problems_view) |*view| {
-            if (view.view_model.get(marker)) |state| {
-                state.quick_fix_action.setQuickFixes(self.markers_quickfix_labels);
-                state.quick_fix_action.autoFixable(if (self.markers_quickfix_set) |set| set.hasAutoFix() else false);
-            }
-        }
-    }
-
-    fn setProblemsQuickFixSet(self: *TerminalWorkbench, marker: *const markers_mod.Marker, set: *code_action_mod.ManagedCodeActionSet) !void {
-        self.clearProblemsQuickFixState();
-        const labels = try self.allocator.alloc([]const u8, set.valid_actions.len);
-        for (set.valid_actions, 0..) |item, index| labels[index] = item.action.title;
-        self.markers_quickfix_labels = labels;
-        self.markers_quickfix_set = set;
-        self.markers_quickfix_marker = marker;
-        self.applyProblemsQuickFixViewState(marker);
-    }
-
-    fn finishProblemsQuickFixRequest(self: *TerminalWorkbench, request: *MarkersQuickFixRequest) void {
-        if (self.markers_quickfix_request == request) self.markers_quickfix_request = null;
-        const set = request.result;
-        if (set != null and self.problems_view != null and self.problems_view.?.selectedMarker() == request.marker and self.markers_quickfix_marker == request.marker) {
-            self.setProblemsQuickFixSet(request.marker, set.?) catch set.?.dispose();
-        } else if (set) |value| {
-            value.dispose();
-        }
-        self.allocator.destroy(request);
     }
 
     fn requestProblemsQuickFixes(self: *TerminalWorkbench) void {
-        const selected = if (self.problems_view) |*view| view.selectedMarker() else null;
-        if (selected == null) {
-            if (self.markers_quickfix_marker != null) self.clearProblemsQuickFixState();
-            return;
-        }
-        if (self.markers_quickfix_marker == selected) {
-            self.applyProblemsQuickFixViewState(selected.?);
-            return;
-        }
-        self.clearProblemsQuickFixState();
-        self.markers_quickfix_marker = selected;
-        if (self.language_features == null) return;
-        const marker = selected.?;
-        const model = self.findProblemsTextModel(marker) orelse return;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const diagnostics = self.problemsDiagnostics(a, marker) catch return;
-        const trigger: code_action_types.CodeActionTrigger = .{
-            .type = .Invoke,
-            .trigger_action = .ProblemsView,
-            .filter = .{ .include = code_action_types.CodeActionKind.QuickFix },
-            .context = .{
-                .not_available_message = "",
-                .position = .init(marker.start_line_number, marker.start_column),
-                .diagnostics = diagnostics,
-            },
-        };
-        const request = self.allocator.create(MarkersQuickFixRequest) catch return;
-        request.* = .{ .owner = self, .marker = marker };
-        self.markers_quickfix_request = request;
-        _ = code_action_mod.getCodeActions(
-            self.allocator,
-            self.language_features_api.code_action_provider,
-            model,
-            MarkersView.markerRange(marker),
-            trigger,
-            .None,
-            .{ .context = request, .complete = problemsQuickFixReady },
-        ) catch {
-            self.markers_quickfix_request = null;
-            self.allocator.destroy(request);
-            return;
-        };
-        request.in_call = false;
-        if (request.completed) self.finishProblemsQuickFixRequest(request);
-    }
-
-    fn showProblemsQuickFixes(self: *TerminalWorkbench, marker: *const markers_mod.Marker) !void {
-        if (self.markers_quickfix_marker != marker) return;
-        const set = self.markers_quickfix_set orelse return;
-        if (self.markers_quickfix_pick_items.len > 0) return;
-        var count: usize = 0;
-        for (set.valid_actions) |item| if (item.action.disabled == null) {
-            count += 1;
-        };
-        if (count == 0) return;
-        const items = try self.allocator.alloc(quick_input_common.QuickPickItem, count);
-        var index: usize = 0;
-        for (set.valid_actions) |item| {
-            if (item.action.disabled != null) continue;
-            items[index] = .{ .item = .{ .id = item.action.title, .label = item.action.title } };
-            index += 1;
-        }
-        self.markers_quickfix_pick_items = items;
-        self.quick_access.inputService().showPick(items, .{
-            .placeholder = "Select a Quick Fix",
-            .cleanup = problemsQuickFixPickCleanup,
-            .cleanup_context = self,
-        }, problemsQuickFixPickAccept, self) catch |err| {
-            self.allocator.free(items);
-            self.markers_quickfix_pick_items = &.{};
-            return err;
-        };
-    }
-
-    fn applyProblemsQuickFix(self: *TerminalWorkbench, title: []const u8) !void {
-        const set = self.markers_quickfix_set orelse return;
-        for (set.valid_actions) |*item| {
-            if (!std.mem.eql(u8, item.action.title, title)) continue;
-            if (item.action.disabled != null) return;
-            if (item.action.edit) |edit| {
-                if (edit.edits.len != 0) {
-                    _ = try self.bulk_edit_api.apply(edit, .{ .token = .None, .label = item.action.title, .code = "undoredo.codeAction", .respect_auto_save_config = true }, .{ .context = self, .complete = problemsQuickFixApplied });
-                }
-            }
-            if (item.action.command) |command| {
-                self.provider_command_api.execute(self.provider_command_api.context, command) catch {};
-            }
-            return;
-        }
+        self.problems_quickfix.services = self.quickFixServices();
+        self.problems_quickfix.requestSelection();
     }
 
     fn markersViewModeFromConfiguration(self: *const TerminalWorkbench) markers_common.MarkersViewMode {
@@ -3733,10 +3550,6 @@ pub const TerminalWorkbench = struct {
     }
 
     /// Appends task-system diagnostics to the `tasks` output channel.
-    pub fn appendTaskOutput(self: *TerminalWorkbench, bytes: []const u8) void {
-        self.output_service.append(@import("../vs/workbench/services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, bytes) catch {};
-    }
-
     fn syncPanelContainerVisibility(self: *TerminalWorkbench) !void {
         // Built-in panel views have no `when`: upstream `hideIfEmpty` keeps
         // their containers active no matter whether the view body is empty.
@@ -3828,17 +3641,6 @@ pub const TerminalWorkbench = struct {
     }
 
     /// Called after the extension host has published its task descriptions.
-    pub fn attachTaskExtensionHost(self: *TerminalWorkbench, descriptions: []const @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription, hooks: @import("../vs/workbench/contrib/tasks/browser/abstractTaskService.zig").ExtensionHooks) void {
-        if (self.task_service) |service| service.attachExtensionHost(descriptions, hooks);
-    }
-
-    pub fn detachTaskExtensionHost(self: *TerminalWorkbench) void {
-        if (self.task_service) |service| {
-            service.cancelPending();
-            service.detachExtensionHost();
-        }
-    }
-
     const task_recent_storage_key = "workbench.tasks.recent";
 
     fn loadRecentTasksHost(context: *anyopaque, a: std.mem.Allocator) anyerror!?[]const std.json.Value {
@@ -4149,11 +3951,6 @@ pub const TerminalWorkbench = struct {
         try self.terminal_action_services.openEditorToSide(parent);
     }
 
-    pub fn movePanelInstanceToEditor(self: *TerminalWorkbench, service: *TerminalService, pane: *GroupPane, index: usize) !void {
-        try service.moveToEditor(pane, index);
-        try self.revealTerminalEditorMoved(true);
-    }
-
     pub fn revealTerminalEditorMoved(self: *TerminalWorkbench, moved: bool) !void {
         if (moved) {
             if (self.terminal_service.?.count() == 0 and self.terminalPanelActive()) self.hidePanel();
@@ -4230,15 +4027,6 @@ pub const TerminalWorkbench = struct {
         self.revealActiveTerminalTab();
     }
 
-    pub fn focusPanelPane(self: *TerminalWorkbench, next: bool) bool {
-        return self.terminal_action_services.focusPane(next);
-    }
-
-    pub fn focusTerminalListRow(self: *TerminalWorkbench, next: bool) void {
-        const service = self.terminal_service orelse return;
-        self.terminal_tabbed_view.focusListRow(service, self.geometry().panelRect(), next);
-    }
-
     pub fn terminalPanelActive(self: *const TerminalWorkbench) bool {
         return self.geometry().panelShown() and std.mem.eql(u8, self.geometry().activePanelId(), TERMINAL_CONTAINER_ID);
     }
@@ -4248,32 +4036,8 @@ pub const TerminalWorkbench = struct {
         self.terminal_tabbed_view.revealActive(service, self.geometry().panelRect());
     }
 
-    pub fn focusTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_action_services.run(.focus);
-    }
-
-    pub fn focusNextTerminal(self: *TerminalWorkbench) void {
-        self.terminal_action_services.run(.focus_next) catch {};
-    }
-
-    pub fn focusPreviousTerminal(self: *TerminalWorkbench) void {
-        self.terminal_action_services.run(.focus_previous) catch {};
-    }
-
     pub fn terminalAcceptsPaste(self: *const TerminalWorkbench) bool {
         return self.terminalFocused() and self.context_menu_service.current == null and !self.quick_access.isOpen() and !self.isDialogOpen();
-    }
-
-    pub fn splitTerminalTabs(self: *TerminalWorkbench, index: usize) !void {
-        const service = self.terminal_service orelse return;
-        try service.splitSelectedTabs(index);
-        try self.showTerminal();
-    }
-
-    pub fn killTerminalTabs(self: *TerminalWorkbench, index: usize) !void {
-        const service = self.terminal_service orelse return;
-        service.killSelectedTabs(index);
-        try self.onPanelTerminalsRemoved(service);
     }
 
     fn showTerminalRename(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
@@ -4453,7 +4217,6 @@ pub const TerminalWorkbench = struct {
         };
         errdefer self.markdown_adapter = null;
         self.markdown_adapter.?.attach();
-        self.code_lens_cache = try self.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
         const DocumentSemanticTokensFeature = @import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
         self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_service) |service| service.getActiveTheme().interface() else null);
         self.language_features_api = features.interface();
@@ -4638,11 +4401,10 @@ pub const TerminalWorkbench = struct {
     }
 
     fn textResourceConfiguration(self: *TerminalWorkbench) ?@import("../vs/editor/common/services/textResourceConfiguration.zig").ITextResourceConfigurationService {
-        return self.instantiation.invokeFunction(struct {
-            fn get(accessor: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) !@import("../vs/editor/common/services/textResourceConfiguration.zig").ITextResourceConfigurationService {
-                return (try accessor.get(@import("../vs/editor/common/services/textResourceConfiguration.zig").text_resource_configuration_service_id)).*;
-            }
-        }.get, .{}) catch null;
+        return self.instantiation.invokeFunction(
+            @import("../vs/editor/common/services/textResourceConfigurationService.zig").getService,
+            .{},
+        ) catch null;
     }
 
     fn stickyHasDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) bool {
@@ -4867,22 +4629,6 @@ pub const TerminalWorkbench = struct {
 
     fn cancelJsonActivation(self: *TerminalWorkbench) void {
         if (self.json_runtime) |*runtime| runtime.cancelActivation();
-    }
-
-    pub fn setJsonLanguageClient(self: *TerminalWorkbench, client: ?*json_language.Client) void {
-        if (self.json_runtime) |*runtime| {
-            runtime.setClient(client);
-            return;
-        }
-        if (self.json_client != client) {
-            if (self.json_client) |previous| {
-                previous.attachWindow(null);
-                previous.deinit();
-            }
-            if (client) |value| value.attachWindow(&self.window_events);
-        }
-        self.json_client = client;
-        if (self.json_features) |features| features.setClient(client);
     }
 
     // --- begin git / source control
@@ -5328,10 +5074,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    pub fn openActiveImageAsText(self: *TerminalWorkbench) !void {
-        try media_actions.reopenActiveImageAsText(self.editor_api);
-    }
-
     /// Opens the first definition target for the cursor. Ports the action
     /// behind upstream's `editor.action.revealDefinition` (F12 in VS Code);
     /// the terminal surfaces it as `Ctrl-]` and through the command bridge.
@@ -5597,11 +5339,6 @@ pub const TerminalWorkbench = struct {
 
     /// Port of the `workbench.action.focus*Group` family. `wrap` matches
     /// upstream's focus actions, which wrap at the grid edge.
-    pub fn focusGroupDirection(self: *TerminalWorkbench, direction: editor_groups.GroupDirection) !void {
-        const target = try self.findAdjacentPane(direction, true) orelse return;
-        try self.focusPane(target);
-    }
-
     pub fn focusGroupLocation(self: *TerminalWorkbench, location: GroupLocation) !void {
         self.layoutAll();
         const source = self.activePane() orelse return;
@@ -6735,10 +6472,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    pub fn ensureBreadcrumbsControl(self: *TerminalWorkbench, pane: *GroupPane) !*BreadcrumbsControl {
-        return self.breadcrumbs.getControl(pane) orelse error.NoActiveTab;
-    }
-
     fn untitledExtensionForResource(context: ?*anyopaque, resource: []const u8) ?[]const u8 {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return null));
         for (self.part.group_views.items) |pane| {
@@ -6831,7 +6564,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn requestFrame(self: *TerminalWorkbench) void {
-        if (self.frame_scheduler) |scheduler| scheduler.request(scheduler.context);
+        self.ui_window.requestPresentation();
     }
 
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {
@@ -6895,13 +6628,6 @@ pub const TerminalWorkbench = struct {
     /// (tests) leaves the host request unset.
     pub fn setSuspendHandler(self: *TerminalWorkbench, handler: ?@import("../vs/base/common/async.zig").Continuation) void {
         self.host_api.request_suspend = handler;
-    }
-
-    /// Restores the terminal pointer shape and forgets the emitted shape so
-    /// the next frame re-emits the requested one. The native window calls this
-    /// when it hands the terminal back to the shell.
-    pub fn resetPointerShape(self: *TerminalWorkbench, writer: *std.Io.Writer) !void {
-        try self.ui_window.resetPointer(writer);
     }
 };
 
@@ -7155,45 +6881,10 @@ fn quickCancelPopups(context: *anyopaque) void {
     }
 }
 
-const MarkersQuickFixRequest = struct {
-    owner: *TerminalWorkbench,
-    marker: *const markers_mod.Marker,
-    in_call: bool = true,
-    completed: bool = false,
-    failed: bool = false,
-    result: ?*code_action_mod.ManagedCodeActionSet = null,
-};
-
 fn problemsShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.showProblemsQuickFixes(marker) catch {};
-}
-
-fn problemsQuickFixReady(context: *anyopaque, result: anyerror!*code_action_mod.ManagedCodeActionSet) void {
-    const request: *MarkersQuickFixRequest = @ptrCast(@alignCast(context));
-    request.completed = true;
-    if (result) |set| {
-        request.result = set;
-    } else |_| {
-        request.failed = true;
-    }
-    if (!request.in_call) request.owner.finishProblemsQuickFixRequest(request);
-}
-
-fn problemsQuickFixApplied(_: *anyopaque, result: anyerror!@import("../vs/editor/browser/services/bulkEditService.zig").IBulkEditResult) void {
-    _ = result catch {};
-}
-
-fn problemsQuickFixPickCleanup(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.markers_quickfix_pick_items.len > 0) self.allocator.free(@constCast(self.markers_quickfix_pick_items));
-    self.markers_quickfix_pick_items = &.{};
-}
-
-fn problemsQuickFixPickAccept(context: *anyopaque, picker: *quick_input_mod.QuickPick) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const selected = picker.selectedItem() orelse return;
-    try self.applyProblemsQuickFix(selected.id);
+    self.problems_quickfix.services = self.quickFixServices();
+    self.problems_quickfix.showQuickFixes(marker) catch {};
 }
 
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
@@ -7319,7 +7010,7 @@ fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.Status
     _ = try self.commands.platform.execute(command.id);
 }
 
-const global_keybinding_rules = desktop_keybindings.global_keybinding_rules;
+const global_keybinding_rules = workbench_desktop_main.global_keybinding_rules;
 
 fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));

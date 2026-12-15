@@ -38,8 +38,18 @@ pub const TextResourceConfigurationService = struct {
     }
 };
 
-pub fn registerSingleton(collection: *@import("../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
-    _ = try collection.setFactory(contract.text_resource_configuration_service_id, createService, disposeService);
+/// Accessor helper for callers that resolve the service from a feature
+/// factory. Returns the interface value carried by the singleton.
+pub fn getService(accessor: @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !contract.ITextResourceConfigurationService {
+    return (try accessor.get(contract.text_resource_configuration_service_id)).*;
+}
+
+pub fn registerSingleton(registry: *@import("../../../platform/instantiation/common/extensions.zig").SingletonRegistry) !void {
+    try @import("../../../platform/instantiation/common/extensions.zig").registerSingleton(registry, contract.text_resource_configuration_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
 }
 fn createService(allocator: std.mem.Allocator, accessor: instantiation.ServicesAccessor) !*contract.ITextResourceConfigurationService {
     const self = try allocator.create(TextResourceConfigurationService);

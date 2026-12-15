@@ -61,6 +61,12 @@ pub const VimRuntime = struct {
         }
     }
 
+    /// Callback invoked with this runtime as context when Helix is enabled.
+    pub fn disableOnHelixEnable(context: *anyopaque) void {
+        const self: *VimRuntime = @ptrCast(@alignCast(context));
+        if (self.isEnabled()) self.setEnabledPersistent(false) catch {};
+    }
+
     pub fn isEnabled(self: *const VimRuntime) bool {
         return self.host != null;
     }

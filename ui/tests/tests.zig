@@ -45,5 +45,6 @@ comptime {
     _ = @import("text.zig");
     _ = @import("text_layout.zig");
     _ = @import("worker_io.zig");
+    _ = @import("window_queue.zig");
 }
 // force

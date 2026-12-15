@@ -1,19 +1,22 @@
-// Terminal-only stdin pager. Git supplies the text, including all patch
-// metadata. The controlling terminal is exclusively for UI input.
+// Files-contribution ownership of Minecode's streamed pager session (product
+// behavior with no upstream VS Code equivalent). Generic piped stdin lives in
+// platform/environment/node/stdin.zig and patch interpretation in the built-in
+// Git extension; this owner binds the session to text model, editor and
+// window-queue services. The controlling terminal is exclusively for UI input.
 const std = @import("std");
 const ui = @import("ui");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const patch = @import("pagerDiff.zig");
-const ModelReference = @import("../vs/editor/common/services/resolverService.zig").ModelReference;
-const EditorInput = @import("../vs/workbench/common/editor/editorInput.zig").EditorInput;
-const TextResourceEditorInput = @import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
-const ITextModelService = @import("../vs/editor/common/services/resolverService.zig").ITextModelService;
-const IEditorService = @import("../vs/workbench/services/editor/common/editorService.zig").IEditorService;
-const EditorInvocation = @import("../vs/workbench/electron-browser/window.zig").EditorInvocation;
-const dispatch = @import("../vs/base/common/windowDispatch.zig");
-const strings = @import("../vs/base/common/strings.zig");
-const tokenizer = @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
+const patch = @import("../../../../../extensions/git/src/patch.zig");
+const ModelReference = @import("../../../../editor/common/services/resolverService.zig").ModelReference;
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
+const ITextModelService = @import("../../../../editor/common/services/resolverService.zig").ITextModelService;
+const IEditorService = @import("../../../services/editor/common/editorService.zig").IEditorService;
+const EditorInvocation = @import("../../../electron-browser/window.zig").EditorInvocation;
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const strings = @import("../../../../base/common/strings.zig");
+const tokenizer = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
 
 fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
     return stream.readStreaming(io, &.{buffer}) catch |err| switch (err) {
@@ -22,34 +25,7 @@ fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
     };
 }
 
-pub const Input = struct {
-    keyboard: Io.File,
-    buffer: []u8,
-    first: usize,
-
-    pub fn open(a: Allocator, io: Io) !?Input {
-        if (try Io.File.stdin().isTty(io)) return null;
-        const buffer = try a.alloc(u8, 64 * 1024);
-        var owned = true;
-        defer if (owned) a.free(buffer);
-        var count = try read(io, .stdin(), buffer);
-        if (count == 0) return null;
-        if (try Io.File.stdout().isTty(io)) {
-            if (ui.tty.openControllingKeyboard(io)) |keyboard| {
-                owned = false;
-                return .{ .keyboard = keyboard, .buffer = buffer, .first = count };
-            } else |_| {}
-        }
-        while (count > 0) : (count = try read(io, .stdin(), buffer))
-            try Io.File.stdout().writeStreamingAll(io, buffer[0..count]);
-        return null;
-    }
-
-    pub fn deinit(self: *Input, a: Allocator, io: Io) void {
-        self.keyboard.close(io);
-        a.free(self.buffer);
-    }
-};
+pub const Input = @import("../../../../platform/environment/node/stdin.zig").Input;
 
 const Text = struct {
     decoder: strings.AnsiDecoder = .{},
@@ -105,7 +81,7 @@ pub const Page = struct {
     refs: std.ArrayList(ModelReference) = .empty,
     target: ?[]const u8 = null,
     keep_stream: bool = false,
-    activation: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
+    activation: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     close_task: dispatch.Task = .{},
 
     pub fn open(a: Allocator, io: Io, source: *Input, models: ITextModelService, editors: IEditorService) !Page {
@@ -226,7 +202,7 @@ pub const Page = struct {
     fn openComparison(self: *Page, parsed: patch.Patch) !void {
         const files = parsed.files;
         self.keep_stream = parsed.commit_label != null;
-        const resources = try self.scratch.allocator().alloc(@import("../vs/workbench/common/editor.zig").IMultiDiffEditorResource, files.len);
+        const resources = try self.scratch.allocator().alloc(@import("../../../common/editor.zig").IMultiDiffEditorResource, files.len);
         try self.refs.ensureUnusedCapacity(self.allocator, files.len * 2);
         for (files, resources) |file, *resource| {
             resource.* = .{
@@ -236,7 +212,7 @@ pub const Page = struct {
         }
         const multi_source = "multi-diff-editor:git-pager";
         self.target = if (files.len == 1)
-            try @import("../vs/base/common/stdUri.zig").resourceKey(self.allocator, resources[0].modified.?)
+            try @import("../../../../base/common/stdUri.zig").resourceKey(self.allocator, resources[0].modified.?)
         else
             try self.allocator.dupe(u8, multi_source);
         self.activation = try self.editors.on_did_active_editor_change.listenDisposable(self, onActive);
@@ -254,7 +230,7 @@ pub const Page = struct {
 
     fn onActive(active: ?*EditorInput, self: *Page) !void {
         const editor = active orelse return;
-        const diff = @import("../vs/workbench/common/editor/diffEditorInput.zig").is(editor);
+        const diff = @import("../../../common/editor/diffEditorInput.zig").is(editor);
         const key = (if (diff) |pair| pair.modified else editor).resource orelse return;
         if (!std.mem.eql(u8, key, self.target.?)) return;
         self.invocation.resources[0].path = self.target.?;
@@ -300,7 +276,7 @@ test "app: pager joins split UTF-8, CRLF and escape sequences" {
 test "app: pager keeps surrounding text plain and tokenizes streamed patch lines" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    const syntax_theme = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig");
+    const syntax_theme = @import("../../../services/themes/browser/syntaxTheme.zig");
     // The Diff extension ships in the install tree. Use its pinned source
     // directly so this test also runs before the first install.
     const path = "vscode/extensions/diff/syntaxes/diff.tmLanguage.json";
@@ -315,7 +291,7 @@ test "app: pager keeps surrounding text plain and tokenizes streamed patch lines
     defer syntax_theme.deinit(&syntax);
     tokenizer.registerGrammar(io, "minecode-pager", "text.minecode-pager", grammar);
     tokenizer.ensureTokenizer(io, "minecode-pager");
-    const editor = try @import("../vs/editor/editor.all.zig").createFromText(a, io, "commit 123\n+plain\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old", "stdin", 80, 12);
+    const editor = try @import("../../../../editor/editor.all.zig").createFromText(a, io, "commit 123\n+plain\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old", "stdin", 80, 12);
     defer {
         editor.deinit();
         a.destroy(editor);

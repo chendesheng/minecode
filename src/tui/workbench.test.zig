@@ -9398,17 +9398,18 @@ test "Workbench: image files reload on change and open in a text editor" {
     const before = pane.editor.load_id;
 
     var frame_requested = false;
-    workbench.frame_scheduler = .{ .context = &frame_requested, .request = struct {
+    workbench.ui_window.setPresentationScheduler(.{ .context = &frame_requested, .request = struct {
         fn request(ctx: *anyopaque) void {
             const requested: *bool = @ptrCast(@alignCast(ctx));
             requested.* = true;
         }
-    }.request };
+    }.request });
+    defer workbench.ui_window.setPresentationScheduler(null);
     workbench.handleFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
     try std.testing.expect(pane.editor.load_id > before);
     try std.testing.expect(frame_requested);
 
-    try workbench.openActiveImageAsText();
+    try @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
     const text_tab = workbench.activeTab().?;
     try std.testing.expect(!text_tab.isImage());
     try std.testing.expectEqualStrings("logo.png", text_tab.input.getName());
@@ -15876,7 +15877,8 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     }
     try std.testing.expect(cached.cache_expiry.at == null);
     try std.testing.expectEqual(@as(usize, 0), cached.widgets.items.len);
-    try std.testing.expect((try wb.code_lens_cache.?.get(tab.editor.model)) == null);
+    const cache = try wb.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
+    try std.testing.expect((try cache.get(tab.editor.model)) == null);
     const after = try source.get_picks(source.context, a);
     defer a.free(after);
     for (after) |pick| try std.testing.expect(!std.mem.eql(u8, pick.command_id, "codelens.showLensesInCurrentLine"));

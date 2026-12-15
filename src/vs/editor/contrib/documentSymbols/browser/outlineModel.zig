@@ -456,8 +456,12 @@ pub fn getOutlineModelService(accessor: instantiation.ServicesAccessor) !*Outlin
 }
 
 /// Upstream registers OutlineModelService as a delayed singleton.
-pub fn registerSingleton(collection: *@import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
-    _ = try collection.setFactory(outline_model_service_id, createService, disposeService);
+pub fn registerSingleton(registry: *@import("../../../../platform/instantiation/common/extensions.zig").SingletonRegistry) !void {
+    try @import("../../../../platform/instantiation/common/extensions.zig").registerSingleton(registry, outline_model_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
 }
 
 fn createService(allocator: Allocator, _: instantiation.ServicesAccessor) !*OutlineModelService {

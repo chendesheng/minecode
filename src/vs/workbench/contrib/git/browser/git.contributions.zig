@@ -2,12 +2,16 @@
 // The per-window service collection resolves the delayed singleton on demand.
 const Allocator = @import("std").mem.Allocator;
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const ServiceCollection = @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
+const extensions = @import("../../../../platform/instantiation/common/extensions.zig");
 const common = @import("../common/gitService.zig");
 const GitService = @import("gitService.zig").GitService;
 
-pub fn registerSingleton(services: *ServiceCollection) !void {
-    _ = try services.setFactory(common.git_service_id, create, dispose);
+pub fn registerSingleton(registry: *extensions.SingletonRegistry) !void {
+    try extensions.registerSingleton(registry, common.git_service_id, .{
+        .create = create,
+        .dispose = dispose,
+        .supports_delayed_instantiation = true,
+    });
 }
 
 const Instance = struct {
