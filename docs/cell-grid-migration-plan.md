@@ -281,7 +281,7 @@ Start at `workbench/browser/parts/` for workbench parts. Follow the matching
   and `notificationsList`. Remove the unused Activity Bar alias. Preserve
   layout before geometry queries, including early returns and reused nodes.
   Verify notification ownership against the pinned center and toast classes.
-- [ ] Review each remaining control above even if stage 1 already converted
+- [x] Review each remaining control above even if stage 1 already converted
   its tests. Port the affected cases in `quickinput.test.ts`,
   `breadcrumbsWidget.test.ts`, `contentHover.test.ts`, `suggestWidget.test.ts`
   and `terminalTabsList.test.ts`.
