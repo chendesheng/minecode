@@ -73,8 +73,9 @@ pub fn shorten(arena: std.mem.Allocator, paths: []const ?[]const u8, default_sep
 
 test "labels.shorten accepts slash separators when the default is backslash" {
     const paths: []const ?[]const u8 = &.{ ".zig-cache/tmp/test/a/same.txt", ".zig-cache/tmp/test/b/same.txt" };
-    const shortened = try shorten(std.testing.allocator, paths, '\\');
-    defer std.testing.allocator.free(shortened);
-    try std.testing.expectEqualStrings("a/same.txt", shortened[0].?);
-    try std.testing.expectEqualStrings("b/same.txt", shortened[1].?);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const shortened = try shorten(arena.allocator(), paths, '\\');
+    try std.testing.expectEqualStrings("…/a/same.txt", shortened[0].?);
+    try std.testing.expectEqualStrings("…/b/same.txt", shortened[1].?);
 }
