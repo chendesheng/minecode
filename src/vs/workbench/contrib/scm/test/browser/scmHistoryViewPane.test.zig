@@ -209,28 +209,26 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
     }
     view.host.open_changes = TestHost.openChanges;
     const rect = testRect();
-    var grid = try ui.CellGrid.init(allocator, 40, 12);
-    defer grid.deinit();
     try view.body.mount(parent);
-    try view.render(&grid, rect, false);
-    try testing.expect(grid.cluster[grid.index(37, 0)] != scm_history.open_changes_glyph);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
+    try testing.expect(ui_window.grid().cluster[ui_window.grid().index(37, 0)] != scm_history.open_changes_glyph);
     _ = try view.handleMouse(&.{ .kind = .move, .x = 9, .y = 0 }, rect);
-    try view.render(&grid, rect, false);
-    try testing.expectEqual(@as(u32, scm_history.open_changes_glyph), grid.cluster[grid.index(37, 0)]);
-    var overlay = try ui.CellGrid.init(allocator, 120, 40);
-    defer overlay.deinit();
-    try view.renderHover(parent, ui.Rect.fromFloats(0, 0, 80, 20), .right, false, .{});
-    try ui_window.paintInto(&overlay);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(u32, scm_history.open_changes_glyph), ui_window.grid().cluster[ui_window.grid().index(37, 0)]);
+    try view.renderHover(parent, ui.Rect.fromFloats(0, 0, 80, 20), .right);
+    try ui_window.paintFrame();
     const hover = view.hover.element.?;
     const root = hover.firstChild().?;
     const text = root.firstChild().?;
     try testing.expectEqualStrings(view.hoverContent().?, text.textData());
-    try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(20, 0)]);
-    try view.renderHover(parent, ui.Rect.fromFloats(40, 0, 40, 20), .left, false, .{});
-    try ui_window.paintInto(&overlay);
+    try testing.expectEqual(@as(u32, '╭'), ui_window.grid().cluster[ui_window.grid().index(20, 0)]);
+    try view.renderHover(parent, ui.Rect.fromFloats(40, 0, 40, 20), .left);
+    try ui_window.paintFrame();
     try testing.expectEqual(root, hover.firstChild().?);
     try testing.expectEqual(text, root.firstChild().?);
-    try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(40, 0)]);
+    try testing.expectEqual(@as(u32, '╭'), ui_window.grid().cluster[ui_window.grid().index(40, 0)]);
     const rows_before = view.rows.items.len;
     try testing.expect(try view.handleMouse(&.{ .kind = .down, .button = .left, .x = 37, .y = 0 }, rect));
     try testing.expectEqual(@as(usize, 1), host.opened_history);
@@ -240,10 +238,9 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
 
     // A narrow row keeps the subject/author inline line and clips it with the
     // shared text ellipsis.
-    var narrow = try ui.CellGrid.init(allocator, 20, 12);
-    defer narrow.deinit();
-    try view.render(&narrow, ui.Rect.fromFloats(0, 0, 20, 12), false);
-    const narrow_row = try narrow.rowText(allocator, 0);
+    try view.render(ui.Rect.fromFloats(0, 0, 20, 12), false);
+    try ui_window.paintFrame();
+    const narrow_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(narrow_row);
     try testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
 }
@@ -264,21 +261,41 @@ test "SCM history view pane: the scrollbar thumb follows wheel scrolling" {
         allocator.destroy(view);
     }
     const rect = ui.Rect.fromFloats(0, 0, 40, 2);
-    var grid = try ui.CellGrid.init(allocator, 40, 2);
-    defer grid.deinit();
     const track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
     const thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
     try view.body.mount(parent);
-    try view.render(&grid, rect, false);
-    try testing.expectEqual(thumb, grid.bg[grid.index(39, 0)]);
-    try testing.expectEqual(track, grid.bg[grid.index(39, 1)]);
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(39, 1)]);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
+    try testing.expectEqual(thumb, ui_window.grid().bg[ui_window.grid().index(39, 0)]);
+    try testing.expectEqual(track, ui_window.grid().bg[ui_window.grid().index(39, 1)]);
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[ui_window.grid().index(39, 1)]);
+    try testing.expectEqual(@as(usize, 2), view.row_host.?.rowCount());
+    var row_one_node: ?*ui.Node = null;
+    var row_one_template: ?*anyopaque = null;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            row_one_node = row.node;
+            row_one_template = row.template;
+        }
+    }
+    try testing.expect(row_one_node != null);
 
     try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 39, .y = 0, .delta_y = 1 }, rect));
-    try view.render(&grid, rect, false);
-    try testing.expectEqual(track, grid.bg[grid.index(39, 0)]);
-    try testing.expectEqual(thumb, grid.bg[grid.index(39, 1)]);
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(39, 0)]);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
+    try testing.expectEqual(track, ui_window.grid().bg[ui_window.grid().index(39, 0)]);
+    try testing.expectEqual(thumb, ui_window.grid().bg[ui_window.grid().index(39, 1)]);
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[ui_window.grid().index(39, 0)]);
+    try testing.expectEqual(@as(usize, 2), view.row_host.?.rowCount());
+    var reused = false;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            try testing.expect(row_one_node.? == row.node);
+            try testing.expect(row_one_template.? == row.template);
+            reused = true;
+        }
+    }
+    try testing.expect(reused);
 }
 
 test "SCM history view pane: load more appends the next page" {
@@ -329,10 +346,9 @@ test "SCM history view pane: pagination keeps the scrolled viewport independent 
     try view.loadMore();
     view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
     const rect = ui.Rect.fromFloats(0, 0, 40, 2);
-    var grid = try ui.CellGrid.init(allocator, 40, 2);
-    defer grid.deinit();
     try view.body.mount(parent);
-    try view.render(&grid, rect, false);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
 
     // Wheel scrolling leaves the selection at the first commit. Reaching the
     // end appends a page without revealing that offscreen selection.
@@ -340,11 +356,12 @@ test "SCM history view pane: pagination keeps the scrolled viewport independent 
     try testing.expectEqual(@as(usize, 6), view.rows.items.len);
     try testing.expectEqual(@as(usize, 0), view.selection);
     try testing.expectEqual(@as(usize, 3), view.scroll);
-    try view.render(&grid, rect, false);
-    const top_row = try grid.rowText(allocator, 0);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
+    const top_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(top_row);
     try testing.expect(std.mem.indexOf(u8, top_row, "subject 3") != null);
-    try testing.expectEqual(ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 }), grid.bg[grid.index(39, 1)]);
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 }), ui_window.grid().bg[ui_window.grid().index(39, 1)]);
 
     // An explicit refresh still starts at the top, as upstream does.
     try view.refreshAction();
@@ -376,10 +393,9 @@ test "SCM history view pane: WorkerIo pagination publishes on completion and can
     view.host.window = &window;
     view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
     const rect = ui.Rect.fromFloats(0, 0, 40, 2);
-    var grid = try ui.CellGrid.init(allocator, 40, 2);
-    defer grid.deinit();
     try view.body.mount(parent);
-    try view.render(&grid, rect, false);
+    try view.render(rect, false);
+    try ui_window.paintFrame();
     try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 5, .y = 0, .delta_y = 1 }, rect));
     try testing.expectEqual(@as(usize, 1), view.scroll);
     try view.loadMore(); // a second scroll must not start another request
@@ -477,15 +493,14 @@ test "SCM history view pane: one click on Load More loads the next page" {
         allocator.destroy(view);
     }
 
-    var grid = try ui.CellGrid.init(allocator, 40, 12);
-    defer grid.deinit();
     const rect = testRect();
     try view.body.mount(parent);
-    try view.render(&grid, rect, true);
+    try view.render(rect, true);
+    try ui_window.paintFrame();
 
     // The graph cell and the subject are separated by one space, matching the
     // gap upstream's IconLabel places after the leading icon.
-    const first_row = try grid.rowText(allocator, 0);
+    const first_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(first_row);
     const subject_at = std.mem.indexOf(u8, first_row, "subject 0") orelse return error.TestUnexpectedResult;
     try testing.expect(subject_at > 0);
@@ -493,7 +508,8 @@ test "SCM history view pane: one click on Load More loads the next page" {
 
     // Shrink the viewport, then scroll past the selection to Load More.
     const small_rect = ui.Rect.fromFloats(0, 0, 40, 2);
-    try view.render(&grid, small_rect, true);
+    try view.render(small_rect, true);
+    try ui_window.paintFrame();
     try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 2, .y = 0, .delta_y = 1 }, small_rect));
     try testing.expectEqual(@as(usize, 1), view.scroll);
     // A single click activates Load More without revealing the selection.
@@ -526,14 +542,13 @@ test "SCM history view pane: merge graph uses orthogonal connectors" {
         allocator.destroy(view);
     }
 
-    var grid = try ui.CellGrid.init(allocator, 80, 12);
-    defer grid.deinit();
     try view.body.mount(parent);
-    try view.render(&grid, ui.Rect.fromFloats(0, 0, 80, 12), true);
+    try view.render(ui.Rect.fromFloats(0, 0, 80, 12), true);
+    try ui_window.paintFrame();
 
-    const first_row = try grid.rowText(allocator, 0);
+    const first_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(first_row);
-    const second_row = try grid.rowText(allocator, 1);
+    const second_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(second_row);
 
     for ([_][]const u8{ first_row, second_row }) |row| {
@@ -565,54 +580,59 @@ test "SCM history view pane: native centerline connectors share the commit cell 
         allocator.destroy(view);
     }
 
-    var grid = try ui.CellGrid.init(allocator, 80, 12);
-    defer grid.deinit();
     const rect = ui.Rect.fromFloats(3, 2, 70, 3);
     const lane0 = 5;
     const lane1 = 6;
     const Segment = ui.cell_border.Segment;
 
     try view.body.mount(parent);
-    try view.render(&grid, rect, true);
-    const dot = grid.cluster[grid.index(lane0, 2)];
+    try view.render(rect, true);
+    try ui_window.paintFrame();
+    const dot = ui_window.grid().cluster[ui_window.grid().index(lane0, 2)];
     try testing.expectEqual(@as(u32, '\u{25C9}'), dot); // ◉
-    try testing.expectEqual(@as(u32, '\u{256E}'), grid.cluster[grid.index(lane1, 2)]); // ╮
-    try testing.expectEqual(@as(u32, '\u{253C}'), grid.cluster[grid.index(lane1, 3)]); // ┼
-    try testing.expectEqual(@as(u32, '\u{2502}'), grid.cluster[grid.index(lane0, 4)]); // │
-    const lane_color = ui.cell.unpackColor(grid.fg[grid.index(lane0, 4)]);
+    try testing.expectEqual(@as(u32, '\u{256E}'), ui_window.grid().cluster[ui_window.grid().index(lane1, 2)]); // ╮
+    try testing.expectEqual(@as(u32, '\u{253C}'), ui_window.grid().cluster[ui_window.grid().index(lane1, 3)]); // ┼
+    try testing.expectEqual(@as(u32, '\u{2502}'), ui_window.grid().cluster[ui_window.grid().index(lane0, 4)]); // │
+    const lane_color = ui.cell.unpackColor(ui_window.grid().fg[ui_window.grid().index(lane0, 4)]);
 
     const caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,half,center\x1b\\").?;
-    try view.renderWithBorderCapabilities(&grid, rect, true, caps);
+    ui_window.border_capabilities = caps;
+    ui_window.setCellBorders(true);
+    try view.render(rect, true);
+    try ui_window.paintFrame();
     // The node stays at the same column as the native vertical stroke; a
     // box-drawing glyph is no longer sent for any of the connector cells.
-    try testing.expectEqual(dot, grid.cluster[grid.index(lane0, 2)]);
-    try testing.expect(grid.borderSetAt(lane0, 2).isEmpty());
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(lane0, 4)]);
-    const line = grid.borderSetAt(lane0, 4).*;
+    try testing.expectEqual(dot, ui_window.grid().cluster[ui_window.grid().index(lane0, 2)]);
+    try testing.expect(ui_window.grid().borderSetAt(lane0, 2).isEmpty());
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[ui_window.grid().index(lane0, 4)]);
+    const line = ui_window.grid().borderSetAt(lane0, 4).*;
     try testing.expect(line.strokeAt(Segment.v_top) != null);
     try testing.expect(line.strokeAt(Segment.v_bottom) != null);
     try testing.expect(line.strokeAt(Segment.left) == null);
     try testing.expect(line.strokeAt(Segment.right) == null);
     try testing.expect(line.strokeAt(Segment.v_top).?.color.eql(.{ .rgb = lane_color }));
 
-    const corner = grid.borderSetAt(lane1, 2).*;
+    const corner = ui_window.grid().borderSetAt(lane1, 2).*;
     try testing.expect(corner.strokeAt(Segment.h_left) != null);
     try testing.expect(corner.strokeAt(Segment.v_bottom) != null);
     try testing.expect(corner.strokeAt(Segment.v_top) == null);
-    const junction = grid.borderSetAt(lane1, 3).*;
+    const junction = ui_window.grid().borderSetAt(lane1, 3).*;
     try testing.expect(junction.strokeAt(Segment.v_top) != null);
     try testing.expect(junction.strokeAt(Segment.v_bottom) != null);
     try testing.expect(junction.strokeAt(Segment.h_left) != null);
     try testing.expect(junction.strokeAt(Segment.h_right) != null);
-    const first_row = try grid.rowText(allocator, 2);
+    const first_row = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "subject 0") != null);
 
     // Capability negotiation is independent of the retained DOM cache.
     const edge_only = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect\x1b\\").?;
-    try view.renderWithBorderCapabilities(&grid, rect, true, edge_only);
-    try testing.expectEqual(@as(u32, '\u{2502}'), grid.cluster[grid.index(lane0, 4)]);
-    try testing.expect(grid.borderSetAt(lane0, 4).isEmpty());
+    ui_window.border_capabilities = edge_only;
+    ui_window.setCellBorders(true);
+    try view.render(rect, true);
+    try ui_window.paintFrame();
+    try testing.expectEqual(@as(u32, '\u{2502}'), ui_window.grid().cluster[ui_window.grid().index(lane0, 4)]);
+    try testing.expect(ui_window.grid().borderSetAt(lane0, 4).isEmpty());
 }
 
 test "SCM history reference picker owns provider values through acceptance and disposal" {

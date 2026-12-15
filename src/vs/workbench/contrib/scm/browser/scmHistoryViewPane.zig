@@ -183,11 +183,10 @@ pub const SCMHistoryViewPane = struct {
     changes: std.StringHashMap([]const history.ISCMHistoryItemChange),
 
     body: ViewBody = .{},
-    scroll_view: ui.ScrollView = undefined,
-    signature: u64 = 0,
+    row_host: ?ui.RowHost = null,
+    render_signature: u64 = 0,
     native_connectors: bool = false,
     revision: u64 = 0,
-    theme_ptr: usize = 0,
 
     outdated: bool = false,
     last_error: ?anyerror = null,
@@ -239,6 +238,11 @@ pub const SCMHistoryViewPane = struct {
         for (self.filter_ids.items) |id| self.allocator.free(id);
         self.filter_ids.deinit(self.allocator);
         self.clearHover();
+        if (self.row_host) |*host| {
+            host.destroy();
+            host.deinit();
+            self.row_host = null;
+        }
         self.body.deinit();
         self.arena.deinit();
         self.changes_arena.deinit();
@@ -474,7 +478,6 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn setThemeColors(self: *SCMHistoryViewPane, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
-        self.theme_ptr = if (palette) |value| @intFromPtr(value) else 0;
         self.revision += 1;
     }
 
@@ -1266,7 +1269,7 @@ pub const SCMHistoryViewPane = struct {
             if (event.kind == .move) self.clearHover();
             return false;
         }
-        const row_index = if (event.target == null) event.y - y + self.scroll else dom_list.getItemIndexFromEventTarget(event) orelse {
+        const row_index = if (event.target == null) event.y - y + self.scroll else dom_list.getRowIndexFromEventTarget(event) orelse {
             if (event.kind == .move) self.clearHover();
             return false;
         };
@@ -1426,12 +1429,13 @@ pub const SCMHistoryViewPane = struct {
         parent: *ui.Node,
         column: ui.Rect,
         sidebar_position: @import("../../../services/layout/browser/layoutService.zig").Position,
-        cell_borders: bool,
-        caps: ui.cell_border.Capabilities,
     ) !void {
         const content = self.hoverContent() orelse return;
         const rect = self.hoverRect() orelse return;
         const y = rect.y.snap();
+        const window = parent.ownerDocument().defaultView();
+        const cell_borders = if (window) |value| value.cellBorders() else false;
+        const caps = if (window) |value| value.border_capabilities else ui.cell_border.Capabilities{};
         const gap = @intFromBool(cell_borders);
         const max_width = column.w.snap() -| gap -| 1;
         if (max_width < 12) return self.hover.deinit();
@@ -1470,11 +1474,7 @@ pub const SCMHistoryViewPane = struct {
     // Rendering
     // ------------------------------------------------------------------
 
-    pub fn render(self: *SCMHistoryViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool) !void {
-        try self.renderWithBorderCapabilities(grid, rect, focused, .{});
-    }
-
-    pub fn renderWithBorderCapabilities(self: *SCMHistoryViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, caps: ui.cell_border.Capabilities) !void {
+    pub fn render(self: *SCMHistoryViewPane, rect: ui.Rect, focused: bool) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -1485,10 +1485,17 @@ pub const SCMHistoryViewPane = struct {
         self.last_rect = rect;
         self.clampScroll();
 
-        const holder = try self.body.layout(x, y, width, height, null);
+        const colors = self.viewColors();
+        const holder = try self.body.layout(x, y, width, height, colors.background);
+        const doc = holder.ownerDocument();
+        const window = doc.defaultView();
+        const caps = if (window) |value|
+            (if (value.cellBorders()) value.border_capabilities else ui.cell_border.Capabilities{})
+        else
+            ui.cell_border.Capabilities{};
+        self.native_connectors = caps.has(.pen) and caps.has(.center);
 
         var hasher = std.hash.Wyhash.init(0);
-        self.native_connectors = caps.has(.pen) and caps.has(.center);
         hasher.update(std.mem.asBytes(&self.native_connectors));
         hasher.update(std.mem.asBytes(&self.revision));
         hasher.update(std.mem.asBytes(&self.scroll));
@@ -1503,79 +1510,84 @@ pub const SCMHistoryViewPane = struct {
             @intFromBool(self.outdated),
             @intFromBool(self.view_mode == .tree),
         });
-        hasher.update(std.mem.asBytes(&self.theme_ptr));
-        const signature = hasher.final();
-        if (self.signature != signature or holder.firstChild() == null) {
-            const colors = self.viewColors();
-            const doc = holder.ownerDocument();
-            holder.clearChildren();
-            _ = try doc.registerSheet(css.sheet);
-            const root = try doc.createElement(.div);
-            try root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(width) },
-                .height = .{ .cells = @floatFromInt(height) },
-                .overflow = .hidden,
-                .background = colors.background,
-                .color = colors.foreground,
-                .white_space = .pre,
-            });
-            _ = try holder.appendChild(root);
+        const theme_ptr: usize = if (self.theme) |value| @intFromPtr(value) else 0;
+        hasher.update(std.mem.asBytes(&theme_ptr));
+        self.render_signature = hasher.final();
 
-            if (self.rows.items.len == 0) {
-                const welcome = try doc.createElement(.div);
-                try welcome.setStyle(.{ .padding = .{ .left = 1, .right = 1 }, .color = colors.dim });
-                _ = try welcome.appendText("The selected source control provider does not have any source control history items.");
-                _ = try root.appendChild(welcome);
-            } else {
-                const total = self.rows.items.len;
-                const list_width = ui.ScrollView.contentWidth(width, height, total);
-                try self.scroll_view.init(doc, root, .{
-                    .width = width,
-                    .height = height,
-                    .content_height = total,
-                    .handle_mouse_wheel = false,
-                    .initial_scroll = @min(self.scroll, total),
-                    .scrollbar = true,
-                    .round_thumb = true,
-                    .track_color = ui.ScrollView.default_bar_colors.track,
-                    .thumb_color = ui.ScrollView.default_bar_colors.thumb,
-                    .background = colors.background,
-                });
-                const end = @min(total, self.scroll + height);
-                const renderer = historyDomRenderer(self);
-                var row_index = self.scroll;
-                while (row_index < end) : (row_index += 1) {
-                    const row_node = try doc.createElement(.div);
-                    try dom_list.setRowIndex(row_node, row_index);
-                    try row_node.setStyle(.{
-                        .position = .absolute,
-                        .left = .{ .cells = 0 },
-                        .top = .{ .cells = @floatFromInt(row_index) },
-                        .width = .{ .cells = @floatFromInt(list_width) },
-                        .height = .{ .cells = 1 },
-                        .overflow = .hidden,
-                    });
-                    const template = try renderer.render_template(renderer.context, row_node);
-                    defer doc.allocator.destroy(@as(*HistoryDomTemplate, @ptrCast(@alignCast(template))));
-                    try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
-                        .focused = focused,
-                    });
-                    _ = try self.scroll_view.contentNode().appendChild(row_node);
-                }
+        const total = self.rows.items.len;
+        const content_rows = @max(total, 1);
+        const total_f: f64 = @floatFromInt(content_rows);
+        if (self.row_host) |*host| {
+            if (host.doc != doc or host.parent != holder) {
+                host.destroy();
+                host.deinit();
+                self.row_host = null;
             }
-
-            self.signature = signature;
         }
-        if (grid) |target| target.clearLayoutBordersRect(rect);
-        try self.body.paint(grid);
+        if (self.row_host == null) {
+            _ = try doc.registerSheet(css.sheet);
+            self.row_host = try ui.RowHost.init(self.allocator, doc, holder, historyDomRenderer(self), .{
+                .left = 0,
+                .top = 0,
+                .width = width,
+                .height = height,
+                .content_height = total_f,
+                .initial_scroll = @min(self.scroll, content_rows),
+                .scrollbar = true,
+                .background = colors.background,
+                .track_color = ui.ScrollView.default_bar_colors.track,
+                .thumb_color = ui.ScrollView.default_bar_colors.thumb,
+                .handle_mouse_wheel = false,
+            });
+        }
+        var host = &self.row_host.?;
+        host.options.left = 0;
+        host.options.top = 0;
+        host.options.width = width;
+        host.options.height = height;
+        host.options.background = colors.background;
+        host.options.initial_scroll = @min(self.scroll, content_rows);
+
+        var placements: std.ArrayList(ui.RowPlacement) = .empty;
+        defer placements.deinit(self.allocator);
+        if (total == 0) {
+            try placements.append(self.allocator, .{
+                .index = 0,
+                .element = @ptrCast(self),
+                .top = 0,
+                .height = 1,
+            });
+        } else {
+            const end = @min(total, self.scroll + height);
+            var row_index = self.scroll;
+            while (row_index < end) : (row_index += 1) {
+                try placements.append(self.allocator, .{
+                    .index = row_index,
+                    .element = @ptrCast(&self.rows.items[row_index]),
+                    .top = @floatFromInt(row_index),
+                    .height = 1,
+                });
+            }
+        }
+        try host.render(total_f, self.scroll, placements.items, .{
+            .selected = if (self.selection_active) self.selection else null,
+            .focused = focused,
+            .hovered = self.hovered_row,
+            .list_hovered = self.hovered_row != null,
+        });
+        if (!host.scroll_view.round_thumb) {
+            host.scroll_view.round_thumb = true;
+            host.scroll_view.setContentSize(host.scroll_view.viewport_width, host.scroll_view.content_height);
+        }
+        if (total > 0) {
+            for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index);
+        }
     }
 
     const HistoryDomTemplate = struct {
         row: *ui.Node,
         line: *ui.Node,
+        rendered_signature: ?u64 = null,
     };
 
     fn historyDomRenderer(view: *SCMHistoryViewPane) list_mod.DomRenderer {
@@ -1584,7 +1596,13 @@ pub const SCMHistoryViewPane = struct {
             .template_id = 0,
             .render_template = renderHistoryTemplate,
             .render_element = renderHistoryElement,
+            .dispose_template = disposeHistoryTemplate,
         };
+    }
+
+    fn disposeHistoryTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *HistoryDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.row.ownerDocument().allocator.destroy(template);
     }
 
     fn renderHistoryTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
@@ -1618,6 +1636,32 @@ pub const SCMHistoryViewPane = struct {
     ) anyerror!void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
         const template: *HistoryDomTemplate = @ptrCast(@alignCast(template_ptr));
+        if (template.rendered_signature) |version| if (version == self.render_signature) return;
+        template.rendered_signature = self.render_signature;
+        if (self.rows.items.len == 0) {
+            const colors = self.viewColors();
+            template.line.clearChildren();
+            try template.line.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+                .display = .flex,
+                .flex_direction = .row,
+                .align_items = .center,
+                .overflow = .hidden,
+                .background = colors.background,
+                .color = colors.foreground,
+                .white_space = .pre,
+            });
+            const doc = template.row.ownerDocument();
+            const label = try doc.createElement(.span);
+            try label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
+            _ = try label.appendText(if (self.page_job != null) "Loading history…" else "The selected source control provider does not have any source control history items.");
+            _ = try template.line.appendChild(label);
+            return;
+        }
         if (index >= self.rows.items.len) return;
         const colors = self.viewColors();
         const selected = self.selection_active and index == self.selection;
@@ -1639,6 +1683,8 @@ pub const SCMHistoryViewPane = struct {
             .align_items = .center,
             .overflow = .hidden,
             .background = background,
+            .color = colors.foreground,
+            .white_space = .pre,
         });
         const width_f = template.row.style().width.?.cells;
         const width: usize = @intFromFloat(@max(0, width_f));

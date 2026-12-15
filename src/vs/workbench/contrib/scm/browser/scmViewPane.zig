@@ -287,9 +287,16 @@ pub const SCMViewPane = struct {
     input_editor: ?*ui.Node = null,
     input_holder: ?*ui.Node = null,
     action_button: ?*ui.Node = null,
+    action_button_primary: ?*ui.Node = null,
+    action_button_primary_text: ?*ui.Node = null,
+    action_button_dropdown: ?*ui.Node = null,
+    action_button_divider: ?*ui.Node = null,
+    action_button_dropdown_icon: ?*ui.Node = null,
+    /// Retained DOM row host for the virtualized list. The host owns the
+    /// ScrollView and recycles row templates while the visible window moves.
+    row_host: ?ui.RowHost = null,
     list_body: ViewBody = .{},
     header_body: ViewBody = .{},
-    list_scroll_view: ui.ScrollView = undefined,
     input_focused: bool = false,
     input_rows: usize = 0,
     branch_action: ?BranchAction = null,
@@ -325,6 +332,11 @@ pub const SCMViewPane = struct {
         self.list_focus.deinit();
         self.rows.deinit();
         self.input_box.deinit();
+        if (self.row_host) |*host| {
+            host.destroy();
+            host.deinit();
+            self.row_host = null;
+        }
         if (self.formatted_placeholder) |text| self.allocator.free(text);
         if (self.input_area) |area| {
             area.remove();
@@ -1382,7 +1394,7 @@ pub const SCMViewPane = struct {
         const row = if (event.target == null or self.scroll + offset < self.input_rows)
             self.scroll + offset
         else
-            dom_list.getItemIndexFromEventTarget(event) orelse self.contentRowCount();
+            dom_list.getRowIndexFromEventTarget(event) orelse self.contentRowCount();
         if (col < list_width and row < self.input_rows and event.kind != .wheel) {
             var local = event.*;
             local.x = col;
@@ -1761,11 +1773,9 @@ pub const SCMViewPane = struct {
     /// workbench renders the content without the view's own section header.
     pub const RenderOptions = struct {
         show_header: bool = true,
-        cell_borders: bool = false,
-        border_capabilities: ui.cell_border.Capabilities = .{},
     };
 
-    pub fn render(self: *SCMViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *SCMViewPane, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -1775,13 +1785,13 @@ pub const SCMViewPane = struct {
         self.ensureInputConfigured();
         self.syncInput();
         const palette = self.colors();
-        if (grid) |target| target.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), .{
-            .fg = ui.cell.packColor(palette.foreground),
-            .bg = ui.cell.packColor(palette.background),
-        });
 
         self.header_rows = if (options.show_header) 2 else 0;
-        if (options.show_header) try self.renderHeaderDom(grid, x, y, width, height, focused, palette);
+        if (options.show_header) {
+            try self.renderHeaderDom(x, y, width, height, focused, palette);
+        } else if (self.header_body.element) |element| {
+            try element.setStyle(.{ .display = .none });
+        }
 
         self.input_rows = self.inputRowCount();
         const list_top = y + self.header_rows;
@@ -1796,12 +1806,11 @@ pub const SCMViewPane = struct {
 
         const visible_input_rows = @min(list_height, self.input_rows -| self.scroll);
         if (visible_input_rows > 0) {
-            try self.renderInput(grid, list_width, self.scroll, visible_input_rows, palette, focused, options);
+            try self.renderInput(x, list_top, list_width, self.scroll, visible_input_rows, palette, focused);
         } else if (self.input_area) |area| {
             try area.setStyle(.{ .display = .none });
         }
         try self.renderDomRows(
-            grid,
             x,
             list_top,
             width,
@@ -1828,13 +1837,10 @@ pub const SCMViewPane = struct {
         return .{ .depth = depth, .first = parent + 1, .end = end };
     }
 
-    /// Publishes the virtualized SCM row window as DOM rows inside a
-    /// `ScrollView`. The input/action rows keep their own surface; the list
-    /// body starts below the visible input rows, while the scrollbar is
-    /// painted over the full list rectangle.
+    /// The section header keeps its two DOM rows across layouts. The divider
+    /// text is updated in place when the width changes.
     fn renderHeaderDom(
         self: *SCMViewPane,
-        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -1844,24 +1850,46 @@ pub const SCMViewPane = struct {
     ) !void {
         const rows = @min(height, 2);
         if (rows == 0) return;
-        const root = try self.header_body.update(x, y, width, rows, palette.background);
+        const root = try self.header_body.layout(x, y, width, rows, palette.background);
         const doc = root.ownerDocument();
-        const title = try doc.createElement(.span);
-        try title.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = 0 },
-            .height = .{ .cells = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
-        });
-        const title_text = try doc.createText("SOURCE CONTROL");
+        var title = root.firstChild();
+        if (title == null) {
+            const span = try doc.createElement(.span);
+            try span.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 1 },
+                .top = .{ .cells = 0 },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+            });
+            const text = try doc.createText("SOURCE CONTROL");
+            _ = try span.appendChild(text);
+            _ = try root.appendChild(span);
+            title = span;
+        }
+        const title_text = title.?.firstChild() orelse return error.MissingHeaderTitle;
         try title_text.setStyle(.{ .color = palette.foreground, .bold = focused });
-        _ = try title.appendChild(title_text);
-        _ = try root.appendChild(title);
+
+        const divider = title.?.nextSibling();
         if (rows > 1 and width > 0) {
-            const divider = try doc.createElement(.span);
-            try divider.setStyle(.{
+            const divider_node = divider orelse blk: {
+                const span = try doc.createElement(.span);
+                try span.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                });
+                const text = try doc.createText("");
+                try text.setStyle(.{ .color = palette.dim });
+                _ = try span.appendChild(text);
+                _ = try root.appendChild(span);
+                break :blk span;
+            };
+            try divider_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 1 },
@@ -1869,16 +1897,16 @@ pub const SCMViewPane = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
             });
+            const divider_text = divider_node.firstChild() orelse return error.MissingHeaderDivider;
             var buffer: std.ArrayList(u8) = .empty;
             defer buffer.deinit(self.allocator);
             var index: usize = 0;
             while (index < width) : (index += 1) try buffer.appendSlice(self.allocator, "─");
-            const divider_text = try doc.createText(buffer.items);
+            try divider_text.setTextContent(buffer.items);
             try divider_text.setStyle(.{ .color = palette.dim });
-            _ = try divider.appendChild(divider_text);
-            _ = try root.appendChild(divider);
+        } else if (divider) |node| {
+            try node.setStyle(.{ .display = .none });
         }
-        try self.header_body.paint(grid);
     }
 
     pub fn mountInput(self: *SCMViewPane, parent: *ui.Node) !void {
@@ -1903,29 +1931,36 @@ pub const SCMViewPane = struct {
         self.input_holder = holder;
     }
 
-    /// The input and Git action button use the same horizontal inset.
+    /// The input and Git action button use the same horizontal inset. The
+    /// input area is retained across layouts; its position is relative to the
+    /// mounted parent so a pane at a nonzero viewport origin still lines up.
     fn renderInput(
         self: *SCMViewPane,
-        grid: ?*ui.CellGrid,
+        x: usize,
+        list_top: usize,
         width: usize,
         first_row: usize,
         rows: usize,
         palette: Colors,
         focused: bool,
-        options: RenderOptions,
     ) !void {
         const control_width = width -| (css.gutter + css.right_inset);
         if (control_width == 0) return;
         const root = self.input_area orelse return;
         const doc = root.ownerDocument();
+        const window = doc.defaultView();
+        if (window) |value| try value.ensureLayout();
+        const origin = if (root.parent) |parent| parent.boundingRect() else ui.Rect{};
         try root.setStyle(.{
             .position = .absolute,
-            .top = .{ .cells = @floatFromInt(self.header_rows) },
+            .left = .{ .cells = @floatFromInt(x -| origin.x.snap()) },
+            .top = .{ .cells = @floatFromInt(list_top -| origin.y.snap()) },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(rows) },
             .overflow = .hidden,
             .background = palette.background,
         });
+        const cell_borders = if (window) |value| value.cellBorders() else false;
 
         if (first_row == 0 and self.inputVisible()) {
             const editor = self.input_editor.?;
@@ -1935,7 +1970,7 @@ pub const SCMViewPane = struct {
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(control_width) },
                 .background = palette.input_background,
-                .border = if (options.cell_borders) ui.EdgeDecl.all(1) else null,
+                .border = if (cell_borders) ui.EdgeDecl.all(1) else null,
                 .border_color = if (self.input_focused) palette.focus_border else palette.input_border,
             });
             self.input_box.color = palette.input_foreground;
@@ -1957,10 +1992,6 @@ pub const SCMViewPane = struct {
             } else try self.input_box.render(control_width -| 2);
         } else try self.input_editor.?.setStyle(.{ .display = .none });
 
-        if (self.action_button) |button| {
-            button.remove();
-            self.action_button = null;
-        }
         const button_row = self.actionButtonRow();
         if (self.showActionButton() and button_row >= first_row and button_row - first_row < rows) {
             const branch_action = self.activeBranchAction();
@@ -1979,50 +2010,92 @@ pub const SCMViewPane = struct {
                     self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑")),
                 }) catch "Sync Changes",
             } else std.fmt.bufPrint(&label_buffer, "{s} {s}", .{ self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓")), commit_title }) catch commit_title;
-            const split = try doc.createElement(.div);
-            try split.addClass(css.Class.button_container);
-            try split.setStyle(.{
+            const nodes = try self.ensureActionButton(root);
+            try nodes.split.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = css.gutter },
                 .top = .{ .cells = @floatFromInt(button_row - first_row) },
                 .width = .{ .cells = @floatFromInt(control_width) },
                 .background = background,
                 .color = if (enabled) palette.button_foreground else palette.disabled_foreground,
-                .border = if (options.cell_borders) ui.EdgeDecl.all(1) else null,
+                .border = if (cell_borders) ui.EdgeDecl.all(1) else null,
                 .border_color = background,
             });
-            _ = try root.appendChild(split);
-            self.action_button = split;
-            const primary = try doc.createElement(.span);
-            try primary.addClass(css.Class.primary_button);
-            try primary.setStyle(.{
+            try nodes.primary_text.setTextContent(label);
+            try nodes.primary.setStyle(.{
                 .pointer = if (enabled) .pointer else .default,
                 .background = if (enabled and self.hovered_input_action == .commit) palette.button_hover else null,
             });
-            _ = try primary.appendText(label);
-            _ = try split.appendChild(primary);
 
             if (self.showCommitDropdown(control_width)) {
-                const dropdown = try doc.createElement(.span);
-                try dropdown.addClass(css.Class.dropdown_button);
-                try dropdown.setStyle(.{
+                try nodes.dropdown.setStyle(.{
                     .pointer = .pointer,
                     .background = if (self.hovered_input_action == .dropdown) palette.button_hover else null,
                 });
-                const divider = try doc.createElement(.span);
-                try divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
-                _ = try divider.appendText("│");
-                _ = try dropdown.appendChild(divider);
-                _ = try dropdown.appendText(self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄")));
-                _ = try split.appendChild(dropdown);
-            }
+                try nodes.divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
+                try nodes.dropdown_icon.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄")));
+            } else try nodes.dropdown.setStyle(.{ .display = .none });
+        } else if (self.action_button) |button| {
+            try button.setStyle(.{ .display = .none });
         }
-        if (doc.defaultView()) |window| if (grid) |target| try window.paintElementInto(root, target) else try window.ensureLayout();
+        if (window) |value| try value.ensureLayout();
+    }
+
+    const ActionButtonNodes = struct {
+        split: *ui.Node,
+        primary: *ui.Node,
+        primary_text: *ui.Node,
+        dropdown: *ui.Node,
+        divider: *ui.Node,
+        dropdown_icon: *ui.Node,
+    };
+
+    fn ensureActionButton(self: *SCMViewPane, root: *ui.Node) !ActionButtonNodes {
+        if (self.action_button) |split| {
+            return .{
+                .split = split,
+                .primary = self.action_button_primary.?,
+                .primary_text = self.action_button_primary_text.?,
+                .dropdown = self.action_button_dropdown.?,
+                .divider = self.action_button_divider.?,
+                .dropdown_icon = self.action_button_dropdown_icon.?,
+            };
+        }
+        const doc = root.ownerDocument();
+        const split = try doc.createElement(.div);
+        try split.addClass(css.Class.button_container);
+        const primary = try doc.createElement(.span);
+        try primary.addClass(css.Class.primary_button);
+        const primary_text = try doc.createText("");
+        _ = try primary.appendChild(primary_text);
+        const dropdown = try doc.createElement(.span);
+        try dropdown.addClass(css.Class.dropdown_button);
+        const divider = try doc.createElement(.span);
+        _ = try divider.appendText("│");
+        const dropdown_icon = try doc.createText("");
+        _ = try dropdown.appendChild(divider);
+        _ = try dropdown.appendChild(dropdown_icon);
+        _ = try split.appendChild(primary);
+        _ = try split.appendChild(dropdown);
+        _ = try root.appendChild(split);
+        self.action_button = split;
+        self.action_button_primary = primary;
+        self.action_button_primary_text = primary_text;
+        self.action_button_dropdown = dropdown;
+        self.action_button_divider = divider;
+        self.action_button_dropdown_icon = dropdown_icon;
+        return .{
+            .split = split,
+            .primary = primary,
+            .primary_text = primary_text,
+            .dropdown = dropdown,
+            .divider = divider,
+            .dropdown_icon = dropdown_icon,
+        };
     }
 
     fn renderDomRows(
         self: *SCMViewPane,
-        grid: ?*ui.CellGrid,
         x: usize,
         list_top: usize,
         width: usize,
@@ -2031,50 +2104,71 @@ pub const SCMViewPane = struct {
         focused: bool,
         total_rows: usize,
     ) !void {
-        if (list_height > 0 and width > 0) {
-            const root = try self.list_body.update(x, list_top, width, list_height, null);
-            const doc = root.ownerDocument();
-            try self.list_scroll_view.init(doc, root, .{
+        if (list_height == 0 or width == 0) {
+            if (self.list_body.element) |element| try element.setStyle(.{ .display = .none });
+            return;
+        }
+        const palette = self.colors();
+        const root = try self.list_body.layout(x, list_top, width, list_height, palette.background);
+        const doc = root.ownerDocument();
+        if (self.row_host) |*host| {
+            if (host.doc != doc or host.parent != root) {
+                host.destroy();
+                host.deinit();
+                self.row_host = null;
+            }
+        }
+        if (self.row_host == null) {
+            self.row_host = try ui.RowHost.init(self.allocator, doc, root, scmDomRenderer(self), .{
+                .left = 0,
+                .top = 0,
                 .width = width,
                 .height = list_height,
-                .content_height = total_rows,
-                .handle_mouse_wheel = false,
+                .content_height = @floatFromInt(total_rows),
                 .initial_scroll = @min(self.scroll, total_rows),
                 .scrollbar = true,
-                .round_thumb = true,
+                .background = palette.background,
                 .track_color = ui.ScrollView.default_bar_colors.track,
                 .thumb_color = ui.ScrollView.default_bar_colors.thumb,
-                .background = null,
+                .handle_mouse_wheel = false,
             });
-            const content_width = self.list_scroll_view.viewportWidth();
-            const renderer = scmDomRenderer(self);
-            var screen_row = visible_input_rows;
-            while (screen_row < list_height) : (screen_row += 1) {
-                const content_row = self.scroll + screen_row;
-                const row_index = self.resourceRowAt(content_row) orelse break;
-                const row_node = try doc.createElement(.div);
-                try dom_list.setRowIndex(row_node, content_row);
-                try row_node.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(content_row) },
-                    .width = .{ .cells = @floatFromInt(content_width) },
-                    .height = .{ .cells = 1 },
-                    .overflow = .hidden,
-                });
-                const template = try renderer.render_template(renderer.context, row_node);
-                defer doc.allocator.destroy(@as(*ScmDomTemplate, @ptrCast(@alignCast(template))));
-                try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
-                    .selected = self.selection != null and self.selection.? == row_index,
-                    .focused = focused and self.list_focused,
-                    .hovered = self.hovered_row != null and self.hovered_row.? == row_index,
-                    .list_hovered = self.list_hovered,
-                    .render_indent_guides = self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and self.list_hovered),
-                });
-                _ = try self.list_scroll_view.contentNode().appendChild(row_node);
-            }
-            try self.list_body.paint(grid);
         }
+        var host = &self.row_host.?;
+        host.options.left = 0;
+        host.options.top = 0;
+        host.options.width = width;
+        host.options.height = list_height;
+        host.options.background = palette.background;
+        host.options.initial_scroll = @min(self.scroll, total_rows);
+
+        var placements: std.ArrayList(ui.RowPlacement) = .empty;
+        defer placements.deinit(self.allocator);
+        var screen_row = visible_input_rows;
+        while (screen_row < list_height) : (screen_row += 1) {
+            const content_row = self.scroll + screen_row;
+            const row_index = self.resourceRowAt(content_row) orelse break;
+            try placements.append(self.allocator, .{
+                .index = row_index,
+                .element = @ptrCast(&self.rows.items[row_index]),
+                .top = @floatFromInt(content_row),
+                .height = 1,
+            });
+        }
+        try host.render(@floatFromInt(total_rows), self.scroll, placements.items, .{
+            .selected = self.selection,
+            .focused = focused and self.list_focused,
+            .hovered = self.hovered_row,
+            .list_hovered = self.list_hovered,
+            .render_indent_guides = self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and self.list_hovered),
+        });
+        // RowHost's shared view does not expose ScrollView.round_thumb; SCM's
+        // scrollbar keeps the rounded thumb geometry it had before the DOM
+        // host migration.
+        if (!host.scroll_view.round_thumb) {
+            host.scroll_view.round_thumb = true;
+            host.scroll_view.setContentSize(host.scroll_view.viewport_width, host.scroll_view.content_height);
+        }
+        for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index + self.input_rows);
     }
 
     fn appendTextAt(
@@ -2217,7 +2311,13 @@ pub const SCMViewPane = struct {
             .template_id = 0,
             .render_template = renderScmTemplate,
             .render_element = renderScmElement,
+            .dispose_template = disposeScmTemplate,
         };
+    }
+
+    fn disposeScmTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *ScmDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.row.ownerDocument().allocator.destroy(template);
     }
 
     fn renderScmTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
@@ -2842,8 +2942,8 @@ const Fixture = struct {
     }
 };
 
-fn rowText(allocator: Allocator, grid: *ui.CellGrid, row: usize) ![]u8 {
-    return grid.rowText(allocator, row);
+fn rowText(allocator: Allocator, window: *ui.Window, row: usize) ![]u8 {
+    return window.grid().rowText(allocator, row);
 }
 
 fn resourceLabels(allocator: Allocator, view: *SCMViewPane) ![]const []const u8 {
@@ -2878,27 +2978,28 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     const view = &fixture.view;
     view.host.resource_action = TestHost.runAction;
     const rect = ui.Rect.fromFloats(0, 0, 30, 5);
-    var grid = try ui.CellGrid.init(allocator, 30, 5);
-    defer grid.deinit();
-    try view.render(&grid, rect, false, .{ .show_header = false });
-    try testing.expect(grid.cluster[grid.index(1, 1)] != '│');
+    try view.render(rect, false, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expect(fixture.window.grid().cluster[fixture.window.grid().index(1, 1)] != '│');
     try testing.expect(view.inlineActions(1, 30).count == 0);
 
     try testing.expect(try moveAt(view, rect, 10, 1));
-    try view.render(&grid, rect, false, .{ .show_header = false });
-    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 1)]);
-    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 2)]);
+    try view.render(rect, false, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, '│'), fixture.window.grid().cluster[fixture.window.grid().index(1, 1)]);
+    try testing.expectEqual(@as(u32, '│'), fixture.window.grid().cluster[fixture.window.grid().index(1, 2)]);
     const actions = view.inlineActions(1, 30);
     try testing.expectEqual(@as(usize, 3), actions.count);
-    try testing.expectEqual(@as(u32, '+'), grid.cluster[grid.index(actions.start + 2 * css.inline_action_width + 1, 1)]);
-    try testing.expectEqual(@as(u32, 'M'), grid.cluster[grid.index(27, 1)]);
+    try testing.expectEqual(@as(u32, '+'), fixture.window.grid().cluster[fixture.window.grid().index(actions.start + 2 * css.inline_action_width + 1, 1)]);
+    try testing.expectEqual(@as(u32, 'M'), fixture.window.grid().cluster[fixture.window.grid().index(27, 1)]);
     try testing.expect(try clickAt(view, rect, actions.start + 2 * css.inline_action_width, 1));
     try testing.expectEqual(ResourceAction.stage, fixture.host.last_action.?);
     try testing.expectEqual(@as(usize, 0), fixture.host.opened);
 
     view.config.indent_guides = .none;
-    try view.render(&grid, rect, false, .{ .show_header = false });
-    try testing.expect(grid.cluster[grid.index(1, 1)] != '│');
+    try view.render(rect, false, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expect(fixture.window.grid().cluster[fixture.window.grid().index(1, 1)] != '│');
 }
 
 test "scmView: welcome text without providers" {
@@ -2925,12 +3026,77 @@ test "scmView: welcome text without providers" {
     try testing.expectEqual(@as(usize, 1), view.rows.items.len);
     try testing.expectEqual(RowKind.welcome, view.rows.items[0].kind);
 
-    var grid = try ui.CellGrid.init(allocator, 30, 6);
-    defer grid.deinit();
-    try view.render(&grid, ui.Rect.fromFloats(0, 0, 30, 6), true, .{ .show_header = false });
-    const text = try rowText(allocator, &grid, 0);
+    try view.render(ui.Rect.fromFloats(0, 0, 30, 6), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const text = try rowText(allocator, &ui_window, 0);
     defer allocator.free(text);
     try testing.expect(std.mem.indexOf(u8, text, "No source control providers") != null);
+}
+
+test "scmView: DOM row host reuses templates across scroll at a nonzero origin" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "b.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "c.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "d.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{});
+    defer fixture.deinit();
+    const view = &fixture.view;
+    const window = &fixture.window;
+    const rect = ui.Rect.fromFloats(3, 2, 30, 3);
+    try view.render(rect, true, .{ .show_header = false });
+    try window.paintFrame();
+    try testing.expectEqual(@as(usize, 3), view.row_host.?.rowCount());
+    const group_row = try window.grid().rowText(allocator, 2);
+    defer allocator.free(group_row);
+    try testing.expect(std.mem.indexOf(u8, group_row, "Changes") != null);
+
+    var row_one_node: ?*ui.Node = null;
+    var row_one_template: ?*anyopaque = null;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            row_one_node = row.node;
+            row_one_template = row.template;
+        }
+    }
+    try testing.expect(row_one_node != null);
+    try testing.expectEqualStrings("1", row_one_node.?.getAttribute("data-index") orelse return error.TestExpectedRowIndex);
+
+    // The mounted rows sit at the assigned viewport origin, not at (0, 0).
+    var hover = ui.MouseEvent{ .kind = .move, .x = rect.x.snap() + 4, .y = rect.y.snap() + 1, .button = .none };
+    _ = try window.dispatchMouseAt(&hover);
+    try testing.expect(hover.target != null);
+    try testing.expect(try view.handleMouse(&hover, rect));
+    try testing.expectEqual(@as(?usize, 1), view.hovered_row);
+
+    var press = ui.MouseEvent{ .kind = .down, .x = hover.x, .y = hover.y, .button = .left };
+    _ = try window.dispatchMouseAt(&press);
+    try testing.expect(try view.handleMouse(&press, rect));
+    try testing.expectEqual(@as(?usize, 1), view.selection);
+    try testing.expectEqual(@as(usize, 1), fixture.host.opened);
+
+    var wheel = ui.MouseEvent{ .kind = .wheel, .x = rect.x.snap() + 2, .y = rect.y.snap() + 1, .delta_y = 1, .button = .none };
+    try testing.expect(try view.handleMouse(&wheel, rect));
+    try testing.expectEqual(@as(usize, 1), view.scroll);
+    try view.render(rect, true, .{ .show_header = false });
+    try window.paintFrame();
+    try testing.expectEqual(@as(usize, 3), view.row_host.?.rowCount());
+    var reused = false;
+    var dropped = true;
+    for (view.row_host.?.rows.items) |row| {
+        if (row.index == 1) {
+            try testing.expect(row_one_node.? == row.node);
+            try testing.expect(row_one_template.? == row.template);
+            reused = true;
+        }
+        if (row.index == 0) dropped = false;
+    }
+    try testing.expect(reused);
+    try testing.expect(dropped);
 }
 
 test "scmView: list rows, labels, badges and file decorations" {
@@ -2972,32 +3138,31 @@ test "scmView: list rows, labels, badges and file decorations" {
     try testing.expect(view.selection == null);
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 10);
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
 
-    const group_row = try rowText(allocator, &grid, 0);
+    const group_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(group_row);
     try testing.expect(std.mem.indexOf(u8, group_row, "▾ Staged Changes") != null);
     // Count badge: one digit, two cells of padding, two cells of right margin.
     const badge_start = 40 - 2 - 3;
-    try testing.expectEqual(@as(u32, '1'), grid.cluster[badge_start + 1]);
+    try testing.expectEqual(@as(u32, '1'), fixture.window.grid().cluster[fixture.window.grid().index(badge_start + 1, 0)]);
 
-    const resource_row = try rowText(allocator, &grid, 1);
+    const resource_row = try rowText(allocator, &fixture.window, 1);
     defer allocator.free(resource_row);
     try testing.expect(std.mem.indexOf(u8, resource_row, "a.zig") != null);
     try testing.expect(std.mem.indexOf(u8, resource_row, "src") != null);
-    try testing.expectEqual(@as(u32, 'M'), grid.cluster[40 + (40 - 3)]);
+    try testing.expectEqual(@as(u32, 'M'), fixture.window.grid().cluster[fixture.window.grid().index(40 - 3, 1)]);
 
     // Deleted resources are struck through; untracked files use the upstream
     // `U` letter instead of porcelain's `?`.
-    try testing.expect((grid.attrs[5 * 40 + 5] & ui.cell.Attr.strikethrough) != 0);
-    try testing.expectEqual(@as(u32, 'U'), grid.cluster[3 * 40 + (40 - 3)]);
+    try testing.expect((fixture.window.grid().attrs[fixture.window.grid().index(5, 5)] & ui.cell.Attr.strikethrough) != 0);
+    try testing.expectEqual(@as(u32, 'U'), fixture.window.grid().cluster[fixture.window.grid().index(40 - 3, 3)]);
     // The decoration colors differ per Git status (modified, untracked,
     // deleted) instead of all falling back to the modified color.
-    const modified_badge = grid.fg[1 * 40 + (40 - 3)];
-    const untracked_badge = grid.fg[3 * 40 + (40 - 3)];
-    const deleted_badge = grid.fg[5 * 40 + (40 - 3)];
+    const modified_badge = fixture.window.grid().fg[fixture.window.grid().index(40 - 3, 1)];
+    const untracked_badge = fixture.window.grid().fg[fixture.window.grid().index(40 - 3, 3)];
+    const deleted_badge = fixture.window.grid().fg[fixture.window.grid().index(40 - 3, 5)];
     try testing.expect(modified_badge != untracked_badge);
     try testing.expect(modified_badge != deleted_badge);
     try testing.expect(untracked_badge != deleted_badge);
@@ -3054,15 +3219,15 @@ test "scmView: C# resource follows the active file icon theme" {
 
     fixture.view.file_icons = &icons;
     const rect = ui.Rect.fromFloats(0, 0, 40, 4);
-    var grid = try ui.CellGrid.init(allocator, 40, 4);
-    defer grid.deinit();
-    try fixture.view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(@as(u32, 0xE648), grid.cluster[grid.index(3, 1)]);
+    try fixture.view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, 0xE648), fixture.window.grid().cluster[fixture.window.grid().index(3, 1)]);
 
     icons = .{ .disabled = true };
-    try fixture.view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.index(3, 1)]);
-    try testing.expectEqual(@as(u32, 'M'), grid.cluster[grid.index(37, 1)]);
+    try fixture.view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, 'P'), fixture.window.grid().cluster[fixture.window.grid().index(3, 1)]);
+    try testing.expectEqual(@as(u32, 'M'), fixture.window.grid().cluster[fixture.window.grid().index(37, 1)]);
 }
 
 test "scmView: list sort keys follow scm.defaultViewSortKey" {
@@ -3154,14 +3319,13 @@ test "scmView: tree mode groups folders, compacts chains and sorts folders first
     try testing.expectEqualStrings("b.zig", view.rows.items[4].label);
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 10);
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const folder_row = try rowText(allocator, &grid, 1);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const folder_row = try rowText(allocator, &fixture.window, 1);
     defer allocator.free(folder_row);
     try testing.expect(std.mem.indexOf(u8, folder_row, "lib") != null);
-    try testing.expectEqual(@as(u32, 0xF07C), grid.cluster[grid.index(5, 1)]);
-    const compressed_row = try rowText(allocator, &grid, 2);
+    try testing.expectEqual(@as(u32, 0xF07C), fixture.window.grid().cluster[fixture.window.grid().index(5, 1)]);
+    const compressed_row = try rowText(allocator, &fixture.window, 2);
     defer allocator.free(compressed_row);
     try testing.expect(std.mem.indexOf(u8, compressed_row, "core/deep") != null);
 
@@ -3171,8 +3335,9 @@ test "scmView: tree mode groups folders, compacts chains and sorts folders first
     try testing.expectEqual(@as(usize, 4), view.rows.items.len);
     try testing.expect(view.rows.items[2].collapsed);
     try testing.expectEqual(@as(usize, 1), view.resourceCount());
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const collapsed_row = try rowText(allocator, &grid, 2);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const collapsed_row = try rowText(allocator, &fixture.window, 2);
     defer allocator.free(collapsed_row);
     try testing.expect(std.mem.indexOf(u8, collapsed_row, "core/deep") != null);
 
@@ -3288,22 +3453,23 @@ test "scmView: repository header and provider count badges" {
     try testing.expectEqual(@as(usize, 2), view.rows.items[2].depth);
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 10);
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const repository_row = try rowText(allocator, &grid, 0);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const repository_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(repository_row);
     try testing.expect(std.mem.indexOf(u8, repository_row, "repo") != null);
-    try testing.expectEqual(@as(u32, '2'), grid.cluster[40 - 2 - 3 + 1]);
+    try testing.expectEqual(@as(u32, '2'), fixture.window.grid().cluster[fixture.window.grid().index(40 - 2 - 3 + 1, 0)]);
 
     // `hidden` paints no count badge; `auto` paints a non-zero count.
     view.setConfig(.{ .always_show_repositories = true, .provider_count_badge = .hidden });
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[40 - 2 - 3 + 1]);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, ' '), fixture.window.grid().cluster[fixture.window.grid().index(40 - 2 - 3 + 1, 0)]);
     view.setConfig(.{ .always_show_repositories = true, .provider_count_badge = .auto });
     try testing.expectEqual(@as(usize, 4), view.rows.items.len);
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(@as(u32, '2'), grid.cluster[40 - 2 - 3 + 1]);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, '2'), fixture.window.grid().cluster[fixture.window.grid().index(40 - 2 - 3 + 1, 0)]);
 
     // Collapsing the repository hides its groups.
     try testing.expect(try clickAt(view, rect, 4, 0));
@@ -3328,30 +3494,32 @@ test "scmView: hover, selection colors, wheel scrolling and paging" {
     const view = &fixture.view;
     const rect = ui.Rect.fromFloats(0, 0, 30, 4);
 
-    var grid = try ui.CellGrid.init(allocator, 30, 4);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
     try testing.expectEqual(@as(usize, 4), view.visible_rows);
     const scrollbar_thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
     const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
-    try testing.expectEqual(scrollbar_thumb, grid.bg[grid.index(29, 0)]);
-    try testing.expectEqual(scrollbar_track, grid.bg[grid.index(29, 3)]);
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(29, 3)]);
+    try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
+    try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
+    try testing.expectEqual(@as(u32, ' '), fixture.window.grid().cluster[fixture.window.grid().index(29, 3)]);
 
     // Hover paints `list.hoverBackground`; there is no selection yet.
     try testing.expect(try moveAt(view, rect, 3, 2));
     try testing.expectEqual(@as(?usize, 2), view.hovered_row);
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[2 * 30]);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), fixture.window.grid().bg[fixture.window.grid().index(0, 2)]);
 
     // Pressing selects the row; focused and unfocused lists use the active and
     // inactive selection colors.
     try testing.expect(try clickAt(view, rect, 3, 2));
     try testing.expectEqual(@as(?usize, 2), view.selection);
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), grid.bg[2 * 30]);
-    try view.render(&grid, rect, false, .{ .show_header = false });
-    try testing.expectEqual(ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }), grid.bg[2 * 30]);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), fixture.window.grid().bg[fixture.window.grid().index(0, 2)]);
+    try view.render(rect, false, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }), fixture.window.grid().bg[fixture.window.grid().index(0, 2)]);
 
     // Wheel scrolling moves the window without moving the selection, and
     // re-tracks the row under the pointer.
@@ -3359,11 +3527,12 @@ test "scmView: hover, selection colors, wheel scrolling and paging" {
     try testing.expect(try view.handleMouse(&wheel, rect));
     try testing.expectEqual(@as(usize, 3), view.scroll);
     try testing.expectEqual(@as(?usize, 5), view.hovered_row);
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
     try testing.expectEqual(@as(?usize, 2), view.selection);
-    try testing.expectEqual(scrollbar_track, grid.bg[grid.index(29, 0)]);
-    try testing.expectEqual(scrollbar_thumb, grid.bg[grid.index(29, 3)]);
-    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(29, 0)]);
+    try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
+    try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
+    try testing.expectEqual(@as(u32, ' '), fixture.window.grid().cluster[fixture.window.grid().index(29, 0)]);
 
     // PageDown/PageUp move by the visible row count; Home/End jump.
     const page_down = ui.KeyEvent{ .key = .page_down };
@@ -3423,15 +3592,14 @@ test "scmView: long and wide labels are clipped with an ellipsis" {
     defer fixture.deinit();
     const view = &fixture.view;
 
-    var grid = try ui.CellGrid.init(allocator, 20, 6);
-    defer grid.deinit();
-    try view.render(&grid, ui.Rect.fromFloats(0, 0, 20, 6), true, .{ .show_header = false });
+    try view.render(ui.Rect.fromFloats(0, 0, 20, 6), true, .{ .show_header = false });
+    try fixture.window.paintFrame();
 
     var truncated = false;
     var saw_wide = false;
     var row: usize = 0;
     while (row < 6) : (row += 1) {
-        const text = try rowText(allocator, &grid, row);
+        const text = try rowText(allocator, &fixture.window, row);
         defer allocator.free(text);
         try testing.expect(std.unicode.utf8ValidateSlice(text));
         if (std.mem.indexOf(u8, text, "\u{2026}") != null) truncated = true;
@@ -3458,18 +3626,18 @@ test "scmView: the message and commit rows are part of the scroll range" {
     input.setPlaceholder("Message");
 
     const rect = ui.Rect.fromFloats(0, 0, 30, 4);
-    var grid = try ui.CellGrid.init(allocator, 30, 4);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
     const scrollbar_thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
     const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
-    try testing.expectEqual(scrollbar_thumb, grid.bg[grid.index(29, 0)]);
-    try testing.expectEqual(scrollbar_track, grid.bg[grid.index(29, 3)]);
+    try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
+    try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
 
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = 5, .y = 0, .delta_y = 1 };
     try testing.expect(try view.handleMouse(&wheel, rect));
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const shifted_button = try rowText(allocator, &grid, 1);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const shifted_button = try rowText(allocator, &fixture.window, 1);
     defer allocator.free(shifted_button);
     try testing.expect(std.mem.indexOf(u8, shifted_button, "✓ Commit") != null);
     input.setValue("scroll test", false);
@@ -3478,12 +3646,13 @@ test "scmView: the message and commit rows are part of the scroll range" {
 
     wheel.delta_y = 2;
     try testing.expect(try view.handleMouse(&wheel, rect));
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const first_row = try rowText(allocator, &grid, 0);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const first_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "Changes") != null);
-    try testing.expectEqual(scrollbar_track, grid.bg[grid.index(29, 0)]);
-    try testing.expectEqual(scrollbar_thumb, grid.bg[grid.index(29, 3)]);
+    try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
+    try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
 
     var tab = ui.KeyEvent{ .key = .tab };
     try testing.expect(try view.handleKey(&tab));
@@ -3509,18 +3678,17 @@ test "scmView: commit message input and commit button" {
     view.refresh();
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 8);
-    var grid = try ui.CellGrid.init(allocator, 40, 8);
-    defer grid.deinit();
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
 
     // The message row shares an inset with the split action button.
-    const input_row = try rowText(allocator, &grid, 0);
+    const input_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(input_row);
     try testing.expect(std.mem.indexOf(u8, input_row, "Message (Enter to commit on") != null);
-    const border_row = try rowText(allocator, &grid, 1);
+    const border_row = try rowText(allocator, &fixture.window, 1);
     defer allocator.free(border_row);
     try testing.expectEqualStrings("", std.mem.trim(u8, border_row, " "));
-    const button_row = try rowText(allocator, &grid, 2);
+    const button_row = try rowText(allocator, &fixture.window, 2);
     defer allocator.free(button_row);
     try testing.expect(std.mem.indexOf(u8, button_row, "\u{2713} Commit") != null);
     try testing.expectEqual(RowKind.group, view.rows.items[0].kind);
@@ -3581,9 +3749,10 @@ test "scmView: commit message input and commit button" {
     // `scm.showInputActionButton=false` hides only the button row.
     fixture.host.commit_should_fail = false;
     view.setConfig(.{ .show_input_action_button = false });
-    try view.render(&grid, rect, true, .{ .show_header = false });
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
     try testing.expectEqual(@as(usize, 2), view.input_rows);
-    const hidden_button_row = try rowText(allocator, &grid, 2);
+    const hidden_button_row = try rowText(allocator, &fixture.window, 2);
     defer allocator.free(hidden_button_row);
     try testing.expect(std.mem.indexOf(u8, hidden_button_row, "Commit") == null);
 
@@ -3591,10 +3760,50 @@ test "scmView: commit message input and commit button" {
     // its rows and gives the space back to the list.
     input.setVisible(false);
     view.refresh();
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const first_row = try rowText(allocator, &grid, 0);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const first_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "Changes") != null);
+}
+
+test "scmView: nonzero-origin input keeps its mounted surface and caret" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{});
+    defer fixture.deinit();
+    const view = &fixture.view;
+    const input = fixture.service.interfaces.items[0].input;
+    input.setVisible(true);
+    input.setPlaceholder("Message");
+    view.refresh();
+
+    const rect = ui.Rect.fromFloats(4, 3, 30, 6);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const input_row = try rowText(allocator, &fixture.window, 3);
+    defer allocator.free(input_row);
+    try testing.expect(std.mem.indexOf(u8, input_row, "Message") != null);
+
+    var press = ui.MouseEvent{ .kind = .down, .x = rect.x.snap() + 7, .y = rect.y.snap(), .button = .left };
+    _ = try fixture.window.dispatchMouseAt(&press);
+    try testing.expect(press.target != null);
+    try testing.expect(try view.handleMouse(&press, rect));
+    try testing.expect(view.input_focused);
+    for ("hi") |ch| {
+        var event = ui.KeyEvent{ .key = .{ .char = ch } };
+        try testing.expect(try view.handleKey(&event));
+    }
+    try testing.expectEqualStrings("hi", input.value());
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const cursor = fixture.window.textCursor() orelse return error.TestExpectedInputCursor;
+    try testing.expectEqual(rect.y.snap(), cursor.row);
+    try testing.expect(cursor.col >= rect.x.snap() + 5);
 }
 
 test "scmView: commit without changes asks the host" {
